@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import sys
 import time
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
-from retail_host import WINDOWS_QA_LEASE_WAIT, windows_desktop_blocker
+from retail_host import WINDOWS_BOOT_ON_DEMAND, WINDOWS_QA_LEASE_WAIT, windows_boot_on_demand, windows_desktop_blocker
 from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
@@ -79,10 +80,10 @@ def scenario_ready(scenario, outcome, now):
     return outcome.get("retry_at", 0) <= now or reviewed_fixture_changed(scenario, outcome)
 
 
-def select_scenario(scenarios, state, now, *, unavailable=()):
+def select_scenario(scenarios, state, now, *, unavailable=(), information_value=False):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
-    has_generator = any(case.get("rescue_roundtrip") for case in scenarios)
+    has_generator = not information_value and any(case.get("rescue_roundtrip") for case in scenarios)
     eligible = []
     for offset in range(len(scenarios)):
         index = (start + offset) % len(scenarios)
@@ -108,6 +109,8 @@ def select_scenario(scenarios, state, now, *, unavailable=()):
             return candidate
     if eligible:
         return eligible[0]
+    if information_value:
+        return None
     # When network cases are backing off, keep exercising the physical rig
     # with the already qualified local copy. Respect a failed copy's cooldown.
     local = verified_local_case(scenarios, outcomes)
@@ -152,6 +155,9 @@ def advance(state, index, scenario, report, now):
         "tested_catalog_sha256": catalog,
         "pass_build": build, "build_passes": passes + int(report["status"] == "passed"),
     }
+    fingerprint = (report.get("dispatch") or {}).get("input_fingerprint")
+    if fingerprint:
+        outcomes[scenario["id"]]["input_fingerprint"] = fingerprint
     state["next"] = index + 1
     return state
 
@@ -254,7 +260,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     return report
 
 
-def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unavailable=()):
+def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unavailable=(), information_value=False):
     if not config.get("mission_jobs"):
         return None, None, None
     home = runtime.parent
@@ -318,7 +324,7 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unava
         return None, None, None
     # A fixture with old or missing native proof needs time even during a
     # continuous stream of companion checks.
-    has_generator = any(case.get("rescue_roundtrip") for case in cases)
+    has_generator = not information_value and any(case.get("rescue_roundtrip") for case in cases)
     ready = [case["id"] for case in cases if case["id"] in eligible
              and scenario_ready(case, outcomes.get(case["id"], {}), now)
              and not (has_generator and passed_enough(case, outcomes))]
@@ -338,13 +344,19 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unava
 def tick(config, runtime):
     status_path = runtime / "status.json"
     scheduler_path = runtime / "rotation.json"
+    windows_offline = windows_boot_on_demand(runtime.parent)
 
     def report_state(status, reason, **details):
         stamp = datetime.now(timezone.utc).isoformat()
         if status == "running":
             details["pid"] = os.getpid()
-        atomic_json(status_path, {"status": status, "reason": reason, "observed_at": stamp, **details})
-        print(stamp, status, reason, flush=True)
+        fields = {"status": status, "reason": reason, **details}
+        if windows_offline:
+            fields["windows_retail"] = WINDOWS_BOOT_ON_DEMAND
+        previous = read_json(status_path)
+        atomic_json(status_path, {**fields, "observed_at": stamp})
+        if not config.get("information_value") or fields != {key: value for key, value in previous.items() if key != "observed_at"}:
+            print(stamp, status, reason, flush=True)
 
     if (runtime / "paused").exists():
         report_state("held", "The operator paused automatic Switch testing.")
@@ -355,15 +367,50 @@ def tick(config, runtime):
         return
     state = read_json(scheduler_path)
     now = time.time()
+    outcomes = state.get("outcomes", {})
+    learning = None
+    heartbeat = None
+    unavailable_hosts = (RETAIL_PAIR,) if windows_offline else ()
+    skipped = unavailable_hosts
+    if config.get("information_value"):
+        from lane_information import SwitchInformation, case_inputs, gameplay_digest
+
+        source = Path(__file__).resolve().parent
+        native_digest = gameplay_digest(source)
+        configured = config['scenarios']
+        effective = [lane_trial.select_rescue_policy(config, case, runtime, source) for case in configured]
+        try:
+            learning = SwitchInformation(runtime.parent,
+                                         {case['id']: case_inputs(config, case, native_digest) for case in effective},
+                                         now, Path(config['evidence']))
+        except sqlite3.Error as error:
+            report_state("deferred", "The knowledge store is busy. Switch admission will retry.", detail=type(error).__name__)
+            return
+        for case in configured:
+            old = outcomes.get(case['id'])
+            if old and learning.changed(case['id'], old):
+                old['retry_at'] = 0
+        ready = {case['id'] for case in configured if scenario_ready(case, outcomes.get(case['id'], {}), now)}
+        allowed, heartbeat = learning.allowed(unavailable_hosts, outcomes, ready)
+        if heartbeat in outcomes and outcomes[heartbeat].get('status') == 'passed':
+            outcomes[heartbeat]['retry_at'] = 0
+        skipped = tuple(name for name in learning.cases if name not in allowed)
+        if not allowed and lane_trial.pending(runtime) is None:
+            future = [old.get('retry_at', 0) for name, old in outcomes.items()
+                      if name in learning.scores and not learning.scores[name]['settled'] and old.get('retry_at', 0) > now]
+            if learning.next_heartbeat > now:
+                future.append(learning.next_heartbeat)
+            report_state("cooldown", "No Switch scenario can add information before a new input or the next heartbeat.",
+                         retry_at=min(future, default=None), settled_scenarios=sorted(skipped))
+            return
     rig = state.get("rig", {})
     if rig.get("retry_at", 0) > now:
         report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
                      attempts=rig.get("attempts"))
         return
-    outcomes = state.get("outcomes", {})
     retail = next((case for case in config["scenarios"] if case["id"] == RETAIL_PAIR), None)
-    desktop_blocker = None
-    if retail and (scenario_ready(retail, outcomes.get(RETAIL_PAIR, {}), now)
+    desktop_blocker = WINDOWS_BOOT_ON_DEMAND if windows_offline else None
+    if retail and RETAIL_PAIR not in skipped and (scenario_ready(retail, outcomes.get(RETAIL_PAIR, {}), now)
                    or (config.get("mission_jobs") and outcomes.get(RETAIL_PAIR, {}).get("status") == "passed")):
         desktop_blocker = windows_desktop_blocker(runtime.parent)
     waiting_for_windows_lease = desktop_blocker == WINDOWS_QA_LEASE_WAIT
@@ -371,10 +418,13 @@ def tick(config, runtime):
         # The previous worker may still have the Switch in its disposable world.
         unavailable = tuple(case["id"] for case in config["scenarios"])
     else:
-        unavailable = (RETAIL_PAIR,) if desktop_blocker else ()
+        unavailable = (*skipped, RETAIL_PAIR) if desktop_blocker else skipped
     comparison = None if waiting_for_windows_lease else lane_trial.pending(runtime)
-    selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable)
+    selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable,
+                               information_value=learning is not None)
     local = None if waiting_for_windows_lease else verified_local_case(config["scenarios"], outcomes)
+    if local and local[1]['id'] in unavailable:
+        local = None
     if comparison:
         request = comparison[1]
         case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
@@ -397,13 +447,31 @@ def tick(config, runtime):
 
     if comparison:
         request_dir, request = comparison
+
+        def comparison_case(case_config, scenario, case_runtime, directory):
+            if not learning:
+                return run_case(case_config, scenario, case_runtime, directory)
+            try:
+                # The existing comparison plan includes one bounded setup retry per stage.
+                admission = learning.admit_comparison(scenario['id'], request, time.time(), 2 * len(lane_trial.STAGES))
+            except sqlite3.Error as error:
+                raise ValueError('Comparison admission could not read the knowledge store') from error
+            if admission is None:
+                raise ValueError('The pinned Switch comparison exhausted its declared sample budget')
+            result = run_case(case_config, scenario, case_runtime, directory, admission)
+            try:
+                learning.record(request['run'], result, directory / 'lane-result.json')
+            except sqlite3.Error as error:
+                print(f'Native comparison receipt pending import: {type(error).__name__}', flush=True)
+            return result
+
         with rig_lock():
             label = ("Check Switch rescue controls" if request["recipe"] == lane_trial.RESCUE_RECIPE
                      else "Compare dry causeway behavior")
             report_state("running", "Claimed the rig for a pinned disposable comparison.",
                          run=request["run"], scenario=label)
             result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
-                                        request_dir, request, run_case)
+                                        request_dir, request, comparison_case if learning else run_case)
             if result.get("lan_transport_exhausted"):
                 state["local_after_lan_exhaustion"] = True
                 atomic_json(scheduler_path, state)
@@ -415,7 +483,8 @@ def tick(config, runtime):
         if desktop_blocker:
             report_state("deferred", desktop_blocker)
             return
-        earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
+        earliest = min((outcome["retry_at"] for outcome in outcomes.values() if outcome.get("retry_at", 0) > now),
+                       default=None)
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
                      retry_at=earliest)
         return
@@ -429,6 +498,9 @@ def tick(config, runtime):
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             run_id = f"supervised-{scenario_id}-{stamp}"
             scenario = cases[scenario_id][1]
+            if learning:
+                planned = learning.cases[scenario_id]
+                return f'{run_id}-s{planned.seed}' if planned.seed is not None else run_id
             seed = scenario.get("first_seed")
             previous = state.get("outcomes", {}).get(scenario_id, {})
             if scenario.get("rescue_roundtrip"):
@@ -440,7 +512,7 @@ def tick(config, runtime):
             return run_id
 
         chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason),
-                                                       unavailable=unavailable)
+                                                       unavailable=unavailable, information_value=learning is not None)
         if chosen is None and selected is None:
             report_state("deferred", desktop_blocker)
             return
@@ -453,6 +525,16 @@ def tick(config, runtime):
             }
         scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
         run_id = (dispatch or {}).get("run") or make_run(scenario["id"])
+        if learning:
+            try:
+                admission = learning.admit(scenario['id'], run_id, time.time(), heartbeat=scenario['id'] == heartbeat)
+            except sqlite3.Error as error:
+                report_state("deferred", "The knowledge store is busy. Switch admission will retry.", detail=type(error).__name__)
+                return
+            if admission is None:
+                report_state("deferred", "The selected Switch scenario no longer needs a sample.")
+                return
+            dispatch = {**(dispatch or {}), **admission, 'catalog_sha256': scenario_digest(scenario)}
         directory = Path(config["evidence"]) / run_id
         directory.mkdir(parents=True)
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
@@ -461,6 +543,11 @@ def tick(config, runtime):
             result = run_case(config, scenario, runtime, directory, dispatch)
         else:
             result = run_case(config, scenario, runtime, directory)
+        if learning:
+            try:
+                learning.record(run_id, result, directory / 'lane-result.json')
+            except sqlite3.Error as error:
+                print(f'Native scheduling receipt pending import: {type(error).__name__}', flush=True)
         if reconcile:
             reconcile()
         if scenario.get("kind") == "local":
@@ -468,8 +555,13 @@ def tick(config, runtime):
         if result.get("lan_transport_exhausted"):
             state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
-            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
-            delay = min(900, 60 * 2 ** min(attempts - 1, 4))
+            if learning:
+                # The same unavailable rig can surface different symptoms on successive probes.
+                attempts = rig.get("attempts", 0) + 1
+                delay = min(3600, 300 * 2 ** min(attempts - 1, 4))
+            else:
+                attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+                delay = min(900, 60 * 2 ** min(attempts - 1, 4))
             state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
             atomic_json(scheduler_path, state)
             report_state("cooldown", result["reason"], run=result["run"],

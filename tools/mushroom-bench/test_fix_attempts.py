@@ -57,6 +57,18 @@ class FixAccountingTests(unittest.TestCase):
         for line in (first, second, '50.00% → 40.00%', '#198'):
             self.assertIn(line, github.records[0]['body'])
 
+    def test_segment_only_results_register_a_generation_once_per_receipt(self):
+        candidate = 'c' * 40
+        self.record(candidate, category_counts={}, claims={'S3-portal': 1.0})
+        self.record(candidate, category_counts={}, claims={'S3-portal': 1.0})
+        self.record(candidate, host='linux', category_counts={}, claims={'S3-portal': 0.05},
+                    verdict='PASS', reason='Measured improvement')
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute('SELECT generation,host,verdict,reason FROM gate_generation '
+                                        'ORDER BY generation').fetchall(),
+                             [(1, 'mac', 'REJECT', 'no measurable effect for the declared fix'),
+                              (2, 'linux', 'PASS', 'Measured improvement')])
+
     def test_three_revision_rule_uses_only_comparable_rates_and_counts_the_boundary(self):
         rows = [('a', 'mac', 20, 'suite', 'bridge', 0.8, 0.6, 1), ('b', 'mac', 20, 'suite', 'bridge', 0.6, 0.5, 1)]
         self.assertEqual(repeated_patching([*rows, ('c', 'windows', 20, 'suite', 'bridge', 0.5, 0.4, 1)]), (3, False))

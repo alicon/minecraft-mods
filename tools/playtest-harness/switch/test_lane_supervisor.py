@@ -75,6 +75,26 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(status['status'], 'deferred')
         self.assertEqual(status['reason'], 'Windows desktop disconnected.')
 
+    def test_linux_boot_skips_the_windows_probe_and_dispatches_the_local_case(self):
+        retail = dict(id='retail-lead-rejoin', kind='retail-pair', scenario='Retail Bedrock')
+        local = dict(id='local', kind='local', scenario='Local Switch')
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            runtime = home / 'switch-supervisor'
+            runtime.mkdir()
+            config = home / 'dads-beast/pool-config.json'
+            config.parent.mkdir()
+            config.write_text('{"dads_beast_os":"linux"}')
+            result = dict(run='test-local', status='passed', reason='Verified test', scenario=local['scenario'])
+            with patch('lane_supervisor.windows_desktop_blocker') as probe, \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext), \
+                    patch('lane_supervisor.run_case', return_value=result) as run:
+                tick(dict(scenarios=[retail, local], evidence=directory), runtime)
+            status = json.loads((runtime / 'status.json').read_text())
+        probe.assert_not_called()
+        self.assertEqual(run.call_args.args[1], local)
+        self.assertEqual(status['windows_retail'], 'Windows is offline (booted on demand).')
+
     def test_disconnected_windows_preserves_queued_retail_job_and_runs_the_local_case(self):
         source = Path(__file__).resolve().parents[2] / 'mushroom-multiverse'
         with tempfile.TemporaryDirectory() as directory, patch.object(sys, 'path', [str(source), *sys.path]):
@@ -1358,6 +1378,32 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertIn('"retry_at": 160', result)
             self.assertNotIn('"outcomes"', result)
             self.assertIn("HDMI not ready", (root / "status.json").read_text())
+
+    @patch("lane_supervisor.time.time")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_information_rig_backoff_persists_across_alternating_blockers(self, lock, run, clock):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "switch-supervisor"
+            root.mkdir()
+            example = {"id": "local", "kind": "local", "scenario": "Local smoke"}
+            config = {"scenarios": [example], "evidence": str(root), "client_version": "1.21.130",
+                      "information_value": True}
+            for at, reason, retry_at, attempts in (
+                (100, "Title not visible", 400, 1),
+                (400, "Controller not ready", 1000, 2),
+                (1000, "Title not visible", 2200, 3),
+            ):
+                clock.return_value = at
+                run.return_value = {"run": example["id"], "status": "blocked", "reason": reason,
+                                    "failure_scope": "rig", "finished_utc": "2026-12-05T00:00:00Z"}
+                tick(config, root)
+                self.assertEqual(json.loads((root / "rotation.json").read_text())["rig"],
+                                 {"reason": reason, "retry_at": retry_at, "attempts": attempts})
+                clock.return_value = retry_at - 1
+                tick(config, root)
+                self.assertEqual(run.call_count, attempts)
+                self.assertEqual(lock.call_count, attempts)
 
     @patch("realm_smoke._OCR_STARTUP_TIMEOUT", .35)
     @patch("realm_smoke._OCR_TIMEOUT", .35)

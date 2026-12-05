@@ -3,6 +3,7 @@
 from collections import Counter
 from itertools import chain
 import json
+from pathlib import Path
 from math import comb, sqrt
 import re
 
@@ -42,6 +43,37 @@ def normalize_category(error):
 def read_log(report, name):
     path = report / name
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+
+
+def record_chat_condition(result, requested):
+    if result is None or result['outcome'] == 'fail-harness':
+        return result
+    modes = set(re.findall(r'^chat_debug=([01])\s*$', read_log(Path(result['report']), 'campaign-launch'), re.M))
+    if not modes:
+        return result  # Older pinned launchers did not publish a native setting marker.
+    if modes == {'1' if requested else '0'}:
+        return {**result, 'chat_debug': requested}
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native launcher set a different chat condition'}
+
+
+def record_hud_condition(result, requested):
+    if result is None or result['outcome'] == 'fail-harness':
+        return result
+    log = read_log(Path(result['report']), 'game.log')
+    modes = set(re.findall(r'Expedition debug HUD setting: (on|off)\b', log))
+    if not modes and 'Expedition debug HUD enabled' in log:
+        modes.add('on')
+    if modes == {'on' if requested else 'off'}:
+        return {**result, 'hud_debug': requested}
+    if not modes and not requested:
+        return result  # Historical HUD-off clients did not write a setting marker.
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native client did not attest the requested thought HUD'}
+
+
+def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
+    # A faster test can still advance at vanilla cadence when the client
+    # and integrated server synchronize.
+    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
 
 
 def violation_events(report, *, subject=None):

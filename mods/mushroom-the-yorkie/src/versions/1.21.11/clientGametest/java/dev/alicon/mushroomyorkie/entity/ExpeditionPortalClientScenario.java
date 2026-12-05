@@ -317,11 +317,26 @@ final class ExpeditionPortalClientScenario {
 		}
 	}
 
+	private static final BlockPos PORTAL_PAD_MIN = new BlockPos(-3, -1, -5);
+	private static final BlockPos PORTAL_CLEARANCE_MAX = new BlockPos(4, 4, 5);
+
+	static boolean hasDryPortalClearance(ServerLevel level, BlockPos opening) {
+		// Neighbor fluids can flow back into the cleared space while the world reopens.
+		var minimum = opening.offset(PORTAL_PAD_MIN).offset(-1, 0, -1);
+		var maximum = opening.offset(PORTAL_CLEARANCE_MAX).offset(1, 1, 1);
+		for (var pos : BlockPos.betweenClosed(minimum, maximum)) {
+			if (!level.getFluidState(pos).isEmpty()) return false;
+		}
+		return true;
+	}
+
 	static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
-		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, -1, -5), opening.offset(4, -1, 5))) {
+		var floor = opening.offset(PORTAL_PAD_MIN);
+		var top = opening.offset(PORTAL_CLEARANCE_MAX);
+		for (BlockPos pos : BlockPos.betweenClosed(floor, top.atY(floor.getY()))) {
 			level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
 		}
-		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, 0, -5), opening.offset(4, 4, 5))) {
+		for (BlockPos pos : BlockPos.betweenClosed(floor.above(), top)) {
 			level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 		}
 		for (int x = -1; x <= 2; x++) {

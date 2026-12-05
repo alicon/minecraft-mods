@@ -7,6 +7,8 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import time
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -21,7 +23,7 @@ STARTERS = ('trail-ruins', 'vault', 'ancient-city', 'meet-warden', 'introducing-
 TOPICS = re.compile(r'ruins|vault|trial|village|cave|mountain|boat|mangrove|sneak|forest|nether|biome|survival', re.I)
 CAPABILITIES = ('taming and ownership', 'stay and follow', 'recall and recovery', 'lead handoff', 'feeding and healing',
                 'fetch and item persistence', 'boat and water travel', 'camp shelter', 'host and guest shared state')
-CREATIVE_CYCLE_SECONDS = 21600
+CREATIVE_CYCLE_SECONDS = 900
 CREATIVE_PLATFORM = 'Mac · Java'
 
 
@@ -139,20 +141,55 @@ def creative_cycle(home, now):
     cycle = int(now // CREATIVE_CYCLE_SECONDS)
     path = home / 'meta-supervisor/creative-scout.json'
     existing = read_json(path)
+    policy = standing_eligibility(home)
+    if policy:
+        managed, eligible = set(policy['managed']), set(policy['eligible'])
+        cases = [case for case in cases if case['id'] not in managed or case['id'] in eligible]
+        selection_input = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
+    else:
+        selection_input = None
     if existing.get('catalog_version') == version and existing.get('cycle') == cycle:
-        return existing
+        if existing.get('selection_input') == selection_input:
+            return existing
+    if not cases:
+        selection = {'catalog_version': version, 'cycle': cycle, 'selection_input': selection_input,
+                     'scenario': None, 'reason': 'No unsettled creative case is due'}
+        write_json(path, selection)
+        return selection
     case = cases[cycle % len(cases)]
     lane = case['lanes'][CREATIVE_PLATFORM]
+    proposal_id = f'creative-v{version}-{cycle}'
+    if selection_input:
+        proposal_id += f'-{selection_input}'
     plan = submit_idea(home, {
-        'id': f'creative-v{version}-{cycle}', 'title': case['title'],
+        'id': proposal_id, 'title': case['title'],
         'goal': case['player_goal'], 'capability': case['creative']['capability'],
         'assertion': ' '.join(case['checks']), 'reference': 'https://github.com/alicon/minecraft-mods/issues/217',
     }, 'scenario-scout', now)
     selection = {'catalog_version': version, 'cycle': cycle, 'scenario': case['id'],
                  'platform': CREATIVE_PLATFORM, 'adapter': lane['adapter'], 'variation': lane['variants'][0],
                  'failure_kind': case['creative']['failure_kind'], 'proposal': plan['id']}
+    if selection_input:
+        selection['selection_input'] = selection_input
     write_json(path, selection)
     return selection
+
+
+def standing_eligibility(home):
+    config = read_json(home / 'meta-supervisor/config.json').get('information_value_standing')
+    if not config:
+        return None
+    plan = Path(config['plan']).resolve()
+    checkout = Path(config['checkout']).resolve()
+    if not plan.is_relative_to(home.resolve()) or not plan.is_file():
+        raise ValueError('The creative admission policy needs the installed standing plan')
+    command = checkout / 'tools/mushroom-bench/standing.py'
+    try:
+        return json.loads(subprocess.check_output([sys.executable, '-B', str(command), '--qa-home', str(home),
+                                                  '--plan', str(plan), '--state-dir', str(plan.parent),
+                                                  '--creative-eligibility'], timeout=30, text=True))
+    except subprocess.SubprocessError as error:
+        raise ValueError('Could not check eligibility in the standing Java roster') from error
 
 
 def tick(home, now, *, creative_only=False):

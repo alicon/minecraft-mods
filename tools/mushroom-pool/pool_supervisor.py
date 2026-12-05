@@ -18,6 +18,7 @@ import time
 import zipfile
 
 from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room
+from linux_benchmark import LinuxBenchmark
 import mac_side_trips
 from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
                          session_reaper_script, shared_connection)
@@ -90,10 +91,10 @@ def benchmark_host_receipts(path, revision):
     if not isinstance(document, dict) or document.get("candidate") != revision:
         raise ValueError("The benchmark gate contains a different candidate.")
     if document.get("version") == 1:
-        return {document.get("host"): document} if document.get("host") in ("mac", "windows") else {}
+        return {document.get("host"): document} if document.get("host") in ("mac", "windows", "linux") else {}
     hosts = document.get("hosts")
     if document.get("version") != 2 or not isinstance(hosts, dict) or any(
-            host not in ("mac", "windows") or not isinstance(receipt, dict)
+            host not in ("mac", "windows", "linux") or not isinstance(receipt, dict)
             or receipt.get("version") != 1 or receipt.get("candidate") != revision
             or receipt.get("host") != host for host, receipt in hosts.items()):
         raise ValueError("The benchmark gate has invalid host receipts.")
@@ -497,8 +498,10 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
-    # Each benchmark worker has its own source directory per slot.
-    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+    # A slot can keep separate standard and assisted source trees under its worker directory.
+    bench_active = sum(root.name.startswith("mushroom-bench-") or
+                       (root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-"))
+                       for root in live_java_roots)
 
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
@@ -1413,7 +1416,10 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
         and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
         and (exploration_only or fleet_broker_path().is_file())
     )
+    mac_profile = mac
     mac = {"revision": mac_pin} if mac_enabled else {}
+    if mac_enabled and mac_profile.get("walking_profile"):
+        mac["walking_profile"] = mac_profile["walking_profile"]
     windows = {"revision": revision, "sha256": digest} if windows_enabled else {}
     if exploration_only:
         for pin in (mac, windows):
@@ -1425,6 +1431,8 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
 def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
     policy = rollout.get("policy", "fleet-hybrid") if rollout else "rules"
     if host == "mac":
+        if rollout and rollout.get("walking_profile"):
+            options["walking_profile"] = rollout["walking_profile"]
         return spawn_mac_client(rollout["revision"] if rollout else revision, policy, port, seed, **options)
     if rollout:
         return spawn_windows_client(rollout["revision"], policy, port, seed,
@@ -1879,7 +1887,7 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=(), comparison_archive=None, side_trip=None):
+                     *, shared_zones=(), comparison_archive=None, side_trip=None, walking_profile=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     if side_trip:
@@ -1893,6 +1901,19 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
     jar_path = jar_candidates[0].resolve()
+    baritone = None
+    if walking_profile:
+        digest = walking_profile.get("baritone_sha256", "")
+        bridge = walking_profile.get("bridge_sha256", "")
+        if (walking_profile.get("driver") != "baritone" or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not re.fullmatch(r"[a-f0-9]{64}", bridge)):
+            raise ValueError("The Mac Java walking profile has invalid exact artifact digests")
+        baritone = MAC_RUNTIME / f"baritone-{digest}.jar"
+        if not baritone.is_file() or hashlib.sha256(baritone.read_bytes()).hexdigest() != digest:
+            raise ValueError("The Mac Java walking profile needs its promoted Baritone artifact")
+        jar_path = next((path.resolve() for path in jar_candidates if hashlib.sha256(path.read_bytes()).hexdigest() == bridge), None)
+        if jar_path is None:
+            raise ValueError("The Mac Java walking profile needs its promoted mc-agent bridge")
 
     if not (work / "gradlew").is_file():
         pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
@@ -1945,6 +1966,16 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if background_jar.is_file():
         env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
                                     f'-javaagent:"{background_jar}"')
+
+    if baritone:
+        with socket.socket() as bridge_socket:
+            bridge_socket.bind(("127.0.0.1", 0))
+            baritone_port = bridge_socket.getsockname()[1]
+        if baritone_port == port:
+            raise RuntimeError("The Mac Java walking bridge needs a second loopback port")
+        env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(baritone),
+                   MUSHROOM_EXPEDITION_BARITONE_PORT=str(baritone_port),
+                   MUSHROOM_EXPEDITION_WALK_DRIVER="baritone")
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
@@ -2067,14 +2098,19 @@ def main():
         dispatch_paused = (BEAST_DIR / "paused").exists()
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
-        win = observe_host(inspect_and_reap_windows, cfg)
+        windows_on_demand = cfg.get('dads_beast_os') == 'linux'
+        win = ({'status': 'offline', 'reason': 'booted on demand', 'active_count': 0, 'bench_active_count': 0}
+               if windows_on_demand else observe_host(inspect_and_reap_windows, cfg))
+        linux_bench_reserved = benchmark_slots(cfg, 'linux')
+        linux = (observe_host(lambda settings: LinuxBenchmark(settings.get('linux_benchmark')).worker('capacity'), cfg)
+                 if linux_bench_reserved or windows_on_demand else None)
         win_checkpoints = win.get("checkpoints") or []
         mac_checkpoints = mac.get("checkpoints") or []
         synced = []
         if not java_dragon_lane:
             harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
             harvest_windows_rewind_memory(ledger, win.get("completed_promotions") or [])
-            if "inspection_error" not in win and "inspection_error" not in mac:
+            if not windows_on_demand and "inspection_error" not in win and "inspection_error" not in mac:
                 with suppress(OSError, ValueError, subprocess.SubprocessError):
                     synced = sync_frontier_across_machines(win_checkpoints, mac_checkpoints)
 
@@ -2083,9 +2119,9 @@ def main():
         excluded_promotions = set() if java_dragon_lane else set(cfg.get("excluded_promotion_keys", []))
 
         # 1. Windows worker pool ramp & frontier ratcheting
-        win_target = int(cfg.get("windows_target_active", 7))
+        win_target = 0 if windows_on_demand else int(cfg.get("windows_target_active", 7))
         win_ratchet_target = 0 if java_dragon_lane else int(cfg.get("ratchet_slots", 5))
-        win_bench_reserved = benchmark_slots(cfg, "windows")
+        win_bench_reserved = 0 if windows_on_demand else benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
@@ -2109,6 +2145,8 @@ def main():
         gate_errors = {}
         if not dispatch_paused:
             for host, revision in (("mac", mac_rev), ("windows", win_rev)):
+                if host == 'windows' and windows_on_demand:
+                    continue
                 error = campaign_gate_error(host, revision, cfg)
                 if error:
                     gate_errors[host] = error
@@ -2139,13 +2177,14 @@ def main():
             else:
                 advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
-        if managed and win_in_flight >= win_target:
+        if managed and not windows_on_demand and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
             if reservation:
                 win["yield_for_feeding"] = reservation
 
         if (
             not dispatch_paused
+            and not windows_on_demand
             and "inspection_error" not in win
             and (win_rev or java_dragon_lane and (managed or side_plan or cfg.get("windows_native_feeding_once")))
             and win_available >= win_min_free
@@ -2353,7 +2392,7 @@ def main():
                     ledger["mac_trip_turn_served"] = False
 
         save_ledger(ledger)
-        if "inspection_error" not in win:
+        if not windows_on_demand and "inspection_error" not in win:
             refresh_windows_checkpoint()
 
         all_cps = [*win_checkpoints, *mac_checkpoints]
@@ -2389,6 +2428,10 @@ def main():
                 "reserved_before_exploration": {"mac": mac_bench_idle, "windows": windows_bench_idle},
                 "search_steering": "frozen",
             }
+        if linux is not None:
+            summary['linux'] = {'platform': 'linux', 'label': "Dad's Beast · Linux Java",
+                                'status': 'unreachable' if 'inspection_error' in linux else 'online', **linux}
+            summary['bench_slots']['linux'] = linux_bench_reserved
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)
             summary["side_quest_allocation"] = {

@@ -1,0 +1,206 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.JsonObject;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+/** Watches the lesson and records outcomes from the server's game state. */
+final class ExpeditionDojoLessonProgress {
+	private final ServerLevel world;
+	private final ServerPlayer owner;
+	private final String drill;
+	private final int level;
+	private final BlockPos origin;
+	private final BlockPos start;
+	private final BlockPos target;
+	private final int required;
+	private final List<BlockPos> work;
+	private final List<Entity> actors;
+	private final MushroomYorkieEntity dog;
+	private Vec3 lastDog;
+	private long started;
+	private final int baselineFood;
+	private float hp;
+	private boolean submerged;
+	private boolean dogWet;
+	private boolean boarded;
+	private boolean ignited;
+	private boolean completed;
+	private int progress;
+	private int ticks;
+	private int teleports;
+	private int separatedAt = -1;
+	private int regroupTicks;
+	private double farthestDog;
+	private final float startHealth;
+	private boolean inLava;
+	private int lavaEscapes;
+	private boolean lavaEncounter;
+	private boolean creeperBlast;
+	private boolean fallFailure;
+
+	ExpeditionDojoLessonProgress(ServerLevel world, ServerPlayer owner, String drill, int level, BlockPos origin,
+			BlockPos start, BlockPos target, int required, List<BlockPos> work, List<Entity> actors,
+			MushroomYorkieEntity dog) {
+		this.world = world;
+		this.owner = owner;
+		this.drill = drill;
+		this.level = level;
+		this.origin = origin;
+		this.start = start;
+		this.target = target;
+		this.required = required;
+		this.work = work;
+		this.actors = actors;
+		this.dog = dog;
+		this.startHealth = owner.getHealth();
+		this.hp = startHealth;
+		this.baselineFood = owner.getFoodData().getFoodLevel();
+		this.lastDog = dog == null ? null : dog.position();
+	}
+
+	void start() {
+		started = world.getGameTime();
+	}
+
+	JsonObject observe() {
+		if (!completed) {
+			var damage = owner.getLastDamageSource();
+			if (damage != null) {
+				lavaEncounter |= damage.is(DamageTypes.LAVA);
+				creeperBlast |= damage.is(DamageTypeTags.IS_EXPLOSION)
+						&& (drill.equals("creeper") || damage.getEntity() instanceof net.minecraft.world.entity.monster.Creeper);
+				fallFailure |= damage.is(DamageTypes.FALL) && !owner.isAlive();
+			}
+			lavaEncounter |= owner.isInLava();
+		}
+		if (!completed && owner.isAlive()) {
+			ticks = (int) Math.max(0L, world.getGameTime() - started);
+			hp = Math.min(hp, owner.getHealth());
+			ignited |= owner.isOnFire();
+			submerged |= owner.isEyeInFluid(FluidTags.WATER);
+			boarded |= owner.isPassenger() && !actors.isEmpty() && owner.getVehicle() == actors.getFirst();
+			if (dog != null && dog.isAlive()) {
+				if (lastDog.distanceTo(dog.position()) > 3) teleports++;
+				lastDog = dog.position();
+				dogWet |= dog.isInWater();
+				double distance = dog.distanceTo(owner);
+				farthestDog = Math.max(farthestDog, distance);
+				if (distance > 3 && separatedAt < 0) separatedAt = ticks;
+				if (distance <= 3 && separatedAt >= 0) {
+					regroupTicks += ticks - separatedAt;
+					separatedAt = -1;
+				}
+			}
+			boolean lava = owner.isInLava();
+			if (drill.equals("safe-descent") && inLava && !lava && owner.onGround()) lavaEscapes++;
+			inLava = lava || (inLava && !owner.onGround());
+			progress = measure();
+			completed = progress >= required;
+		}
+		var row = new JsonObject();
+		row.addProperty("progress", progress);
+		row.addProperty("required", required);
+		row.addProperty("ticks", ticks);
+		row.addProperty("completed", completed);
+		row.addProperty("health", owner.isAlive() ? hp : 0);
+		row.addProperty("dead", !owner.isAlive());
+		row.addProperty("lava_encounter", lavaEncounter);
+		row.addProperty("creeper_blast", creeperBlast);
+		row.addProperty("fall_failure", fallFailure);
+		row.addProperty("health_lost", startHealth - (owner.isAlive() ? hp : 0));
+		if (drill.equals("safe-descent")) row.addProperty("lava_encounters_survived", lavaEscapes);
+		row.addProperty("submerged", submerged);
+		row.addProperty("boarded", boarded);
+		if (dog != null) {
+			row.addProperty("dog_alive", dog.isAlive());
+			row.addProperty("dog_regrouped", dog.isAlive() && dog.distanceTo(owner) <= 3);
+			row.addProperty("dog_teleports", teleports);
+			row.addProperty("dog_distance", dog.distanceTo(owner));
+			row.addProperty("dog_farthest", farthestDog);
+			row.addProperty("regroup_ticks", regroupTicks + (separatedAt < 0 ? 0 : ticks - separatedAt));
+		}
+		return row;
+	}
+
+	private int measure() {
+		int mined = count(Items.RAW_IRON);
+		return switch (drill) {
+			case "tree" -> Math.min(remaining(Blocks.OAK_LOG), count(Items.OAK_LOG));
+			case "nearest-tree" -> yes(near(target, 2.75));
+			case "reach-log" -> yes(near(target, 2.4) && owner.onGround() && !owner.isInWater()
+					&& Math.abs(owner.getY() - target.getY()) <= 1 && world.getBlockState(target).is(Blocks.OAK_LOG));
+			case "ledge", "hole" -> yes(near(target, 1.6) && owner.getY() >= target.getY() - 0.1 && owner.onGround());
+			case "safe-descent" -> owner.onGround() && !owner.isInLava() && !owner.isInWater()
+					&& start.getY() - owner.blockPosition().getY() == progress + 1
+					&& Math.abs(owner.getX() - (start.getX() + 0.5)) <= 5
+					&& Math.abs(owner.getZ() - (start.getZ() + 0.5)) <= 5
+					? Math.max(progress, Math.min(required, start.getY() - owner.blockPosition().getY())) : progress;
+			case "climb" -> yes(near(target, 1.8) && owner.getY() >= target.getY() - 0.1 && owner.onGround());
+			case "tunnel" -> near(target, 3) ? Math.min(required, count(Items.COBBLESTONE) / 2) : 0;
+			case "vein", "strip-branch" -> mined;
+			case "lava-dig" -> !ignited && hp == owner.getMaxHealth() ? mined : 0;
+			case "swim" -> yes(submerged && near(target, 3) && owner.onGround() && !owner.isInWater());
+			case "row" -> yes(boarded && owner.isPassenger() && near(target, 2.75));
+			case "clutch" -> yes(owner.getY() < origin.getY() + 2 && owner.isInWater()
+					&& count(Items.BUCKET) >= 1 && hp == owner.getMaxHealth());
+			case "torches" -> count(Items.TORCH);
+			case "smelt" -> count(Items.IRON_INGOT);
+			case "stone-tools" -> count(Items.STONE_PICKAXE);
+			case "eat" -> yes(owner.getFoodData().getFoodLevel() >= baselineFood + 5 && count(Items.COOKED_BEEF) < 4);
+			case "light" -> (int) work.stream().filter(pos -> world.getBlockState(pos).is(Blocks.TORCH)).count();
+			case "shelter" -> yes(near(target, 1.25) && ownerInShelter());
+			case "shield" -> yes(owner.getOffhandItem().is(Items.SHIELD) && owner.getOffhandItem().getDamageValue() > 0 && hp > 0);
+			case "creeper" -> yes(hp == startHealth && actors.getFirst().isAlive() && owner.distanceTo(actors.getFirst()) >= 8 + level);
+			case "retreat" -> yes(actors.getFirst().isAlive() && owner.distanceTo(actors.getFirst()) >= 8 + level
+					&& owner.position().distanceTo(Vec3.atBottomCenterOf(start)) >= 3);
+			case "zombie", "skeleton", "night-group" -> yes(actors.stream().allMatch(actor -> !actor.isAlive()));
+			case "pet-terrain" -> yes(near(target, 2) && dogAtGoal() && dog.getY() >= target.getY() - 0.2);
+			case "pet-water" -> yes(near(target, 3) && dogAtGoal() && dogWet);
+			case "pet-fire" -> yes(near(target, 2) && dogAtGoal() && !dog.isOnFire());
+			case "regroup" -> yes(near(target, 3) && dogAtGoal());
+			default -> throw new IllegalStateException(drill);
+		};
+	}
+
+	private boolean ownerInShelter() {
+		if (!world.getBlockState(target.above(2)).is(Blocks.OAK_PLANKS)) return false;
+		int walls = 0;
+		for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+			var wall = target.relative(direction);
+			if (world.getBlockState(wall).is(Blocks.OAK_PLANKS) && world.getBlockState(wall.above()).is(Blocks.OAK_PLANKS)) walls++;
+		}
+		return walls >= 3;
+	}
+
+	private boolean dogAtGoal() {
+		return dog != null && dog.isAlive() && dog.distanceTo(owner) <= 3 && teleports == 0;
+	}
+
+	private int remaining(Block block) {
+		return (int) work.stream().filter(pos -> !world.getBlockState(pos).is(block)).count();
+	}
+
+	private int count(Item item) {
+		return owner.getInventory().countItem(item);
+	}
+
+	private boolean near(BlockPos pos, double distance) {
+		return owner.position().distanceTo(Vec3.atBottomCenterOf(pos)) <= distance;
+	}
+
+	private static int yes(boolean value) {
+		return value ? 1 : 0;
+	}
+}

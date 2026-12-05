@@ -4,10 +4,12 @@ from datetime import datetime, timezone
 import json
 import time
 
+from live_views import fleet_hosts
+
 from audit import QA_HOME, SAMPLE_TTL, STALL_TIMEOUT, bug_counts, decode, identity, saved_campaigns, stall_recovery, stall_since
 from quests import MILESTONES
 
-PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock", "Bedrock server")
+PLATFORMS = ("Mac · Java", "Linux · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock", "Bedrock server")
 OBSERVED = {"active", "stationary", "no_progress", "attention", "blocked", "held", "starting",
             "assisted", "in_game", "rig_in_use"}
 
@@ -42,6 +44,17 @@ def supervisor_lanes(current):
                      for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
     except (OSError, ValueError, AttributeError):
         pass
+    for host in fleet_hosts(QA_HOME, current):
+        if host['platform'] == 'linux':
+            status = host['status']
+            lanes['Linux · Java'] = {
+                'state': 'running' if status == 'online' else status, 'label': host['label'],
+                'reason': 'Linux Java benchmark lane' if status == 'online' else 'Awaiting fresh Linux pool telemetry',
+                'target': host['slots'], 'active': host['active'], 'starting': host['starting'],
+                'available_gib': host['available_gib'],
+            }
+        elif host['platform'] == 'windows':
+            lanes['Windows · Java'] = {'state': 'offline', 'reason': 'Windows boots on demand'}
     try:
         switch = json.loads((QA_HOME / 'switch-supervisor/status.json').read_text())
         if 0 <= current - epoch(switch.get('observed_at')) <= SAMPLE_TTL and switch.get('status') in {

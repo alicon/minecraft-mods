@@ -8,6 +8,7 @@ import tempfile
 
 from audit import QA_HOME, ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from server import overview
+from live_views import list_views
 from timeline_data import timeline_window
 from control import enqueue, status as control_status
 from incident_queue import incident_queue
@@ -23,6 +24,8 @@ import qa_team
 TEXT = {"type":"string"}
 INTEGER = {"type":"integer"}
 TOOLS = {
+    'get_live_java_thoughts': ('Read current Java goals, decisions and vitals for a live run or all visible runs.',
+                               {'id': TEXT}, []),
     'get_owner_pokes': ('Read the durable owner poke inbox or one poke by id.', {'id': TEXT}, []),
     'submit_owner_poke': ('Submit a durable owner poke through this operator connection.',
                           {'id': TEXT, 'text': TEXT, 'record': TEXT, 'image': {
@@ -99,6 +102,11 @@ def control_enabled():
     return os.environ.get('MUSHROOM_MULTIVERSE_CONTROL') == '1'
 
 def run_tool(name, args):
+    if name == 'get_live_java_thoughts':
+        if not control_enabled():
+            raise ValueError('Live Java access is disabled for this MCP connection.')
+        return {'views': [view.summary() for view in list_views(QA_HOME)
+                          if not args.get('id') or args['id'] == view.run]}
     if name in ('get_owner_pokes', 'submit_owner_poke', 'advance_owner_poke'):
         if not control_enabled():
             raise ValueError('Owner poke access is disabled for this MCP connection.')

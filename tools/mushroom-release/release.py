@@ -24,12 +24,13 @@ import zipfile
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import recorded_java_pin, require_benchmark_pass
+from linux_benchmark import LinuxBenchmark
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
 WEB_SERVICES = ('multiverse-web', 'multiverse-origin', 'multiverse-telemetry')
-TARGETS = ('web', 'mac-java', 'windows-java')
-QUEUE_ID = re.compile(r'(web|mac-java|windows-java)-[a-f0-9]{40}')
+TARGETS = ('web', 'mac-java', 'windows-java', 'linux-java')
+QUEUE_ID = re.compile(r'(web|mac-java|windows-java|linux-java)-[a-f0-9]{40}')
 
 
 def timestamp():
@@ -87,6 +88,13 @@ def deployment_files(source):
                   and not path.name.startswith('test_')))
 
 
+def bundle_dojo_curriculum(source, web):
+    curriculum = source / 'tools/mushroom-dojo/curriculum.py'
+    if curriculum.is_file():
+        shutil.copyfile(curriculum, web / 'dojo_curriculum.py')
+        shutil.copyfile(source / 'tools/playtest-harness/src/dojo-curriculum.json', web / 'dojo-curriculum.json')
+
+
 def request_check(port, state, source):
     token = (state / 'lan-token').read_text().strip()
     root = f'http://127.0.0.1:{port}/{token}/'
@@ -95,10 +103,18 @@ def request_check(port, state, source):
         with urlopen(root + endpoint, timeout=4) as reply:
             if hashlib.sha256(reply.read()).hexdigest() != sha(expected):
                 raise RuntimeError(f'The HTTP response differs from the staged {expected.name}.')
+    # Cold API reads can scan report directories or load the live audit database.
     for endpoint in ('overview', 'live-views', 'qa/jobs', 'qa/agent-browser'):
-        with urlopen(root + 'api/' + endpoint, timeout=4) as reply:
+        timeout = 25 if endpoint == 'live-views' else 12
+        with urlopen(root + 'api/' + endpoint, timeout=timeout) as reply:
             if not isinstance(json.load(reply), (dict, list)):
                 raise RuntimeError(f'Multiverse returned invalid JSON for {endpoint}.')
+    if (source / 'dojo_curriculum.py').is_file():
+        expected = set(load(source / 'dojo-curriculum.json')['drills'])
+        with urlopen(root + 'api/qa/dojo', timeout=12) as reply:
+            visible = {row['drill'] for row in json.load(reply).get('curriculum', [])}
+        if not expected or visible != expected:
+            raise RuntimeError('The Multiverse Dojo API does not expose its staged curriculum.')
 
 
 def stage_web(source, work, qa_home, log):
@@ -133,7 +149,7 @@ def wait_for_web(port, state, source):
         try:
             request_check(port, state, source)
             return
-        except (URLError, FileNotFoundError, ConnectionError, TimeoutError):
+        except (URLError, FileNotFoundError, ConnectionError, TimeoutError, socket.timeout):
             if time.monotonic() >= deadline:
                 raise RuntimeError('The Multiverse HTTP smoke timed out.')
             time.sleep(0.5)
@@ -203,42 +219,82 @@ def java_lane(target):
     return target.removesuffix('-java')
 
 
-def check_native_java(candidate, report):
+def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha256=None):
     revision = (report / 'source-build.txt').read_text().splitlines()
-    if revision != [f"Revision {candidate['revision']}"]:
+    expected = [f"Revision {candidate['revision']}"]
+    if baritone_sha256:
+        expected.append(f'Baritone 1.17.0 SHA-256 {baritone_sha256}')
+        if 'walk_driver=baritone' not in (report / 'campaign-launch').read_text().splitlines():
+            raise RuntimeError('The native canary did not use the tested Baritone walk driver.')
+    if revision != expected:
         raise RuntimeError('The native report must come from the exact clean staged commit.')
     game = (report / 'game.log').read_text(errors='replace')
     play = (report / 'playtest.log').read_text(errors='replace')
-    if ('policy fleet-hybrid' not in play or 'World loading finished' not in game
+    if (f'policy {policy}' not in play or 'World loading finished' not in game
             or not any('] Result | ' in line or '] Action | Crafted ' in line for line in play.splitlines())):
-        raise RuntimeError('The canary needs native world load, a Fleet Hybrid run and observed Survival progress.')
+        raise RuntimeError(f'The canary needs native world load, the {policy} policy and observed Survival progress.')
     return {'run': report.name, 'verified_at': timestamp()}
 
 
-def promote_mac_java(candidate, work, qa_home, production_path, report):
+def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None):
+    return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar)
+
+
+def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None):
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
         lanes = state.setdefault('fleet_campaign_rollout', {})
-        previous = lanes.get('mac')
+        previous = lanes.get(lane)
         if previous != candidate['before_pin']:
-            raise RuntimeError('The Mac Java pin changed since staging. Restage against the current configuration.')
-        current = recorded_java_pin(qa_home, state, 'mac')
+            raise RuntimeError(f'The {lane} Java pin changed since staging. Restage against the current configuration.')
+        current = recorded_java_pin(qa_home, state, lane)
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
-        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], host='mac', base=base)
+        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
-        evidence = check_native_java(candidate, report)
-        live_archive = qa_home / 'mac-runtime' / archive.name
-        if live_archive.exists() and sha(live_archive) != candidate['sha256']:
-            raise RuntimeError('A different archive already uses the candidate name.')
-        if not live_archive.exists():
-            atomic(live_archive, archive.read_bytes())
+        walking_profile = {}
+        if lane == 'mac':
+            driver = (gate_receipt.get('walk_driver') or {}).get('candidate')
+            if driver == 'baritone':
+                digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
+                if baritone_jar is None or not digest or sha(baritone_jar) != digest:
+                    raise RuntimeError('The exact Baritone artifact from the gate is required.')
+                roster = qa_home / 'bench/held-out/mac/roster.json'
+                if not roster.is_file() or (gate_receipt.get('held_out') or {}).get('verdict') != 'PASS':
+                    raise RuntimeError('The promoted walking profile requires the measured private PASS.')
+                bridge = gate_receipt['bridge_sha256']
+                walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
+            elif baritone_jar is not None:
+                raise RuntimeError('The gate did not authorize a Baritone walk driver.')
+            evidence = check_native_java(candidate, report, baritone_sha256=walking_profile.get('baritone_sha256'))
+            if walking_profile:
+                native_jar = qa_home / 'mac-runtime' / f'baritone-{digest}.jar'
+                if not native_jar.exists():
+                    atomic(native_jar, baritone_jar.read_bytes())
+                if sha(native_jar) != digest:
+                    raise RuntimeError('The installed Baritone artifact differs from the winning receipt.')
+            live_archive = qa_home / 'mac-runtime' / archive.name
+            if live_archive.exists() and sha(live_archive) != candidate['sha256']:
+                raise RuntimeError('A different archive already uses the candidate name.')
+            if not live_archive.exists():
+                atomic(live_archive, archive.read_bytes())
+        else:
+            evidence = check_native_java(candidate, report, policy='rules')
+            runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', candidate['revision'])
+            request = load(report.parent.parent / 'linux-job.json', {}).get('request', {})
+            if (not runtime or runtime['bridge_sha256'] != gate_receipt['bridge_sha256']
+                    or request.get('revision') != candidate['revision']
+                    or request.get('runtime_sha256') != runtime['runtime_sha256']):
+                raise RuntimeError('The live Linux runtime does not match its exact native canary and tested bridge.')
+            evidence['runtime_sha256'] = runtime['runtime_sha256']
         pin = {'enabled': previous.get('enabled', True) if previous else True,
                'revision': candidate['revision'][:8], 'exact_revision': candidate['revision']}
-        lanes['mac'] = pin
-        save(work / 'mac-pin-before.json', previous)
+        if walking_profile:
+            pin['walking_profile'] = walking_profile
+        lanes[lane] = pin
+        save(work / f'{lane}-pin-before.json', previous)
         save(config, state)
         try:
             save(production_path, {'revision': candidate['revision'], 'at': timestamp(),
@@ -246,9 +302,9 @@ def promote_mac_java(candidate, work, qa_home, production_path, report):
                                    'pin': pin, 'native': evidence, 'benchmark_gate': gate_receipt})
         except BaseException:
             if previous is None:
-                lanes.pop('mac')
+                lanes.pop(lane)
             else:
-                lanes['mac'] = previous
+                lanes[lane] = previous
             save(config, state)
             raise
 
@@ -272,6 +328,7 @@ def stage_candidate(candidate, work, qa_home, production):
     candidate['sha256'] = sha(archive)
     if candidate['target'] == 'web':
         web = source / SOURCE
+        bundle_dojo_curriculum(source, web)
         files = sorted(set(deployment_files(web)) | set(production.get('files', {})))
         live = qa_home / 'multiverse'
         candidate.update(files=files, before=fingerprints(live, files), staged_files=fingerprints(web, files))
@@ -345,9 +402,12 @@ def main():
     hold = commands.add_parser('hold')
     hold.add_argument('candidate')
     hold.add_argument('--reason', required=True)
-    mac = commands.add_parser('promote-mac-java')
-    mac.add_argument('candidate')
-    mac.add_argument('--native-report', type=Path, required=True)
+    for lane in ('mac', 'linux'):
+        java = commands.add_parser(f'promote-{lane}-java')
+        java.add_argument('candidate')
+        java.add_argument('--native-report', type=Path, required=True)
+        if lane == 'mac':
+            java.add_argument('--baritone-jar', type=Path)
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -400,7 +460,11 @@ def main():
                 save(path, candidate)
                 raise
         elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
-            promote_mac_java(candidate, work, args.qa_home, production, args.native_report)
+            promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar)
+            candidate['status'] = 'live'
+        elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
+              and candidate['status'] == 'awaiting-native-canary'):
+            promote_java(candidate, work, args.qa_home, production, args.native_report, 'linux')
             candidate['status'] = 'live'
         elif args.action == 'promote-web' and candidate['target'] == 'web' and candidate['status'] == 'staged':
             if production.with_suffix('.pending').exists():

@@ -26,6 +26,7 @@ final class MushroomYorkiePersistence {
 		tag.putInt(ENERGY_KEY, yorkie.needs.energy());
 		tag.putInt(NIGHT_WAKE_TICKS_KEY, yorkie.nightWakeTicks);
 		tag.putBoolean(HARNESS_KEY, yorkie.hasHarness());
+		tag.putInt(MushroomDiveTraining.SAVE_KEY, yorkie.getDiveTrainingPaws());
 		var anchor = yorkie.expeditionCamp.anchor();
 		if (anchor != null) {
 			GlobalPos.CODEC.encodeStart(NbtOps.INSTANCE, anchor).result().ifPresent(value -> tag.put(MushroomCampState.ANCHOR_KEY, value));
@@ -56,6 +57,8 @@ final class MushroomYorkiePersistence {
 		yorkie.restingForHunger = tag.getBoolean(RESTING_FOR_HUNGER);
 		yorkie.nightWakeTicks = tag.contains(NIGHT_WAKE_TICKS_KEY) ? tag.getInt(NIGHT_WAKE_TICKS_KEY) : 0;
 		yorkie.setHarness(tag.contains(HARNESS_KEY) && tag.getBoolean(HARNESS_KEY));
+		yorkie.setDiveTrainingPaws(tag.getInt(MushroomDiveTraining.SAVE_KEY));
+		yorkie.diveTraining.reset();
 		yorkie.expeditionCamp.mark(tag.contains(MushroomCampState.ANCHOR_KEY)
 				? GlobalPos.CODEC.parse(NbtOps.INSTANCE, tag.get(MushroomCampState.ANCHOR_KEY)).result().orElse(null) : null);
 		yorkie.expeditionCamp.setHolding(tag.getBoolean(MushroomCampState.HOLDING_KEY));

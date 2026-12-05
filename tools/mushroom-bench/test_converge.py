@@ -1,5 +1,7 @@
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -8,7 +10,7 @@ from converge import DEFAULT_TIMEOUT, HEADINGS, knowledge_evidence, review_reque
 from convergence_filing import publish_review
 from fixtures import now, read_json, write_json
 from kb import KNOWLEDGE_DATABASE, brief, set_hypothesis, writer
-from plateau import LAST_REVIEW, REQUEST
+from plateau import LAST_REVIEW, REQUEST, SEGMENTS
 
 
 REQUEST_ID = '720dbfc5-a2cd-460d-9a4b-a182e68aebba'
@@ -55,6 +57,25 @@ class FakeGithub:
 
 
 class ConvergeTests(unittest.TestCase):
+    def test_thermostat_can_load_dojo_inputs_from_worker_entry_point(self):
+        worker_directory = Path(__file__).resolve().parent
+        script = '''
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from converge import check
+from kb import KNOWLEDGE_DATABASE, writer
+home = Path(sys.argv[2])
+with writer(home / KNOWLEDGE_DATABASE) as db:
+    result = check(home, db, as_of=datetime.now(timezone.utc), dry_run=True, autonomous=True)
+assert result['improvement']['dojo_focus'] == 'walk'
+'''
+        with TemporaryDirectory() as directory:
+            worker = subprocess.run([sys.executable, '-I', '-c', script, str(worker_directory), directory],
+                                    capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(worker.returncode, 0, worker.stderr)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -107,6 +128,9 @@ class ConvergeTests(unittest.TestCase):
         self.assertEqual(receipt['timeout_seconds'], DEFAULT_TIMEOUT)
         self.assertEqual(run.call_args_list[0].args[1], 'capability-diagnosis')
         self.assertEqual(run.call_args_list[1].args[1], 'review')
+        schema = run.call_args_list[1].args[3]
+        self.assertEqual(schema['properties']['bets']['items']['properties']['segment']['enum'],
+                         [item['id'] for item in read_json(SEGMENTS)])
         self.assertNotIn('A known proposal', (self.root / 'capability-evidence.json').read_text())
         self.assertIn('A known proposal', (self.root / 'knowledge-brief.md').read_text())
 
