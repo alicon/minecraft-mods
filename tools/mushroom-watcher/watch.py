@@ -45,7 +45,7 @@ Vary your jokes; never reuse the wording of a recent line.
 
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
- "line": "one short funny line in the bot's own first-person voice about what's happening (max 20 words)",
+ "line": "one short funny line in the bot's own first-person voice about what's happening (max 8 words, under 45 characters; it must fit one HUD row)",
  "suggestion": "one concrete thing it should do instead, or empty"}"""
 
 
