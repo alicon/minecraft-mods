@@ -31,6 +31,21 @@ final class ExpeditionClientLifecycle {
 		return enabled;
 	}
 
+	static void verifyFrameRequest(ClientGameTestContext context, Path status) throws IOException {
+		if (!"1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW_SMOKE"))) return;
+		Path report = status.getParent();
+		if (!Files.isRegularFile(report.resolve("live-view-enabled"))) {
+			throw new AssertionError("The native launcher did not enable live view");
+		}
+		String label = "00-launcher-frame-smoke";
+		Files.writeString(report.resolve("campaign-progress-view"), label);
+		ExpeditionCampaignCheckpoint.captureProgress(context, report);
+		if (Files.size(report.resolve("progress-screenshots").resolve(label + ".png")) < 8) {
+			throw new AssertionError("The native launcher did not answer its frame request");
+		}
+		System.out.println("Expedition launcher answered the native frame request");
+	}
+
 	static void awaitPreparedGoal(ClientGameTestContext context, TestServerContext server, UUID ownerId,
 			Path status, ExpeditionSaveRecovery recovery, int maxTicks, String proof,
 			BiPredicate<ServerPlayer, MushroomYorkieEntity> passes) throws IOException {

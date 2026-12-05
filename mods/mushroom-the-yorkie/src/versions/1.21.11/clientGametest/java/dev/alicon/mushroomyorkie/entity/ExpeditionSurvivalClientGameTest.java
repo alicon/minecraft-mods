@@ -186,6 +186,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionStripMiningClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
 					return;
 				}
+				ExpeditionClientLifecycle.enableLiveView(status);
+				ExpeditionClientLifecycle.verifyFrameRequest(context, status);
 				if ("dojo".equals(stage)) {
 					ExpeditionDojoClientScenario.run(context, server, ownerId, status);
 					return;
