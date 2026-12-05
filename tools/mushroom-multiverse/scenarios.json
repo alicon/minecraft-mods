@@ -3,6 +3,24 @@
   "selection_version": 1,
   "cases": [
     {
+      "id": "strip-mining-iron",
+      "creative": {"capability": "safe quarrying", "failure_kind": "mine-return", "rung": "S2-iron"},
+      "title": "Iron mining with a marked exit",
+      "player_goal": "Cut and light a staircase to the iron seam, collect three raw iron, and return to Mushroom at the camp chest.",
+      "checks": ["Score torches, iron yield, deaths, and the safe return of the owner to the original Mushroom."],
+      "lanes": {"Mac · Java": {"adapter": "java:strip-mining", "variants": ["iron-rung"]}},
+      "variations": [{"id": "iron-rung", "terrain": "assisted stone quarry", "equipment": "iron tools and wood", "training": "owned"}]
+    },
+    {
+      "id": "strip-mining-deep-ores",
+      "creative": {"capability": "lit deep mining", "failure_kind": "mine-return", "rung": "S3-portal"},
+      "title": "Strip mine for diamonds and redstone",
+      "player_goal": "Dig a safe staircase to Y=-54 and branch every three blocks. Light the passages, mine visible ores, and come back to camp to make a diamond pick and collect obsidian.",
+      "checks": ["Score diamonds and redstone per hour, torches placed, deaths, lava avoidance, the obsidian drop, and the return to the original Mushroom."],
+      "lanes": {"Mac · Java": {"adapter": "java:strip-mining", "variants": ["diamond-level"]}},
+      "variations": [{"id": "diamond-level", "terrain": "assisted deepslate quarry with gravel and lava", "equipment": "iron tools and wood", "training": "owned"}]
+    },
+    {
       "id": "companion-feed",
       "creative": {"capability": "feeding and healing", "failure_kind": "companion-feeding"},
       "title": "Feed an injured Mushroom",

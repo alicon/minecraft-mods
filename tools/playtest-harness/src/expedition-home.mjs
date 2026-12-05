@@ -9,6 +9,7 @@ import {
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
+import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
 
@@ -21,7 +22,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -2489,7 +2490,10 @@ async function selectBreakingTool(action, block) {
     : CHOPPABLE.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
-  const tiers = block.endsWith('iron_ore') ? TOOL_TIERS.slice(0, -1) : TOOL_TIERS;
+  let tiers = TOOL_TIERS;
+  if (block === 'minecraft:obsidian') tiers = TOOL_TIERS.slice(0, 2);
+  else if (/(?:diamond|redstone|gold)_ore$/.test(block)) tiers = TOOL_TIERS.slice(0, 3);
+  else if (/(?:iron|lapis)_ore$/.test(block)) tiers = TOOL_TIERS.slice(0, 4);
   const tool = kind && tiers.map(tier => `minecraft:${tier}_${kind}`)
     .find(id => stock.slots.some(stack => stack.id === id && durability(stack) > 0));
   if (tool) {
@@ -2520,7 +2524,9 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
     hit = await aimAtBlock(action, aim);
   }
   if (hit?.pos?.join(',') !== pos.join(',')) return null;
-  if (await selectBreakingTool(action, hit.block)) return action('break_block', { pos, maxTicks: 115 });
+  if (await selectBreakingTool(action, hit.block)) {
+    return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
+  }
   if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });
   return null;
 }
@@ -2732,16 +2738,21 @@ async function uncoverObservedStone(action, player, bed, volume, stone, hit, pro
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false } = {}) {
+  { uncoverShallowStone = false, guardExposures = false } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
   const volume = await action('get_blocks', { center: [px, py, pz], size: [11, 9, 11], format: 'json' });
+  if (guardExposures && (!volume?.cells || volume.stats?.unloadedChunks)) return false;
   const fire = volume.cells.filter(({ b }) => /:(?:lava|fire|soul_fire)$/.test(b));
+  const exposure = guardExposures ? volume.cells.filter(({ b }) => /:(?:water|gravel|sand|red_sand)$/.test(b)) : [];
   const targets = volume.cells.flatMap(({ x, y, z, b }) => {
     const pos = [x, y, z];
     const key = pos.join(',');
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
+        || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
+          || hazard.b === 'minecraft:water' && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
+            + Math.abs(hazard.z - z) <= 1)
         || (x === px && z === pz && y < py)
         || (y < bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)
         || fire.some(pool => Math.abs(pool.y - y) <= 1
@@ -3385,9 +3396,9 @@ async function sleepAtRouteShelter(action, player) {
   return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
-export function safeToLightShelter(player) {
+export function safeToLightShelter(player, anyDimension = false) {
   return player?.inWorld && !player.dead && !player.screen && player.onGround && !player.inWater && !player.onFire
-    && player.health >= 14 && player.dimension === 'minecraft:overworld'
+    && player.health >= 14 && (anyDimension || player.dimension === 'minecraft:overworld')
     && !player.threats?.some(threat => threat.distance <= 16);
 }
 
@@ -3401,38 +3412,50 @@ export function hasShelterLightingSupplies(stock) {
       && stock.slots.some(stack => stack.id.endsWith('_log'))));
 }
 
-export async function lightOverworldShelter(action, craft) {
+export function lightOverworldShelter(action) {
+  return lightPassage(action);
+}
+
+export async function lightPassage(action, { anyDimension = false, reserve = 0 } = {}) {
   const torch = 'minecraft:torch';
+  const safe = player => safeToLightShelter(player, anyDimension);
   const player = await action('observe');
-  if (!safeToLightShelter(player)) return;
+  if (!safe(player)) return;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
-  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
-    /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3)) return;
+  if (!area?.cells || area.stats?.unloadedChunks) return;
+  const nearby = area.cells.some(({ x, y, z, b }) =>
+    /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3);
 
-  const stock = await action('get_inventory');
+  let stock = await action('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
-  if (!count(stock, torch)) {
+  if ((!nearby || reserve) && count(stock, torch) < Math.max(1, reserve)) {
     const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
-    if (!count(stock, 'minecraft:stick')) await craft('minecraft:stick', 4);
-    if (needsFuel) {
+    // Slow furnace work is useful at zero reserve. Existing torches let us
+    // keep moving until we find coal or a safe place to smelt again.
+    if (needsFuel && !count(stock, torch)) {
       const furnace = await placeBeside(action, FURNACE, { required: false });
       if (!furnace) return;
       let smelted = false;
       try {
         if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
+          smelted = await makeExpeditionCharcoal(action, {
+            canContinue: async () => safe({ ...await action('observe'), screen: undefined }),
+          });
         }
       } finally {
         await action('stop', { closeScreen: true });
-        if (safeToLightShelter(await action('observe'))) await recoverPlacedFurnace(action, furnace);
+        if (safe(await action('observe'))) await recoverPlacedFurnace(action, furnace);
       }
       if (!smelted) return;
+      stock = await action('get_inventory');
     }
-    if (!safeToLightShelter(await action('observe'))) return;
-    await craft(torch, 4);
+    const batches = Math.ceil((Math.max(1, reserve) - count(stock, torch)) / 4);
+    for (let batch = 0; batch < batches; batch++) {
+      if (!safe(await action('observe')) || !await craftTorchBatch(action)) break;
+    }
   }
-  if (!safeToLightShelter(await action('observe'))) return;
+  if (nearby || !safe(await action('observe')) || !count(await action('get_inventory'), torch)) return;
   const spot = await placeBeside(action, torch, { required: false });
   if (!spot) return;
   const proof = await action('get_blocks', { center: spot, size: [1, 1, 1], format: 'json' });

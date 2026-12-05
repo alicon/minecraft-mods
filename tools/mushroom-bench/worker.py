@@ -416,6 +416,10 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+    if segment['stage'] == 'strip-mining':
+        evidence = report / 'strip-mining-native.json'
+        if evidence.is_file():
+            result['strip_mining'] = read_json(evidence)
     if baritone_sha256 := segment.get('baritone_sha256'):
         settings = report / 'baritone-settings.json'
         result['baritone_sha256'] = baritone_sha256

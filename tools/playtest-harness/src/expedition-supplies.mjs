@@ -18,7 +18,7 @@ import {
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
-  usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
@@ -49,6 +49,7 @@ import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
+import { runStripMining } from './expedition-strip-mining.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
@@ -232,6 +233,42 @@ function confirmReplacement(uuid) {
     });
 }
 
+const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0';
+let nextLightingCheck = 0;
+let lastPassageTorch;
+
+async function lightAtWaypoint() {
+  if (!passageLighting || performance.now() < nextLightingCheck) return;
+  nextLightingCheck = performance.now() + 1500;
+  const sampleFile = join(dirname(statusFile), 'passage-light.json');
+  const raw = await readFile(sampleFile, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!raw) return;
+  const sample = JSON.parse(raw);
+  if (!sample.under_cover) return;
+  const nearLight = lastPassageTorch?.dimension === sample.dimension
+    && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) < 9;
+  if (Math.max(sample.block_light, sample.sky_light) > 7 && (nearLight || sample.sky_light > 7)) return;
+
+  const player = await playerAction('observe');
+  if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
+      || ['x', 'y', 'z'].some(axis => Math.floor(player.position[axis]) !== sample[axis])) return;
+  const inventory = await playerAction('get_inventory');
+  const selected = inventory?.selectedSlot;
+  try {
+    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8 });
+    if (spot) {
+      const [x, y, z] = spot;
+      lastPassageTorch = { dimension: sample.dimension, x, y, z };
+      await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
+    }
+  } finally {
+    if (Number.isInteger(selected)) await playerAction('select_slot', { slot: selected });
+  }
+}
+
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
@@ -243,6 +280,7 @@ async function action(name, args = {}) {
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
+  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
 }
 
@@ -429,6 +467,12 @@ try {
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
+  else if (stage === 'strip-mining') {
+    const report = dirname(statusFile);
+    const fixture = JSON.parse(await readFile(join(report, 'strip-mining-fixture.json'), 'utf8'));
+    await runStripMining(playerAction, fixture, narrate,
+      label => replaceFile(join(report, 'strip-mining-screenshot'), `${label}-${randomUUID()}`));
+  }
   else if (stage === 'scouted-trail') {
     const route = JSON.parse(await readFile(join(dirname(statusFile), 'scouted-trail-fixture.json'), 'utf8'));
     companion = route.dog;
