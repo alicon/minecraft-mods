@@ -367,7 +367,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                         or getattr(args, 'gate_private_view', False)):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
-                 and not ladder and not getattr(args, 'gate_private_view', False))
+                 and (not ladder or linux_watch) and not getattr(args, 'gate_private_view', False))
     if not live_view and observer_thread:
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
@@ -428,7 +428,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if not live_view:
         for segment in selected.values():
             segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
+    watcher_enabled = live_view and not private and not args.baseline and not getattr(args, 'gate_priority', False)
     for segment in selected.values():
+        segment['environment']['MUSHROOM_EXPEDITION_WATCHER'] = '1' if watcher_enabled else '0'
         if private:
             segment['environment']['MUSHROOM_EXPEDITION_PRIVATE_RUN'] = '1'
         else:
@@ -528,6 +530,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
         'observer_handoff': bool(observer_thread),
+        'watcher_enabled': watcher_enabled,
         'postmortem_sampled': True,
         **({'home_architect': True} if home_architect else {}),
         'baritone_overlay': BARITONE_OVERLAY,

@@ -41,6 +41,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
     const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
     if (obstruction === lastObstruction) return walked;
     lastObstruction = obstruction;
+    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
     await action('stop');
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;

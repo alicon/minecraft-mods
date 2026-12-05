@@ -249,9 +249,11 @@ class Backlog:
             definition = NATURAL_DEFINITION if trial.name == NATURAL_ROUTE else self.definitions[trial.name]
         if trial.revision not in getattr(self, 'native_revisions', {}):
             return definition
-        environment = {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
+        environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **definition.get('environment', {}),
+                       'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
         pin = getattr(self, 'pins', {}).get(host, {})
-        if pin.get('exact_revision') == trial.revision and (pin.get('walking_profile') or {}).get('driver') == 'baritone':
+        if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
+                and (pin.get('walking_profile') or {}).get('driver') == 'baritone'):
             environment['MUSHROOM_EXPEDITION_WALK_DRIVER'] = 'baritone'
         return {**definition, 'environment': environment}
 
@@ -273,10 +275,11 @@ class Backlog:
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
             return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
-                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
+                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
         pin = self.pins.get('mac', {})
         profile = pin.get('walking_profile') or {}
-        if pin.get('exact_revision') == trial.revision and profile.get('driver') == 'baritone':
+        if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
+                and profile.get('driver') == 'baritone'):
             walking_digest = profile['baritone_sha256']
             artifact = self.runtime / f'baritone-{walking_digest}.jar'
             if sha256(artifact) != walking_digest:
@@ -349,7 +352,7 @@ class Backlog:
             'observer_handoff': result.get('observer_handoff', False),
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
-            **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
+            **({'live_view': result.get('owner_live_view', False), 'platform': 'linux'} if host == 'linux' else {}),
             **({'scenario': trial.creative} if trial.creative else {}),
             **({'kit_id': result['kit_id']} if result.get('kit_id') else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},

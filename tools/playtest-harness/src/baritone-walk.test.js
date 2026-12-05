@@ -11,6 +11,7 @@ const blocked = { arrived: false, reason: 'blocked by minecraft:stone at 3,60,0 
 test('a confirmed rock blockage hands off once and checks ordinary arrival after release', async () => {
   const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
   const operations = [];
+  const events = [];
   const action = async (name, args) => {
     operations.push(name);
     if (name === 'observe') return ready;
@@ -27,11 +28,14 @@ test('a confirmed rock blockage hands off once and checks ordinary arrival after
     }
     return { state: 'arrived', inputsHeld: false };
   };
-  const recover = blockedWalkRecovery(action, bridge);
+  const recover = blockedWalkRecovery(action, bridge, (event, detail) => events.push([event, detail]));
   assert.deepEqual(await recover(move, blocked), { arrived: true });
   assert.deepEqual(await recover(move, blocked), blocked);
   assert.deepEqual(operations, ['observe', 'stop', 'observe', '/path_to', 'observe', '/path_status',
     'observe', 'go_to', 'observe']);
+  assert.deepEqual(events.map(([event]) => event), ['path-blocked', 'path-started', 'path-terminal']);
+  assert.equal(events[1][1].status.state, 'pathing');
+  assert.equal(events[2][1].status.inputsHeld, false);
 });
 
 test('a successful walk, an unverified blockage or a hazard does not take a path lease', async () => {

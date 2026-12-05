@@ -154,16 +154,20 @@ if ((process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption') === 'expedition' || si
 
 const url = `http://127.0.0.1:${config.port}/mcp`;
 let session;
-// The live watcher can take the wheel at any time with its own bridge session.
-await shareBridge(dirname(statusFile), config.port, config.authToken);
-const yieldToWatcher = watcherWheel(dirname(statusFile));
+// Scored comparisons use the same controller without watcher intervention in either arm.
+const watchRun = process.env.MUSHROOM_EXPEDITION_WATCHER !== '0'
+  && process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN !== '1';
+if (watchRun) await shareBridge(dirname(statusFile), config.port, config.authToken);
+else await writeFile(join(dirname(statusFile), 'watcher-disabled'), '1');
+const yieldToWatcher = watchRun ? watcherWheel(dirname(statusFile)) : async () => false;
 let id = 0;
 let lastPlayer;
 let companion;
+const recordPath = (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence }));
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'),
-    (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })))
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
   : null;
+recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
 let recoveringWalk = false;
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;

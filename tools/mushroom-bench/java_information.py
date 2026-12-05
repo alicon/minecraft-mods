@@ -67,7 +67,9 @@ def java_inputs(trial, segment, host, bridge_digest, *, observer_handoff=False):
     environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
     if observer_handoff:
         environment['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
-    if host == 'linux':
+    if host == 'linux' and 'MUSHROOM_EXPEDITION_LIVE_VIEW' not in segment.get('environment', {}):
+        environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
+    if environment.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
         environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
                'tick_rate': trial.rate, 'max_ticks': segment.get('max_ticks'), 'environment': environment}
