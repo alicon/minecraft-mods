@@ -2,6 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import assert from 'node:assert/strict';
+import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -145,6 +146,10 @@ let session;
 let id = 0;
 let lastPlayer;
 let companion;
+const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
+  ? blockedWalkRecovery(playerAction, baritoneClient('Codex Expedition Survival'),
+    (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })))
+  : null;
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
@@ -235,6 +240,7 @@ function confirmReplacement(uuid) {
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
+  if (name === 'go_to' && recoverBlockedWalk) return recoverBlockedWalk(args, result);
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {

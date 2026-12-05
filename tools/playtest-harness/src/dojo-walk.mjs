@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
 import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 import { useShelterDoor } from './expedition-shelter.mjs';
+import { baritoneClient } from './baritone-walk.mjs';
 
 const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
 const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
@@ -65,20 +66,6 @@ export async function openDoorway(action, result) {
   if (!match) return false;
   const [x, y, z] = match.slice(1).map(Number);
   return await useShelterDoor(action, [x, y, z]) || await useShelterDoor(action, [x, y - 1, z]);
-}
-
-/** Talks to the Baritone path bridge (playtest-bridge) on MUSHROOM_EXPEDITION_BARITONE_PORT. */
-export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
-  if (!port) throw new Error('The baritone pathfinder needs MUSHROOM_EXPEDITION_BARITONE_PORT');
-  return async (path, body) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expectedSave: save, ...body }), signal: AbortSignal.timeout(5000),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Baritone ${path} returned ${response.status}: ${text.slice(0, 200)}`);
-    return JSON.parse(text);
-  };
 }
 
 export const PRODUCTION_WALK = Object.freeze({
