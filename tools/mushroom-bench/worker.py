@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
@@ -340,6 +341,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
         if baritone_sha256:
             env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(path_port)
+            env['MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'] = '1'
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
@@ -415,7 +417,10 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         settings = report / 'baritone-settings.json'
         result['baritone_sha256'] = baritone_sha256
         result['walk_driver'] = 'baritone'
-        result['baritone_settings'] = read_json(settings) if settings.is_file() else None
+        observed = read_json(settings) if settings.is_file() else {}
+        result['baritone_settings'] = observed or None
+        if outcome != 'fail-harness' and any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()):
+            result.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
     return result
 
 

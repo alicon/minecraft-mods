@@ -40,8 +40,9 @@ def choose(db, proposals, *, structural=False):
     remaining = [bet for bet in proposals if (bet['novelty'] == 'structural' or not structural)
                  and not bet_queue.rejection_reason(db, bet)]
     while remaining and len(selected) < available:
-        bet = min(remaining, key=lambda item: (bet_queue.proposal_key(item)[0] in targets,
-                                                  item['lens'] in lenses, item['novelty'] != 'structural'))
+        bet = min(remaining, key=lambda item: (item['novelty'] != 'structural',
+                                                  bet_queue.proposal_key(item)[0] in targets,
+                                                  item['lens'] in lenses))
         remaining.remove(bet)
         target, identity = bet_queue.proposal_key(bet)
         if identity in identities or bet['novelty'] == 'tweak' and target in tweaks:
