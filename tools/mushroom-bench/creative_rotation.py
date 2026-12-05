@@ -41,6 +41,10 @@ class CreativeRotation:
         if any(options and (set(options) - KIT_IDS or len(options) != len(set(options)))
                for options in self.kits.values()):
             raise ValueError('The creative catalog contains an invalid starter kit rotation')
+        self.dive_tiers = {row['id']: row['creative']['dive_tier']
+                           for row in catalog['cases'] if row.get('creative', {}).get('dive_tier')}
+        if set(self.dive_tiers.values()) - {'untrained', 'trained', 'master'}:
+            raise ValueError('The creative catalog contains an invalid dive training tier')
         self.rungs = {row['id']: row['creative']['rung']
                       for row in catalog['cases'] if row.get('creative', {}).get('rung')}
         self.natural_groups = {row['id']: row['creative']['world_group']
@@ -94,6 +98,7 @@ class CreativeRotation:
         origin = 'natural' if scenario in self.natural_groups and not kit else 'assisted'
         if stage == 'deep-dive':
             environment['MUSHROOM_EXPEDITION_DIVE_PROFILE'] = self.variants[scenario]
+            environment['MUSHROOM_EXPEDITION_DIVE_TIER'] = self.dive_tiers.get(scenario, 'untrained')
         if stage == 'forest-fire':
             environment['MUSHROOM_EXPEDITION_FIRE_PATTERN'] = self.variants[scenario]
         if stage == 'cave-expedition':

@@ -26,6 +26,7 @@ final class MushroomYorkiePersistence {
 		output.putInt(ENERGY_KEY, yorkie.needs.energy());
 		output.putInt(NIGHT_WAKE_TICKS_KEY, yorkie.nightWakeTicks);
 		output.putBoolean(HARNESS_KEY, yorkie.hasHarness());
+		output.putInt(MushroomDiveTraining.SAVE_KEY, yorkie.getDiveTrainingPaws());
 		output.storeNullable(MushroomCampState.ANCHOR_KEY, GlobalPos.CODEC, yorkie.expeditionCamp.anchor());
 		output.putBoolean(MushroomCampState.HOLDING_KEY, yorkie.expeditionCamp.holding());
 		var paws = yorkie.leaveItTraining.paws();
@@ -52,6 +53,8 @@ final class MushroomYorkiePersistence {
 		yorkie.restingForHunger = input.getBooleanOr(RESTING_FOR_HUNGER, false);
 		yorkie.nightWakeTicks = input.getIntOr(NIGHT_WAKE_TICKS_KEY, 0);
 		yorkie.setHarness(input.getBooleanOr(HARNESS_KEY, false));
+		yorkie.setDiveTrainingPaws(input.getIntOr(MushroomDiveTraining.SAVE_KEY, 0));
+		yorkie.diveTraining.reset();
 		yorkie.expeditionCamp.mark(input.read(MushroomCampState.ANCHOR_KEY, GlobalPos.CODEC).orElse(null));
 		yorkie.expeditionCamp.setHolding(input.getBooleanOr(MushroomCampState.HOLDING_KEY, false));
 		yorkie.leaveItTraining.restore(input.read(MushroomLeaveItTraining.SAVE_KEY, MushroomLeaveItTraining.CODEC)

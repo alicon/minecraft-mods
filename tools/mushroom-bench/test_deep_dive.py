@@ -18,6 +18,20 @@ class DeepDiveTest(unittest.TestCase):
                 self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_DIVE_PROFILE'], profile)
                 self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_KIT_ID'], kit)
 
+    def test_currents_training_comparison_matches_seed_profile_and_kit(self):
+        with TemporaryDirectory() as directory:
+            rotation = CreativeRotation(Path(directory), {'revision': 'a' * 40, 'seed': 14721})
+            for tier, suffix in [('untrained', ''), ('trained', '-trained'), ('master', '-master')]:
+                scenario = 'creative-deep-dive-currents' + suffix
+                definition = rotation.definition(rotation.stage(scenario), scenario, kit_cycle=0)
+                self.assertEqual(definition['start']['origin'], 'assisted')
+                self.assertEqual(rotation.seed, 14721)
+                env = definition['environment']
+                self.assertEqual(env['MUSHROOM_EXPEDITION_DIVE_TIER'], tier)
+                self.assertEqual(env['MUSHROOM_EXPEDITION_DIVE_PROFILE'], 'currents')
+                self.assertEqual(env['MUSHROOM_EXPEDITION_KIT_ID'], 'diver-shell')
+                self.assertEqual(env['MUSHROOM_EXPEDITION_KIT_ROLL'], '0')
+
     def test_only_death_with_a_native_drowning_witness_gets_the_drowning_category(self):
         with TemporaryDirectory() as directory:
             report = Path(directory)

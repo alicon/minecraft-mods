@@ -49,8 +49,14 @@ final class ExpeditionDeepDiveClientScenario {
 			Consumer<UUID> identifyDog, ExpeditionCreativeKit kit) throws IOException {
 		String profile = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_DIVE_PROFILE", "wreck");
 		if (!List.of("wreck", "ruin", "currents").contains(profile)) throw new IllegalArgumentException("Unknown dive profile " + profile);
+		int paws = switch (System.getenv().getOrDefault("MUSHROOM_EXPEDITION_DIVE_TIER", "untrained")) {
+			case "untrained" -> 0;
+			case "trained" -> MushroomDiveTraining.TRAINED;
+			case "master" -> MushroomDiveTraining.MASTER;
+			default -> throw new IllegalArgumentException("Unknown dive training tier");
+		};
 		var fixture = server.computeOnServer(minecraft -> build(minecraft.overworld(),
-				minecraft.getPlayerList().getPlayer(ownerId), profile, kit));
+				minecraft.getPlayerList().getPlayer(ownerId), profile, kit, paws));
 		var dog = fixture.dog();
 		identifyDog.accept(dog.getUUID());
 		var dogDrowned = new AtomicBoolean();
@@ -58,9 +64,12 @@ final class ExpeditionDeepDiveClientScenario {
 			if (entity == dog && source.is(DamageTypes.DROWN)) dogDrowned.set(true);
 		});
 		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.deck())
-				&& client.level.getEntity(dog.getId()) instanceof MushroomYorkieEntity);
+				&& client.level.getEntity(dog.getId()) instanceof MushroomYorkieEntity replica
+				&& replica.getDiveTrainingPaws() == paws);
 		var config = new JsonObject();
 		config.addProperty("profile", profile);
+		config.addProperty("dog_training_tier", MushroomDiveTraining.tier(paws));
+		config.addProperty("dog_training_paws", paws);
 		config.addProperty("surface_y", SURFACE);
 		config.addProperty("floor_y", SEABED);
 		config.add("deck", coords(fixture.deck()));
@@ -111,7 +120,7 @@ final class ExpeditionDeepDiveClientScenario {
 		}
 	}
 
-	private static Fixture build(ServerLevel level, ServerPlayer owner, String profile, ExpeditionCreativeKit kit) {
+	private static Fixture build(ServerLevel level, ServerPlayer owner, String profile, ExpeditionCreativeKit kit, int paws) {
 		level.getGameRules().set(GameRules.SPAWN_MOBS, false, level.getServer());
 		level.setWeatherParameters(6_000, 0, false, false);
 		level.setDayTime(4_000);
@@ -198,6 +207,7 @@ final class ExpeditionDeepDiveClientScenario {
 		kit.supply(owner, "dive-standard", ExpeditionCreativeKit.divingGear());
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
+		dog.setDiveTrainingPaws(paws);
 		dog.setPos(Vec3.atBottomCenterOf(deck.south()));
 		level.addFreshEntity(dog);
 		return new Fixture(deck, entry, chest, prismarine, up, down, kelpProbe, probes, dog,
@@ -350,6 +360,8 @@ final class ExpeditionDeepDiveClientScenario {
 			boolean regroup = dog.isAlive() && dog.distanceTo(owner) <= 4;
 			var score = new JsonObject();
 			score.addProperty("profile", profile);
+			score.addProperty("dog_training_tier", MushroomDiveTraining.tier(dog.getDiveTrainingPaws()));
+			score.addProperty("dog_training_paws", dog.getDiveTrainingPaws());
 			score.addProperty("origin", "assisted");
 			score.addProperty("measurement_valid", taskValid);
 			score.addProperty("player_lowest_y", lowestPlayer);
