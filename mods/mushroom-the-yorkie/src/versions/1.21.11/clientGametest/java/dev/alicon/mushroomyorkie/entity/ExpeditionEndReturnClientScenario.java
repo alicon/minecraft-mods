@@ -29,6 +29,8 @@ final class ExpeditionEndReturnClientScenario {
 			Path status, boolean live) throws IOException {
 		UUID ownerId = recovery.owner();
 		UUID dogId = recovery.dog();
+		var calibration = ExpeditionEndCampCalibration.selected(live);
+		Path calibrationReport = status.resolveSibling("end-camp-calibration.json");
 		TestWorldSave save;
 		try (var world = recovery.openCopy(builder)) {
 			save = world.getWorldSave();
@@ -56,6 +58,7 @@ final class ExpeditionEndReturnClientScenario {
 					throw new AssertionError("The archived End did not reopen with its original player, living dragon, and sheltered dog"
 							+ ": player=" + owner.blockPosition() + " dragon=" + fight.getDragonUUID() + " dog=" + sleepingAtCamp);
 				}
+				if (calibration != null) calibration.prepare(end, owner, dog, dragon);
 				return new Start(dragon.getUUID(), dragon.getHealth(), dog.expeditionCamp.anchor().pos(),
 						dog.blockPosition(), dog.getHealth());
 			});
@@ -66,6 +69,7 @@ final class ExpeditionEndReturnClientScenario {
 			initial.add("camp", coordinates(start.mat()));
 			initial.add("shelter", coordinates(start.shelter()));
 			Files.writeString(status.resolveSibling("archived-end-start.json"), initial.toString());
+			if (calibration != null) calibration.write(calibrationReport, false);
 			ExpeditionTickRate.apply(server, status);
 			Path handoffState = status.resolveSibling("live-handoff-safety");
 			if (live) Files.writeString(handoffState, "running");
@@ -74,9 +78,13 @@ final class ExpeditionEndReturnClientScenario {
 
 			boolean victory = false;
 			String handoff = "running";
+			int observationTicks = calibration == null ? 5 : 1;
 			try {
-				for (int tick = 0; tick < 36_000; tick += "frozen".equals(handoff) ? 0 : 5) {
+				for (int tick = 0; tick < 36_000; tick += "frozen".equals(handoff) ? 0 : observationTicks) {
 					String result = Files.readString(status);
+					if (calibration != null && !victory) {
+						server.runOnServer(minecraft -> calibration.observe(minecraft.getLevel(Level.END), dogId));
+					}
 					if ("failed".equals(result)) break;
 					if (live) {
 						handoff = ExpeditionLiveHandoff.update(server, ownerId, handoffState, handoff,
@@ -85,6 +93,9 @@ final class ExpeditionEndReturnClientScenario {
 					if ("victory".equals(result) && !victory) {
 						verifyVictory(server, ownerId, dogId, start);
 						context.takeScreenshot("expedition-survival-end-return-victory");
+						if (calibration != null) {
+							server.runOnServer(minecraft -> calibration.openAfterVictory(minecraft.getLevel(Level.END)));
+						}
 						Files.writeString(status.resolveSibling("native-end-victory"), start.dragon().toString());
 						victory = true;
 					}
@@ -97,7 +108,7 @@ final class ExpeditionEndReturnClientScenario {
 						break;
 					}
 					if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-					context.waitTicks(5);
+					context.waitTicks(observationTicks);
 				}
 				if (!victory || !"finished".equals(Files.readString(status))) {
 					throw new AssertionError("The controller did not return with the original dog after the native victory");
@@ -105,6 +116,8 @@ final class ExpeditionEndReturnClientScenario {
 			} catch (AssertionError failure) {
 				context.takeScreenshot("expedition-survival-end-return-failure");
 				throw failure;
+			} finally {
+				if (calibration != null) calibration.write(calibrationReport, victory);
 			}
 		}
 		try (var reopened = save.open()) {
@@ -114,6 +127,10 @@ final class ExpeditionEndReturnClientScenario {
 		}
 		Files.writeString(status.resolveSibling("end-return-verified"), dogId.toString());
 		System.out.printf("Expedition archived End victory, return and reload passed: dog=%s owner=%s%n", dogId, ownerId);
+		if (calibration != null && calibration.ladderHealth() != null) {
+			System.out.printf("Expedition ladder native dragon victory passed: health=%s dog=%s owner=%s%n",
+					calibration.ladderHealth(), dogId, ownerId);
+		}
 	}
 
 	private static void awaitArchivedOwner(ClientGameTestContext context, UUID ownerId) {
