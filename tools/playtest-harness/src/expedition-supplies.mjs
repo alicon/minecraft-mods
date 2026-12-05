@@ -573,10 +573,23 @@ try {
     } else {
       await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
       const mined = new Set();
-      for (let attempt = 0; attempt < 3; attempt++) {
-        assert.ok(await mineVisible(action, campaign.camp.bed, mined, iron, new Set(['minecraft:raw_iron']),
-          new Set(), { guardExposures: true }), 'Could not collect iron from the exposed vein');
+      const visited = [];
+      const rejected = new Set();
+      const rawIron = 'minecraft:raw_iron';
+      const drops = new Set([rawIron]);
+      const oreCount = async () => (await action('get_inventory')).slots
+        .reduce((total, slot) => total + (slot.id === rawIron ? slot.count : 0), 0);
+      for (let attempt = 0; attempt < 8 && await oreCount() < 3; attempt++) {
+        if (await mineVisible(action, campaign.camp.bed, mined, iron, drops,
+          new Set(), { guardExposures: true })) continue;
+        const player = await action('observe');
+        const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 7, max: 24 });
+        const target = scan?.matches.find(match => iron.has(match.name))?.positions
+          .find(pos => !mined.has(String(pos)));
+        if (!target || !await stepOut(action, player, visited, target, 'stone', rejected)) break;
+        visited.push([player.position.x, player.position.y, player.position.z].map(Math.floor));
       }
+      assert.equal(await oreCount(), 3, 'Could not collect three raw iron from the exposed vein');
     }
   } else if (stage === 'prepared-nether-portal') {
     const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
