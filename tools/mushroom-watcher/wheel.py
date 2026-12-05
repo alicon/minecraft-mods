@@ -30,7 +30,13 @@ the air bubbles anyway. You don't share the autopilot's fear of
 water: swim across, bridge it with blocks, or craft a boat (5 planks) and paddle. Observe when you need to. Coordinates are block
 positions. Think briefly, act, check the result, adapt. When you are done, or you'd rather let the autopilot carry
 on, call hand_back with a short reason. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
-(batch is good for that) rather than one small step at a time."""
+(batch is good for that) rather than one small step at a time.
+
+Walking is muscle memory, not something to think about. To travel anywhere, pick the destination and call go_to on it
+once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
+and ledges. Use move only for a small nudge, like a hop or a step back. Spend your thinking on where to go and what to
+do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
+and only then throw the next."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -44,6 +50,21 @@ EXTRA_TOOLS = [
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def tail(path, count):
+    try:
+        with open(path, errors='ignore') as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+    except (OSError, ValueError):
+        return []
+    return rows[-count:]
+
+
+def write_json(path, value):
+    temporary = path.with_name('.' + path.name + '.tmp')
+    temporary.write_text(json.dumps(value))
+    temporary.replace(path)
 
 
 def append(path, row):
@@ -92,10 +113,10 @@ def image_part(picture):
                                                'detail': 'low'}}
 
 
-def chat(model, key, messages, tools):
+def chat(model, key, messages, tools, effort='minimal'):
     body = {'model': model, 'messages': messages, 'tools': tools}
     if model.startswith('gpt-5'):
-        body['reasoning_effort'] = 'minimal'  # act like a player, not a planner
+        body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -126,28 +147,72 @@ def ask_for_wheel(report, intent):
 
 
 AIR_LOW = 200  # air runs 300 -> 0 in 15 s underwater; below 200 leaves 10 s to reach the surface
+HIT_FAST = 3   # hit points lost within FAST_WINDOW seconds that trigger fight or flight
+FAST_WINDOW = 3
+STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, fights back; below it, runs
+
+
+def amygdala(player, history, now_s):
+    """Fight or flight. Returns a bridge call when health is falling fast, else None. No thinking involved."""
+    health = player.get('health')
+    if not isinstance(health, (int, float)):
+        return None
+    history.append((now_s, health))
+    while history and now_s - history[0][0] > FAST_WINDOW:
+        history.pop(0)
+    lost = sum(max(0, a[1] - b[1]) for a, b in zip(history, history[1:]))
+    threats = sorted((t for t in player.get('threats') or [] if isinstance(t, dict) and t.get('id') is not None),
+                     key=lambda t: t.get('distance') or 99)
+    if lost < HIT_FAST or not threats:
+        return None
+    nearest = threats[0]
+    if health >= STAND_AND_FIGHT and (nearest.get('distance') or 99) <= 3.5:
+        return 'fight', {'name': 'attack_entity', 'arguments': {'entityId': nearest['id']}}
+    return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
+
+
+def bridge_reflexes(bridge):
+    try:
+        result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+        return result.get('structuredContent') or {}
+    except (OSError, RuntimeError, ValueError):
+        return {}
 
 
 def bridge_handles_hazards(bridge):
-    try:
-        result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
-        settings = result.get('structuredContent') or {}
-        return settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
-    except (OSError, RuntimeError, ValueError):
-        return False
+    return native_fluid_reflex(bridge_reflexes(bridge))
+
+
+def native_fluid_reflex(settings):
+    return settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
 
 
 def brainstem(report, finished, actions):
-    """Surface between watcher turns on older bridges that rely on the polling fallback."""
+    """Provide pressure and swimming reflexes on older bridges during Avatar driving."""
     try:
         bridge = Bridge(report)
     except Exception:
         return
+    settings = bridge_reflexes(bridge)
+    native_hazards = native_fluid_reflex(settings)
+    native_pressure = settings.get('nativeAmygdalaReflex') is True
+    if native_hazards and native_pressure:
+        return
+    history = []
     while not finished.wait(0.5):
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
-            if player.get('inWater') and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW:
+            reflex = None if native_pressure else amygdala(player, history, time.monotonic())
+            if reflex:
+                kind, call = reflex
+                result = bridge.call('tools/call', call, timeout=5)
+                append(actions, {'at': now(), 'action': call['name'], 'args': call['arguments'], 'by': 'amygdala',
+                                 'reason': f"{kind}: health {player.get('health')} falling fast",
+                                 'ok': not result.get('isError')})
+                continue
+            if (not native_hazards and player.get('inWater')
+                    and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW):
                 arguments = {'jump': True, 'forward': True, 'ticks': 10}  # holding jump swims up
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=5)
                 append(actions, {'at': now(), 'action': 'move', 'args': arguments, 'by': 'brainstem',
@@ -156,7 +221,7 @@ def brainstem(report, finished, actions):
             continue
 
 
-def drive(report, key, model, intent, frame, say):
+def drive(report, key, model, intent, frame, say, effort='minimal', plan=None):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
@@ -178,24 +243,25 @@ def drive(report, key, model, intent, frame, say):
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
     actions = report / 'actions.jsonl'
-    reflexes = None
+    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
+    reflexes.start()
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
     try:
         bridge = Bridge(report)
-        if not bridge_handles_hazards(bridge):
-            reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
-            reflexes.start()
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         first = frame()
-        messages = [{'role': 'system', 'content': DRIVE_PROMPT.format(intent=intent)},
+        system = DRIVE_PROMPT.format(intent=intent)
+        if plan:
+            system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
+        messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
             if not grant.exists():
                 reason = 'the controller took the wheel back'
                 break
-            message = chat(model, key, messages, tools)
+            message = chat(model, key, messages, tools, effort)
             messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls')})
             calls = message.get('tool_calls') or []
             if not calls:
@@ -255,8 +321,7 @@ def drive(report, key, model, intent, frame, say):
     finally:
         finished.set()
         keeper.join()
-        if reflexes is not None:
-            reflexes.join(timeout=6)
+        reflexes.join(timeout=6)
         (report / REQUEST).unlink(missing_ok=True)
         append(actions, {'at': now(), 'action': 'watcher_hand_back', 'by': 'watcher', 'reason': reason})
     return reason

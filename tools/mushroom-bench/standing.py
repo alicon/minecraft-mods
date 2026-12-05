@@ -208,7 +208,17 @@ class Backlog:
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
             return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
-                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
+                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
+        pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
+        profile = pin.get('walking_profile') or {}
+        if pin.get('exact_revision') == trial.revision and profile.get('driver') == 'baritone':
+            digest = profile['baritone_sha256']
+            artifact = self.runtime / f'baritone-{digest}.jar'
+            if sha256(artifact) != digest:
+                raise ValueError('The Mac production Baritone artifact differs from its pin')
+            segment.update(baritone_sha256=digest)
+            segment['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(artifact),
+                                          MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
             unpack(archive, digest, source, revision)

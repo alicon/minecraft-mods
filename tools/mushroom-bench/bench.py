@@ -414,7 +414,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if not live_view:
         for segment in selected.values():
             segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
+    watcher_enabled = live_view and not private and not args.baseline and not getattr(args, 'gate_priority', False)
     for segment in selected.values():
+        segment['environment']['MUSHROOM_EXPEDITION_WATCHER'] = '1' if watcher_enabled else '0'
         if private:
             segment['environment']['MUSHROOM_EXPEDITION_PRIVATE_RUN'] = '1'
         else:
@@ -510,6 +512,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
         'observer_handoff': bool(observer_thread),
+        'watcher_enabled': watcher_enabled,
         'postmortem_sampled': True,
         **({'home_architect': True} if home_architect else {}),
         'baritone_overlay': BARITONE_OVERLAY,
@@ -986,19 +989,23 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None) or base_jar, args.host)
     profile_change = baritone_sha256 != base_digest
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
+    full_suite = getattr(args, 'full_suite', False)
     if args.issue is not None and args.issue <= 0:
         raise ValueError('--issue must identify a positive GitHub issue number')
+    if args.override is not None and full_suite:
+        raise ValueError('--full-suite needs a measured gate')
     if args.override is not None and (profile_change or not args.override.strip() or args.change_kind != 'infrastructure'
                                       or args.claims or any(p.startswith('mods/') for p in changed)):
         raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
     selected = list(definitions)
-    if args.override is not None or (
+    if args.override is not None or (not full_suite and
             not args.claims and not profile_change and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
     end_entry_check = None
     if END_ENTRY in selected:
         portal_paths = [path for path in changed if affects(path, END_ENTRY)]
-        reason = end_entry_gate_trigger(git, base, candidate, portal_paths, args.claims)
+        reason = ('declared full-suite comparison' if full_suite else
+                  end_entry_gate_trigger(git, base, candidate, portal_paths, args.claims))
         if reason:
             end_entry_check = {'decision': 'measure', 'reason': reason}
         else:
@@ -1020,14 +1027,15 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         base_runtime = display_runtime(REPO, base) if getattr(args, 'hud_debug', False) else base
         prior = host_receipts.get(args.host, {}).get('information_selection', {})
         context = {'base': base, 'tick_rate': args.tick_rate, 'claims': sorted(args.claims),
-                   'suite': sha256(DEFINITIONS), 'walking_profile': baritone_sha256, 'runtime': weighted_revision}
+                   'suite': sha256(DEFINITIONS), 'walking_profile': baritone_sha256,
+                   'runtime': weighted_revision, 'full_suite': full_suite}
         if prior.get('context') == context:
             selected, information = prior['selected'], prior
         else:
             weights = evidence.stages(weighted_revision, definitions, version, args.tick_rate)
             eligible = {name: weights[name] for name in selected}
             mandatory = set(args.claims) | ({END_ENTRY} if end_entry_check and END_ENTRY in eligible else set())
-            if profile_change or any(claim.startswith('category:') for claim in args.claims):
+            if full_suite or profile_change or any(claim.startswith('category:') for claim in args.claims):
                 mandatory.update(eligible)
             mandatory.update(name for name in eligible if changed_lines(base_runtime, weighted_revision, name))
             selected = gate_scope(eligible, mandatory)
@@ -1042,6 +1050,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                 'baritone_overlay': BARITONE_OVERLAY}
     if end_entry_check:
         metadata['end_entry_regression'] = end_entry_check
+    if full_suite:
+        metadata['full_suite'] = True
     if information:
         metadata['information_selection'] = information
     if args.host == 'linux':
@@ -1433,6 +1443,8 @@ def parse_args():
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     gate.add_argument('--sequential', action=argparse.BooleanOptionalAction, default=True,
                       help='stop at a decisive matched first look and continue close results')
+    gate.add_argument('--full-suite', action='store_true',
+                      help='declare that the comparison needs every segment, including settled guards')
     return parser.parse_args()
 
 

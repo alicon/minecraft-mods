@@ -107,8 +107,10 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
         'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
-        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
+    if request.get('owner_live_view') is not True or env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        env['MUSHROOM_EXPEDITION_WATCHER'] = '0'
     if request['stage'] == 'dojo':
         options = request.get('environment', {})
         for name in ('MUSHROOM_DOJO_DRILL', 'MUSHROOM_DOJO_LEVEL', 'MUSHROOM_DOJO_TRIES', 'MUSHROOM_DOJO_SEED'):
@@ -126,6 +128,16 @@ def run_job(bench, job_id):
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         env['MUSHROOM_EXPEDITION_BRIDGE_PORT'] = str(probe.getsockname()[1])
+        if baritone := manifest.get('baritone'):
+            if sha256(Path(baritone)) != manifest.get('baritone_sha256'):
+                raise ValueError('Linux Baritone artifact differs from the pinned runtime')
+            with socket.socket() as path_probe:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = str(path_probe.getsockname()[1])
+            env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=baritone,
+                       MUSHROOM_EXPEDITION_BARITONE_PORT=path_port,
+                       MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
+                       MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     command = ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', manifest['bridge']]
     if display == 'xvfb':
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]
@@ -208,7 +220,12 @@ def inspect_job(bench, job_id):
         marker = report / 'status' if report else None
         native = marker.read_text().strip() if marker and marker.is_file() else None
         view = watched_report(job, report) if native == 'ready' else None
-        return {'state': 'running', 'native': native, **({'owner_view': owner_view(view)} if view else {})}
+        if view is None:
+            return {'state': 'running', 'native': native}
+        projection = owner_view(view)
+        request = read_json(job / 'request.json')
+        projection['frame_available'] = projection['frame_available'] and request.get('owner_live_view') is True
+        return {'state': 'running', 'native': native, 'owner_view': projection}
     return {'state': 'staged' if not (job / 'launcher.log').exists() else 'interrupted'}
 
 
@@ -265,8 +282,11 @@ def runtime_receipt(bench, revision):
     if not manifest.is_file():
         return {}
     data = read_json(manifest)
-    return {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
-            'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    receipt = {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
+               'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    if digest := data.get('baritone_sha256'):
+        receipt.update(baritone_sha256=digest, walk_driver='baritone')
+    return receipt
 
 
 def install_fixture(bench, key, stream):

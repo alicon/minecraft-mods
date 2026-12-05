@@ -64,7 +64,7 @@ class WheelTests(unittest.TestCase):
         ])
         seen_tools = []
         original = wheel.chat
-        wheel.chat = lambda model, key, messages, tools: seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
+        wheel.chat = lambda model, key, messages, tools, effort='minimal': seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
         said = []
         try:
             with TemporaryDirectory() as folder:

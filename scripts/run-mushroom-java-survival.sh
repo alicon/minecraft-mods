@@ -16,6 +16,7 @@ if [ ! -f "$expedition_jar" ]; then
 fi
 expedition_node=${MUSHROOM_EXPEDITION_NODE:-node}
 command -v "$expedition_node" >/dev/null
+export MUSHROOM_EXPEDITION_LIVE_VIEW="${MUSHROOM_EXPEDITION_LIVE_VIEW:-1}"
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
 export MUSHROOM_EXPEDITION_SMOOTH_LOOK="${MUSHROOM_EXPEDITION_SMOOTH_LOOK:-1}"
 case "$MUSHROOM_EXPEDITION_STAGE" in
@@ -163,6 +164,9 @@ fi
 
 expedition_chat_debug="${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}"
 printf 'chat_debug=%s\n' "$expedition_chat_debug" >> "$expedition_report/campaign-launch"
+if [ "${MUSHROOM_EXPEDITION_WALK_DRIVER:-}" = baritone ]; then
+  printf 'walk_driver=baritone\n' >> "$expedition_report/campaign-launch"
+fi
 
 expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"
