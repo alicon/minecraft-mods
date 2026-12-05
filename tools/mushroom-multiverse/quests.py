@@ -51,6 +51,38 @@ BENCHMARK_OBJECTIVES = {
 }
 
 
+def ladder_progress(qa_home):
+    lanes = []
+    for lane in ("mac", "linux", "windows"):
+        try:
+            payload = json.loads((qa_home / "bench" / "ladders" / f"progress-{lane}.json").read_text())
+            scores = payload["rungs"]
+            if not isinstance(scores, dict) or payload.get("host") != lane:
+                continue
+            items = []
+            for name, row in scores.items():
+                tries, wins, parked = row.get("tries"), row.get("wins"), row.get("parked")
+                if (type(tries) is not int or type(wins) is not int or type(parked) is not bool
+                        or not 0 <= wins <= tries <= 10):
+                    continue
+                label = row.get("label") or name.replace("-", " ").capitalize()
+                item = {"id": name, "label": label, "tries": tries, "wins": wins, "rate": wins / tries if tries else None,
+                        "parked": parked}
+                starts = row.get("start_count")
+                if type(starts) is int and starts >= 0:
+                    item["start_count"] = starts
+                edge = row.get("transition")
+                if isinstance(edge, list) and len(edge) == 2 and all(isinstance(key, str) and key in INDEX for key in edge):
+                    item["transition"] = edge
+                    item["milestone_pass"] = row.get("milestone_pass") is True
+                items.append(item)
+            if items:
+                lanes.append({"host": lane, "rungs": items})
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return {"lanes": lanes}
+
+
 def benchmark_quest(segment, stage):
     if isinstance(segment, str) and segment in BENCHMARK_OBJECTIVES:
         return {"kind": "side", "objective": BENCHMARK_OBJECTIVES[segment]}

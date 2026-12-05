@@ -708,7 +708,21 @@ async function render() {
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
       swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform,
         browseBugs:()=>navigate("timeline",{kind:"bugfix"})});
-      content.replaceChildren(swimlanes.element);
+      const board=el("section", {class:"panel",hidden:true});
+      content.replaceChildren(board,swimlanes.element);
+      api("qa/rungs").then(snapshot=>{
+        if (request!==state.request||!snapshot.lanes.length) return;
+        const labels={mac:"Mac",linux:"Dad’s Beast · Linux",windows:"Windows"};
+        const rows=snapshot.lanes.map(lane=>el("li",{},el("strong",{},labels[lane.host]),
+          el("ul",{},lane.rungs.map(rung=>{
+            const starts=Number.isInteger(rung.start_count)?` · ${rung.start_count} starts`:"";
+            const status=rung.start_count===0?"Waiting for starts":rung.parked?"Parked":"Active";
+            const record=rung.tries?`${Math.round(rung.rate*100)}% (${rung.wins}/${rung.tries})`:"Untried";
+            return el("li",{},`${rung.label} · ${record} · ${status}${starts}`);
+          }))));
+        board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
+        board.hidden=false;
+      }).catch(()=>{});
       return;
     }
     if (state.view==="overview"&&!state.q) {
