@@ -15,6 +15,46 @@ export async function digThrough(action, result) {
   return Boolean(broken);
 }
 
+const TOOLS = [
+  [/(?:dirt|grass_block|podzol|mycelium|sand|gravel|clay|snow|mud|soul)/, /_shovel$/],
+  [/(?:stone|cobble|andesite|diorite|granite|deepslate|tuff|terracotta|sandstone|ore|calcite)/, /_pickaxe$/],
+  [/(?:_log|_wood|planks|_stem)/, /_axe$/],
+];
+
+/** Puts the right tool for `block` in hand if the hotbar has one; returns whether one was found. */
+export async function holdToolFor(action, block) {
+  const wanted = TOOLS.find(([pattern]) => pattern.test(block))?.[1];
+  if (!wanted) return false;
+  const inventory = await action('get_inventory').catch(() => null);
+  const slot = inventory?.slots?.find(stack => stack.slot < 9 && wanted.test(stack.id ?? ''))?.slot;
+  if (!Number.isInteger(slot)) return false;
+  await action('select_slot', { slot });
+  return true;
+}
+
+/**
+ * The player's trick for a wall two blocks high: mine the top block (and the head room above it), so the
+ * bottom block becomes a one-block step, then hop up onto it. Climbs instead of tunnelling.
+ */
+export async function carveStep(action, result, feetY, toward) {
+  const match = BLOCKED_AT.exec(String(result?.reason ?? ''));
+  if (!match) return false;
+  const [x, , z] = match.slice(2).map(Number);
+  const block = match[1];
+  const tool = await holdToolFor(action, block);
+  if (!tool && !SOFT.test(block)) return false; // bare hands on stone is too slow to be worth it
+  const ticks = tool ? 60 : 30;
+  let cleared = 0;
+  for (const y of [feetY + 1, feetY + 2]) {
+    const outcome = await action('break_block', { pos: [x, y, z], maxTicks: ticks }).catch(() => null);
+    // "nothing to break" means the space is already open, which is what we want.
+    if (outcome?.broken || /air|nothing|no block/i.test(String(outcome?.reason ?? ''))) cleared++;
+  }
+  if (cleared < 2) return false;
+  await action('move', { yaw: toward, forward: true, jump: true, ticks: 12 });
+  return true;
+}
+
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
   preTurn: false, // turn the camera to face the goal before each walking segment
@@ -22,7 +62,7 @@ export const PRODUCTION_WALK = Object.freeze({
   pitch: 4,
   stopDistance: 0.3,
   waypointSpacing: 0, // 0 = walk straight at the marker, otherwise aim at a point this far along the line
-  unstuck: 'none', // none | jump | sidestep | both | dig | detour | dig_or_detour
+  unstuck: 'none', // none | jump | sidestep | both | dig | detour | dig_or_detour | step | step_or_dig
   stuckSegments: 2,
 });
 
@@ -32,7 +72,7 @@ export const WALK_SPACE = Object.freeze({
   pitch: { type: 'int', min: -10, max: 30 },
   stopDistance: { type: 'float', min: 0.2, max: 1.4 },
   waypointSpacing: { type: 'int', min: 0, max: 16 },
-  unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both', 'dig', 'detour', 'dig_or_detour'] },
+  unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both', 'dig', 'detour', 'dig_or_detour', 'step', 'step_or_dig'] },
   stuckSegments: { type: 'int', min: 1, max: 5 },
 });
 
@@ -83,6 +123,7 @@ export async function walkTry(action, arena, params) {
   let segments = 0;
   let unstuckUsed = 0;
   let digs = 0;
+  let steps = 0;
   let detours = 0;
   let lastResult;
   const stuckReasons = {};
@@ -120,7 +161,11 @@ export async function walkTry(action, arena, params) {
       const toward = headingTo(after.position, target);
       if (params.unstuck === 'jump' || params.unstuck === 'both') await hopToward(action, after.position, target);
       let dug = false;
-      if (params.unstuck === 'dig' || params.unstuck === 'dig_or_detour') {
+      if (params.unstuck === 'step' || params.unstuck === 'step_or_dig') {
+        dug = await carveStep(action, lastResult, Math.floor(after.position.y), toward);
+        if (dug) steps++;
+      }
+      if (params.unstuck === 'dig' || params.unstuck === 'dig_or_detour' || (params.unstuck === 'step_or_dig' && !dug)) {
         dug = await digThrough(action, lastResult);
         if (dug) digs++;
       }
@@ -151,6 +196,7 @@ export async function walkTry(action, arena, params) {
     segments,
     unstuck: unstuckUsed,
     digs,
+    steps,
     detours,
     stuckReasons,
     healthLost: 20 - (pose.health ?? 20),
