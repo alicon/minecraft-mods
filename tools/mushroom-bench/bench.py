@@ -815,7 +815,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         visible = preview(results)
         decision = comparison(*visible)
         verdict = decisive_gate(decision)
-        if verdict == 'PASS' and holdout:
+        if verdict == 'PASS':
+            if holdout is None:
+                return None
             blind = preview(collect_cohort(holdout), holdout)
             decision = comparison(*visible, held_out=blind)
             verdict = decisive_gate(decision)
