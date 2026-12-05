@@ -8,6 +8,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -46,8 +47,13 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
 		try {
 			String requested = System.getenv("MUSHROOM_BENCH_FIXTURE_START");
-			var starts = requested == null ? List.of(ExpeditionBenchmarkStart.NETHER_ENTRY, ExpeditionBenchmarkStart.POST_BLAZE)
-					: List.of(ExpeditionBenchmarkStart.named(requested));
+			List<ExpeditionBenchmarkStart> starts = new ArrayList<>();
+			if (requested == null) {
+				starts.addAll(List.of(ExpeditionBenchmarkStart.NETHER_ENTRY, ExpeditionBenchmarkStart.POST_BLAZE));
+			} else {
+				for (String name : requested.split(",", -1)) starts.add(ExpeditionBenchmarkStart.named(name.strip()));
+			}
+			if (Set.copyOf(starts).size() != starts.size()) throw new IllegalArgumentException("Prepared starts must be distinct");
 			for (long seed : seeds) {
 				for (var start : starts) create(context, root, seed, start);
 			}
@@ -137,6 +143,17 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		var level = home;
 		var landing = camp.south(2);
+		if (start.portalRung()) {
+			var opening = camp.north(3);
+			ExpeditionPortalClientScenario.preparePortal(home, opening, start == ExpeditionBenchmarkStart.PORTAL_CROSS);
+			home.setBlockAndUpdate(opening.west().above(2), Blocks.OBSIDIAN.defaultBlockState());
+			if (start == ExpeditionBenchmarkStart.PORTAL_CROSS) {
+				var nether = Objects.requireNonNull(server.getLevel(Level.NETHER));
+				var column = new BlockPos(Math.floorDiv(opening.getX(), 8), 72, Math.floorDiv(opening.getZ(), 8));
+				ExpeditionPortalClientScenario.preparePortal(nether, findNetherPad(nether, column), true);
+			}
+			landing = camp;
+		}
 		if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) {
 			level = Objects.requireNonNull(server.getLevel(Level.NETHER));
 			var entrance = camp.north(3);
@@ -240,6 +257,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start.portalRung()) {
+			if (start == ExpeditionBenchmarkStart.PORTAL_LIGHT) inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		if (start.recipe != null) {
 			start.recipe.ingredients().forEach(stack -> inventory.add(stack.copy()));
 			inventory.add(new ItemStack(Items.WHITE_BED));

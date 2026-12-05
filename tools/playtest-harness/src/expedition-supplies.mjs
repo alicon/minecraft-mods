@@ -550,6 +550,20 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-nether-portal') {
+    const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();
+    const cross = restored.benchmark_start === 'cross-nether-portal';
+    await narrate('Objective', cross ? 'Cross the lit portal with Mushroom.' : 'Light the prepared Nether portal.');
+    const prepared = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
+    assert.equal(prepared.frame.lit, cross, 'Unexpected starting state of the portal');
+    if (cross) {
+      await action('set_reflexes', { autoDefend: false, chargeRanged: false });
+      await walk(prepared.frame.opening, 0.3);
+      await withCompanion(action, NETHER, companion);
+    } else {
+      await lightNetherPortal(action, hold, prepared);
+    }
   } else if (stage === 'prepared-craft') {
     const { item, count, table } = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-recipe.json'), 'utf8'));
     if (table) {

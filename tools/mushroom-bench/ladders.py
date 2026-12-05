@@ -148,6 +148,8 @@ def load_roster(qa_home, host, version, core):
     definitions, starts, paired = {}, {}, {}
     for name, rows in entries.items():
         spec = rungs[name]
+        if spec['start']['kind'] not in ('staged', 'archive'):
+            raise ValueError(f'{name} needs a native prepared start and pass check before installation')
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError(f'{name} has invalid start entries')
         seeds = [row['seed'] for row in rows]

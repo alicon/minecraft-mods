@@ -95,6 +95,25 @@ headline and promotion decision.
 Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
 trial by passing its attempt JSON to `--resume`.
 
+### Prepared promotion route
+
+The prepared route follows the milestones in Multiverse's `quests.py`.
+Rungs split a milestone transition into independently witnessed skills.
+Freeze each rung from ten distinct, closed, natively reopened saves with
+`bench.py freeze --host HOST --ladder-version 3 RUNG RESTORE.json ...`.
+Add `--sealed` for the private cohort and use fresh seeds. After the bed
+rung, every prepared save carries a bed. The public roster uses the ladder
+schema above. The sealed roster uses the held-out schema under
+`bench/held-out/HOST/prepared-v3` and records the exact `public_roster` identity.
+Both archive rosters pin the restore manifest and world digests.
+
+Use `bench.py gate --host HOST --ladder-version 3` with the exact production
+base and candidate. Both arms play the same save for each comparison. A
+promotion requires a native verifier for every rung on both revisions, the
+complete public comparison, and a passing sealed comparison. Standing
+dispatch resumes natural full expeditions after every prepared rung has
+recorded a native pass. Until that point it dispatches prepared practice.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

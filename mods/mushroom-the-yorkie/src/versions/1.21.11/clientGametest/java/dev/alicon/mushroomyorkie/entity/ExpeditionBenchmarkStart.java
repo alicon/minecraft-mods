@@ -13,11 +13,14 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
 	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
+	PORTAL_LIGHT("light-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
+	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	IRON_PICKAXE("craft-iron-pickaxe", "iron", new Recipe(Items.IRON_PICKAXE, 1, true,
 			List.of(new ItemStack(Items.IRON_INGOT, 3), new ItemStack(Items.STICK, 2)))),
 	BUCKET("craft-bucket", "iron", new Recipe(Items.BUCKET, 1, true,
@@ -75,6 +78,24 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (portalRung()) {
+			var opening = owner.blockPosition().north(3);
+			for (int x = -1; x <= 2; x++) {
+				for (int y = -1; y <= 3; y++) {
+					var state = owner.level().getBlockState(opening.offset(x, y, 0));
+					boolean border = x < 0 || x > 1 || y < 0 || y > 2;
+					boolean correct = border ? state.is(Blocks.OBSIDIAN)
+							: this == PORTAL_CROSS ? state.is(Blocks.NETHER_PORTAL) : state.isAir();
+					if (!correct) throw new AssertionError("The prepared portal frame does not match " + id);
+				}
+			}
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.WHITE_BED) != 1 || dog.isOrderedToSit()
+					|| inventory.countItem(Items.FLINT_AND_STEEL) != (this == PORTAL_LIGHT ? 1 : 0)) {
+				throw new AssertionError("Expected portal supplies and the original following Mushroom");
+			}
+			return;
+		}
 		if (recipe != null) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != 1
@@ -113,6 +134,10 @@ enum ExpeditionBenchmarkStart {
 				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) != 0)) {
 			throw new AssertionError("Expected the post-blaze start with ingredients and no previously crafted or thrown Eyes");
 		}
+	}
+
+	boolean portalRung() {
+		return this == PORTAL_LIGHT || this == PORTAL_CROSS;
 	}
 
 	int crafted(ServerPlayer owner) {

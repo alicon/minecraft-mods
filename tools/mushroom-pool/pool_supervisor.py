@@ -117,22 +117,33 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
     roster = qa_home / "bench" / "held-out" / host / "roster.json"
+    paths = receipt.get("changed_paths", [])
+    exempt = receipt.get("scope") == [] and (
+        (receipt.get("reason") == "no measurable effect"
+         and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
+        or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+    ladder_root = qa_home / "bench" / "ladders" / host
+    installed = max((int(file.parent.name[1:]) for file in ladder_root.glob("v*/roster.json")
+                     if re.fullmatch(r"v[1-9][0-9]*", file.parent.name)), default=0)
     prepared = receipt.get("prepared_ladder")
-    if prepared:
+    if prepared is not None and not isinstance(prepared, dict):
+        raise RuntimeError("The prepared gate has an invalid roster identity.")
+    if base is not None and installed >= 2 and not exempt and (prepared or {}).get("version") != installed:
+        raise RuntimeError("A new promotion requires the current prepared rung gate.")
+    if prepared is not None:
         version = prepared.get("version")
-        if type(version) is not int or version < 1:
+        if type(version) is not int or version < 3:
             raise RuntimeError("The prepared gate has an invalid roster version.")
-        public = qa_home / "bench" / "ladders" / host / f"v{version}" / "roster.json"
-        if (not public.is_file() or hashlib.sha256(public.read_bytes()).hexdigest() != prepared.get("sha256")
-                or not receipt.get("full_suite") or set(receipt.get("scope") or ()) != set(receipt.get("measured_scope") or ())):
+        public = ladder_root / f"v{version}" / "roster.json"
+        body = public.read_bytes() if public.is_file() else b""
+        scope = set(receipt.get("scope") or ())
+        if (not body or hashlib.sha256(body).hexdigest() != prepared.get("sha256")
+                or not receipt.get("full_suite") or not scope
+                or scope != set(receipt.get("measured_scope") or ())
+                or scope != set(json.loads(body).get("rungs") or ())):
             raise RuntimeError("The prepared gate needs the complete current public comparison.")
         roster = roster.parent / f"prepared-v{version}" / "roster.json"
     if prepared or (base is not None and (roster.parent.exists() or roster.parent.is_symlink())):
-        paths = receipt.get("changed_paths", [])
-        exempt = receipt.get("scope") == [] and (
-            (receipt.get("reason") == "no measurable effect"
-             and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
-            or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
         if not exempt:
             cohort = receipt.get("held_out", {})
             identity = receipt.get("held_out_roster", {})

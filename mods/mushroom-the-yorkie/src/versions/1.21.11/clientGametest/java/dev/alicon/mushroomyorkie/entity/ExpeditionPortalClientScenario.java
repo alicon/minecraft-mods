@@ -41,6 +41,42 @@ final class ExpeditionPortalClientScenario {
 	private ExpeditionPortalClientScenario() {
 	}
 
+	static void runPreparedRung(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.portalRung()) {
+			throw new AssertionError("The Nether portal rung requires its closed prepared save");
+		}
+		boolean cross = start == ExpeditionBenchmarkStart.PORTAL_CROSS;
+		var opening = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition().north(3));
+		Files.writeString(status.resolveSibling("portal-companion"), recovery.dog().toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 1600; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					var level = owner.level();
+					boolean goal = cross ? level.dimension() == Level.NETHER
+							: level.dimension() == Level.OVERWORLD
+								&& level.getBlockState(opening).is(Blocks.NETHER_PORTAL)
+								&& owner.getStats().getValue(Stats.ITEM_USED.get(Items.FLINT_AND_STEEL)) > 0;
+					if (!goal || !owner.isAlive() || !validDog(owner, level.getEntity(recovery.dog()), true)) {
+						throw new AssertionError("Expected the portal goal and the same living equipped Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-" + start.id);
+				System.out.println("Expedition native prepared Nether portal passed: " + start.id);
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared Nether portal rung did not finish");
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status, boolean blazeHunt,
 			boolean distantFortress, AtomicReference<UUID> watchedDog) throws IOException {
 		boolean prebuilt = !blazeHunt && "prebuilt".equals(System.getenv("MUSHROOM_EXPEDITION_PORTAL_LADDER"));
