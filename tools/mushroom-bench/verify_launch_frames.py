@@ -1,0 +1,143 @@
+"""Exercise the native frame mailbox across the Mac and Linux Java launcher modes."""
+
+from argparse import ArgumentParser
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
+from threading import Event
+
+from bench import DEFAULT_QA_HOME, git, installed_walk_profile, native_bridge, production_pin
+from fixtures import read_json, sha256, write_json
+from gate_runtime import prepare_linux_revisions
+from linux_worker import launch_linux_trial
+from worker import admit_workers, clean_source_build, launch_trial, snapshot, unpack
+
+
+MODES = ('prepared', 'standing', 'rung', 'gate', 'dojo')
+PNG = b'\x89PNG\r\n\x1a\n'
+PNG_END = b'IEND\xaeB\x60\x82'
+
+
+def prepared_case(home, host, rung):
+    root = home / 'bench' / 'ladders' / host / 'v3' / 'practice' / rung
+    if root.resolve().is_relative_to((home / 'bench' / 'held-out').resolve()):
+        raise ValueError('The native frame regression only uses public fixtures')
+    for path in sorted(root.glob('seed-*/fixture.json')):
+        if path.resolve().is_relative_to(root.resolve()) and not path.parent.is_symlink():
+            fixture = read_json(path)
+            manifest = read_json(path.with_name('restore.json'))
+            if fixture.get('origin') == 'assisted' and manifest.get('benchmark_start') == rung:
+                return manifest['campaign']['stage'], (path.parent.name, fixture['seed'], path.parent)
+    raise ValueError(f'The native frame regression needs a public {host} fixture for {rung}')
+
+
+def scenario(home, host, mode):
+    visible = mode != 'gate'
+    environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if visible else '0',
+                   'MUSHROOM_EXPEDITION_LIVE_VIEW_SMOKE': '1',
+                   'MUSHROOM_EXPEDITION_WATCHER': '1' if visible else '0'}
+    label = f'frame-smoke-{mode}'
+    role = 'exam' if mode == 'gate' else 'exploration'
+    if mode == 'dojo':
+        stage, case = 'dojo', ('seed-14721', 14721, None)
+        label = 'dojo-walk-level-1-tries-1'
+        environment.update(MUSHROOM_DOJO_DRILL='walk', MUSHROOM_DOJO_LEVEL='1', MUSHROOM_DOJO_TRIES='1')
+        role = 'dojo'
+    elif mode == 'prepared':
+        stage, case = 'portal', ('seed-14721', 14721, None)
+        environment['MUSHROOM_EXPEDITION_PORTAL_LADDER'] = 'prebuilt'
+    else:
+        rung = {'standing': 'craft-wooden-pickaxe', 'rung': 'craft-stone-pickaxe',
+                'gate': 'craft-stone-pickaxe'}[mode]
+        stage, case = prepared_case(home, host, rung)
+    return {
+        'id': label,
+        'stage': stage,
+        'start': {'kind': 'archive' if case[2] else 'staged', 'origin': 'assisted'},
+        'max_ticks': 3000,
+        'pass': {'status': 'finished', 'log_markers': []},
+        'environment': environment,
+        'work_type': role,
+    }, case, visible
+
+
+def check_frame(report, mode, revision, walking_digest):
+    if not clean_source_build(report, revision, walking_digest):
+        raise ValueError('The frame report lacks the exact native source witness')
+    if not (report / 'live-view-enabled').is_file():
+        raise ValueError('The launcher did not write the native live view marker')
+    frame = (report / 'progress-screenshots' / '00-launcher-frame-smoke.png').read_bytes()
+    if not frame.startswith(PNG) or not frame.endswith(PNG_END):
+        raise ValueError('The native frame request did not produce a complete PNG')
+    if (report / 'campaign-progress-view').exists():
+        raise ValueError('The native client left its frame request pending')
+    if mode == 'gate' and ((report / 'bridge.json').exists() or not (report / 'watcher-disabled').is_file()):
+        raise ValueError('The scored launcher must keep the watcher disabled')
+
+
+def run_lane(home, output, host, revision, modes):
+    pool = home / 'dads-beast'
+    profile = installed_walk_profile(home, host)
+    walking_digest = profile.get('baritone_sha256')
+    bridge = native_bridge(home, profile.get('bridge_sha256'))
+    if bridge is None:
+        raise ValueError(f'The {host} production bridge is unavailable')
+    archive, digest = snapshot(revision, home / 'bench' / 'snapshots')
+    settings = read_json(pool / 'pool-config.json').get('linux_benchmark')
+    if host == 'linux':
+        prepare_linux_revisions(home, production_pin(home, host), [revision])
+    results = {}
+    for mode in modes:
+        root = output / f'{host}-{mode}'
+        try:
+            segment, case, visible = scenario(home, host, mode)
+            stop = Event()
+            (slot, lease), = admit_workers(pool, 1, 1200, host, work_type=segment['work_type'])
+            with lease:
+                if host == 'linux':
+                    result = launch_linux_trial(pool, digest, sha256(bridge), revision, root,
+                                                segment, case, slot, 20, stop, settings=settings, watch=visible)
+                else:
+                    if walking_digest:
+                        segment['baritone_sha256'] = walking_digest
+                        segment['environment'].update(
+                            MUSHROOM_EXPEDITION_BARITONE_JAR=str(home / 'mac-runtime' / f'baritone-{walking_digest}.jar'),
+                            MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
+                    with TemporaryDirectory(prefix='mushroom-frame-smoke-', dir='/private/tmp') as directory:
+                        source = Path(directory)
+                        unpack(archive, digest, source, revision)
+                        result = launch_trial(home / 'mac-runtime', bridge, revision, source, root, segment,
+                                              case, slot, lease, 20, stop)
+            report = Path(result['report'])
+            check_frame(report, mode, revision, walking_digest)
+            results[mode] = {'frame': 'pass', 'report': str(report), 'trial_outcome': result['outcome']}
+        except (OSError, RuntimeError, SubprocessError, ValueError) as error:
+            results[mode] = {'frame': 'fail', 'error': str(error)}
+        write_json(output / f'{host}.json', results)
+        print(host, mode, results[mode]['frame'], flush=True)
+    return results
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--hosts', nargs='+', choices=('mac', 'linux'), default=['mac', 'linux'])
+    parser.add_argument('--modes', nargs='+', choices=MODES, default=list(MODES))
+    args = parser.parse_args()
+    revision = git('rev-parse', '--verify', args.revision + '^{commit}')
+    clock = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    output = args.qa_home / 'feature-evidence' / 'launcher-frame-regression' / clock
+    output.mkdir(parents=True)
+    print(output, flush=True)
+    with ThreadPoolExecutor() as workers:
+        receipts = list(workers.map(
+            lambda host: run_lane(args.qa_home, output, host, revision, dict.fromkeys(args.modes)),
+            dict.fromkeys(args.hosts)))
+    return int(any(result['frame'] != 'pass' for lane in receipts for result in lane.values()))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
