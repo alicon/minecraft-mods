@@ -7,6 +7,18 @@ const SAMPLE_MS = 60;
 const LONG_PATH_BLOCKS = 24;
 const CARE_SAMPLE_AGE = 40;
 
+export function boundedDojoWalk(player, pos, maxTicks) {
+  if (!player?.inWorld || player.dimension !== 'minecraft:overworld' || !player.onGround
+      || !Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite)
+      || !Number.isSafeInteger(maxTicks) || maxTicks < 1) return null;
+  const { x, y, z } = player.position;
+  const horizontal = Math.hypot(pos[0] - x, pos[2] - z);
+  const elevation = Math.abs(pos[1] - y);
+  if (horizontal < LONG_PATH_BLOCKS && (horizontal < 8 || elevation < 4)) return null;
+  const ticks = Math.min(360, Math.max(maxTicks, Math.ceil(20 + 5 * horizontal + 6 * elevation)));
+  return { pos: pos.map(Math.floor), maxTicks: ticks };
+}
+
 export function createScoutingPath({ port, expectedSave, action, careFile, report }) {
   assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
   const base = `http://127.0.0.1:${port}`;
@@ -60,7 +72,9 @@ export function createScoutingPath({ port, expectedSave, action, careFile, repor
     return false;
   }
 
-  return async function walk(pos, maxTicks, { visited = [], rejectedSteps = new Set(), companion, defend } = {}) {
+  return async function walk(pos, maxTicks, {
+    visited = [], rejectedSteps = new Set(), companion, defend, allowTerrainChanges = false,
+  } = {}) {
     let player = await settleInputs();
     if (!safe(player)) return { arrived: false, reason: 'unsafe_path_start' };
     const distance = Math.hypot(pos[0] + 0.5 - player.position.x, pos[1] - player.position.y,
@@ -85,7 +99,7 @@ export function createScoutingPath({ port, expectedSave, action, careFile, repor
         if (!safe(player) || nearbyScoutingThreat(player)) return { arrived: false, reason: 'unsafe_path_start' };
         mayOwnPath = true;
         status = await bridge('path_to', { pos: { x: pos[0], y: pos[1], z: pos[2] },
-          allowBreak: false, allowPlace: false, maxTicks: remaining });
+          allowBreak: allowTerrainChanges, allowPlace: allowTerrainChanges, maxTicks: remaining });
         report?.('path-started', { status, target: pos, remaining });
         while (status.state === 'pathing' && performance.now() < deadline) {
           player = await action('observe');

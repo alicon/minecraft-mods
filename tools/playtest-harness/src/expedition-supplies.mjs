@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
-import { createScoutingPath } from './expedition-path-handoff.mjs';
+import { boundedDojoWalk, createScoutingPath } from './expedition-path-handoff.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -152,6 +152,9 @@ const scoutingPath = baritonePort && createScoutingPath({
 });
 const pathWalk = scoutingPath && ((pos, ticks, scope) =>
   scoutingPath(pos, ticks, { ...scope, companion, defend: companion ? checkCompanion : undefined }));
+const dojoWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone';
+assert.ok(!dojoWalk || pathWalk, 'The Baritone walk driver needs the pinned native path bridge');
+let transferringWalk = false;
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
@@ -240,6 +243,17 @@ function confirmReplacement(uuid) {
 
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (dojoWalk && !transferringWalk && name === 'go_to') {
+    const plan = boundedDojoWalk(lastPlayer, args.pos, args.maxTicks);
+    if (plan) {
+      transferringWalk = true;
+      try {
+        return await pathWalk(plan.pos, plan.maxTicks, { allowTerrainChanges: true });
+      } finally {
+        transferringWalk = false;
+      }
+    }
+  }
   const result = await playerAction(name, args);
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
