@@ -1,0 +1,113 @@
+{
+  "version": 3,
+  "rungs": [
+    {
+      "id": "iron-smelt",
+      "parent": "S2-iron",
+      "level": 1,
+      "label": "Smelt three raw iron at camp",
+      "stage": "prepared-smelt",
+      "transition": [
+        "iron",
+        "iron-home"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "iron-smelt",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron smelt passed:"
+    },
+    {
+      "id": "craft-iron-pickaxe",
+      "parent": "S2-iron",
+      "level": 2,
+      "label": "Craft an iron pickaxe",
+      "stage": "prepared-craft",
+      "transition": [
+        "iron-home",
+        "iron-pickaxe"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-iron-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-iron-pickaxe"
+    },
+    {
+      "id": "craft-bucket",
+      "parent": "S2-iron",
+      "level": 3,
+      "label": "Craft an iron bucket",
+      "stage": "prepared-craft",
+      "transition": [
+        "iron-pickaxe",
+        "filled-bucket"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-bucket",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-bucket"
+    },
+    {
+      "id": "craft-shield",
+      "parent": "S2-iron",
+      "level": 4,
+      "label": "Craft a shield",
+      "stage": "prepared-craft",
+      "transition": [
+        "portal-site",
+        "nether"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-shield",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-shield"
+    },
+    {
+      "id": "craft-blaze-powder",
+      "parent": "S5-eyes",
+      "level": 1,
+      "label": "Craft blaze powder from a rod",
+      "stage": "prepared-craft",
+      "transition": [
+        "nether-returned",
+        "gather-eyes"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-blaze-powder",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-blaze-powder"
+    },
+    {
+      "id": "craft-ender-eyes",
+      "parent": "S5-eyes",
+      "level": 2,
+      "label": "Craft two Eyes of Ender",
+      "stage": "prepared-craft",
+      "transition": [
+        "gather-eyes",
+        "arm-for-end"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-ender-eyes",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-ender-eyes"
+    }
+  ]
+}

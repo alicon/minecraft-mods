@@ -6,10 +6,11 @@ import unittest
 from unittest.mock import patch
 
 from bench import run
-from fixtures import K, read_json, sha256, write_json
+from fixtures import K, read_json, sha256, verify_prepared_manifest, write_json
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
-from ladders import CORE, SPEC, baseline_scores, gate_scoreboard, load_roster, rung_progress, rung_weights
+from ladders import (CORE, SPEC, LadderRoster, baseline_scores, from_scratch_ready, gate_scoreboard, load_roster,
+                     require_prepared_route, rung_progress, rung_weights)
 from memo import owner_memo
 
 
@@ -19,6 +20,45 @@ AT = datetime(2026, 12, 4, 23, tzinfo=timezone.utc)
 
 
 class RungSchedulingTests(unittest.TestCase):
+    def test_full_route_waits_for_every_prepared_rung_to_pass(self):
+        definitions = {
+            name: {'start': {'origin': 'assisted', 'kind': 'archive'}, 'transition': edge}
+            for name, edge in (('bed', ['starter', 'stone']), ('pick', ['stone', 'iron']))
+        }
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            starts = {name: [('seed-1', 1, home / name)] for name in definitions}
+            ladder = LadderRoster(home, 'mac', 3, 'digest', 'core', 'definitions', definitions, starts)
+            with (patch('ladders.rung_specs', return_value=(3, definitions)),
+                  patch('ladders.expedition_transitions', return_value={('starter', 'stone'), ('stone', 'iron')})):
+                require_prepared_route(ladder, {})
+                mac = home / 'bench/ladders/progress-mac.json'
+                linux = home / 'bench/ladders/progress-linux.json'
+                write_json(mac, {'version': 3, 'rungs': {'bed': {'passed_once': True}}})
+                write_json(linux, {'version': 2, 'rungs': {'pick': {'passed_once': True}}})
+                self.assertFalse(from_scratch_ready(home, ladder, {}))
+                write_json(linux, {'version': 3, 'rungs': {'pick': {'passed_once': True}}})
+                self.assertTrue(from_scratch_ready(home, ladder, {}))
+                starts['pick'] = [('seed-1', 1, None)]
+                self.assertFalse(from_scratch_ready(home, ladder, {}))
+
+    def test_prepared_restore_attests_stage_recipe_seed_and_bed(self):
+        rung = {'id': 'craft-shield', 'stage': 'prepared-craft', 'benchmark_start': 'craft-shield'}
+        manifest = {'seed': '14721', 'origin': 'assisted', 'benchmark_start': 'craft-shield',
+                    'campaign': {'stage': 'prepared-craft'}, 'inventory': {'slots': [{'id': 'minecraft:white_bed'}]}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'restore.json'
+            write_json(path, manifest)
+            self.assertEqual(verify_prepared_manifest(path, rung, 14721), manifest)
+            with self.assertRaisesRegex(ValueError, 'exact stage and seed'):
+                verify_prepared_manifest(path, rung, 14722)
+            write_json(path, {**manifest, 'benchmark_start': 'craft-iron-pickaxe'})
+            with self.assertRaisesRegex(ValueError, 'own prepared starting state'):
+                verify_prepared_manifest(path, rung, 14721)
+            write_json(path, {**manifest, 'inventory': {'slots': []}})
+            with self.assertRaisesRegex(ValueError, 'requires a bed'):
+                verify_prepared_manifest(path, rung, 14721)
+
     def test_parks_and_unparks_with_hysteresis_and_ignores_rig_failures(self):
         outcomes = ['pass'] * 8 + ['fail'] * 2
         self.assertFalse(rung_progress(outcomes[:9])['parked'])

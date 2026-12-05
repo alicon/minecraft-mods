@@ -34,7 +34,7 @@ from java_information import (chat_debug_value, choose_trial, hud_debug_value, j
 from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
-from ladders import load_roster, rung_progress, rung_weights
+from ladders import MAINTENANCE_INTERVAL, from_scratch_ready, load_roster, rung_progress, rung_weights
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from postmortem_metrics import record_trial
@@ -47,6 +47,14 @@ from bench_mix import request_work
 
 
 HOSTS = ('mac', 'windows', 'linux')
+NATURAL_ROUTE = 'expedition-from-scratch'
+NATURAL_WITNESS = 'Expedition Survival dragon victory reopened and archived:'
+NATURAL_DEFINITION = {
+    'id': NATURAL_ROUTE, 'stage': 'expedition', 'max_ticks': 300_000,
+    'start': {'kind': 'fresh', 'origin': 'natural'},
+    'pass': {'status': 'finished', 'native_markers': [NATURAL_WITNESS],
+             'log_markers': ['Benchmark native | ' + NATURAL_WITNESS]},
+}
 
 
 @dataclass(frozen=True)
@@ -136,7 +144,8 @@ class Backlog:
         self.bridge_digest = sha256(self.jar)
         self.suite_digest = sha256(DEFINITIONS)
         self.plan_digest = sha256(plan_path)
-        self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
+        self.core = {entry['id']: entry for entry in read_json(DEFINITIONS)}
+        self.definitions = dict(self.core)
         plan = read_json(plan_path)
         self.observer_thread = UUID(plan['mac_observer_thread']) if 'mac_observer_thread' in plan else None
         self.information_value = plan.get('information_value', False)
@@ -201,8 +210,10 @@ class Backlog:
                      (f'seed-{seed}', seed, None), creative=scenario, exploration=True, kit_cycle=kit_cycle if scenario in creative.kits else None)
 
     def definition(self, trial, host=None):
-        definition = (self.creative.definition(trial.name, trial.creative, kit_cycle=trial.kit_cycle) if trial.creative
-                      else self.definitions[trial.name])
+        if trial.creative:
+            definition = self.creative.definition(trial.name, trial.creative, kit_cycle=trial.kit_cycle)
+        else:
+            definition = NATURAL_DEFINITION if trial.name == NATURAL_ROUTE else self.definitions[trial.name]
         if trial.revision not in getattr(self, 'native_revisions', {}):
             return definition
         environment = {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
@@ -411,6 +422,20 @@ class Backlog:
             public = {name: {**score, 'label': ladder.definitions[name]['label']} for name, score in progress.items()}
             write_json(self.bench / 'ladders' / f'progress-{host}.json',
                        {'version': ladder.version, 'host': host, 'rungs': public, 'updated_at': now()})
+            last_natural = state.get('natural_at_rung')
+            if (ladder.version >= 3 and host in ('mac', 'linux')
+                    and (last_natural is None or len(rows) - last_natural >= MAINTENANCE_INTERVAL)
+                    and not any(entry.get('natural_route') for entry in state['live'].values())
+                    and from_scratch_ready(self.qa, ladder, self.core)):
+                seen, biomes, _ = recent_worlds(db, at)
+                seed = fresh_seed(seen, biomes)
+                trial = self.natural_trial(trials, seed)
+                inputs = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
+                if reserve(db, run_id, inputs, 'exploration', at,
+                           world=world_identity(trial.name, trial.case, self.definition(trial))):
+                    return trial, {'index': state['next'], 'seed': seed, 'natural_route': True,
+                                   'natural_at_rung': len(rows), 'qa_intent': 'exploration',
+                                   'input_fingerprint': fingerprint(inputs)}
             if not eligible:
                 return None
             names = list(eligible)
@@ -422,6 +447,10 @@ class Backlog:
                 return None
         return trial, {'index': index, 'input_fingerprint': key, 'qa_intent': intent,
                        'information_weight': weights[selected]}
+
+    @staticmethod
+    def natural_trial(trials, seed):
+        return Trial('natural-expedition', trials[0].revision, 20, NATURAL_ROUTE, seed_case(seed), exploration=True)
 
     def sync_information(self, state):
         pending = state.get('information_imports', {})
@@ -467,8 +496,13 @@ class Backlog:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
                 seed = entry.get('seed')
-                trial = self.creative_trial(scenario, seed, entry.get('kit_cycle')) if scenario else trials[entry['index'] % len(trials)]
-                if seed is not None and not scenario:
+                if entry.get('natural_route'):
+                    trial = self.natural_trial(trials, seed)
+                elif scenario:
+                    trial = self.creative_trial(scenario, seed, entry.get('kit_cycle'))
+                else:
+                    trial = trials[entry['index'] % len(trials)]
+                if seed is not None and not scenario and not entry.get('natural_route'):
                     trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)
                 if receipt.is_file():
@@ -554,6 +588,8 @@ class Backlog:
                             if trial.kit_cycle is not None:
                                 entry['kit_cycle'] = trial.kit_cycle
                                 state.setdefault('creative_kit_cycles', {})[trial.creative] = trial.kit_cycle + 1
+                        elif entry.get('natural_route'):
+                            state['natural_at_rung'] = entry['natural_at_rung']
                         else:
                             state['next'] = entry['index'] + 1
                         state['live'][run_id] = {**entry, 'slot': slot, 'started_at': now()}

@@ -31,7 +31,7 @@ from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
-from ladders import available_roster, from_scratch_ready, gate_scoreboard, load_roster, require_prepared_route
+from ladders import available_roster, from_scratch_ready, gate_scoreboard, load_roster, require_prepared_route, rung_specs
 from information_value import DATABASE, samples
 from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
@@ -1471,6 +1471,9 @@ def parse_args():
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
     freeze.add_argument('--provenance', type=Path)
+    freeze.add_argument('--ladder-version', type=int, help='freeze a prepared archived rung in the specified roster version')
+    freeze.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
+    freeze.add_argument('--sealed', action='store_true', help='freeze into the private prepared cohort')
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
@@ -1532,9 +1535,27 @@ def main():
             return run_gate(args, qa_home, definitions)
         else:
             provenance = read_json(args.provenance) if args.provenance else None
-            print(freeze_segment(bench / 'fixtures', definitions[args.segment], args.manifests, provenance))
+            if args.ladder_version is None:
+                if args.sealed:
+                    raise ValueError('--sealed requires a prepared ladder version')
+                print(freeze_segment(bench / 'fixtures', definitions[args.segment], args.manifests, provenance))
+            else:
+                version, rungs = rung_specs(definitions, args.ladder_version)
+                if version < 3 or version != args.ladder_version:
+                    raise ValueError('Expected the archived prepared rung suite')
+                if args.sealed:
+                    private_root = bench / 'held-out' / args.host / f'prepared-v{version}'
+                    private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    if (private_root.is_symlink() or private_root.parent.is_symlink()
+                            or private_root.stat().st_mode & 0o077):
+                        raise ValueError('Expected a private prepared fixture directory')
+                    root = private_root / f'v{version}'
+                else:
+                    root = bench / 'ladders' / args.host / f'v{version}'
+                print(freeze_segment(root / 'fixtures', rungs[args.segment], args.manifests, provenance))
     except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        print(f'Benchmark: {error}', file=sys.stderr)
+        message = f'Sealed fixture freeze failed ({type(error).__name__})' if getattr(args, 'sealed', False) else error
+        print(f'Benchmark: {message}', file=sys.stderr)
         return 1
     return 0
 
