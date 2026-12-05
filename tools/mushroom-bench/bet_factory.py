@@ -61,15 +61,21 @@ def start_workers(home, repo):
     with writer(home / KNOWLEDGE_DATABASE) as db:
         rows = assign(db, pins, limits)
     started = []
+    from bet_selection import private_roster
+
     for row in rows:
-        runnable = row['state'] in ('building', 'passed') or row['state'] == 'gating' and row['segment']
+        directory = home / 'knowledge/candidate-jobs' / str(row['issue'])
+        runnable = row['state'] == 'building'
+        if row['state'] == 'gating':
+            runnable = any((directory / name).is_file() for name in ('build.json', 'private-recheck.json'))
+        if row['state'] == 'passed':
+            runnable = private_roster(home, row['lane']).is_file()
         if row['state'] == 'promoted':
             prefix = 'linux-' if row['lane'] == 'linux' else ''
             baseline = home / 'bench/results' / f'baseline-{prefix}{row["candidate"]}.json'
             runnable = not baseline.exists() and pins.get(row['lane']) == row['candidate']
         if not runnable or row['lane'] not in pins:
             continue
-        directory = home / 'knowledge/candidate-jobs' / str(row['issue'])
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (directory / 'worker.log').open('ab') as log:
             subprocess.Popen([sys.executable, '-B', str(Path(__file__)), str(home), str(repo), str(row['issue'])],
@@ -182,7 +188,7 @@ def claims(row):
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
-    from bet_selection import StalePass, deploy, rebaseline
+    from bet_selection import StalePass, deploy, needs_private_recheck, private_roster, rebaseline
 
     directory = home / 'knowledge/candidate-jobs' / str(issue)
     with filing_lock(directory / 'worker.lock'):
@@ -200,16 +206,24 @@ def worker(home, repo, issue):
                     return
             rebaseline(home, repo, current(home, issue))
 
-        if row['state'] in ('passed', 'promoted'):
+        if row['state'] == 'passed' and not private_roster(home, row['lane']).is_file():
+            return
+        if row['state'] == 'promoted' or row['state'] == 'passed' and not needs_private_recheck(home, row):
             select(row)
             return
-        if row['state'] not in ('building', 'gating'):
+        if row['state'] not in ('building', 'gating', 'passed'):
             return
         try:
             declared = claims(row)
             if production_pin(home, row['lane']) != row['base']:
                 raise ValueError('Production advanced before this candidate could run')
             candidate = row['candidate'] or build(home, repo, directory, row, settings(home))
+            if row['state'] == 'passed':
+                private_receipt = directory / 'private-recheck.json'
+                write_json(private_receipt, {'candidate': candidate, 'base': row['base'], 'lane': row['lane']})
+                with writer(home / KNOWLEDGE_DATABASE) as db:
+                    db.execute("UPDATE candidate_bet SET state='gating', updated_at=? "
+                               "WHERE issue=? AND state='passed'", (now(), issue))
             if row['lane'] == 'linux':
                 prepare_linux(home, repo, row['base'], candidate)
             args = [sys.executable, str(ROOT / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
@@ -223,10 +237,10 @@ def worker(home, repo, issue):
         except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
             with writer(home / KNOWLEDGE_DATABASE) as db:
                 db.execute("""UPDATE candidate_bet SET state='blocked', updated_at=?
-                    WHERE issue=? AND state IN ('building','gating')""", (now(), issue))
+                    WHERE issue=? AND state IN ('building','gating','passed')""", (now(), issue))
                 db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (str(error), issue))
             raise
-        if state['state'] == 'passed':
+        if state['state'] == 'passed' and private_roster(home, state['lane']).is_file():
             select(state)
 
 
