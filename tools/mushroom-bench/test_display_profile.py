@@ -7,7 +7,7 @@ from display_profile import AUTHOR, CHAT_LAUNCH, LIFECYCLE, PROJECTOR, SCENARIO,
 from fixture_adapters import LEGACY_ADAPTERS, git
 from java_information import HUD_SOURCE
 from results import record_hud_condition
-from verify_launch_frames import PNG, PNG_END, check_frame
+from verify_launch_frames import PNG, PNG_END, check_frame, native_report
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -95,7 +95,10 @@ class ThoughtDisplayTests(unittest.TestCase):
 
     def test_launcher_frame_witness_requires_a_complete_reply_and_no_scored_watcher(self):
         with TemporaryDirectory() as scratch:
-            report = Path(scratch)
+            job = Path(scratch)
+            report = job / 'reports' / 'expedition-survival.smoke'
+            report.mkdir(parents=True)
+            self.assertEqual(native_report(job, job), report)
             revision = 'f' * 40
             (report / 'source-build.txt').write_text(f'Revision {revision}\n')
             (report / 'live-view-enabled').touch()
