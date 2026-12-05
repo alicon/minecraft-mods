@@ -2,7 +2,7 @@
 """Refill the reserved native Java slots from a continuous benchmark roster."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -466,18 +466,23 @@ class Backlog:
         active = {entry.get('input_fingerprint') for entry in state['live'].values()}
         rotating = host in getattr(self, 'practice_hosts', set())
         positions = range(state['next'], state['next'] + len(trials))
-        live = [(trials[entry['index'] % len(trials)], entry) for entry in state['live'].values()
-                if not entry.get('natural_route')]
-        live_seeds = {(trial.name, entry.get('practice_seed', trial.case[1])) for trial, entry in live}
+        live = {}
+        for active_run, entry in state['live'].items():
+            if not entry.get('natural_route'):
+                trial = trials[entry['index'] % len(trials)]
+                live[active_run] = (trial.name, entry.get('prepared_start', trial.case[0]),
+                                    entry.get('practice_seed', trial.case[1]))
         with samples(self.qa, write=True) as db:
             counts = {trial.name: [] for trial in trials}
             rows = db.execute(
-                """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished, intent, started
-                   FROM qa_sample WHERE lane=? AND purpose=? ORDER BY started, run_id""",
+                """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished, intent, started,
+                          qa_sample.run_id, CASE WHEN finished IS NULL THEN qa_sample_world.identity END
+                   FROM qa_sample LEFT JOIN qa_sample_world USING (run_id)
+                   WHERE lane=? AND purpose=? ORDER BY started, qa_sample.run_id""",
                 (JAVA_LANES[host], purpose)).fetchall()
             since_maintenance = 0
             last_maintenance = None
-            for name, outcome, key, finished, intent, started in rows:
+            for name, outcome, key, finished, intent, started, active_run, world in rows:
                 if intent == 'rung-maintenance':
                     since_maintenance = 0
                     last_maintenance = started
@@ -487,6 +492,14 @@ class Backlog:
                     counts[name].append(outcome)
                 if finished is None:
                     active.add(key)
+                    if world and active_run not in live:
+                        identity = json.loads(world)
+                        live[active_run] = (name, identity['fixture'], identity['seed'])
+            # Count both sides of a rolling dispatcher handoff. Round up to fit whole seats.
+            live_rungs = Counter(name for name, _, _ in live.values())
+            max_same_rung = (len(live) + 3) // 3
+            live_starts = {(name, fixture) for name, fixture, _ in live.values()}
+            live_seeds = {(name, seed) for name, _, seed in live.values()}
             progress = {name: rung_progress(outcomes) for name, outcomes in counts.items()}
             eligible = defaultdict(list)
             pools = {}
@@ -500,9 +513,11 @@ class Backlog:
                     starts = [template.case]
                 if starts and not progress[template.name]['parked']:
                     has_active_starts = True
+                if live_rungs[template.name] >= max_same_rung:
+                    continue
                 for case in starts:
                     trial = replace(template, case=case) if rotating else template
-                    if (trial.name, trial.case[1]) in live_seeds:
+                    if (trial.name, trial.case[0]) in live_starts:
                         continue
                     if trial not in inputs_cache:
                         inputs_cache[trial] = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
@@ -546,7 +561,9 @@ class Backlog:
             names = list(weights)
             rng = Random(run_id)
             selected = rng.choices(names, weights=[weights[name] for name in names], k=1)[0]
-            trial, index, inputs, key = rng.choice(eligible[selected])
+            starts = eligible[selected]
+            fresh_seeds = [entry for entry in starts if (selected, entry[0].case[1]) not in live_seeds]
+            trial, index, inputs, key = rng.choice(fresh_seeds or starts)
             if not reserve(db, run_id, inputs, intent, at, purpose=purpose,
                            world=world_identity(trial.name, trial.case, self.definition(trial),
                                                 home=self.qa, revision=trial.revision, tick_rate=trial.rate)):
