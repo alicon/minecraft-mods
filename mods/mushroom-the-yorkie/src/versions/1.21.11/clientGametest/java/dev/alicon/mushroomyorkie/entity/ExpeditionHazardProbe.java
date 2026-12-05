@@ -41,6 +41,10 @@ final class ExpeditionHazardProbe {
 			});
 			context.waitFor(client -> client.player.isUnderWater() && client.player.getAirSupply() < 200);
 			float health = context.computeOnClient(client -> client.player.getHealth());
+			context.waitFor(client -> client.player.getY() >= origin.getY() + 2);
+			if (context.computeOnClient(client -> client.player.getAirSupply()) <= 120) {
+				throw new AssertionError("The reflex waited for the old 120-air threshold before ascending");
+			}
 			context.waitFor(client -> !client.player.isUnderWater() && client.player.getAirSupply() >= 260
 					&& client.player.getY() >= origin.getY() + 4);
 			if (context.computeOnClient(client -> client.player.getHealth()) != health) {
