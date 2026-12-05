@@ -37,6 +37,7 @@ from results import record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from bench_mix import request_work
 
 
 HOSTS = ('mac', 'windows', 'linux')
@@ -361,7 +362,7 @@ class Backlog:
         information_retry_at = 0
         information = getattr(self, 'information_value', False)
         inputs_cache = {}
-        with ThreadPoolExecutor() as executor:
+        with request_work(self.pool, host, "exploration"), ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
                 seed = entry.get('seed')

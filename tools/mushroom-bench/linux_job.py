@@ -14,6 +14,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
+from dojo_job_state import stage_dojo_state
 from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
 from linux_storage import discard_job_workspace, discard_passed_world, linux_disk_has_room, storage_lock
@@ -109,6 +110,8 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
     }
+    if request['stage'] == 'dojo':
+        stage_dojo_state(env, reports)
     if request.get('fixture_sha256'):
         key = fixture_key(request['fixture_sha256'], request['restore_sha256'])
         fixture = bench / 'fixtures' / key

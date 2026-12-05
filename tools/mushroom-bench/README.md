@@ -129,6 +129,23 @@ Archived scores go to `wtf` as calibration records with frame and prompt
 hashes. Live capture, routing and the 20-good/20-bad calibration are separate
 acceptance checks.
 
+## Run a pooled Dojo session
+
+Submit the merged walk, log, or survive drill through the existing Mac or
+Linux pool. Use an exact source SHA and a separate tuning file for this lane.
+
+```sh
+python3 tools/mushroom-bench/bench.py dojo --host linux --revision EXACT_SHA \
+  --drill walk --mode anneal --tries 24 --state /path/to/linux-walk.json --watch
+```
+
+The native worker uses a local tuning file for the attempt and copies it back
+after successful scoring. Confirm mode uses that saved state on a new set of
+paired arenas. Fixed mode needs no state. The pool records these assisted runs
+as `dojo` work outside the natural benchmark scoreboard. The installed
+`bench_work_mix` gives Dojo 60%, exams 25%, and exploration 15%, with loans on
+idle seats and the same memory and disk limits for every role.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster

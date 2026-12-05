@@ -75,6 +75,7 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         'slot': slot, 'display': settings['display'], 'heap_mib': settings.get('heap_mib', 1792),
         'fps_cap': settings.get('fps_cap', 60), 'stage': segment['stage'], 'seed': seed, 'fixture': fixture_id,
         'segment': segment['id'],
+        'work_type': segment.get('work_type'),
         'max_ticks': segment['max_ticks'], 'pass': segment['pass'], 'tick_rate': tick_rate,
         'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment), **segment.get('environment', {})},
         'origin': segment['start']['origin'],

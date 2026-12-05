@@ -21,6 +21,7 @@ import sys
 import tempfile
 from threading import Event, Lock
 
+from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
@@ -32,6 +33,7 @@ from information_value import DATABASE, samples
 from java_information import hud_supported, record_gate_start, record_native_sample
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
+from pooled_dojo import add_arguments as add_dojo_arguments, run_dojo
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
@@ -504,9 +506,16 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     stop = Event()
     gate_priority = getattr(args, 'gate_priority', False)
+    work_type = ('dojo' if selected and all(segment.get('stage') == 'dojo' for segment in selected.values())
+                 else 'exam' if gate_priority or args.baseline else 'exploration')
+    allocation = mix(read_json(pool / 'pool-config.json'), args.host) if (pool / 'pool-config.json').is_file() else None
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and gate_priority else nullcontext())
-    gate_request = None
+                  if pending and (gate_priority or work_type == 'exam' and allocation) else nullcontext())
+    work_queue = request_work(pool, args.host, work_type, bool(pending and allocation))
+    gate_request = work_request = None
+    output['work_type'] = work_type
+    for segment in selected.values():
+        segment['work_type'] = work_type
 
     def checkpoint(finished=False):
         if finished:
@@ -543,6 +552,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     if not pending and gate_request is not None:
                         # The last waiting trial owns a slot. Standing work can fill any other slots.
                         gate_request.close()
+                    if not pending and work_request is not None:
+                        work_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
                 track_gate = gate_priority and not private and (qa_home / DATABASE).is_file()
                 native_source = adapted_revision if host == 'linux' and adapter and name in adapter['segments'] else native_revision
@@ -569,7 +580,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 else:
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
-                result = record_hud_condition(result, hud_debug)
+                result = record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
                         'S1-stone', 'S2-iron'):
@@ -581,7 +592,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     except (OSError, ValueError, sqlite3.Error) as error:
                         print(f'Public gate telemetry could not record an outcome: {error}', file=sys.stderr)
                 finish_case(host, name, case, trial_id, case_root, result)
-                if host in ('windows', 'linux'):
+                if allocation or host in ('windows', 'linux'):
                     # A remote lease admits one startup. The next trial needs
                     # a new memory check because the host can change during play.
                     return
@@ -637,7 +648,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
-            with gate_queue as gate_request, ThreadPoolExecutor() as executor:
+            with gate_queue as gate_request, work_queue as work_request, ThreadPoolExecutor() as executor:
                 try:
                     if reattach:
                         with pool_lock(pool):
@@ -678,7 +689,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
+                                role = {'work_type': work_type} if allocation else {}
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority, **role)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:
@@ -1166,6 +1178,7 @@ def parse_args():
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
+    add_dojo_arguments(cmds.add_parser('dojo', help='admit one native Dojo session through the Java pool'))
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',
                          help='reuse matching native trial receipts from the standing backlog')
@@ -1220,6 +1233,8 @@ def main():
     try:
         if args.command == 'run':
             run(args, qa_home, definitions)
+        elif args.command == 'dojo':
+            run_dojo(args, qa_home, run, production_pin, REPO)
         elif args.command == 'report':
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
