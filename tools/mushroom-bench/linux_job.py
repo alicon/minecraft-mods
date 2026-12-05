@@ -1,6 +1,7 @@
 """Run one native benchmark job using the pinned Linux client runtime."""
 
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from tempfile import TemporaryDirectory
 
 from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
-from linux_storage import discard_job_workspace, linux_disk_has_room, storage_lock
+from linux_storage import discard_job_workspace, discard_passed_world, linux_disk_has_room, storage_lock
 from results import classify, record_native_proof, wall_timeout_seconds
 
 
@@ -136,8 +137,11 @@ def run_job(bench, job_id):
     score = {**request, 'job': job_id, 'host': 'linux', 'platform': 'linux', 'started_at': started, 'finished_at': finished,
              'report': str(report.relative_to(job)), 'returncode': returncode, 'timed_out': timed_out,
              'outcome': outcome, 'category': category}
-    write_json(job / 'scored.json', score)
     with storage_lock(bench):
+        # The collector can start reading native evidence as soon as scored.json exists.
+        with suppress(OSError):
+            discard_passed_world(bench, job, score)
+        write_json(job / 'scored.json', score)
         discard_job_workspace(bench, job)
     return score
 
