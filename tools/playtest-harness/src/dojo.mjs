@@ -18,11 +18,14 @@ import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './
 import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
+import { AGILITY } from './expedition-agility.mjs';
+import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
 
 const DRILLS = {
   walk: { production: PRODUCTION_WALK, space: WALK_SPACE, run: walkTry },
   log: { production: PRODUCTION_LOG, space: LOG_SPACE, run: logTry },
   survive: { production: PRODUCTION_SURVIVE, space: SURVIVE_SPACE, run: surviveTry },
+  parkour: { production: AGILITY, space: PARKOUR_SPACE, run: parkourTry },
 };
 
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
@@ -124,7 +127,9 @@ async function runTry(key, params, arm, level = 1) {
   const recording = recordTry(report, attempt);
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
-    outcome = await runDrill(watched, arena, params);
+    outcome = await runDrill(watched, arena, params, { say,
+      readState: async () => JSON.parse(await readFile(join(report, `dojo-parkour-${attempt}.json`), 'utf8')),
+    });
     const penalty = idle.penalty();
     outcome = { ...outcome, rawScore: outcome.score, idleSeconds: Math.round(idle.idleSeconds * 10) / 10,
       longestStillSeconds: Math.round(idle.longestStillSeconds * 10) / 10, idlePenalty: Math.round(penalty * 10) / 10,
@@ -153,7 +158,7 @@ async function runTry(key, params, arm, level = 1) {
 async function fixed() {
   const params = { ...production, ...JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') };
   for (let key = 1; attempt < tries; key++) {
-    if ((await runTry(key, params, 'fixed')) === undefined) break;
+    if ((await runTry(key, params, 'fixed', Number(process.env.MUSHROOM_DOJO_LEVEL ?? 1))) === undefined) break;
   }
 }
 

@@ -5,7 +5,7 @@ set -eu
 REV=$1; DRILL=$2; TRIES=$3; shift 3
 case "$REV" in ''|*[!0-9a-f]*) exit 2 ;; esac
 [ "$(printf '%s' "$REV" | wc -c)" -eq 40 ] || exit 2
-case "$DRILL" in walk|log|survive) ;; *) exit 2 ;; esac
+case "$DRILL" in walk|log|survive|parkour) ;; *) exit 2 ;; esac
 case "$TRIES" in ''|*[!0-9]*) exit 2 ;; esac
 [ "$TRIES" -gt 0 ] || exit 2
 Q="${MUSHROOM_QA_HOME:-$HOME/.local/share/MushroomQA}"
@@ -18,6 +18,10 @@ mkdir -p "$WORK/scripts" "$WORK/tools" "$WORK/run" "$Q/dojo/$DRILL"
 cp "$SRC/scripts/run-mushroom-java-survival.sh" "$WORK/scripts/"
 cp -a "$SRC/tools/playtest-harness" "$WORK/tools/"
 cp -a "$SRC/tools/mushroom-dojo" "$WORK/tools/"
+if [ -f "$SRC/tools/mushroom-bench/postmortem.py" ]; then
+  mkdir -p "$WORK/tools/mushroom-bench"
+  cp "$SRC/tools/mushroom-bench/postmortem.py" "$SRC/tools/mushroom-bench/fixtures.py" "$WORK/tools/mushroom-bench/"
+fi
 printf '#!/bin/sh\nexec /usr/bin/python3 "$MUSHROOM_LINUX_RUNNER" "$MUSHROOM_LINUX_MANIFEST" "$@"\n' > "$WORK/gradlew"
 chmod 700 "$WORK/gradlew"
 RUNDIR=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import linux_job; print(linux_job.RUN_DIRECTORY)' \
