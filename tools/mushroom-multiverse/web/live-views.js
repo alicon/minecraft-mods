@@ -6,10 +6,11 @@ export function createLiveViews({el, api}) {
   const screen = el("div", {class:"live-game-screen"}, el("p", {}, "A game frame will appear here."));
   const thinking = el("p", {class:"live-game-thinking", "aria-label":"Controller decision", hidden:""});
   const debug = el("ul", {class:"live-game-debug", "aria-label":"Controller and Mushroom", hidden:""});
+  const health = el("p", {class:"muted", "aria-label":"Fleet health", hidden:""});
   const hosts = el("ul", {class:"live-game-debug", "aria-label":"Java benchmark hosts", hidden:""});
   const element = el("section", {class:"live-gameplay"},
     el("div", {class:"heading-row"}, el("h2", {}, "Live gameplay"), timestamp),
-    hosts,
+    hosts, health,
     el("div", {class:"live-game-controls"}, selector, toggle),
     thinking, screen, debug, status);
 
@@ -100,6 +101,9 @@ export function createLiveViews({el, api}) {
       const previous = views.find(view => view.id === selected);
       views = response.views;
       showHosts(response.hosts ?? []);
+      health.hidden = !(response.health ?? []).length;
+      health.textContent = health.hidden ? "" : "Dumb-seconds per logged hour · "
+        + response.health.map(row => `${row.host}: ${row.dumb_seconds_per_hour}s (${row.runs} runs)`).join(" · ");
       const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
         listVersion = signature;

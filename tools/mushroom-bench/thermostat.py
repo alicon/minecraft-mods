@@ -1,11 +1,12 @@
 """Measure exploration and request the next autonomous convergence review."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import groupby
 import json
 
 import bet_queue
+from postmortem_metrics import drill_for, recent_kinds
 from fixtures import read_json
 from information_value import information
 from java_information import JAVA_LANES
@@ -121,11 +122,13 @@ def cycle(db, as_of, *, dry_run=False):
     entropy = (samples['uncertain_share'] + diversity + world_diversity) / 3
     empty = previous.get('empty_cycles', 0) + 1 if promotions == 0 else 0
     stalled_since = previous.get('stalled_since', hour) if empty > 1 else hour
+    findings = dict(recent_kinds(db, (as_of - timedelta(days=1)).isoformat(), as_of.isoformat()))
     snapshot = {**samples, 'hour': hour, 'measured_at': end, 'temperature': round(temperature, 3), 'entropy': round(entropy, 3),
                 'active_mechanisms': mechanisms, 'world_diversity': world_diversity,
                 'world_biomes_per_hour': hourly['biomes_sampled'], 'world_scenarios_per_hour': hourly['scenarios_sampled'],
                 'states': dict(Counter(row['state'] for row in bets)), 'in_flight': len(active),
-                'gates_completed': gates, 'promotions': promotions, 'empty_cycles': empty, 'stalled_since': stalled_since}
+                'gates_completed': gates, 'promotions': promotions, 'empty_cycles': empty, 'stalled_since': stalled_since,
+                'postmortem_kinds': findings, 'dojo_focus': drill_for(findings)}
     if not dry_run:
         db.execute('INSERT INTO improvement_cycle VALUES (?, ?)', (hour, json.dumps(snapshot, sort_keys=True)))
     return snapshot
@@ -138,11 +141,13 @@ def review_triggers(snapshot):
         active_issues = ','.join(map(str, snapshot.get('active_issues', ())))
         key = f'candidate-floor:{hour}:{active_issues}'
         triggers.append({'key': key, 'kind': 'candidate-floor',
-                         'minimum': FLOOR, 'in_flight': count})
+                         'minimum': FLOOR, 'in_flight': count, 'postmortem_kinds': snapshot.get('postmortem_kinds', {})})
     if snapshot['entropy'] < snapshot['temperature'] or snapshot['empty_cycles'] >= 2:
         triggers.append({'key': f'exploration-thermostat:{hour}', 'kind': 'exploration-thermostat',
                          'structural': True, 'temperature': snapshot['temperature'],
-                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles']})
+                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles'],
+                         'postmortem_kinds': snapshot.get('postmortem_kinds', {}),
+                         'dojo_focus': snapshot.get('dojo_focus')})
     return triggers
 
 

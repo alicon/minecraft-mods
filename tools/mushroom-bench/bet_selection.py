@@ -166,8 +166,8 @@ def rebaseline(home, repo, row):
     if digest := installed_walk_profile(home, lane).get('baritone_sha256'):
         artifact = home / 'mac-runtime' / f'baritone-{digest}.jar'
         profile_args = ['--baritone-jar', str(artifact)]
-    subprocess.run([sys.executable, str(repo / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
-                    'run', '--host', lane, '--revision', revision, '--baseline', '--slot-wait', '3600',
+    subprocess.run([sys.executable, str(Path(__file__).with_name('bench.py')), '--qa-home', str(home),
+                    'run', '--host', lane, '--revision', revision, '--baseline', '--after-promotion', '--slot-wait', '3600',
                     *profile_args],
                    cwd=repo, check=True, stdin=subprocess.DEVNULL)
     if not path.is_file():
