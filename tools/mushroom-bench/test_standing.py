@@ -103,6 +103,7 @@ class StandingBacklogTests(unittest.TestCase):
             backlog.archives = {revision: (root / 'archive', 'digest')}
             backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
             backlog.guard_digest = None
+            backlog.observer_thread = None
             backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
             write_json(backlog.creative.selection_path, {
                 'catalog_version': backlog.creative.version, 'cycle': 42,
