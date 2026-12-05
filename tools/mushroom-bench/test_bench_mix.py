@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work
 from dojo_jobs import DRILLS
-from dojo_order import PRIMARY_MOVEMENT, wave
+from dojo_order import FIRST_DRILLS, FOUNDATIONS, wave
 from fixtures import now, write_json
 from worker import admit_workers
 
@@ -18,11 +18,11 @@ class WorkMixTest(unittest.TestCase):
         self.assertEqual(Counter(partition(11, TRAINING_FIRST)), {'dojo': 6, 'exam': 3, 'exploration': 2})
         self.assertIsNone(mix({'bench_work_mix': TRAINING_FIRST}, 'windows'))
         first = wave(DRILLS, {}, ['eat'], 5, 12, 4, 0)
-        self.assertEqual(tuple(name for name, _ in first[:5]), PRIMARY_MOVEMENT)
-        self.assertEqual(len(first), 15)
-        known = {name: {'baseline_count': 12} for name in PRIMARY_MOVEMENT}
+        self.assertEqual(tuple(name for name, _ in first[:3]), FOUNDATIONS)
+        self.assertEqual(len(first), 9)
+        known = {name: {'baseline_count': 12} for name in FOUNDATIONS}
         next_phase = wave(DRILLS, known, ['zombie'], 5, 12, 4, 0)
-        self.assertEqual({DRILLS[name]['group'] for name, _ in next_phase}, {'gathering', 'crafting'})
+        self.assertEqual(tuple(name for name, _ in next_phase[:len(FIRST_DRILLS)]), FIRST_DRILLS)
 
     def test_training_admits_own_seats_while_an_exam_waits(self):
         with TemporaryDirectory() as folder:

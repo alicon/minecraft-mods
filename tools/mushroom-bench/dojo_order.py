@@ -1,16 +1,19 @@
 """Select a bounded curriculum wave before starting another family of skills."""
 
+FOUNDATIONS = ('walk', 'log', 'survive')
+FIRST_DRILLS = ('tree', 'ledge', 'gap', 'zombie', 'skeleton', 'creeper', 'hole', 'pet-terrain', 'safe-descent')
 PRIMARY_MOVEMENT = ('walk', 'parkour', 'climb', 'tunnel', 'swim')
 
 
 def stages(drills):
+    ordered = (*FOUNDATIONS, *FIRST_DRILLS)
+    movement = tuple(name for name in PRIMARY_MOVEMENT if name not in ordered)
+    remaining = set(ordered) | set(movement)
     groups = tuple(
-        tuple(name for name, item in drills.items() if item['group'] in groups)
-        for groups in (('gathering', 'crafting'), ('combat',), ('survival',), ('pet',))
+        tuple(name for name, item in drills.items() if item['group'] in groups and name not in remaining)
+        for groups in (('gathering', 'crafting'), ('combat',), ('survival',), ('pet',), ('movement',))
     )
-    extra_movement = tuple(name for name, item in drills.items()
-                           if item['group'] == 'movement' and name not in PRIMARY_MOVEMENT)
-    return (PRIMARY_MOVEMENT, *groups, extra_movement)
+    return (FOUNDATIONS, FIRST_DRILLS, movement, *groups)
 
 
 def wave(drills, known, focus, seats, minimum, tries, hour):

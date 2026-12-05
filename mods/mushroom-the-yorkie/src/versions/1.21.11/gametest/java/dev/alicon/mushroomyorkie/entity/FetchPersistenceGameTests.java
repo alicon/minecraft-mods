@@ -303,7 +303,7 @@ public final class FetchPersistenceGameTests {
 		var drills = java.util.List.of("climb", "tunnel", "swim", "row", "clutch", "tree", "nearest-tree",
 				"vein", "strip-branch", "lava-dig", "stone-tools", "torches", "smelt", "zombie", "skeleton",
 				"creeper", "night-group", "shield", "eat", "light", "shelter", "retreat", "pet-terrain",
-				"pet-water", "pet-fire", "regroup");
+				"pet-water", "pet-fire", "regroup", "log", "ledge", "hole", "safe-descent");
 		for (String drill : drills) {
 			var lesson = new ExpeditionDojoLesson(world, player, center, new java.util.Random(301), drill, 5);
 			try {

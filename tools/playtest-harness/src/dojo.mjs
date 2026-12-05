@@ -14,8 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { keepIfBest, recordTry } from './dojo-clip.mjs';
-import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
-import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
+import { DEFAULT_SCHEDULES, MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -30,23 +29,23 @@ const DRILLS = {
   ...Object.fromEntries(lessons.map(([id, entry]) =>
     [id, { production: PRODUCTION_LESSON, space: LESSON_SPACE[id] ?? LESSON_SPACE[entry.group] ?? {}, run: lessonTry }])),
   walk: { production: PRODUCTION_WALK, space: WALK_SPACE, run: walkTry },
-  log: { production: PRODUCTION_LOG, space: LOG_SPACE, run: logTry },
   survive: { production: PRODUCTION_SURVIVE, space: SURVIVE_SPACE, run: surviveTry },
-  parkour: { production: AGILITY, space: PARKOUR_SPACE, run: parkourTry },
+  parkour: { production: { ...AGILITY, sprintLead: 5 }, space: PARKOUR_SPACE, run: parkourTry },
+  gap: { production: { ...AGILITY, sprintLead: 5 }, space: PARKOUR_SPACE, run: parkourTry },
 };
 
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const report = dirname(statusFile);
-const { drill, seed: arenaSeed, tries, level: requestedLevel } = dojoIdentity(process.env);
+const { drill, seed: arenaSeed, tries, level: requestedLevel, tunePairs } = dojoIdentity(process.env);
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
-const mode = process.env.MUSHROOM_DOJO_MODE ?? 'fixed';
+const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
 const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : 'production');
-const statePath = process.env.MUSHROOM_DOJO_STATE;
+const statePath = process.env.MUSHROOM_DOJO_STATE ?? (tunePairs ? join(report, 'dojo-tuning.json') : undefined);
 assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
 
 const configFile = new URL('../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json', import.meta.url);
@@ -180,10 +179,15 @@ async function fixed() {
 
 async function anneal() {
   const saved = await readIfPresent(statePath);
-  const state = saved ? JSON.parse(saved)
-    : newState({ drill, production, batch: Number(process.env.MUSHROOM_DOJO_BATCH ?? 4) });
+  const previous = saved ? JSON.parse(saved) : null;
+  const batch = Number(process.env.MUSHROOM_DOJO_BATCH ?? tunePairs ?? 100);
+  assert.ok(Number.isInteger(batch) && batch >= 2, 'The Dojo needs at least two matched pairs');
+  const state = previous?.singleKnob && previous.batch === batch
+    ? previous : newState({ drill, production, batch, schedules: [DEFAULT_SCHEDULES[0]] });
+  state.singleKnob = true;
+  assert.ok(tries >= state.batch * 2, 'The session must allow one complete paired round');
   state.maxLevel = levelCap;
-  state.level = Math.min(state.level ?? 1, levelCap);
+  state.level = Math.min(state.round ? state.level : requestedLevel, levelCap);
   while (attempt + state.batch * 2 <= tries) {
     const plan = planRound(state, space);
     const chain = state.chains[plan.chain];
@@ -199,8 +203,10 @@ async function anneal() {
         candidateScores.push(challenger.score);
       }
     }
-    if (incumbentScores.length === 0) {
+    if (incumbentScores.length !== state.batch) {
       state.nextArena += plan.arenas.length;
+      await writeAtomic(statePath, JSON.stringify(state, null, 2));
+      await say(`Round voided · ${incumbentScores.length}/${state.batch} matched pairs scored`);
       continue;
     }
     const verdict = finishRound(state, plan, incumbentScores, candidateScores);
@@ -266,7 +272,7 @@ async function runPair(key, firstParams, firstArm, secondParams, secondArm, leve
   }
   const [a, b] = [results[firstArm], results[secondArm]];
   if (!a || !b) return [null, null];
-  if (a.fingerprint !== b.fingerprint || String(a.start) !== String(b.start)) {
+  if (!a.fingerprint || a.fingerprint !== b.fingerprint || String(a.start) !== String(b.start)) {
     await say(`Dropped pair on arena ${key}: the two arms saw different terrain`);
     return [null, null];
   }

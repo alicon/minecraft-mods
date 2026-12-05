@@ -50,6 +50,10 @@ final class ExpeditionParkourCourse {
 	private Vec3 previousDog;
 
 	ExpeditionParkourCourse(MinecraftServer server, UUID ownerId, BlockPos center, Random random, int level, boolean companion) {
+		this(server, ownerId, center, random, level, companion, false);
+	}
+
+	ExpeditionParkourCourse(MinecraftServer server, UUID ownerId, BlockPos center, Random random, int level, boolean companion, boolean singleGap) {
 		var world = server.overworld();
 		var owner = server.getPlayerList().getPlayer(ownerId);
 		int x = center.getX() + 8;
@@ -63,18 +67,18 @@ final class ExpeditionParkourCourse {
 		int along = 5;
 		int height = 0;
 		int lane = 0;
-		int count = Math.min(6 + level, 15);
+		int count = singleGap ? 1 : Math.min(6 + level, 15);
 		// Every harder feature appears once before any can repeat. Order and gaps remain seed-dependent.
 		var features = new ArrayList<>(List.of(FEATURES).subList(0, Math.min(FEATURES.length, level + 2)));
 		java.util.Collections.shuffle(features, random);
 		for (int index = 0; index < count; index++) {
-			String kind = features.get(index % features.size());
+			String kind = singleGap ? "gap" : features.get(index % features.size());
 			int gap = switch (kind) {
 				case "ladder", "vines" -> 0;
 				case "head-hitter", "slab", "fence", "corner" -> 1;
 				case "sprint" -> level >= 7 ? 4 : 2;
 				case "water-drop" -> 2;
-				default -> 1 + random.nextInt(Math.min(3, level));
+				default -> 1 + random.nextInt(Math.min(singleGap ? 4 : 3, level));
 			};
 			int next = along + gap + 1;
 			int nextLane = kind.equals("corner") ? lane + (random.nextBoolean() ? 1 : -1) : lane;

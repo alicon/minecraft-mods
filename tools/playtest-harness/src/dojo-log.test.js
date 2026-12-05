@@ -1,41 +1,26 @@
-const assert = require('node:assert/strict');
-const test = require('node:test');
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { LOG_DEFAULTS, reachLog } from './dojo-log.mjs';
 
-let log;
-test.before(async () => {
-  log = await import('./dojo-log.mjs');
-});
-
-test('production knobs match the harvest defaults and fit the search space', () => {
-  for (const [key, dim] of Object.entries(log.LOG_SPACE)) {
-    const value = log.PRODUCTION_LOG[key];
-    assert.ok(Number.isFinite(value), key);
-    assert.ok(value >= dim.min && value <= dim.max, `${key}=${value}`);
-  }
-});
-
-test('collecting beats not collecting and faster beats slower', () => {
-  assert.equal(log.logScore({ collected: false, ticks: 10 }), 0);
-  assert.ok(log.logScore({ collected: true, ticks: 1199 }) >= 60);
-  assert.ok(log.logScore({ collected: true, ticks: 100 }) > log.logScore({ collected: true, ticks: 900 }));
-});
-
-test('a try that expires or errors scores zero and never throws', async () => {
-  let time = 0;
+test('direct log approach stops near the log without cutting it', async () => {
   const calls = [];
-  const action = async name => {
-    calls.push(name);
-    if (name === 'observe') {
-      time += 400;
-      return { gameTime: time, position: { x: 0, y: 64, z: 0 }, inWorld: true, onGround: true, health: 20 };
-    }
-    if (name === 'scan_blocks') return { matches: [] };
-    if (name === 'get_entities') return { entities: [] };
-    return {};
+  const action = async (name, args) => { calls.push([name, args]); };
+  const arena = { start: [0, 60, 0], target: [7, 60, 0], variant: 'leaves' };
+  await reachLog(action, arena, { position: { x: 0.5, y: 60, z: 0.5 } }, LOG_DEFAULTS, {});
+  assert.deepEqual(calls, [['go_to', { pos: arena.target, maxTicks: 28, stopDistance: 1.6 }]]);
+});
+
+test('dig approach clears leaves in the direction of the log and preserves other blocks', async () => {
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: 4.5, y: 60, z: 0.5 } };
+    if (name === 'get_blocks') return { cells: [
+      { x: 5, y: 60, z: 0, b: 'minecraft:oak_leaves' },
+      { x: 5, y: 61, z: 0, b: 'minecraft:oak_log' },
+    ] };
+    if (name === 'break_block') broken.push(args.pos);
   };
-  const outcome = await log.logTry(action, {}, { ...log.PRODUCTION_LOG, maxScouting: 48, searchLimit: 32 });
-  assert.equal(outcome.collected, false);
-  assert.match(outcome.reason, /^(timeout|gave_up|error: )/);
-  assert.ok(calls.includes('stop') || outcome.reason === 'gave_up');
-  assert.equal(outcome.score, 0);
+  const arena = { start: [0, 60, 0], target: [7, 60, 0], variant: 'leaves' };
+  await reachLog(action, arena, {}, { ...LOG_DEFAULTS, logRoute: 'dig' }, {});
+  assert.deepEqual(broken, [[5, 60, 0]]);
 });

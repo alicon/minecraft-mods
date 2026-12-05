@@ -1,4 +1,4 @@
-// Skill dojo (#301) drill 6: survive 30 seconds of night with hostile mobs nearby, a stone sword
+// Skill dojo (#301) drill 6: survive a short night encounter with hostile mobs nearby, a stone sword
 // and four cooked beef. Uses the production retreat and meal routines; knobs default to production.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { eatExpeditionMeal, retreatFromNearbyMob } from './expedition-home.mjs';
@@ -8,6 +8,7 @@ export const PRODUCTION_SURVIVE = Object.freeze({
   warningDistance: 7,
   creeperWarning: 16,
   skeletonWarning: 7,
+  retreatAt: 12,
   eatAt: 16, // eat when food is at or below this
   eatSafeRadius: 12, // only eat when no threat is this close
   holdSword: false,
@@ -18,6 +19,7 @@ export const SURVIVE_SPACE = Object.freeze({
   warningDistance: { type: 'int', min: 3, max: 16 },
   creeperWarning: { type: 'int', min: 6, max: 24 },
   skeletonWarning: { type: 'int', min: 3, max: 24 },
+  retreatAt: { type: 'int', min: 4, max: 19 },
   eatAt: { type: 'int', min: 6, max: 19 },
   eatSafeRadius: { type: 'int', min: 3, max: 16 },
   holdSword: { type: 'bool' },
@@ -26,8 +28,8 @@ export const SURVIVE_SPACE = Object.freeze({
 const TRY_TICKS = 600;
 const MEAL = 'minecraft:cooked_beef';
 
-export function surviveScore({ survived, health, aliveTicks }) {
-  if (!survived) return Math.round(40 * Math.min(1, aliveTicks / TRY_TICKS) * 10) / 10;
+export function surviveScore({ survived, health, aliveTicks, durationTicks = TRY_TICKS }) {
+  if (!survived) return Math.round(40 * Math.min(1, aliveTicks / durationTicks) * 10) / 10;
   return Math.round((60 + 2 * Math.max(0, Math.min(20, health))) * 10) / 10;
 }
 
@@ -40,16 +42,18 @@ export async function surviveTry(action, arena, params) {
   }
   let player = await action('observe');
   const begin = player.gameTime;
+  const durationTicks = arena.duration_ticks ?? TRY_TICKS;
   const startHealth = player.health;
   const visited = [];
   const rejected = new Set();
   let retreats = 0;
   let meals = 0;
   let lowest = player.health;
-  while (player.inWorld && !player.dead && player.gameTime - begin < TRY_TICKS) {
+  while (player.inWorld && !player.dead && player.gameTime - begin < durationTicks) {
     lowest = Math.min(lowest, player.health);
+    const warning = player.health <= params.retreatAt ? Math.max(12, params.warningDistance) : params.warningDistance;
     if (await retreatFromNearbyMob(action, player, visited, rejected,
-      params.warningDistance, params.creeperWarning, params.skeletonWarning)) {
+      warning, params.creeperWarning, params.skeletonWarning)) {
       retreats++;
     } else if (player.food <= params.eatAt
         && !player.threats?.some(threat => threat.distance <= params.eatSafeRadius)) {
@@ -60,7 +64,8 @@ export async function surviveTry(action, arena, params) {
   const survived = Boolean(player.inWorld && !player.dead);
   const outcome = {
     survived, health: survived ? player.health : 0, startHealth, lowest: Math.min(lowest, player.health ?? 0),
-    aliveTicks: Math.min(TRY_TICKS, (player.gameTime ?? begin) - begin), retreats, meals,
+    durationTicks, aliveTicks: Math.min(durationTicks, (player.gameTime ?? begin) - begin),
+    healthLost: startHealth - (survived ? Math.min(lowest, player.health) : 0), retreats, meals,
   };
   await action('set_reflexes', { autoDefend: false, chargeRanged: false, autoEat: true }).catch(() => {});
   return { ...outcome, score: surviveScore(outcome) };

@@ -31,7 +31,7 @@ function gaussian(random) {
 }
 
 /** Mutates params. T in [0, 1]: probability and size of each change grow with temperature. */
-export function propose(params, space, temperature, random) {
+export function propose(params, space, temperature, random, singleKnob = false) {
   const keys = Object.keys(space);
   const rate = 0.15 + 0.6 * temperature;
   const next = { ...params };
@@ -47,7 +47,7 @@ export function propose(params, space, temperature, random) {
     const value = Math.min(dim.max, Math.max(dim.min, params[key] + step));
     return dim.type === 'int' ? Math.round(value) : Math.round(value * 100) / 100;
   };
-  for (const key of keys) if (random() < rate) next[key] = mutate(key);
+  if (!singleKnob) for (const key of keys) if (random() < rate) next[key] = mutate(key);
   // Always move somewhere: a no-op proposal would waste a paired round.
   for (let guard = 0; keys.every(key => next[key] === params[key]) && guard < 20; guard++) {
     const key = keys[Math.floor(random() * keys.length)];
@@ -105,7 +105,7 @@ export function planRound(state, space) {
   const random = rng(state.seed * 7919 + state.round);
   const index = pickChain(state);
   const chain = state.chains[index];
-  const candidate = propose(chain.incumbent, space, chain.temperature, random);
+  const candidate = propose(chain.incumbent, space, chain.temperature, random, state.singleKnob);
   const arenas = Array.from({ length: state.batch }, (_, i) => state.nextArena + i);
   return { round: state.round, chain: index, incumbent: chain.incumbent, candidate, arenas };
 }
@@ -119,7 +119,10 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   const incumbent = mean(incumbentScores);
   const candidate = mean(candidateScores);
   const delta = candidate - incumbent;
-  const accepted = accept(delta, chain.temperature, random);
+  const evidence = state.singleKnob ? pairedSummary(incumbentScores, candidateScores) : null;
+  const accepted = state.singleKnob
+    ? evidence.n === state.batch && evidence.ci95?.[0] > 0
+    : accept(delta, chain.temperature, random);
   const before = chain.temperature;
   chain.rounds++;
   if (accepted) {
@@ -150,14 +153,17 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   const ranked = Object.values(state.stats)
     .filter(record => record.level === (state.level ?? 1) && record.n >= MIN_SAMPLES)
     .sort((a, b) => b.sum / b.n - a.sum / a.n);
-  if (ranked.length) {
+  if (state.singleKnob) {
+    state.best = { params: accepted ? plan.candidate : plan.incumbent, score: accepted ? candidate : incumbent,
+      samples: incumbentScores.length, level: state.level, chain: chain.name };
+  } else if (ranked.length) {
     const top = ranked[0];
     state.best = { params: top.params, score: top.sum / top.n, samples: top.n, level: top.level, chain: chain.name };
   }
   state.history.push({
     round: plan.round, chain: chain.name, temperatureBefore: Math.round(before * 1000) / 1000,
     temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted,
-    arenas: plan.arenas, candidateParams: plan.candidate,
+    arenas: plan.arenas, candidateParams: plan.candidate, ...(evidence ? { evidence } : {}),
   });
   state.round++;
   state.nextArena += plan.arenas.length;

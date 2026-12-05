@@ -131,3 +131,20 @@ test('the bandit tries every chain once before favoring gains', () => {
   state.chains[1].gain = 50;
   assert.equal(pickChain(state), 1);
 });
+
+test('practice changes one knob and only retains a complete matched improvement', () => {
+  const { newState, planRound, finishRound } = anneal;
+  const production = { turn: false, sprint: false };
+  const state = newState({ drill: 'walk', production, batch: 100 });
+  state.singleKnob = true;
+  state.maxLevel = 1;
+  const plan = planRound(state, { turn: { type: 'bool' }, sprint: { type: 'bool' } });
+  assert.equal(Object.keys(production).filter(key => production[key] !== plan.candidate[key]).length, 1);
+  const base = Array(100).fill(72);
+  assert.equal(finishRound(state, plan, base, Array(100).fill(72)).accepted, false);
+  assert.deepEqual(state.best.params, production);
+  const drift = { ...plan, round: 1 };
+  assert.equal(finishRound(state, drift, base.slice(1), Array(99).fill(79)).accepted, false);
+  assert.equal(finishRound(state, { ...plan, round: 2 }, base, Array(100).fill(79)).accepted, true);
+  assert.deepEqual(state.best.params, plan.candidate);
+});

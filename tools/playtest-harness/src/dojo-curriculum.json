@@ -120,7 +120,7 @@
       "arena": "lesson"
     },
     "log": {
-      "title": "Collect a log",
+      "title": "Reach a log",
       "group": "gathering",
       "max_level": 5,
       "failure": [
@@ -128,7 +128,7 @@
         "log shortage",
         "tree"
       ],
-      "arena": "log"
+      "arena": "lesson"
     },
     "tree": {
       "title": "Fell a whole tree",
@@ -283,7 +283,8 @@
         "owner death",
         "player died",
         "low hp",
-        "starv"
+        "starv",
+        "crystal-unsafe"
       ],
       "arena": "survive"
     },
@@ -378,6 +379,48 @@
         "pet missing",
         "companion lost",
         "dog lost"
+      ],
+      "arena": "lesson"
+    },
+    "ledge": {
+      "title": "Step up a two-block ledge",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "ledge",
+        "climb",
+        "stuck"
+      ],
+      "arena": "lesson"
+    },
+    "gap": {
+      "title": "Land a one-to-four-block jump",
+      "group": "movement",
+      "max_level": 4,
+      "failure": [
+        "gap",
+        "fall damage"
+      ],
+      "arena": "parkour"
+    },
+    "hole": {
+      "title": "Climb out of a three-deep hole",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "hole",
+        "stuck"
+      ],
+      "arena": "lesson"
+    },
+    "safe-descent": {
+      "title": "Descend forty blocks safely",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "fell",
+        "lava",
+        "quarry"
       ],
       "arena": "lesson"
     }

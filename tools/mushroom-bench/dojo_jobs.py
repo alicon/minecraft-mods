@@ -27,7 +27,7 @@ def installed(revision):
                                         cwd=ROOT, text=True).strip())
 
 
-def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None):
+def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None):
     from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
@@ -35,11 +35,15 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         raise ValueError('The revision does not contain the curriculum runtime')
     if lane == 'linux':
         prepare_linux_revisions(qa, bridge_source or production_pin(qa, lane), [revision])
+    if tune_pairs is not None and not (2 <= tune_pairs and count % (2 * tune_pairs) == 0):
+        raise ValueError('A tuning session must contain one or more complete pairs of arms')
     segments = {}
     roster = {}
     for name, profile in profiles.items():
         marker = f"Dojo {profile['drill']} finished "
         launch_id = f"dojo-{profile['drill']}-level-{profile['level']}-tries-{count}"
+        if tune_pairs:
+            launch_id += f'-tune-{tune_pairs}'
         segments[name] = {'id': launch_id, 'stage': 'dojo', 'start': {'kind': 'fresh', 'origin': 'assisted'},
                           'max_ticks': count * 1_500 + 400,
                           'pass': {'status': 'finished', 'native_markers': [marker],
@@ -182,6 +186,21 @@ def import_sessions(qa, directory, plan, profiles, result):
     for name, profile in profiles.items():
         drill = profile['drill']
         for item in result['segments'][name]['runs']:
+            if plan.get('tune_pairs'):
+                report = Path(item['report'])
+                rows = list(rows_in(report / 'dojo-results.jsonl'))
+                tuning = report / 'dojo-tuning.json'
+                entry = {'drill': drill, 'seed': item['seed'], 'report': str(report)}
+                if item['outcome'] == 'pass' and tuning.is_file():
+                    result_path = directory / drill / f"{item['seed']}-tuning.json"
+                    result_path.parent.mkdir(parents=True, exist_ok=True)
+                    state = read_json(tuning)
+                    write_json(result_path, state)
+                    entry.update(tries=len(rows), rounds=state['round'], tuning=str(result_path))
+                else:
+                    entry.update(error=f"Tuning session incomplete ({item['outcome']})", scored=len(rows))
+                evidence.append(entry)
+                continue
             try:
                 rows = native_rows(result, item, drill, profile['level'], plan['count'])
             except ValueError as failure:
@@ -227,7 +246,7 @@ def cohort(qa, directory):
             if checkpoint.exists():
                 evidence = read_json(checkpoint)
             else:
-                result = run_sessions(qa, revision, lane, profiles, plan['count'])
+                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'))
                 evidence = import_sessions(qa, directory, plan, profiles, result)
                 write_json(checkpoint, evidence)
             history.extend(evidence)

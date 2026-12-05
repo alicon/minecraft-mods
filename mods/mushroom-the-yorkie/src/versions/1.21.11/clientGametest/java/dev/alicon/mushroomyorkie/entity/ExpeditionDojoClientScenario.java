@@ -44,7 +44,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class ExpeditionDojoClientScenario {
 	private static final int TRY_TIMEOUT_TICKS = 2_400;
 	private static final int SITE_ATTEMPTS = 40;
-	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)");
+	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)(?:-tune-[0-9]+)?");
 
 	private ExpeditionDojoClientScenario() {
 	}
@@ -54,7 +54,6 @@ final class ExpeditionDojoClientScenario {
 		boolean scopedBatch = identity.matches();
 		String drill = env("MUSHROOM_DOJO_DRILL", scopedBatch ? identity.group(1) : "walk");
 		if (!drill.matches("[a-z][a-z-]{1,23}")) throw new AssertionError("Unknown dojo drill " + drill);
-		boolean nativeLesson = !List.of("walk", "log", "survive", "parkour").contains(drill);
 		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", scopedBatch ? identity.group(3) : "30"));
 		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
 		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", env("MUSHROOM_EXPEDITION_SEED", "301")));
@@ -91,7 +90,7 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			if ("parkour".equals(drill) || nativeLesson) {
+			if (!List.of("walk", "survive").contains(drill)) {
 				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill);
 				continue;
 			}
@@ -101,7 +100,6 @@ final class ExpeditionDojoClientScenario {
 				var saved = SNAPSHOTS.get(snapshotKey);
 				if (saved != null) saved.restore(minecraft.overworld());
 				String placed = switch (drill) {
-					case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
 					case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
 					default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
 				};
@@ -151,9 +149,10 @@ final class ExpeditionDojoClientScenario {
 			BlockPos center, Random random, int attempt, int key, int difficulty, String drill) throws IOException {
 		int level = Math.min(10, difficulty);
 		boolean companion = "1".equals(env("MUSHROOM_DOJO_PARKOUR_DOG", "0"));
-		boolean parkour = "parkour".equals(drill);
+		boolean gap = "gap".equals(drill);
+		boolean parkour = gap || "parkour".equals(drill);
 		var course = parkour ? server.computeOnServer(minecraft ->
-				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion)) : null;
+				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion, gap)) : null;
 		var lesson = parkour ? null : server.computeOnServer(minecraft ->
 				new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
 						center, random, drill, Math.min(5, level)));
@@ -170,6 +169,7 @@ final class ExpeditionDojoClientScenario {
 			atomicWrite(live, server.computeOnServer(observe::apply).toString());
 			var layout = parkour ? course.layout(attempt, key, level)
 					: server.computeOnServer(minecraft -> lesson.layout(attempt, key));
+			layout.addProperty("drill", drill);
 			atomicWrite(dir.resolve("dojo-arena-" + attempt + ".json"), layout.toString());
 			Path done = dir.resolve("dojo-done-" + attempt);
 			for (int tick = 0; !Files.exists(done); tick++) {
@@ -227,29 +227,6 @@ final class ExpeditionDojoClientScenario {
 		return null;
 	}
 
-	/** Level 1 starts anywhere; higher levels start farther from the nearest tree. */
-	private static String placeLogArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
-			int difficulty, int radius, BlockPos spawn) {
-		double minNearest = difficulty <= 1 ? 0 : 8 * (difficulty - 1);
-		var level = minecraft.overworld();
-		var owner = minecraft.getPlayerList().getPlayer(ownerId);
-		for (int site = 0; site < SITE_ATTEMPTS; site++) {
-			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
-					spawn.getZ() + random.nextInt(-radius, radius + 1));
-			if (start == null) continue;
-			double nearest = nearestLog(minecraft.overworld(), start);
-			if (minNearest > 0 && nearest >= 0 && nearest < minNearest) continue;
-			owner.getInventory().clearContent();
-			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
-			owner.setHealth(owner.getMaxHealth());
-			owner.getFoodData().setFoodLevel(20);
-			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
-			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"log\",\"start\":[%d,%d,%d],\"nearestLog\":%s,\"level\":%d,\"biome\":\"%s\"}")
-					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(), Math.round(nearest * 10) / 10.0, difficulty, biome);
-		}
-		return null;
-	}
-
 	private static final Pattern START = Pattern.compile("\"start\":\\[(-?\\d+),(-?\\d+),(-?\\d+)\\]");
 
 	/** Recent arenas, so both arms of a pair play the same terrain. Small: arms of a pair run back to back. */
@@ -272,6 +249,8 @@ final class ExpeditionDojoClientScenario {
 		owner.removeAllEffects();
 		owner.setDeltaMovement(Vec3.ZERO);
 		owner.setAirSupply(owner.getMaxAirSupply());
+		owner.setYRot(0);
+		owner.setXRot(0);
 		owner.resetFallDistance();
 	}
 
@@ -313,8 +292,7 @@ final class ExpeditionDojoClientScenario {
 			List.of(EntityType.ZOMBIE, EntityType.SKELETON, EntityType.SPIDER, EntityType.CREEPER);
 
 	/**
-	 * Night on natural terrain with hostile mobs 9-14 blocks out, a stone sword and a little food.
-	 * Level 1: one or two mobs, 14 health, 14 food. Each level adds a mob and takes away 2 health.
+	 * Short night encounter on natural terrain with a nearby hostile, low health and low food.
 	 */
 	private static String placeSurviveArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
 			int difficulty, int radius, BlockPos spawn) {
@@ -330,11 +308,11 @@ final class ExpeditionDojoClientScenario {
 			List<Mob> mobs = new ArrayList<>();
 			for (int i = 0; i < count; i++) {
 				double angle = random.nextDouble() * Math.PI * 2;
-				int d = 9 + random.nextInt(6);
+				int d = i == 0 ? 3 + random.nextInt(3) : 7 + random.nextInt(5);
 				BlockPos at = dryFeet(level, start.getX() + (int) Math.round(Math.cos(angle) * d),
 						start.getZ() + (int) Math.round(Math.sin(angle) * d));
 				if (at == null) continue;
-				var type = NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
+				var type = i == 0 ? EntityType.ZOMBIE : NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
 				Mob mob = Objects.requireNonNull(type.create(level, EntitySpawnReason.TRIGGERED));
 				if (type == EntityType.SKELETON) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
 				mob.setPos(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
@@ -348,25 +326,15 @@ final class ExpeditionDojoClientScenario {
 			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			owner.setHealth(Math.max(6, 14 - 2 * (difficulty - 1)));
-			owner.getFoodData().setFoodLevel(14);
+			owner.getFoodData().setFoodLevel(9 + random.nextInt(4));
+			owner.getFoodData().setSaturation(0);
 			for (var mob : mobs) level.addFreshEntity(mob);
 			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
-			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"level\":%d,\"biome\":\"%s\"}")
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"duration_ticks\":%d,\"level\":%d,\"biome\":\"%s\"}")
 					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(),
-							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), difficulty, biome);
+							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), 180 + 20 * difficulty, difficulty, biome);
 		}
 		return null;
-	}
-
-	/** Nearest log within 24 blocks (analysis and level gating only; the controller must find it itself), or -1. */
-	private static double nearestLog(net.minecraft.server.level.ServerLevel level, BlockPos start) {
-		double nearest = -1;
-		for (var pos : BlockPos.betweenClosed(start.offset(-24, -8, -24), start.offset(24, 16, 24))) {
-			if (!level.getBlockState(pos).is(BlockTags.LOGS)) continue;
-			double d = Math.sqrt(pos.distSqr(start));
-			if (nearest < 0 || d < nearest) nearest = d;
-		}
-		return nearest;
 	}
 
 	/** The air block above dry, solid, non-leaf ground, or null for water, lava and canopy. */
