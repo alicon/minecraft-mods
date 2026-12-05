@@ -1,71 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 // Skill dojo (#301) drill 1: walk to a gold marker about 20 blocks away on natural terrain.
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
-import { canHopToward, hopToward } from './expedition-unstuck.mjs';
-import { useShelterDoor } from './expedition-shelter.mjs';
-
-const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
-const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
-
-/** Breaks a soft blocking block and the one above it (head room), so the walk can tunnel straight on. */
-export async function digThrough(action, result) {
-  const match = BLOCKED_AT.exec(String(result?.reason ?? ''));
-  if (!match || !SOFT.test(match[1])) return false;
-  const [x, y, z] = match.slice(2).map(Number);
-  const broken = (await action('break_block', { pos: [x, y, z], maxTicks: 30 }))?.broken;
-  if (broken) await action('break_block', { pos: [x, y + 1, z], maxTicks: 30 }).catch(() => null);
-  return Boolean(broken);
-}
-
-const TOOLS = [
-  [/(?:dirt|grass_block|podzol|mycelium|sand|gravel|clay|snow|mud|soul)/, /_shovel$/],
-  [/(?:stone|cobble|andesite|diorite|granite|deepslate|tuff|terracotta|sandstone|ore|calcite)/, /_pickaxe$/],
-  [/(?:_log|_wood|planks|_stem)/, /_axe$/],
-];
-
-/** Puts the right tool for `block` in hand if the hotbar has one; returns whether one was found. */
-export async function holdToolFor(action, block) {
-  const wanted = TOOLS.find(([pattern]) => pattern.test(block))?.[1];
-  if (!wanted) return false;
-  const inventory = await action('get_inventory').catch(() => null);
-  const slot = inventory?.slots?.find(stack => stack.slot < 9 && wanted.test(stack.id ?? ''))?.slot;
-  if (!Number.isInteger(slot)) return false;
-  await action('select_slot', { slot });
-  return true;
-}
-
-/**
- * The player's trick for a wall two blocks high: mine the top block (and the head room above it), so the
- * bottom block becomes a one-block step, then hop up onto it. Climbs instead of tunnelling.
- */
-export async function carveStep(action, result, feetY, toward) {
-  const match = BLOCKED_AT.exec(String(result?.reason ?? ''));
-  if (!match) return false;
-  const [x, , z] = match.slice(2).map(Number);
-  const block = match[1];
-  const tool = await holdToolFor(action, block);
-  if (!tool && !SOFT.test(block)) return false; // bare hands on stone is too slow to be worth it
-  const ticks = tool ? 60 : 30;
-  let cleared = 0;
-  for (const y of [feetY + 1, feetY + 2]) {
-    const outcome = await action('break_block', { pos: [x, y, z], maxTicks: ticks }).catch(() => null);
-    // "nothing to break" means the space is already open, which is what we want.
-    if (outcome?.broken || /air|nothing|no block/i.test(String(outcome?.reason ?? ''))) cleared++;
-  }
-  if (cleared < 2) return false;
-  await action('move', { yaw: toward, forward: true, jump: true, ticks: 12 });
-  return true;
-}
-
-const DOORWAY_AT = /blocked by minecraft:[a-z0-9_]+_(?:door|fence_gate|trapdoor) at (-?\d+),(-?\d+),(-?\d+)/;
-
-/** Opens a door, gate or trapdoor that stopped the walk (either half of a door). */
-export async function openDoorway(action, result) {
-  const match = DOORWAY_AT.exec(String(result?.reason ?? ''));
-  if (!match) return false;
-  const [x, y, z] = match.slice(1).map(Number);
-  return await useShelterDoor(action, [x, y, z]) || await useShelterDoor(action, [x, y - 1, z]);
-}
 
 /** Talks to the Baritone path bridge (playtest-bridge) on MUSHROOM_EXPEDITION_BARITONE_PORT. */
 export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
@@ -91,8 +26,6 @@ export const PRODUCTION_WALK = Object.freeze({
   pathfinder: 'go_to', // go_to | baritone
   allowBreak: false, // baritone only
   allowPlace: false, // baritone only
-  openDoors: false, // production walking treats a closed door as a wall
-  unstuck: 'none', // none | jump | sidestep | both | dig | detour | dig_or_detour | step | step_or_dig
   stuckSegments: 2,
 });
 
@@ -105,8 +38,6 @@ export const WALK_SPACE = Object.freeze({
   pathfinder: { type: 'enum', values: ['go_to', 'baritone'] },
   allowBreak: { type: 'bool' },
   allowPlace: { type: 'bool' },
-  openDoors: { type: 'bool' },
-  unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both', 'dig', 'detour', 'dig_or_detour', 'step', 'step_or_dig'] },
   stuckSegments: { type: 'int', min: 1, max: 5 },
 });
 
@@ -155,11 +86,6 @@ export async function walkTry(action, arena, params) {
   let facingWeighted = 0;
   let stuck = 0;
   let segments = 0;
-  let unstuckUsed = 0;
-  let digs = 0;
-  let steps = 0;
-  let doors = 0;
-  let detours = 0;
   let lastResult;
   const stuckReasons = {};
   if (params.pathfinder === 'baritone') {
@@ -217,37 +143,8 @@ export async function walkTry(action, arena, params) {
       const kind = String(result?.reason ?? 'none').replace(/ at -?\d+,-?\d+,-?\d+.*$/, '');
       stuckReasons[kind] = (stuckReasons[kind] ?? 0) + 1;
     } else stuck = 0;
-    if (params.openDoors && !result?.arrived && await openDoorway(action, result)) {
-      doors++;
-      stuck = 0;
-    } else if (stuck >= params.stuckSegments) {
-      // Same allowlist as production: never hop on a hazard stop (drop, lava, water, damage...).
-      if (params.unstuck === 'none' || !canHopToward(lastResult)) break;
-      unstuckUsed++;
-      const toward = headingTo(after.position, target);
-      if (params.unstuck === 'jump' || params.unstuck === 'both') await hopToward(action, after.position, target);
-      let dug = false;
-      if (params.unstuck === 'step' || params.unstuck === 'step_or_dig') {
-        dug = await carveStep(action, lastResult, Math.floor(after.position.y), toward);
-        if (dug) steps++;
-      }
-      if (params.unstuck === 'dig' || params.unstuck === 'dig_or_detour' || (params.unstuck === 'step_or_dig' && !dug)) {
-        dug = await digThrough(action, lastResult);
-        if (dug) digs++;
-      }
-      if (params.unstuck === 'detour' || (params.unstuck === 'dig_or_detour' && !dug)) {
-        // Step four blocks to the side (alternating), then let the next segment head for the target again.
-        const side = (toward + (unstuckUsed % 2 ? 90 : -90)) * Math.PI / 180;
-        const { x, y, z } = after.position;
-        await action('go_to', { pos: [Math.floor(x - Math.sin(side) * 4), Math.floor(y), Math.floor(z + Math.cos(side) * 4)],
-          stopDistance: 1, maxTicks: 60 });
-        detours++;
-      }
-      if (params.unstuck === 'sidestep' || (params.unstuck === 'both' && unstuckUsed % 2 === 0)) {
-        await action('move', { yaw: toward + (unstuckUsed % 2 ? 70 : -70), forward: true, jump: true, ticks: 14 });
-      }
-      stuck = 0;
-    }
+    // Hand-made unstuck tricks (hop, dig, carve a step, detour, doors) all tested null; Baritone handles terrain.
+    if (stuck >= params.stuckSegments) break;
     pose = await action('observe');
     if (pose.dead || !pose.inWorld) break;
   }
@@ -260,11 +157,6 @@ export async function walkTry(action, arena, params) {
     facingError: walked > 0 ? facingWeighted / walked : 0,
     efficiency: walked > 0 ? Math.min(1, (total - remaining) / walked) : 0,
     segments,
-    unstuck: unstuckUsed,
-    digs,
-    steps,
-    doors,
-    detours,
     stuckReasons,
     healthLost: 20 - (pose.health ?? 20),
   };
