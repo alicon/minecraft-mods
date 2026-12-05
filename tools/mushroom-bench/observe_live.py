@@ -5,12 +5,13 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import time
 from uuid import UUID, uuid4
 
 from kb import DEFAULT_QA_HOME, REVISION
-from observer import TASTE, instant, prompt_digest, record_frame, score_frame, state_card
+from observer import TASTE, instant, prompt_digest, queue_frame, record_queued_frame, score_frame, state_card
 from observer_control import relay_completed, stop_request
 from observer_triggers import ObserverTriggers
 from route_observer import ALERT_SCORE, calibrated, publish_active
@@ -62,6 +63,28 @@ def sample(triggers, row):
     return ()
 
 
+def observe_queued(qa_home, report, queued, implementer):
+    try:
+        data = record_queued_frame(qa_home, queued, retain=True)
+        if not data:
+            return None
+        route = implementer is not None and data['purpose'] == 'live' and calibrated(qa_home)
+        verdict = data['verdict']
+        if route and verdict['score'] == 3 and (report / 'status').read_text().strip() == 'ready':
+            stop_request(report, data['id'], data['tick'], verdict['kind'])
+        queued.unlink(missing_ok=True)
+    except (OSError, sqlite3.OperationalError) as error:
+        print(f'Observer verdict queued for retry. {type(error).__name__}', file=sys.stderr, flush=True)
+        return None
+    if route and verdict['score'] >= ALERT_SCORE:
+        try:
+            for action, issue in publish_active(qa_home):
+                print(f'Observer {action} issue #{issue}', flush=True)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            print(f'Observer issue reconciliation pending. {error}', file=sys.stderr, flush=True)
+    return data
+
+
 def watch(qa_home, report, revision, *, probe=False, implementer=None):
     taste = TASTE.read_text(encoding='utf-8')
     prompt_hash = prompt_digest(taste)
@@ -76,12 +99,15 @@ def watch(qa_home, report, revision, *, probe=False, implementer=None):
     pending = {'probe'} if probe else set()
     deadline = time.monotonic() + 30 if probe else float('inf')
     while time.monotonic() < deadline and (report / 'status').read_text().strip() == 'ready':
+        for queued in archive.glob('*.pending-verdict.json'):
+            observe_queued(qa_home, report, queued, implementer)
         action_offset, events = appended_rows(actions, action_offset)
         violation_offset, findings = appended_rows(violations, violation_offset)
         for row in events:
             pending.update(sample(triggers, row))
         for event in findings:
             pending.update(triggers.violation(event))
+        pending.update(triggers.periodic(datetime.now(timezone.utc)))
         if pending:
             pixels = capture_native_frame(report, timeout=6)
             if pixels is not None:
@@ -92,17 +118,11 @@ def watch(qa_home, report, revision, *, probe=False, implementer=None):
                 frame.write_bytes(pixels)
                 provider, verdict = score_frame(qa_home, frame, card, taste)
                 route = implementer is not None and calibrated(qa_home)
-                record = record_frame(qa_home, report, frame, revision, tick, card, provider, verdict,
-                                      'live' if route else 'shadow', prompt_hash)
-                if route and verdict['score'] == 3:
-                    stop_request(report, record, tick, verdict['kind'])
-                print(json.dumps({'id': record, 'tick': tick, 'triggers': sorted(pending), **verdict}), flush=True)
-                if route and verdict['score'] >= ALERT_SCORE:
-                    try:
-                        for action, issue in publish_active(qa_home):
-                            print(f'Observer {action} issue #{issue}', flush=True)
-                    except (OSError, ValueError) as error:
-                        print(f'Observer issue reconciliation pending. {error}', file=sys.stderr)
+                queued = queue_frame(report, frame, revision, tick, card, provider, verdict,
+                                     'live' if route else 'shadow', prompt_hash, captured_at.isoformat())
+                record = observe_queued(qa_home, report, queued, implementer)
+                print(json.dumps({'id': record['id'] if record else None, 'tick': tick,
+                                  'triggers': sorted(pending), **verdict}), flush=True)
                 if probe:
                     return
                 pending.clear()
@@ -132,7 +152,9 @@ def main():
         parser.error('The run report does not verify the requested source revision')
     if not ((report / 'live-view-enabled').is_file() or (report / 'restored-checkpoint.json').is_file()):
         parser.error('The native client has not advertised its viewport capture inbox')
-    if args.implementer_thread and ('held-out' in report.parts or not calibrated(args.qa_home)):
+    if 'held-out' in report.parts or (report.parent / '.mushroom-private-benchmark').is_file():
+        parser.error('Private benchmarks do not publish observer frames')
+    if args.implementer_thread and not calibrated(args.qa_home):
         parser.error('Live routing requires a current passing calibration and a non-held-out disposable client')
     watch(args.qa_home, report, args.revision, probe=args.probe,
           implementer=str(args.implementer_thread) if args.implementer_thread else None)

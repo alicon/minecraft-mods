@@ -15,7 +15,7 @@ from convergence_filing import github_client
 from file_violations import Github, filing_lock
 from fixtures import read_json, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE
-from observer import TASTE, prompt_digest
+from observer import TASTE, prompt_digest, record_queued_frame
 
 
 LABEL = 'wtf'
@@ -141,6 +141,8 @@ def publish(github, qa_home, groups, receipt_path):
 def publish_active(qa_home, repo='alicon/minecraft-mods'):
     state = qa_home / 'knowledge' / 'observer-routing.json'
     with filing_lock(state.with_suffix('.lock')):
+        for pending in (state.parent / 'observer-frames').glob('*/*.pending-verdict.json'):
+            record_queued_frame(qa_home, pending, finished_only=True)
         groups = active_findings(qa_home)
         if not groups:
             return []

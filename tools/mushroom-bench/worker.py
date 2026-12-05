@@ -291,10 +291,10 @@ def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
 
 
 @contextmanager
-def legacy_debug_view(runtime, source, root, timeout):
+def legacy_debug_view(runtime, source, root, timeout, *, enabled):
     """Project logs outside snapshots that predate the native launcher hook."""
     viewer = None
-    if not (source / DEBUG_VIEW).is_file():
+    if enabled and not (source / DEBUG_VIEW).is_file():
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
                 [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
@@ -329,11 +329,15 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
+        if not live_view:
+            (source / '.mushroom-private-benchmark').touch()
+            (root / '.mushroom-private-benchmark').touch()
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout):
+                runtime, source, root, wall_timeout, enabled=live_view):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

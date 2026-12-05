@@ -1,5 +1,6 @@
 from argparse import Namespace
 import base64
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -15,10 +16,11 @@ from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, legacy_debug_view, wall_timeout_seconds
 
 
 PASS = {
@@ -423,6 +425,54 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch('worker.subprocess.Popen') as launch:
+                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=False):
+                    launch.assert_not_called()
+                self.assertFalse((root / 'debug-view-launcher.log').exists())
+                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=True):
+                    launch.assert_called_once()
+                self.assertTrue((root / 'debug-view-launcher.log').is_file())
+
+    def test_held_out_native_runner_keeps_fixture_ids_in_the_private_attempt(self):
+        name = 'S0-adopt'
+        revision = 'a' * 40
+        identity = 'seed-90210'
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as rendered:
+            qa = Path(temp)
+            private = qa / 'bench/held-out/mac'
+            private.mkdir(parents=True, mode=0o700)
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            options = Namespace(slot_wait=10, segments=[name], baseline=False, host='mac',
+                                tick_rate=20, revision=revision, resume=[], reattach=[], reattach_mac=[])
+            definitions = {name: {'stage': 'adoption', 'start': {'kind': 'fresh', 'origin': 'natural'},
+                                  'max_ticks': 1, 'pass': PASS}}
+            held_out = HeldOut(private, 1, 'f' * 64, {name: [(identity, 90210, None)]})
+
+            def launch(_runtime, _jar, _revision, _source, root, definition, case, *_):
+                self.assertTrue(root.is_relative_to(private))
+                self.assertEqual(case, (identity, 90210, None))
+                self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+                return {'host': 'mac', 'fixture': identity, 'seed': 90210, 'outcome': 'pass', 'category': None,
+                        'report': str(root), 'returncode': 0}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive', 'b' * 64)), \
+                    patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True), \
+                    patch('bench.admit_workers', return_value=[(0, Mock())]), \
+                    patch('bench.launch_trial', side_effect=launch):
+                result = run_benchmark(options, qa, definitions, held_out=held_out)
+
+            wanted = private / 'v1/results' / revision / f'{result["run_id"]}.json'
+            self.assertEqual(read_json(wanted)['segments'][name]['runs'][0]['fixture'], identity)
+            self.assertFalse(result['live_view'])
+            self.assertNotIn(identity, rendered.getvalue())
+            self.assertFalse((qa / 'bench/results').exists())
+
     def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
         below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
         at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)

@@ -3,10 +3,11 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from calibrate_observer import metrics
 from kb import KNOWLEDGE_DATABASE
-from observer import instant, parse_verdict, record_frame, state_card
+from observer import instant, parse_verdict, queue_frame, record_frame, record_queued_frame, state_card
 
 
 VERDICT = {'score': 2, 'what': 'Continuing outside with low hunger.', 'kind': 'starving', 'confidence': 0.8}
@@ -69,3 +70,31 @@ class ObserverTests(unittest.TestCase):
             with sqlite3.connect(root / KNOWLEDGE_DATABASE) as db:
                 self.assertEqual(db.execute('SELECT id,kind,tick,purpose FROM wtf').fetchall(),
                                  [(identity, 'starving', 741, 'calibration')])
+
+    def test_a_queued_live_verdict_survives_a_store_failure_and_replays_at_capture_time(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / 'report'
+            report.mkdir()
+            status = report / 'status'
+            status.write_text('ready')
+            frame = root / 'frame.png'
+            frame.write_bytes(b'fixture')
+            observed_at = '2026-12-04T22:00:00+00:00'
+            pending = queue_frame(report, frame, 'a' * 40, 300, 'Hunger 6', 'model',
+                                  VERDICT, 'live', 'b' * 64, observed_at)
+            self.assertIsNone(record_queued_frame(root, pending, finished_only=True))
+            with patch('observer.record_frame', side_effect=sqlite3.OperationalError('database is locked')):
+                with self.assertRaises(sqlite3.OperationalError):
+                    record_queued_frame(root, pending)
+            self.assertTrue(pending.is_file())
+            first = record_queued_frame(root, pending, retain=True)
+            self.assertTrue(pending.is_file())
+            status.write_text('finished')
+            result = record_queued_frame(root, pending, finished_only=True)
+            self.assertEqual(result['id'], first['id'])
+            self.assertFalse(pending.exists())
+            self.assertIsNone(record_queued_frame(root, pending, finished_only=True))
+            with sqlite3.connect(root / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT id, observed_at FROM wtf').fetchall(),
+                                 [(result['id'], observed_at)])

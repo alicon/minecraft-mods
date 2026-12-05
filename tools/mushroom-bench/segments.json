@@ -1,6 +1,7 @@
 [
   {
     "id": "S0-adopt",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "adoption",
     "start": {
       "kind": "fresh",
@@ -34,6 +35,7 @@
   },
   {
     "id": "S1-stone",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "stone",
     "start": {
       "kind": "fresh",
@@ -67,6 +69,7 @@
   },
   {
     "id": "S2-iron",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "iron",
     "start": {
       "kind": "archive",
@@ -89,6 +92,7 @@
   },
   {
     "id": "S3-portal",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "nether",
     "start": {
       "kind": "archive",
@@ -111,6 +115,7 @@
   },
   {
     "id": "S4-blaze",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "nether-powder",
     "start": {
       "kind": "archive",
@@ -133,6 +138,7 @@
   },
   {
     "id": "S5-eyes",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "stronghold",
     "start": {
       "kind": "archive",
@@ -155,6 +161,7 @@
   },
   {
     "id": "S6-end-entry",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "end-entry",
     "start": {
       "kind": "staged",
@@ -186,6 +193,7 @@
   },
   {
     "id": "S7-crystals",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "generated-end-crystals",
     "start": {
       "kind": "staged",
@@ -217,6 +225,7 @@
   },
   {
     "id": "S8-dragon",
+    "held_out": {"source": "private-roster", "count": 10},
     "stage": "generated-end-crystals",
     "start": {
       "kind": "staged",

@@ -11,7 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from fixtures import now, sha256 as file_digest
+from fixtures import now, read_json, sha256 as file_digest, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, writer
 
 
@@ -145,7 +145,7 @@ def frame_identity(report, tick, stamp, prompt_hash, purpose):
     return sha256(json.dumps([str(report), tick, stamp, prompt_hash, purpose]).encode()).hexdigest()
 
 
-def record_frame(qa_home, report, frame, revision, tick, card, provider, verdict, purpose, prompt_hash):
+def record_frame(qa_home, report, frame, revision, tick, card, provider, verdict, purpose, prompt_hash, *, observed_at=None):
     stamp = file_digest(frame)
     identity = frame_identity(report, tick, stamp, prompt_hash, purpose)
     with writer(qa_home / KNOWLEDGE_DATABASE) as db:
@@ -153,8 +153,37 @@ def record_frame(qa_home, report, frame, revision, tick, card, provider, verdict
                         confidence, provider, purpose, observed_at, prompt_sha256, frame_sha256)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING''',
                    (identity, str(report), revision, tick, verdict['score'], verdict['kind'], verdict['what'], str(frame),
-                    card, verdict['confidence'], provider, purpose, now(), prompt_hash, stamp))
+                    card, verdict['confidence'], provider, purpose, observed_at or now(), prompt_hash, stamp))
     return identity
+
+
+def queue_frame(report, frame, revision, tick, card, provider, verdict, purpose, prompt_hash, observed_at):
+    pending = frame.with_suffix('.pending-verdict.json')
+    write_json(pending, {'report': str(report), 'frame': frame.name, 'revision': revision, 'tick': tick,
+                         'card': card, 'provider': provider, 'verdict': verdict, 'purpose': purpose,
+                         'prompt_hash': prompt_hash, 'observed_at': observed_at})
+    return pending
+
+
+def record_queued_frame(qa_home, pending, *, finished_only=False, retain=False):
+    try:
+        row = read_json(pending)
+    except FileNotFoundError:
+        return None
+    report = Path(row['report'])
+    if finished_only:
+        status = report / 'status'
+        if status.is_file() and status.read_text().strip() in {'ready', 'resuming'}:
+            return None
+    frame = pending.with_name(row['frame'])
+    if frame.with_suffix('.pending-verdict.json') != pending or frame.is_symlink():
+        raise ValueError('The queued verdict does not identify its archived frame')
+    identity = record_frame(qa_home, report, frame, row['revision'], row['tick'], row['card'],
+                            row['provider'], row['verdict'], row['purpose'], row['prompt_hash'],
+                            observed_at=row['observed_at'])
+    if not retain:
+        pending.unlink(missing_ok=True)
+    return {'id': identity, **row}
 
 
 def main():
