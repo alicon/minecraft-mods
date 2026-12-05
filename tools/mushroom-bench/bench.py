@@ -430,8 +430,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 pending.append((name, case, run_id, requires_mac))
 
     stop = Event()
+    gate_priority = getattr(args, 'gate_priority', False)
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and getattr(args, 'gate_priority', False) else nullcontext())
+                  if pending and gate_priority else nullcontext())
     gate_request = None
 
     def checkpoint(finished=False):
@@ -582,7 +583,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host)
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:
@@ -962,13 +963,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
-    suspect = False
-    if decision['verdict'] == 'PASS' or decision.get('category_counts'):
-        recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],
-                                  input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
-        suspect = json.loads(recorded.stdout)['architecture_suspect']
     publish(receipt)
-    if suspect:
+    recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],
+                              input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
+    if json.loads(recorded.stdout)['architecture_suspect']:
         try:
             subprocess.run([*knowledge, 'sync-architecture'], check=True, timeout=60)
         except (OSError, subprocess.SubprocessError):

@@ -90,13 +90,14 @@ class AdmissionTests(unittest.TestCase):
                              host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
             definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertFalse(options['defer_to_gate'])
                 with self.assertRaisesRegex(TimeoutError, 'gate is first'):
                     admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)
                 mac_slot, mac_lease = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)[0]
                 with mac_lease:
                     self.assertEqual(mac_slot, 0)
-                return admit_workers(*arguments)
+                return admit_workers(*arguments, **options)
 
             def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
                 standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
@@ -158,7 +159,8 @@ class AdmissionTests(unittest.TestCase):
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
             events = []
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertTrue(options['defer_to_gate'])
                 if sample['available_gib'] == 7:
                     with self.assertRaises(TimeoutError):
                         admit_workers(*arguments)
