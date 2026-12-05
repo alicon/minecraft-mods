@@ -70,15 +70,17 @@ def latest_report():
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
 
 
-def small_jpeg(png):
-    """Shrink a frame to 768 px wide JPEG so a burst stays fast and cheap."""
+def model_frame(png):
+    """Use native PNG when the platform has no bundled image converter."""
+    if sys.platform != 'darwin':
+        return 'image/png', png
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / 'f.png'
         target = Path(folder) / 'f.jpg'
         source.write_bytes(png)
         subprocess.run(['sips', '-Z', '768', '-s', 'format', 'jpeg', '-s', 'formatOptions', '60',
                         str(source), '--out', str(target)], capture_output=True)
-        return target.read_bytes() if target.exists() else None
+        return ('image/jpeg', target.read_bytes()) if target.exists() else ('image/png', png)
 
 
 def recent_actions(report, limit=25):
@@ -113,9 +115,9 @@ def bumping(actions):
 
 def ask(model, key, frames, actions):
     content = [{'type': 'text', 'text': PROMPT + '\n\nRecent actions (oldest first; dojo_try rows are normal drill bookkeeping, not a loop):\n' + json.dumps(actions)[:6000]}]
-    for jpeg in frames:
+    for mime, pixels in frames:
         content.append({'type': 'image_url', 'image_url': {
-            'url': 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode(), 'detail': 'low'}})
+            'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
     body = json.dumps({'model': model, 'messages': [{'role': 'user', 'content': content}],
                        'response_format': {'type': 'json_object'},
                        # Real time matters more than deep thought here.
@@ -153,9 +155,7 @@ def main():
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
-            jpeg = small_jpeg(png)
-            if jpeg:
-                frames.append(jpeg)
+            frames.append(model_frame(png))
         actions = recent_actions(report)
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every
