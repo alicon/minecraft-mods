@@ -7,12 +7,36 @@ from unittest.mock import Mock, patch
 from bench import DEFINITIONS
 from creative_rotation import CreativeRotation
 from fixtures import read_json, write_json
+from java_information import java_inputs
 from kb import KNOWLEDGE_DATABASE, creative_findings
 from results import LAUNCH_PASS
 from standing import Backlog, Trial, roster
 
 
 class StandingBacklogTests(unittest.TestCase):
+    def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            backlog = Backlog.__new__(Backlog)
+            backlog.bench = root
+            backlog.bridge_digest = 'bridge'
+            backlog.suite_digest = 'suite'
+            backlog.archives = {revision: (root / 'archive', 'snapshot')}
+            trial = Trial('linux-control', revision, 20, 'S1', ('seed-1', 1, None))
+            fingerprints = []
+            for label, environment, expected in (('default', {}, True),
+                                                   ('muted', {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0'}, False)):
+                definition = {'stage': 'stone', 'start': {'origin': 'natural'}, 'environment': environment}
+                backlog.definitions = {'S1': definition}
+                with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+                    fingerprints.append(java_inputs(trial, definition, 'linux', 'bridge')['fixture'])
+                backlog.publish('linux', trial, label, '2026-12-05T00:00:00+00:00', None)
+                receipt = read_json(backlog.receipt_path(trial, label))
+                self.assertEqual(receipt['chat_debug'], expected)
+                self.assertFalse(receipt['live_view'])
+            self.assertNotEqual(*fingerprints)
+
     def test_first_seed_of_each_segment_is_queued_before_the_second(self):
         revision = 'a' * 40
         plan = [{'label': 'visible', 'revision': revision, 'tick_rate': 20, 'segments': ['S2', 'S4']},

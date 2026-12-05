@@ -26,6 +26,7 @@ DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
 SCENARIO_CATALOG = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
+BENCHMARK_SOURCES = ('bench', 'bench-linux')
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
@@ -123,16 +124,20 @@ def benchmark_runs(path):
     finished = result['finished_at']
     if not finished:
         raise ValueError(f'Benchmark attempt is incomplete: {path}')
+    native_linux = result.get('platform') == 'linux' or result.get('hosts') == ['linux']
+    source = 'bench-linux' if native_linux else 'bench'
     for segment, summary in result['segments'].items():
         for row in summary['runs']:
+            if (row.get('host') == 'linux') != native_linux:
+                raise ValueError(f'Linux benchmark rows require a separate Linux attempt: {path}')
             fixture = row['fixture']
             outcome = row['outcome']
             if outcome not in OUTCOMES:
                 raise ValueError(f'Unknown benchmark outcome: {outcome}')
             example = row.get('category') if outcome != 'pass' else None
-            yield 'bench', Run(
-                f'bench:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
-                'bench', outcome, normalize_category(example) if example else None,
+            yield source, Run(
+                f'{source}:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
+                source, outcome, normalize_category(example) if example else None,
                 row['report'], result['tick_rate'], row.get('finished_at') or finished, example,
             )
 
@@ -213,7 +218,7 @@ def record_category(db, run):
 
 def refresh_classification(db, run):
     existing = db.execute('SELECT source, report, outcome, category FROM run WHERE id = ?', (run.id,)).fetchone()
-    if not existing or existing[:2] != ('bench', run.report) or run.source != 'bench':
+    if not existing or existing[:2] != (run.source, run.report) or run.source not in BENCHMARK_SOURCES:
         raise ValueError(f'Cannot refresh a different or unregistered benchmark report: {run.id}')
     if existing[2:] == (run.outcome, run.category):
         return 'duplicates'
@@ -272,6 +277,7 @@ def category_replay(database, category, *, checkpoint_path=None, use_seed=False,
 
 def categories(database, source, limit):
     scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
+              'bench-linux': ('bench-linux',),
               'all': ('pool', 'manual', 'bench', 'creative', 'scheduled-qa')}
     selected = scopes[source]
     placeholders = ','.join('?' for _ in selected)
@@ -441,7 +447,7 @@ def main():
     creative.add_argument('reports', type=Path, nargs='+')
     commands.add_parser('creative-findings', help='print creative scenario outcomes by kind')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
-    query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
+    query.add_argument('--source', choices=('historical', *BENCHMARK_SOURCES, 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
     brief_cmd = commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
     brief_cmd.add_argument('--full', action='store_true', help='include full hypothesis and decision histories')

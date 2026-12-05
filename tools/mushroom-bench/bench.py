@@ -614,11 +614,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 def result_path(results, value):
     if Path(value).is_file():
         return Path(value)
-    if re.fullmatch(r'(?:baseline-)?[0-9a-f]{7,40}', value):
-        prefix, sha = ('baseline-', value[9:]) if value.startswith('baseline-') else ('', value)
+    selector = re.fullmatch(r'((?:baseline-)?(?:linux-)?)([0-9a-f]{7,40})', value)
+    if selector:
+        prefix, sha = selector.groups()
         revision = git('rev-parse', '--verify', sha + '^{commit}')
         return results / f'{prefix}{revision}.json'
-    raise ValueError(f'Provide a revision SHA or result file: {value}')
+    raise ValueError(f'Provide a revision SHA, prefixed result selector or result file: {value}')
 
 
 def production_pin(qa_home, host):
@@ -990,7 +991,9 @@ def parse_args():
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     execute.add_argument('--resource-roster', type=Path, help='use a versioned private or creative fresh-start roster')
     execute.add_argument('--resource-case', help='run the named profile from a creative roster')
-    report = cmds.add_parser('report')
+    report = cmds.add_parser('report', description=(
+        'Compare two results by file or revision SHA. Use linux-<SHA> for a Linux result '
+        'and baseline-linux-<SHA> for a frozen Linux baseline.'))
     report.add_argument('before')
     report.add_argument('after')
     holdout = cmds.add_parser('report-holdout', help='diagnose a matched visible and held-out comparison')

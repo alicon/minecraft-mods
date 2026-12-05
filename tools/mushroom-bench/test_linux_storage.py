@@ -1,5 +1,7 @@
 from pathlib import Path
+import os
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,31 @@ from linux_storage import linux_disk_has_room, sweep
 
 
 class LinuxRetentionTests(unittest.TestCase):
+    def test_daily_retention_removes_only_closed_passing_worlds_from_older_reports(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            reports = {}
+            for name, outcome, age in (('pass', 'pass', 900), ('fail', 'fail-bot', 900), ('recent', 'pass', 2)):
+                job = bench / 'jobs' / name
+                report = job / 'reports/expedition-survival.example'
+                report.mkdir(parents=True)
+                (report / 'saved-world').mkdir()
+                (report / 'saved-world/level.dat').write_text('closed world copy')
+                (report / 'game.log').write_text('native evidence')
+                marker = job / 'scored.json'
+                write_json(marker, {'job': name, 'finished_at': '2026-12-04T00:00:00Z', 'outcome': outcome,
+                                    'report': str(report.relative_to(job))})
+                os.utime(marker, (time.time() - age, time.time() - age))
+                reports[name] = report
+            sample = SimpleNamespace(f_blocks=100, f_bfree=69, f_bavail=69)
+            with patch('mac_disk.os.statvfs', return_value=sample):
+                self.assertTrue(sweep(bench))
+            self.assertFalse((reports['pass'] / 'saved-world').exists())
+            for name in ('fail', 'recent'):
+                self.assertTrue((reports[name] / 'saved-world/level.dat').is_file())
+            self.assertTrue(all((report / 'game.log').is_file() for report in reports.values()))
+            self.assertIn('reports/expedition-survival.example/saved-world', (bench / 'linux-retention.jsonl').read_text())
+
     def test_scored_work_is_pruned_oldest_first_and_admission_fails_closed(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)

@@ -24,7 +24,7 @@ from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import choose_trial, java_inputs, record_java_result
+from java_information import chat_debug_value, choose_trial, java_inputs, record_java_result
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
@@ -197,10 +197,10 @@ class Backlog:
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
+        chat_debug = chat_debug_value(self.definition(trial)) != '0'
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': self.definition(trial).get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1') == '1',
-            'hud_debug': False,
+            'chat_debug': chat_debug, 'hud_debug': False,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
