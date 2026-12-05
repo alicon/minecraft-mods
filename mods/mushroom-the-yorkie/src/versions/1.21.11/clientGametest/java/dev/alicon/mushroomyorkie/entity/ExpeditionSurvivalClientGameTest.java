@@ -426,6 +426,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
 								status.getParent(), stage);
 					}
+					ExpeditionBoatView.sample(context, status);
 					context.waitTicks(10);
 				}
 				if (!passed) {

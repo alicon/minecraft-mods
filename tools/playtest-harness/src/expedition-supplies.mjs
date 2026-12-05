@@ -23,6 +23,7 @@ import {
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
+import { readBoatView, traverseWater } from './expedition-water.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
@@ -1367,7 +1368,7 @@ async function playExpedition(start, stage, continued, takeover) {
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
-      ...policy, observedTrail, timberSite: checkpoint.timberSite,
+      ...policy, observedTrail, timberSite: checkpoint.timberSite, scoutWater: waterScout(),
       tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
       tendSupplies: fleetReview && reviewFleetBoundary,
     });
@@ -2456,6 +2457,17 @@ async function waitForCoaching(context) {
   return false;
 }
 
+function waterScout() {
+  const attempted = [];
+  const view = readBoatView(dirname(statusFile));
+  const report = async (event, details) => {
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'water_traversal', event, ...details }));
+    if (event === 'planned') await narrate('Decision', details.mode === 'boat'
+      ? 'Sail toward a new shore and bring Mushroom if he is with us.' : 'Swim to the next shore and surface for air.');
+  };
+  return (player, target) => traverseWater(action, player, target, companion, attempted, view, report);
+}
+
 async function collectStarterLogs(start, toward, chooseTimberRoute) {
   const scanArgs = {
     blocks: WOOD_LOGS,
@@ -2473,6 +2485,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
   const rejected = new Set();
   const rejectedTrunks = new Set();
   const attemptedCrossings = [];
+  const scoutWater = waterScout();
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const underRock = async (x, y, z) => {
@@ -2542,8 +2555,19 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         }
       }
       const recent = visited.slice(-8);
-      if (target && !ascent && recent.length === 8
-          && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)) {
+      const stalledHere = recent.length === 8 && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6);
+      if (!ascent && (stalledHere || !target && walksWithoutTimber >= 6)) {
+        const voyage = await scoutWater(positionAtStart, target);
+        if (voyage) {
+          positionAtStart = voyage.player;
+          if (voyage.landed) {
+            visited.length = 0;
+            walksWithoutTimber = 0;
+          }
+          continue;
+        }
+      }
+      if (target && !ascent && stalledHere) {
         const crossing = await crossToResourceBank(action, positionAtStart, target, companion, attemptedCrossings);
         if (crossing) {
           positionAtStart = crossing.player;

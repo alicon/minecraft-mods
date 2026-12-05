@@ -775,9 +775,9 @@ async function surveyOpenWater(action, [x, y, z]) {
 }
 
 export async function swimToDryGround(action, player, leaveShelf = false, toward,
-  { openWaterYaw, plannedBank, waitForSwimmer } = {}) {
+  { openWaterYaw, plannedBank, waitForSwimmer, maxOpenPulses = 2_400 } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
-  const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
+  const pulseLimit = Number.isFinite(openWaterYaw) ? maxOpenPulses : 48;
   let bank = plannedBank;
   let widerCells;
   let chartOrigin;
@@ -796,7 +796,12 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
         { fromShore, requireContinuation: leaveShelf, toward, bank });
-      if ((fromShore || overWater) && !route?.waypoint) return false;
+      if ((fromShore || overWater) && !route?.waypoint) {
+        if (!Number.isFinite(openWaterYaw) || !fromShore || pulse > 4) return false;
+        await action('move', { yaw: openWaterYaw, forward: true, ticks: 8 });
+        player = await action('observe');
+        continue;
+      }
       if (player.inWater && bank && !route?.waypoint && cells) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
       }
@@ -895,7 +900,7 @@ export async function crossToResourceBank(action, player, toward, companion, att
 }
 
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
-    { tendShelter, tendSupplies } = {}) {
+    { tendShelter, tendSupplies, scoutWater } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -1105,6 +1110,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
         if (detour) {
+          const crossed = await scoutWater?.(here, target?.pos);
+          if (crossed) {
+            detour = undefined;
+            scoutingTrail.length = 0;
+            stalls = 0;
+            continue;
+          }
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
           scoutingTrail.length = 0;
@@ -1138,6 +1150,11 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       stalls = 0;
     } else {
       stalls++;
+      if (stalls === 2 && await scoutWater?.(await action('observe'), target?.pos ?? lastSeen)) {
+        stalls = 0;
+        scoutingTrail.length = 0;
+        continue;
+      }
       if (stalls === 2 && here.onGround && await swimToDryGround(action, here, true)) {
         await reportScouting?.('Swam around the cliff to a bank with a dry walking route.');
         stalls = 0;
@@ -2353,9 +2370,9 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies, scoutWater } = {}) {
   const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
-    { tendShelter, tendSupplies });
+    { tendShelter, tendSupplies, scoutWater });
   if (typeof bedding !== 'string') {
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }
