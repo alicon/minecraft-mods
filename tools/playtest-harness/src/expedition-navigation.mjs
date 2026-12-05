@@ -66,6 +66,14 @@ export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '');
 }
 
+export function hasScoutingFooting(volume, [x, y, z]) {
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const at = height => volume.cells.find(cell => cell.x === x && cell.y === height && cell.z === z)?.b;
+  const support = at(y - 1);
+  return hasDrySupport(support) && !/_(?:leaves|log)$/.test(support)
+    && (gap(at(y)) || at(y) === 'minecraft:snow') && gap(at(y + 1));
+}
+
 export function isWaterColumnBlock(id) {
   return /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
 }
@@ -513,7 +521,7 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, knownAir } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, knownAir, groundedFrontier } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
@@ -640,6 +648,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty < y && !gap(block(tx, y + 1, tz)))
             || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
         const route = [...path, step];
+        if (groundedFrontier && !path.length && !groundedFrontier.canTry(step)) continue;
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
@@ -676,6 +685,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           continue;
         }
         if (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange) continue;
+        if (groundedFrontier?.visited.has(key)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
@@ -725,6 +735,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const [first] = best;
   if (!first) return null;
   plannedRoute?.(best);
+  if (groundedFrontier) return first;
   const dx = first[0] - start[0];
   const dz = first[2] - start[2];
   if (longDryRoute && first[1] !== start[1]) return first;

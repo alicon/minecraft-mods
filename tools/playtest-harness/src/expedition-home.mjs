@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, hasScoutingFooting, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -50,6 +50,9 @@ const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
+const MAX_WOOL_FRONTIER_WAYPOINT_ATTEMPTS = 3;
+const MAX_WOOL_FRONTIER_STEPS = 8;
+const WOOL_FRONTIER_FRESH_STEPS = 3;
 const CAMP_WORK_END = 11_900;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
@@ -377,7 +380,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, onScoutingFooting, onWaypoint,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -391,6 +394,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     center[1]++;
   }
   const [x, y, z] = center;
+  if (onScoutingFooting && hasGroundedScoutingFooting(player, volume, center)) onScoutingFooting(center);
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
   const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
@@ -451,6 +455,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
+  onWaypoint?.(center, pos);
   const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,
@@ -845,6 +850,51 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
+function canScoutGround(player) {
+  return player?.inWorld && player.onGround && !player.inWater && !player.onFire && !player.dead && player.health > 4;
+}
+
+function hasGroundedScoutingFooting(player, volume, tile) {
+  return canScoutGround(player) && hasScoutingFooting(volume, tile);
+}
+
+async function advanceWoolFrontier(action, player, frontier, rejectedSteps, report) {
+  if (!canScoutGround(player) || player.threats?.some(threat => threat.distance <= 8)) return null;
+  const start = feet(player);
+  const volume = await action('get_blocks', { center: start, size: [25, 15, 25], format: 'json' });
+  if (!hasGroundedScoutingFooting(player, volume, start)) return null;
+  frontier.visited.add(String(start));
+  let goal;
+  const waypoint = dryWaypoint(volume.cells, start, [], undefined, 'surface',
+    new Set([...rejectedSteps, ...frontier.blocked]), undefined, undefined, {
+      groundedFrontier: frontier, survey: volume,
+      plannedRoute: route => { goal = route.at(-1); },
+    });
+  if (!waypoint) return null;
+
+  const key = String(waypoint);
+  const attempt = (frontier.attempts.get(key) ?? 0) + 1;
+  frontier.attempts.set(key, attempt);
+  await report?.(`Verified footing at ${start}. Trying waypoint ${waypoint} toward fresh terrain at ${goal} (attempt ${attempt}).`);
+  await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
+  const after = await action('observe');
+  if (!canScoutGround(after) || String(feet(after)) !== key) {
+    frontier.blocked.add(dryStepKey(start, waypoint));
+    await report?.(`Waypoint ${waypoint} unverified (onGround=${after?.onGround}, inWater=${after?.inWater}).`);
+    return 'unverified';
+  }
+  const landing = await action('get_blocks', { center: waypoint, size: [3, 5, 3], format: 'json' });
+  if (!hasScoutingFooting(landing, waypoint)) {
+    frontier.blocked.add(dryStepKey(start, waypoint));
+    await report?.(`Found no verified dry support at waypoint ${waypoint}.`);
+    return 'unverified';
+  }
+  const fresh = !frontier.visited.has(key);
+  frontier.visited.add(key);
+  await report?.(`Scout verified ${fresh ? 'new grounded terrain' : 'previously visited footing'} at ${waypoint}.`);
+  return fresh ? 'fresh' : 'revisit';
+}
+
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
     { tendShelter, tendSupplies } = {}) {
   const visited = [];
@@ -854,6 +904,15 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   const blockedShelters = new Set();
   const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
+  const frontier = {
+    visited: new Set(),
+    attempts: new Map(),
+    blocked: new Set(),
+    canTry(tile) {
+      return (this.attempts.get(String(tile)) ?? 0) < MAX_WOOL_FRONTIER_WAYPOINT_ATTEMPTS;
+    },
+  };
+  const trackScoutingFooting = tile => frontier.visited.add(String(tile));
   const deferredAnimals = new Map();
   let detour;
   let shelter;
@@ -861,6 +920,12 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let sheepSighting;
   let shelterSteps = 0;
   let stalls = 0;
+  let frontierStepsLeft = 0;
+  let freshFrontierSteps = 0;
+  const startFrontier = () => {
+    frontierStepsLeft = MAX_WOOL_FRONTIER_STEPS;
+    freshFrontierSteps = 0;
+  };
   let walksWithoutTarget = 0;
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
@@ -887,6 +952,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       stalls = 0;
       detour = undefined;
       scoutingTrail.length = 0;
+      frontierStepsLeft = 0;
       continue;
     }
     if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
@@ -930,7 +996,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
         detour.walked.push(tile);
         const moved = await stepOut(action, player, detour.anchor ? detour.walked : visited, detour.anchor,
           goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
-          { leaveCanopy });
+          { leaveCanopy, onScoutingFooting: trackScoutingFooting });
         if (moved || await leaveCanopy(player)) continue;
         if (goingUp && await cutScoutingFoothold(action, player, detour)) {
           await reportScouting?.('Cut a dry foothold to climb back out of the ledge.');
@@ -1051,7 +1117,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     }
     const here = await action('observe');
     const tile = feet(here);
-    if (here.onGround && !here.inWater) {
+    if (!frontierStepsLeft && here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
@@ -1059,9 +1125,34 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
           scoutingTrail.length = 0;
-          await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
-          continue;
+          if (!detour.anchor) {
+            startFrontier();
+          } else {
+            await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
+            continue;
+          }
         }
+      }
+    }
+    if (frontierStepsLeft) {
+      const progress = await advanceWoolFrontier(action, here, frontier, rejectedSteps,
+        message => reportScouting?.(message, { frontier: true }));
+      if (progress) {
+        frontierStepsLeft--;
+        if (progress !== 'unverified') detour = undefined;
+        if (progress === 'fresh') {
+          stalls = 0;
+          scoutingTrail.length = 0;
+          freshFrontierSteps++;
+        }
+        if (progress === 'unverified' || freshFrontierSteps >= WOOL_FRONTIER_FRESH_STEPS) frontierStepsLeft = 0;
+        // Let the next observation handle water, falls, and any threat changes.
+        continue;
+      }
+      frontierStepsLeft = 0;
+      if (detour) {
+        await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
+        continue;
       }
     }
     // A flock can leave the next scan while the player crosses a ridge. Its
@@ -1080,19 +1171,26 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
+    let attemptedEdge;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
-      routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy });
+      routeChoice ? chooseRoute : undefined, undefined, 90, {
+        leaveCanopy, onScoutingFooting: trackScoutingFooting,
+        onWaypoint: (from, to) => { attemptedEdge = dryStepKey(from, to); },
+      });
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;
     if (moved || await leaveCanopy(here)) {
       stalls = 0;
     } else {
+      if (attemptedEdge) frontier.blocked.add(attemptedEdge);
+      startFrontier();
       stalls++;
       if (stalls === 2 && here.onGround && await swimToDryGround(action, here, true)) {
         await reportScouting?.('Swam around the cliff to a bank with a dry walking route.');
         stalls = 0;
         scoutingTrail.length = 0;
+        frontierStepsLeft = 0;
         continue;
       }
       assert.ok(stalls < 5, 'Could not find a dry way out while looking for sheep');

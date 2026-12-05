@@ -1018,7 +1018,8 @@ async function playExpedition(start, stage, continued, takeover) {
       await designHome(await action('observe'), checkpoint.camp);
     }
   };
-  policy.reportScouting = message => narrate('Scouting', message, 20_000);
+  policy.reportScouting = (message, { frontier = false } = {}) =>
+    frontier ? narrate('Wool frontier', message) : narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
   const restored = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST
     ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
