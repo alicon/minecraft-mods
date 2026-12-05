@@ -292,9 +292,12 @@ def legacy_debug_view(runtime, source, root, timeout, env, *, enabled):
     viewer = None
     launcher = source / 'scripts/run-mushroom-java-survival.sh'
     if enabled and (not launcher.is_file() or str(DEBUG_VIEW) not in launcher.read_text()):
+        projector = source / DEBUG_VIEW
+        if not projector.is_file():
+            projector = REPO / DEBUG_VIEW
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
-                [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
+                [str(runtime / 'bin/node'), str(projector), '--benchmark-root', str(root), str(timeout)],
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             )
     try:

@@ -1,8 +1,9 @@
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from display_profile import LIFECYCLE, PROJECTOR, SCENARIO, checkout_blobs, display_runtime
+from display_profile import AUTHOR, LIFECYCLE, PROJECTOR, SCENARIO, checkout_blobs, display_runtime
 from fixture_adapters import LEGACY_ADAPTERS, git
 from java_information import HUD_SOURCE
 from results import record_hud_condition
@@ -28,6 +29,38 @@ class ThoughtDisplayTests(unittest.TestCase):
                 for path, digest in checkout_blobs(REPO).items():
                     self.assertEqual(git(REPO, 'rev-parse', f'{runtime}:{path}'), digest)
                 self.assertEqual(display_runtime(REPO, runtime), runtime)
+
+    def test_candidate_display_code_survives_the_gate_runtime(self):
+        with TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            git(repo, 'init', '--quiet')
+            lifecycle = repo / LIFECYCLE
+            lifecycle.parent.mkdir(parents=True)
+            lifecycle.write_text(
+                'class ExpeditionClientLifecycle {\n'
+                '\tstatic void configureClient() {\n'
+                '\t\t\tclient.options.framerateLimit().set(framerate);\n'
+                '\t}\n}\n'
+            )
+            for path in (HUD_SOURCE, PROJECTOR):
+                file = repo / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text((REPO / path).read_text())
+            git(repo, 'add', '.')
+            env = {**os.environ, **AUTHOR}
+            git(repo, 'commit', '-qm', 'Launcher and fallback HUD', env=env)
+            for path in (HUD_SOURCE, PROJECTOR):
+                with (repo / path).open('a', encoding='utf-8') as output:
+                    output.write('// Candidate gameplay feedback\n')
+            git(repo, 'commit', '-qam', 'Candidate HUD bet', env=env)
+            candidate = git(repo, 'rev-parse', 'HEAD')
+            edited = {path: git(repo, 'rev-parse', f'{candidate}:{path}') for path in (HUD_SOURCE, PROJECTOR)}
+            git(repo, 'update-ref', 'HEAD', f'{candidate}^', candidate)
+            runtime = display_runtime(repo, candidate)
+            self.assertEqual(git(repo, 'rev-parse', f'{runtime}^'), candidate)
+            for path, blob in edited.items():
+                self.assertEqual(git(repo, 'rev-parse', f'{runtime}:{path}'), blob)
+            self.assertEqual(display_runtime(repo, runtime), runtime)
 
     def test_a_hud_run_requires_matching_native_evidence(self):
         with TemporaryDirectory() as scratch:

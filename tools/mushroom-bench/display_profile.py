@@ -1,9 +1,8 @@
-"""Attach the shared QA-only thought HUD to an immutable benchmark source."""
+"""Supply the default QA thought HUD when a benchmark source lacks it."""
 
 from functools import lru_cache
 from pathlib import Path
 import os
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -16,10 +15,6 @@ LIFECYCLE = f'{ENTITY}/ExpeditionClientLifecycle.java'
 SCENARIO = f'{ENTITY}/ExpeditionSurvivalClientGameTest.java'
 PROJECTOR = 'tools/playtest-harness/src/expedition-debug-view.mjs'
 INSTALL = 'ExpeditionDebugHud.install({report}, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));'
-LEGACY_INSTALL = re.compile(
-    r'if \("1"\.equals\(System\.getenv\("MUSHROOM_EXPEDITION_HUD_DEBUG"\)\)\) \{\n\s*'
-    r'ExpeditionDebugHud\.install\(report\);\n\s*\}'
-)
 FRAMERATE = '\t\t\tclient.options.framerateLimit().set(framerate);'
 AUTHOR = {'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
           'GIT_AUTHOR_EMAIL': 'qa@invalid', 'GIT_COMMITTER_EMAIL': 'qa@invalid',
@@ -46,25 +41,24 @@ def body(repo, revision, path):
 
 @lru_cache(maxsize=128)
 def display_runtime(repo, revision):
-    shared = checkout_blobs(repo)
+    present = set(git(repo, 'ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE, PROJECTOR).splitlines())
+    blobs = {path: digest for path, digest in checkout_blobs(repo).items() if path not in present}
     hook_path, report = LIFECYCLE, 'report'
     if 'static void configureClient(' not in body(repo, revision, hook_path):
         hook_path, report = SCENARIO, 'status.getParent()'
     old = body(repo, revision, hook_path)
     install = INSTALL.replace('{report}', report)
     new = old
-    if install not in old:
-        if LEGACY_INSTALL.search(old):
-            new = LEGACY_INSTALL.sub(lambda _: install, old, count=1)
-        elif old.count(FRAMERATE) == 1 and 'ExpeditionDebugHud.install(' not in old:
-            new = old.replace(FRAMERATE, FRAMERATE + '\n\t\t\t' + install, 1)
-        else:
+    if 'ExpeditionDebugHud.install(' not in old:
+        if old.count(FRAMERATE) != 1:
             raise ValueError('The pinned native client lacks a verified QA display hook')
+        new = old.replace(FRAMERATE, FRAMERATE + '\n\t\t\t' + install, 1)
+    if new == old and not blobs:
+        return revision
 
     with TemporaryDirectory(prefix='mushroom-qa-display-index-') as scratch:
         env = {**os.environ, 'GIT_INDEX_FILE': str(Path(scratch) / 'index')}
         git(repo, 'read-tree', revision, env=env)
-        blobs = dict(shared)
         if new != old:
             blobs[hook_path] = git(repo, 'hash-object', '-w', '--stdin', input=new)
         for path, digest in blobs.items():
