@@ -70,10 +70,11 @@ class CreativeRecurrenceTests(unittest.TestCase):
         second = self.add_report('second', 'b' * 40)
         private = self.add_report('private', 'c' * 40, private=True)
 
-        def observe(identity, report, revision, purpose):
+        def observe(identity, report, revision, purpose, *, legacy=False):
             with writer(self.database) as db:
                 db.execute('INSERT INTO wtf VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                           (identity, report.name, revision, 5, 3, 'lost-the-dog', 'Dog is missing', 'frame.png',
+                           (identity, report.name if legacy else str(report), revision, 5, 3,
+                            'lost-the-dog', 'Dog is missing', 'frame.png',
                             'state', 0.9, 'vision', purpose, '2026-12-04T02:02:00Z', 'prompt-digest', 'frame-digest'))
 
         observe('one', first, 'a' * 40, 'live')
@@ -81,7 +82,7 @@ class CreativeRecurrenceTests(unittest.TestCase):
         observe('calibration', second, 'b' * 40, 'calibration')
         observe('private', private, 'c' * 40, 'live')
         self.assertEqual(list(candidates(self.home)), [])
-        observe('two', second, 'b' * 40, 'live')
+        observe('two', second, 'b' * 40, 'live', legacy=True)
         (kind, evidence), = candidates(self.home)
         self.assertEqual(kind, 'wtf:lost-the-dog')
         self.assertEqual(set(evidence.reports), {str(first), str(second)})

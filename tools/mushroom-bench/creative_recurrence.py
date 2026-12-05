@@ -51,7 +51,8 @@ def candidates(home):
               AND r.finished_at IS NOT NULL AND r.outcome IN ('fail-bot', 'fail-mushroom')
             ORDER BY r.finished_at DESC, r.id''', (ARCHITECTURE_LABEL,)).fetchall()
         observer = db.execute('''SELECT DISTINCT w.kind, w.revision, w.run, r.report
-            FROM wtf w JOIN run r ON substr(r.report, -length(w.run)-1)='/' || w.run AND r.revision=w.revision
+            FROM wtf w JOIN run r ON r.revision=w.revision AND
+                (r.report=w.run OR (instr(w.run, '/')=0 AND substr(r.report, -length(w.run)-1)='/' || w.run))
             WHERE w.purpose='live' AND w.score>=2 AND length(w.revision)=40 AND r.finished_at IS NOT NULL
               AND r.source<>'creative' ORDER BY w.kind, w.revision, w.run''').fetchall()
     grouped = {}
