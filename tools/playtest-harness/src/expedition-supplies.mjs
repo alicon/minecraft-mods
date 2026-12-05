@@ -1,3 +1,4 @@
+import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
@@ -345,10 +346,19 @@ async function playerAction(name, args = {}) {
 }
 
 async function walk(pos, stopDistance, { allowAlternate = false } = {}) {
+  let hops = 0;
   for (let attempt = 0; attempt < 4; attempt++) {
     const outcome = await action('go_to', { pos, stopDistance, maxTicks: 125 });
     if (outcome?.arrived) return true;
     const obstruction = outcome?.reason?.match(/blocked by minecraft:[\w]+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
+    // #301 dojo: one hop toward the goal over an ordinary stall beats giving up (allowlist excludes hazards).
+    if (!obstruction && hops < 2 && canHopToward(outcome) && lastPlayer?.position) {
+      hops++;
+      await narrate('Action', 'Stuck on a block; hopping toward the goal.');
+      await hopToward(action, lastPlayer.position, { x: pos[0] + 0.5, z: pos[2] + 0.5 });
+      await action('observe');
+      continue;
+    }
     if (!obstruction) {
       if (allowAlternate && /drop of more than|stuck|timed out|blocked by|took damage/.test(outcome?.reason ?? '')) return false;
       throw new Error(`Cannot reach ${pos}: ${outcome?.reason ?? 'no route'}`);
