@@ -35,6 +35,9 @@ export function createDojo({ el, api }) {
     thermostatLine, liveGrid, reelGrid, belts, grid, status);
   let closed = false;
   let timer;
+  let liveRequest;
+  let liveRows = [];
+  let cameraView;
 
   function renderCurriculum(rows) {
     const groups = Map.groupBy(rows, row => row.group);
@@ -69,15 +72,23 @@ export function createDojo({ el, api }) {
   function liveCard(view) {
     const drill = view.dojo;
     const belt = BELT_COLORS[drill.belt] ?? BELT_COLORS.white;
+    const opened = cameraView === view.id && view.frame_available;
+    const toggle = view.frame_available ? el("button", { type: "button" }, opened ? "Hide camera" : "Show camera") : "";
+    if (toggle) toggle.addEventListener("click", () => {
+      cameraView = opened ? null : view.id;
+      renderLive(liveRows, true);
+    });
     return el("article", { class: "dojo-card dojo-live", style: `--dojo-belt-color:${belt}` },
       el("header", {}, el("span", { class: "dojo-online", title: "Live" }),
         el("h3", {}, view.title), el("span", { class: "muted" }, view.platform)),
       el("p", { class: "dojo-live-progress" }, drill.progress),
       el("p", {}, view.thinking || "Awaiting the next try"),
       drill.banner ? el("strong", { class: "dojo-record" }, drill.banner) : "",
+      opened ? el("img", { class: "dojo-clip", loading: "lazy", alt: `Live ${view.title} on ${view.platform}`,
+        src: `api/live-views/${encodeURIComponent(view.id)}/frame?sample=${Math.floor(Date.now() / 10_000)}` }) : "",
       el("footer", {}, el("span", { class: "dojo-belt", style: `background:${belt}` }),
         ` ${drill.belt} belt · ${drill.arena || ''} `,
-        view.frame_available ? el("a", { href: "#live" }, "Watch gameplay") : ""));
+        toggle));
   }
 
   function portfolioCard(portfolio) {
@@ -168,9 +179,10 @@ export function createDojo({ el, api }) {
     }
   }
 
-  function renderLive(rows) {
-    const signature = JSON.stringify(rows);
-    if (signature === shownLive) return;
+  function renderLive(rows, force = false) {
+    liveRows = rows;
+    const signature = JSON.stringify([rows, cameraView, cameraView ? Math.floor(Date.now() / 10_000) : null]);
+    if (!force && signature === shownLive) return;
     shownLive = signature;
     liveGrid.replaceChildren(...rows.map(liveCard));
   }
@@ -191,6 +203,11 @@ export function createDojo({ el, api }) {
 
   async function refresh() {
     if (closed) return;
+    if (!liveRequest) {
+      liveRequest = api("live-views").then(({ views }) => {
+        if (!closed) renderLive((views ?? []).filter(view => view.dojo));
+      }).catch(() => {}).finally(() => { liveRequest = null; });
+    }
     try {
       const key = location.hash.startsWith("#dojo-") ? location.hash.slice(1) : "";
       const { drills, curriculum, thermostat, highlights } =
@@ -200,7 +217,6 @@ export function createDojo({ el, api }) {
         : `System thermostat T=${thermostat.temperature.toFixed(2)}`
           + (thermostat.entropy == null ? "" : ` · exploration ${thermostat.entropy.toFixed(2)}`);
       if (closed) return;
-      renderLive(drills.flatMap(drill => drill.live ?? []));
       renderReel(highlights ?? []);
       const archived = drills.map(({ live, ...rest }) => rest);
       const signature = JSON.stringify(archived);

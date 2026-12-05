@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, MIN_SAMPLES, applyHotStart, belt, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, applyHotStart, belt, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -120,6 +120,11 @@ async function publishWatch(fields) {
   if (!watch) return;
   watchState = { ...watchState, ...fields, at: new Date().toISOString() };
   await writeAtomic(watchFile, JSON.stringify(watchState));
+}
+
+function earnedBelt(state) {
+  const elite = Math.max(state.best.score ?? 0, ...Object.values(state.elites ?? {}).map(item => item.score));
+  return belt(elite);
 }
 
 function strategy(params, baseline = production) {
@@ -240,7 +245,7 @@ async function anneal() {
     const plan = planRound(state, practiceSpace, Math.floor((tries - attempt) / 2));
     const targetPairs = plan.arenas.length;
     const chain = state.chains[plan.chain];
-    const roundView = { chain: chain.name, temperature: chain.temperature, belt: belt(state.best.score ?? 0) };
+    const roundView = { chain: chain.name, temperature: chain.temperature, belt: earnedBelt(state) };
     await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · ${targetPairs} pairs · ${plan.mutation} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
@@ -280,10 +285,12 @@ async function anneal() {
       await say(`Watcher saw me stuck ${stuck.stuck}/${stuck.looks} times · ${chain.name} heated ${before.toFixed(2)}→${heated.temperature.toFixed(2)}`);
     }
     await writeAtomic(statePath, JSON.stringify(state, null, 2));
-    const promoted = verdict.leveled || (verdict.belt !== previousBelt && verdict.belt !== 'white');
-    await publishWatch({ temperature: chain.temperature, belt: verdict.leveled ? previousBelt : verdict.belt, level: state.level,
+    const currentBelt = earnedBelt(state);
+    const promoted = verdict.leveled || BELTS.findIndex(([name]) => name === currentBelt)
+      > BELTS.findIndex(([name]) => name === previousBelt);
+    await publishWatch({ temperature: chain.temperature, belt: currentBelt, level: state.level,
       award: promoted ? { id: `belt-${plan.round}`, text: verdict.leveled ? `LEVEL ${state.level} UNLOCKED`
-        : `${verdict.belt.toUpperCase()} BELT`, at: new Date().toISOString() } : watchState.award });
+        : `${currentBelt.toUpperCase()} BELT`, at: new Date().toISOString() } : watchState.award });
     const best = state.best.score === null ? 'best pending' : `best ${state.best.score.toFixed(1)} over ${state.best.samples}`;
     await say(`${verdict.accepted ? (verdict.delta > 0 ? 'Better move kept' : 'Accepted (exploring)') : 'Rejected'}`
       + ` Δ=${verdict.delta.toFixed(1)} · ${chain.name} T→${verdict.temperature.toFixed(2)} · ${best} · ${verdict.belt} belt`
