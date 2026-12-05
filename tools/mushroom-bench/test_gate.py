@@ -645,7 +645,7 @@ class GateTests(unittest.TestCase):
             data['run_id'] = name
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
                     patch('bench.cached_gate_results', side_effect=cached), \
@@ -665,7 +665,7 @@ class GateTests(unittest.TestCase):
         rerun = {**attempt(0), 'run_id': 'rerun'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             (root / 'playtest.log').write_text('[date] Tick rate | 60\n')
             wrong_rate = attempt(0)
             wrong_rate['segments']['S4-blaze']['runs'][0]['report'] = str(root)

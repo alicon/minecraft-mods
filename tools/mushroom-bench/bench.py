@@ -954,13 +954,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
-    suspect = False
-    if decision['verdict'] == 'PASS' or decision.get('category_counts'):
-        recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],
-                                  input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
-        suspect = json.loads(recorded.stdout)['architecture_suspect']
     publish(receipt)
-    if suspect:
+    recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],
+                              input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
+    if json.loads(recorded.stdout)['architecture_suspect']:
         try:
             subprocess.run([*knowledge, 'sync-architecture'], check=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
