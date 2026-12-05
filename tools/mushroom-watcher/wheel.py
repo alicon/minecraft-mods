@@ -52,6 +52,21 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def tail(path, count):
+    try:
+        with open(path, errors='ignore') as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+    except (OSError, ValueError):
+        return []
+    return rows[-count:]
+
+
+def write_json(path, value):
+    temporary = path.with_name('.' + path.name + '.tmp')
+    temporary.write_text(json.dumps(value))
+    temporary.replace(path)
+
+
 def append(path, row):
     with open(path, 'a') as out:
         out.write(json.dumps(row) + '\n')
@@ -98,10 +113,10 @@ def image_part(picture):
                                                'detail': 'low'}}
 
 
-def chat(model, key, messages, tools):
+def chat(model, key, messages, tools, effort='minimal'):
     body = {'model': model, 'messages': messages, 'tools': tools}
     if model.startswith('gpt-5'):
-        body['reasoning_effort'] = 'minimal'  # act like a player, not a planner
+        body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -132,19 +147,51 @@ def ask_for_wheel(report, intent):
 
 
 AIR_LOW = 200  # air runs 300 -> 0 in 15 s underwater; below 200 leaves 10 s to reach the surface
+HIT_FAST = 3   # hit points lost within FAST_WINDOW seconds that trigger fight or flight
+FAST_WINDOW = 3
+STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, fights back; below it, runs
+
+
+def amygdala(player, history, now_s):
+    """Fight or flight. Returns a bridge call when health is falling fast, else None. No thinking involved."""
+    health = player.get('health')
+    if not isinstance(health, (int, float)):
+        return None
+    history.append((now_s, health))
+    while history and now_s - history[0][0] > FAST_WINDOW:
+        history.pop(0)
+    lost = sum(max(0, a[1] - b[1]) for a, b in zip(history, history[1:]))
+    threats = sorted((t for t in player.get('threats') or [] if isinstance(t, dict) and t.get('id') is not None),
+                     key=lambda t: t.get('distance') or 99)
+    if lost < HIT_FAST or not threats:
+        return None
+    nearest = threats[0]
+    if health >= STAND_AND_FIGHT and (nearest.get('distance') or 99) <= 3.5:
+        return 'fight', {'name': 'attack_entity', 'arguments': {'entityId': nearest['id']}}
+    return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
 
 
 def brainstem(report, finished, actions):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
-    can't be what keeps him breathing. Every half second: out of air in water -> swim up."""
+    can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
+    threat near -> the amygdala fights back or runs."""
     try:
         bridge = Bridge(report)
     except Exception:
         return
+    history = []
     while not finished.wait(0.5):
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
+            reflex = amygdala(player, history, time.monotonic())
+            if reflex:
+                kind, call = reflex
+                result = bridge.call('tools/call', call, timeout=5)
+                append(actions, {'at': now(), 'action': call['name'], 'args': call['arguments'], 'by': 'amygdala',
+                                 'reason': f"{kind}: health {player.get('health')} falling fast",
+                                 'ok': not result.get('isError')})
+                continue
             if player.get('inWater') and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW:
                 arguments = {'jump': True, 'forward': True, 'ticks': 10}  # holding jump swims up
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=5)
@@ -154,7 +201,7 @@ def brainstem(report, finished, actions):
             continue
 
 
-def drive(report, key, model, intent, frame, say):
+def drive(report, key, model, intent, frame, say, effort='minimal', plan=None):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
@@ -184,14 +231,17 @@ def drive(report, key, model, intent, frame, say):
         bridge = Bridge(report)
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         first = frame()
-        messages = [{'role': 'system', 'content': DRIVE_PROMPT.format(intent=intent)},
+        system = DRIVE_PROMPT.format(intent=intent)
+        if plan:
+            system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
+        messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
             if not grant.exists():
                 reason = 'the controller took the wheel back'
                 break
-            message = chat(model, key, messages, tools)
+            message = chat(model, key, messages, tools, effort)
             messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls')})
             calls = message.get('tool_calls') or []
             if not calls:
