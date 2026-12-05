@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 import sys
 
+from fixtures import write_json
+
 # Tool calls that change the world or the body. Everything else (looking, reading state, progress markers such
 # as cooking or path events) is watching, and watching for long stretches is what the user calls standing around.
 ACTIVE = frozenset({'go_to', 'move', 'break_block', 'place_block', 'craft', 'attack_entity', 'interact_block',
@@ -54,7 +56,10 @@ def read_rows(path):
                 continue
             row = parse(line)
             if isinstance(row, dict) and isinstance(row.get('at'), str) and isinstance(row.get('action'), str):
-                row['t'] = instant(row['at']).timestamp()
+                try:
+                    row['t'] = instant(row['at']).timestamp()
+                except (ValueError, OverflowError, OSError):
+                    continue
                 rows.append(row)
     return rows
 
@@ -67,11 +72,12 @@ def parse(line):
 
 
 def position_of(row):
-    observation = row.get('observation') if isinstance(row.get('observation'), dict) else {}
-    position = observation.get('position') or (observation.get('player') or {}).get('position')
+    observation = observation_of(row)
+    player = observation.get('player')
+    position = observation.get('position') or (player.get('position') if isinstance(player, dict) else None)
     if isinstance(position, dict):
         position = [position.get('x'), position.get('y'), position.get('z')]
-    if isinstance(position, list) and len(position) == 3 and all(isinstance(v, (int, float)) for v in position):
+    if isinstance(position, list) and len(position) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in position):
         return position
     return None
 
@@ -80,21 +86,28 @@ def signature(row):
     """What a world-changing action was aimed at, coarse enough that a repeat looks identical."""
     args = row.get('args') if isinstance(row.get('args'), dict) else {}
     target = args.get('entityId')
-    if target is None and isinstance(args.get('pos'), list):
-        target = tuple(round(v) for v in args['pos'])
+    pos = args.get('pos')
+    if target is None and isinstance(pos, list) and len(pos) == 3 and all(
+            isinstance(value, (int, float)) and math.isfinite(value) for value in pos):
+        target = tuple(round(v) for v in pos)
     if target is None:
         target = args.get('item') or args.get('recipe') or args.get('slot')
-    return (row['action'], target)
+    return row['action'], target if isinstance(target, (tuple, int, float, str)) else None
+
+
+def observation_of(row):
+    observation = row.get('observation')
+    return observation if isinstance(observation, dict) else {}
 
 
 def inventory_key(row):
-    slots = (row.get('observation') or {}).get('slots')
+    slots = observation_of(row).get('slots')
     if not isinstance(slots, list):
         return None
     counts = {}
     for item in slots:
-        if isinstance(item, dict) and isinstance(item.get('id'), str):
-            counts[item['id']] = counts.get(item['id'], 0) + (item.get('count') or 0)
+        if isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('count'), int):
+            counts[item['id']] = counts.get(item['id'], 0) + item['count']
     return tuple(sorted(counts.items()))
 
 
@@ -148,12 +161,21 @@ def cycles(rows):
             if len(pattern) < period:
                 break
             repeats = 1
-            while active[i + repeats * period:i + (repeats + 1) * period] and \
-                    [entry[1] for entry in active[i + repeats * period:i + (repeats + 1) * period]] == pattern:
+            while True:
+                next_index = i + repeats * period
+                block = active[next_index:next_index + period]
+                if [entry[1] for entry in block] != pattern:
+                    break
+                adjacent = active[next_index - 1:next_index + period]
+                if any(right[0]['t'] - left[0]['t'] > ARRIVAL_WINDOW
+                       for left, right in zip(adjacent, adjacent[1:])):
+                    break
                 repeats += 1
-            if repeats >= CYCLE_MIN_REPEATS and (period > 1 or pattern[0][0] != 'go_to'):
+            different_actions = any(item != pattern[0] for item in pattern[1:])
+            if repeats >= CYCLE_MIN_REPEATS and (different_actions or pattern[0][0] != 'go_to'):
                 end = i + repeats * period - 1
-                if active[i][2] == active[end][2] and (best is None or repeats * period > best[1] * best[0]):
+                if all(entry[2] == active[i][2] for entry in active[i:end + 1]) and (
+                        best is None or repeats * period > best[1] * best[0]):
                     best = (period, repeats)
         if best:
             period, repeats = best
@@ -176,6 +198,11 @@ def hollow_arrivals(rows):
         observation = row.get('observation') if isinstance(row.get('observation'), dict) else {}
         target = signature(row)[1]
         if row['action'] == 'go_to' and observation.get('arrived') is True and target is not None:
+            previous = streak.get(target, [])
+            if previous and row['t'] - previous[-1]['t'] > ARRIVAL_WINDOW and target in found:
+                hit = found.pop(target)
+                yield finding('hollow-arrival', hit['first'], hit['last'],
+                              f"arrived at {target} {hit['count']} times without acting on it")
             times = [r for r in streak.get(target, []) if row['t'] - r['t'] <= ARRIVAL_WINDOW] + [row]
             streak[target] = times
             if len(times) >= ARRIVAL_REPEATS:
@@ -198,12 +225,12 @@ def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
     rows = read_rows(actions)
-    findings = dedupe([f for f in idle_stretches(rows) + cycles(rows) + list(hollow_arrivals(rows))
-                       if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS])
+    hits = [f for f in idle_stretches(rows) + cycles(rows) + list(hollow_arrivals(rows))
+            if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS]
     return {'run': actions.parent.name, 'actions': len(rows),
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
-            'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(findings)), 1),
-            'findings': findings}
+            'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
+            'findings': dedupe(hits)}
 
 
 def dedupe(findings):
@@ -241,7 +268,7 @@ def main(argv=None):
         reports.append(report)
         if args.write:
             directory = Path(raw) if Path(raw).is_dir() else Path(raw).parent
-            (directory / 'postmortem.json').write_text(json.dumps(report, indent=2) + '\n')
+            write_json(directory / 'postmortem.json', report)
     if args.json:
         json.dump(reports, sys.stdout, indent=2)
         print()
