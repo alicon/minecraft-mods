@@ -774,10 +774,11 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw } = {}) {
+export async function swimToDryGround(action, player, leaveShelf = false, toward,
+  { openWaterYaw, plannedBank, waitForSwimmer } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
-  let bank;
+  let bank = plannedBank;
   let widerCells;
   let chartOrigin;
   let distanceInOpenWater = 0;
@@ -818,6 +819,11 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
         ? route.waypoint : null;
       if (waypoint) {
+        if (waitForSwimmer && player.inWater && player.health >= 12 && !await waitForSwimmer()) {
+          await action('move', { jump: true, ticks: 14 });
+          player = await action('observe');
+          continue;
+        }
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
@@ -843,6 +849,49 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
     }
     player = await action('observe');
   }
+}
+
+export async function crossToResourceBank(action, player, toward, companion, attempted) {
+  if (!toward || !safeCompanionWait(player) || isBedtime(player) || player.air < 270) return false;
+  const here = feet(player);
+  if (attempted.some(point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 5)) return false;
+  const terrain = await action('get_blocks', { center: here, size: [35, 13, 35], format: 'json' });
+  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const crossing = waterExitWaypoint(terrain.cells, here, here[1] + 6,
+    { fromShore: true, toward, maxWaterTiles: 10 });
+  if (!crossing?.bank) return false;
+  const original = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
+    .find(entity => entity.uuid === companion);
+  if (companion) {
+    const dog = await original();
+    if (!dog || dog.sitting !== false || dog.health < 9 || dog.recentlyHurt || dog.distance > 4
+        || await companionWaterAtFeet(action, dog.pos) !== false) return false;
+  }
+  attempted.push(here);
+  const follow = companion ? async () => {
+    const dog = await original();
+    return dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 7;
+  } : undefined;
+  const reachedBank = await swimToDryGround(action, player, true, toward,
+    { plannedBank: crossing.bank, waitForSwimmer: follow });
+  let owner = await action('observe');
+  if (!reachedBank && owner?.inWater) {
+    await swimToDryGround(action, owner, false, here);
+    owner = await action('observe');
+  }
+  if (companion && !await waitForForagingCompanion(action, owner, await original(), 6,
+    { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+    const found = await regroupExpeditionCompanion(action, companion, here, [here], { waitForBank: true });
+    if (!found || await companionWaterAtFeet(action, found.pos) !== false) {
+      throw new Error('Could not reach a dry bank with the original Mushroom after the resource crossing');
+    }
+    owner = await action('observe');
+  }
+  return {
+    player: owner,
+    landed: reachedBank && owner?.onGround && !owner.inWater
+      && Math.hypot(owner.position.x - crossing.bank[0] - 0.5, owner.position.z - crossing.bank[2] - 0.5) <= 3,
+  };
 }
 
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],

@@ -71,7 +71,7 @@ export function isWaterColumnBlock(id) {
 }
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, maxWaterTiles = Infinity } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
@@ -114,7 +114,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (next.length <= maxWaterTiles && isWaterColumnBlock(support)
+          && (maxWaterTiles === Infinity || !support.endsWith(':bubble_column'))
+          && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {
