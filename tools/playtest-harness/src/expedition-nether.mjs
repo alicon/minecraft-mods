@@ -643,7 +643,7 @@ export async function prepareNetherPortal(action, craft, camp, {
           from: here, dog: companionUuid, gameTime: player.gameTime, daylightWaits }));
         await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
           lightShelter: fieldShelter ? async () => {
-            const spot = await lightOverworldShelter(action, craft);
+            const spot = await lightOverworldShelter(action);
             if (spot) console.log(JSON.stringify({ at: new Date().toISOString(),
               action: 'portal_scout_lit_shelter', position: spot }));
             return Boolean(spot);

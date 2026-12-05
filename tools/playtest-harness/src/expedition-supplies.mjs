@@ -18,7 +18,7 @@ import {
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
-  lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
@@ -248,24 +248,32 @@ async function lightAtWaypoint() {
   if (!raw) return;
   const sample = JSON.parse(raw);
   if (!sample.under_cover) return;
-  const nearLight = lastPassageTorch?.dimension === sample.dimension
-    && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) < 9;
-  if (Math.max(sample.block_light, sample.sky_light) > 7 && (nearLight || sample.sky_light > 7)) return;
+  const spaced = lastPassageTorch?.dimension === sample.dimension
+    && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) >= 9;
+  if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
 
   const player = await playerAction('observe');
   if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
       || ['x', 'y', 'z'].some(axis => Math.floor(player.position[axis]) !== sample[axis])) return;
-  const inventory = await playerAction('get_inventory');
-  const selected = inventory?.selectedSlot;
+  const stock = await playerAction('get_inventory');
+  if (!hasShelterLightingSupplies(stock)) return;
   try {
-    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8 });
+    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8, smelt: false });
     if (spot) {
       const [x, y, z] = spot;
       lastPassageTorch = { dimension: sample.dimension, x, y, z };
       await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
     }
   } finally {
-    if (Number.isInteger(selected)) await playerAction('select_slot', { slot: selected });
+    if (Number.isInteger(player.selectedSlot)) {
+      const held = await playerAction('select_slot', { slot: player.selectedSlot });
+      if (stock.mainHand?.id && held?.mainHand?.id !== stock.mainHand.id) {
+        await hold(playerAction, stock.mainHand.id, { allowConsumed: true });
+      }
+    }
+    if (Number.isFinite(player.yaw) && Number.isFinite(player.pitch)) {
+      await playerAction('look', { yaw: player.yaw, pitch: player.pitch });
+    }
   }
 }
 

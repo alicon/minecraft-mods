@@ -156,9 +156,10 @@ final class ExpeditionStripMiningClientScenario {
 		}
 		var counts = new JsonObject();
 		var rates = new JsonObject();
+		boolean craftedPick = inventory.countItem(Items.DIAMOND_PICKAXE) > 0;
 		boolean diamondPick = inventory.contains(stack -> stack.is(Items.DIAMOND_PICKAXE) && stack.getDamageValue() > 0);
 		for (var ore : LOOT.entrySet()) {
-			int count = inventory.countItem(ore.getValue()) + (ore.getValue() == Items.DIAMOND && diamondPick ? 3 : 0);
+			int count = inventory.countItem(ore.getValue()) + (ore.getValue() == Items.DIAMOND && craftedPick ? 3 : 0);
 			counts.addProperty(ore.getKey(), count);
 			rates.addProperty(ore.getKey(), Math.round(count * 3_600.0 / elapsed * 10) / 10.0);
 		}

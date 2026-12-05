@@ -26,6 +26,7 @@ async function hollowStep(action, from, next, protectedGround, events) {
   const floor = offset(next, 0, -1, 0);
   const head = offset(next, 0, 1, 0);
   const roof = offset(next, 0, 2, 0);
+  if (!await settleOnDryStep(action, from, setTimeout, true) && !await walkFlat(action, from)) return false;
   const before = await action('observe');
   if (!before?.onGround || before.inWater || before.onFire || before.health < 12 || !same(feet(before), from)) return false;
   const area = await action('get_blocks', { center: next, size: [5, 7, 5], format: 'json' });
@@ -73,10 +74,11 @@ export async function runStripMining(action, fixture, announce, capture) {
   const mined = new Set();
   let lastLit;
   let lastGoal;
+  let diamondsSpent = 0;
   async function goal(pos, label = 'Strip mining') {
     const stock = await action('get_inventory');
     const yieldSummary = profile === 'iron-rung' ? `${amount(stock, 'raw_iron')} raw iron`
-      : `${amount(stock, 'diamond')} diamonds, ${amount(stock, 'redstone')} redstone`;
+      : `${amount(stock, 'diamond') + diamondsSpent} diamonds, ${amount(stock, 'redstone')} redstone`;
     const line = `${label} Y=${pos[1]}, ${yieldSummary}`;
     if (line === lastGoal) return;
     lastGoal = line;
@@ -93,8 +95,9 @@ export async function runStripMining(action, fixture, announce, capture) {
   async function ores(pos, limit = 8) {
     for (let attempt = 0; attempt < limit; attempt++) {
       if (!await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true })) break;
-      const player = await action('observe');
-      if (!same(feet(player), pos) && !await walkFlat(action, pos)) throw new Error(`Could not rejoin the mining route at ${pos}`);
+      if (!await settleOnDryStep(action, pos, setTimeout, true) && !await walkFlat(action, pos)) {
+        throw new Error(`Could not rejoin the mining route at ${pos}`);
+      }
       await goal(pos);
     }
   }
@@ -114,6 +117,9 @@ export async function runStripMining(action, fixture, announce, capture) {
   const kit = await action('get_inventory');
   assert.ok(amount(kit, 'water_bucket') || amount(kit, 'cobblestone'), 'Carry water or solid blocks before opening the mine');
   await light(camp, true);
+  if (!same(feet(await action('observe')), camp)) {
+    assert.ok(await walkFlat(action, camp), 'Could not return to the start of the staircase after making torches');
+  }
   let cursor = camp;
   let dugToTarget = false;
   try {
@@ -182,6 +188,7 @@ export async function runStripMining(action, fixture, announce, capture) {
   try {
     assert.ok((await action('craft', { item: 'minecraft:diamond_pickaxe', count: 1 }))?.success,
       'Could not craft a diamond pickaxe from the mined diamonds');
+    diamondsSpent = 3;
   } finally {
     await action('stop', { closeScreen: true });
   }

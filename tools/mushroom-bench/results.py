@@ -45,6 +45,16 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
+def strip_mining_score(report, stage):
+    if stage != 'strip-mining':
+        return {}
+    try:
+        score = json.loads(read_log(report, 'strip-mining-native.json'))
+    except ValueError:
+        return {}
+    return {'strip_mining': score} if isinstance(score, dict) else {}
+
+
 def record_hud_condition(result, requested):
     if result is None or result['outcome'] == 'fail-harness':
         return result

@@ -17,7 +17,7 @@ from fixtures import prepare_restore, read_json, sha256, unpack, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, strip_mining_score, violation_counts, wall_timeout_seconds
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -416,10 +416,7 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
-    if segment['stage'] == 'strip-mining':
-        evidence = report / 'strip-mining-native.json'
-        if evidence.is_file():
-            result['strip_mining'] = read_json(evidence)
+    result.update(strip_mining_score(report, segment.get('stage')))
     if baritone_sha256 := segment.get('baritone_sha256'):
         settings = report / 'baritone-settings.json'
         result['baritone_sha256'] = baritone_sha256
