@@ -773,6 +773,15 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         host_receipts[args.host] = receipt
         write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
 
+    if args.issue is not None and selected and args.override is None:
+        from bet_queue import begin_gate
+        from kb import KNOWLEDGE_DATABASE, writer
+
+        database = qa_home / KNOWLEDGE_DATABASE
+        if database.is_file():
+            with writer(database) as db:
+                if begin_gate(db, args.issue, candidate, base, args.host):
+                    metadata['bet_issue'] = args.issue
     publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
     try:
