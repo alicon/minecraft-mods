@@ -13,7 +13,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
-import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
+import { MIN_SAMPLES, conformState, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
 import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
@@ -147,6 +147,8 @@ async function anneal() {
   const saved = await readIfPresent(statePath);
   const state = saved ? JSON.parse(saved)
     : newState({ drill, production, batch: Number(process.env.MUSHROOM_DOJO_BATCH ?? 4) });
+  const conformed = conformState(state, space, production);
+  if (conformed.length) await say(`The drill changed since this state was saved; reset ${conformed.join(', ')}`);
   while (attempt + state.batch * 2 <= tries) {
     const plan = planRound(state, space);
     const chain = state.chains[plan.chain];
@@ -187,6 +189,7 @@ async function anneal() {
 // Confirm: the annealed best against production on fresh paired arenas, for the promotion case.
 async function confirm() {
   const state = JSON.parse(await readFile(statePath, 'utf8'));
+  conformState(state, space, production);
   // MUSHROOM_DOJO_CHAMPION overrides the annealed best, for ablations (production plus a few knobs).
   const override = process.env.MUSHROOM_DOJO_CHAMPION;
   const champion = override ? { ...production, ...JSON.parse(override) }

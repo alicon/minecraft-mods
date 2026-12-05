@@ -131,3 +131,22 @@ test('the bandit tries every chain once before favoring gains', () => {
   state.chains[1].gain = 50;
   assert.equal(pickChain(state), 1);
 });
+
+test('a saved state using removed knobs is reset rather than carried into the changed drill', () => {
+  const { conformState } = anneal;
+  const production = { pathfinder: 'go_to', stuckSegments: 2 };
+  const space = { pathfinder: { type: 'enum', values: ['go_to', 'baritone'] }, stuckSegments: { type: 'int', min: 1, max: 5 } };
+  const state = {
+    chains: [
+      { name: 'old', incumbent: { pathfinder: 'go_to', stuckSegments: 1, unstuck: 'jump' }, incumbentScore: 96 },
+      { name: 'fine', incumbent: { pathfinder: 'baritone', stuckSegments: 3 }, incumbentScore: 80 },
+    ],
+    best: { params: { pathfinder: 'go_to', unstuck: 'jump' }, score: 96.7, samples: 12 },
+  };
+  assert.deepEqual(conformState(state, space, production), ['old', 'best']);
+  assert.deepEqual(state.chains[0].incumbent, { pathfinder: 'go_to', stuckSegments: 1 });
+  assert.equal(state.chains[0].incumbentScore, null);
+  assert.equal(state.chains[1].incumbentScore, 80);
+  assert.equal(state.best.score, null);
+  assert.deepEqual(conformState(state, space, production), []);
+});

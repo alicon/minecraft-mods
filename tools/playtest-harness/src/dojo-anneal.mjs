@@ -235,3 +235,43 @@ function signFlipP(diffs) {
   }
   return hits / (draws + 1);
 }
+
+/**
+ * Brings a saved state in line with the drill's current knobs: params the drill no longer has, or enum values
+ * it no longer offers, are reset to production, and any chain or best that changed loses its old score, so
+ * results from a different drill never carry over. Returns the names of what was reset.
+ */
+export function conformState(state, space, production) {
+  const reset = [];
+  const conform = params => {
+    const out = {};
+    let changed = false;
+    for (const [key, value] of Object.entries(params ?? {})) {
+      const knob = space[key];
+      const known = key in production || knob;
+      const allowed = !knob || knob.type !== 'enum' || knob.values.includes(value);
+      if (known && allowed) out[key] = value;
+      else {
+        changed = true;
+        if (key in production) out[key] = production[key];
+      }
+    }
+    return { params: { ...production, ...out }, changed };
+  };
+  for (const chain of state.chains ?? []) {
+    const { params, changed } = conform(chain.incumbent);
+    if (changed) {
+      chain.incumbent = params;
+      chain.incumbentScore = null;
+      reset.push(chain.name);
+    }
+  }
+  if (state.best) {
+    const { params, changed } = conform(state.best.params);
+    if (changed) {
+      state.best = { params: production, score: null, samples: 0, chain: 'production' };
+      reset.push('best');
+    }
+  }
+  return reset;
+}
