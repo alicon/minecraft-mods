@@ -147,9 +147,16 @@ export async function runDeepDive(action, report, narrate, mark) {
     if (profile === 'ruin') {
       const workNearOre = [prismarine[0] + 1, floor + 1, prismarine[2]];
       assert.ok(await reach(workNearOre, { pulses: 18 }), 'Could not approach prismarine on the safe side of the ruins');
-      await breakVisible(action, prismarine);
+      await action('move', { sneak: true, ticks: 8 });
+      await hold(action, 'minecraft:iron_pickaxe');
+      assert.ok((await breakVisible(action, prismarine))?.broken, 'Could not mine the submerged prismarine');
       await reach(prismarine, { pulses: 12 });
       await setTimeout(400);
+      if (!(await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine')) {
+        const drops = await action('get_entities', { type: 'item', radius: 5 });
+        const ore = drops?.entities.find(entity => entity.item?.id === 'minecraft:prismarine');
+        if (ore?.pos) await reach(ore.pos.map(Math.floor), { pulses: 12 });
+      }
       earned = (await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine');
     } else {
       earned = await lootWreck();
