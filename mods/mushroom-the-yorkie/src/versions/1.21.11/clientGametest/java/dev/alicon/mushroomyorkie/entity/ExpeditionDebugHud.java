@@ -73,8 +73,9 @@ final class ExpeditionDebugHud {
 				layout.source = source;
 				var lines = new ArrayList<FormattedCharSequence>();
 				for (int index = 0; index < source.size(); index++) {
+					// Every line may wrap once, so a long driver intent or thought is read, not cut off.
 					lines.addAll(client.font.split(Component.literal(source.get(index)), width).stream()
-							.limit(index < 2 ? 2 : 1).toList());
+							.limit(2).toList());
 				}
 				layout.lines = List.copyOf(lines);
 			}
