@@ -50,6 +50,7 @@ import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
+import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -294,7 +295,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(playerAction, player, companion);
+  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
@@ -302,7 +303,21 @@ async function checkCompanion(player) {
   return companionEmergency;
 }
 
-async function playerAction(name, args = {}) {
+const smoothCamera = process.env.MUSHROOM_EXPEDITION_SMOOTH_LOOK === '1';
+const aimActions = new Set(['look', 'attack_entity', 'break_block', 'interact_block']);
+
+function emergencyPlayerAction(name, args = {}) {
+  return sendPlayerAction(name, smoothCamera && aimActions.has(name) ? { ...args, fastAim: true } : args);
+}
+
+const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
+  direct: emergencyPlayerAction,
+  immediate: name => aimActions.has(name) && (companionEmergency || lastPlayer?.onFire
+    || lastPlayer?.threats?.some(({ type, distance }) => type !== 'minecraft:enderman'
+      && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
+}) : sendPlayerAction;
+
+async function sendPlayerAction(name, args = {}) {
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;

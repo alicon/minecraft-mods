@@ -710,6 +710,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-interaction-aim.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -731,6 +732,13 @@ for a quiet local run. Standalone launchers can opt into generated quips by
 setting `MUSHROOM_EXPEDITION_NARRATOR_MODEL` to an OpenRouter model and
 providing `OPENROUTER_API_KEY` in the environment. Only a compact gameplay cue
 is sent to the model, and curated lines are available whenever it is offline.
+
+The Java launcher enables the camera candidate in this source revision.
+Absolute controller looks use intermediate angles up to 35° apart. The last
+bridge patch eases targeted looks and turns before mining, attacking, or
+interacting with a block. The controller requests `fastAim` when defending
+Mushroom, on fire, or facing an immediate threat. Set
+`MUSHROOM_EXPEDITION_SMOOTH_LOOK=0` for a paired control with the same bridge JAR.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
