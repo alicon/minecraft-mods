@@ -41,7 +41,7 @@ class LiveView:
         return self.remote_run or self.report.name
 
     def summary(self):
-        title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
+        title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark", "creative": "Creative scenario"}.get(self.stage, "Survival campaign")
         lines = self.debug_lines()
         decision = next((line.removeprefix("Decision · ") for line in lines if line.startswith("Decision · ")), None)
         return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
@@ -67,7 +67,7 @@ class LiveView:
         return []
 
 
-def _fresh_report(report, now, allow_assisted, benchmark=False):
+def _fresh_report(report, now, allow_assisted, benchmark=False, creative=False):
     if not RUN.fullmatch(report.name):
         return None
     marker = 'actions.jsonl'
@@ -86,7 +86,7 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
         stage = setup.get('stage')
         frame_available = True
         if benchmark and (report / 'debug-view.json').is_file():
-            stage = 'benchmark'
+            stage = 'creative' if creative else 'benchmark'
             frame_available = (not (report.parent / '.mushroom-text-only').is_file()
                                and ((report / 'live-view-enabled').is_file()
                                     or (report / 'restored-checkpoint.json').is_file()))
@@ -136,6 +136,9 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
     runs = qa_home / "bench" / "runs"
     for report in runs.glob("*/*/*/*/expedition-survival.*"):
         if view := _fresh_report(report, now, False, benchmark=True):
+            feeds.setdefault(view.run, view)
+    for report in (qa_home / "bench" / "creative").glob("*/*/*/*/expedition-survival.*"):
+        if view := _fresh_report(report, now, False, benchmark=True, creative=True):
             feeds.setdefault(view.run, view)
     for projection in runs.glob("*/*/*/*/windows-debug-view.json"):
         if view := _remote_benchmark(projection, now, WINDOWS_RUN, "Windows"):

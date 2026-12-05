@@ -44,6 +44,8 @@ def measured_pin(qa_home, pin, names, at, host='mac'):
         if (not side or row.get('verdict') != 'PASS' or row.get('tick_rate') != 20 or not stamp
                 or utc(stamp) > at or row.get('invalid_segments') or set(row.get('segments', {})) != set(names)):
             continue
+        if row.get('world_pool'):
+            continue  # Rotating comparisons have their own scoreboard.
         attempts = row.get('attempts', {}).get(pin) or []
         scores, source = {}, []
         for attempt in attempts:
@@ -242,6 +244,9 @@ def render(qa_home, facts):
         lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
                       f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
                       f'{improvement["entropy"]:.0%}']
+        if 'world_biomes_per_hour' in improvement:
+            lines.insert(4, f'**World variety, last hour** {improvement["world_biomes_per_hour"]} biomes · '
+                         f'{improvement["world_scenarios_per_hour"]} scenarios')
     lines.extend(f'- {preview(row["kind"], 95)} · {row["count"]} · '
                  f'{"patching" if row["patching"] else "triage"}' for row in facts['failures'])
     if not facts['failures']:

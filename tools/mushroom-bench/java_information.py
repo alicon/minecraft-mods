@@ -10,6 +10,7 @@ import subprocess
 from fixtures import read_json
 from information_value import fingerprint, finish, heartbeat_ready, history, reserve, samples
 from results import read_log
+from world_variety import seed_profiles
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -93,8 +94,10 @@ def world_identity(name, case, definition, *, home=None):
     origin = definition['start']['origin']
     key = canonical_digest([seed, name, identity, origin])
     biome = public_spawn_biomes(home).get(str(seed)) if home and origin == 'natural' else None
+    profile = seed_profiles().get(seed)
     return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
-                       'rung': definition.get('rung')}, separators=(',', ':'))
+                       'screened_biome': profile['biome'] if profile else None,
+                       'scenario': name, 'rung': definition.get('rung')}, separators=(',', ':'))
 
 
 def record_gate_start(home, run_id, *, name, case, revision, rate, definition, host, bridge, purpose, budget):
@@ -169,4 +172,11 @@ def record_native_sample(db, run_id, revision, case, finished_at):
         elif case['outcome'] in ('fail-mushroom', 'fail-bot', 'timeout'):
             outcome = 'fail'
             kind = 'mushroom' if case['outcome'] == 'fail-mushroom' else 'bot'
+    if case.get('biome_source') == 'native':
+        row = db.execute('SELECT identity FROM qa_sample_world WHERE run_id=?', (run_id,)).fetchone()
+        if row and row[0].startswith('{'):
+            profile = json.loads(row[0])
+            profile['spawn_biome'] = case['spawn_biome']
+            db.execute('UPDATE qa_sample_world SET identity=? WHERE run_id=?',
+                       (json.dumps(profile, separators=(',', ':')), run_id))
     finish(db, run_id, outcome, finished_at, report, reason=case['category'], kind=kind)

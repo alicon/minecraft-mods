@@ -14,7 +14,13 @@ ENTITY = str(Path(HUD_SOURCE).parent)
 LIFECYCLE = f'{ENTITY}/ExpeditionClientLifecycle.java'
 SCENARIO = f'{ENTITY}/ExpeditionSurvivalClientGameTest.java'
 PROJECTOR = 'tools/playtest-harness/src/expedition-debug-view.mjs'
+WORLD_VARIETY = f'{ENTITY}/ExpeditionWorldVariety.java'
+WORLD_HOOK = '\t\t\t\tExpeditionWorldVariety.prepare(owner);\n'
+READY_MARKER = '\t\t\t\tSystem.out.printf("Expedition Survival ready:'
 INSTALL = 'ExpeditionDebugHud.install({report}, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));'
+LIVE_VIEW = '"1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"))'
+READY_STATUS = '\t\t\t\tFiles.writeString(status, "ready", StandardOpenOption.CREATE_NEW);'
+LEGACY_CAPTURE = '\t\t\t\t\tif (campaignCheckpoints != null && "ready".equals(result)) {'
 FRAMERATE = '\t\t\tclient.options.framerateLimit().set(framerate);'
 AUTHOR = {'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
           'GIT_AUTHOR_EMAIL': 'qa@invalid', 'GIT_COMMITTER_EMAIL': 'qa@invalid',
@@ -32,7 +38,7 @@ def runtime_groups(repo, revision, names, fixture_adapter, side, *, hud=True):
 
 
 def checkout_blobs(repo):
-    return {path: git(repo, 'rev-parse', f'HEAD:{path}') for path in (HUD_SOURCE, PROJECTOR)}
+    return {path: git(repo, 'rev-parse', f'HEAD:{path}') for path in (HUD_SOURCE, PROJECTOR, WORLD_VARIETY)}
 
 
 def body(repo, revision, path):
@@ -41,8 +47,9 @@ def body(repo, revision, path):
 
 @lru_cache(maxsize=128)
 def display_runtime(repo, revision):
-    present = set(git(repo, 'ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE, PROJECTOR).splitlines())
-    blobs = {path: digest for path, digest in checkout_blobs(repo).items() if path not in present}
+    fallback = checkout_blobs(repo)
+    present = set(git(repo, 'ls-tree', '-r', '--name-only', revision, '--', *fallback).splitlines())
+    blobs = {path: digest for path, digest in fallback.items() if path not in present}
     hook_path, report = LIFECYCLE, 'report'
     if 'static void configureClient(' not in body(repo, revision, hook_path):
         hook_path, report = SCENARIO, 'status.getParent()'
@@ -53,6 +60,23 @@ def display_runtime(repo, revision):
         if old.count(FRAMERATE) != 1:
             raise ValueError('The pinned native client lacks a verified QA display hook')
         new = old.replace(FRAMERATE, FRAMERATE + '\n\t\t\t' + install, 1)
+    scenario = new if hook_path == SCENARIO else body(repo, revision, SCENARIO)
+    previous_scenario = scenario
+    if WORLD_HOOK not in scenario and READY_MARKER in scenario:
+        scenario = scenario.replace(READY_MARKER, WORLD_HOOK + READY_MARKER, 1)
+    if 'live-view-enabled' not in scenario and READY_STATUS in scenario and LEGACY_CAPTURE in scenario:
+        scenario = scenario.replace(
+            READY_STATUS, f'\t\t\t\tif ({LIVE_VIEW}) Files.writeString(status.resolveSibling("live-view-enabled"), "1");\n'
+            + READY_STATUS, 1)
+        scenario = scenario.replace(
+            LEGACY_CAPTURE, f'\t\t\t\t\tif (campaignCheckpoints == null && "ready".equals(result) && {LIVE_VIEW}) {{\n'
+            '\t\t\t\t\t\tExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());\n'
+            '\t\t\t\t\t}\n' + LEGACY_CAPTURE, 1)
+    if scenario != previous_scenario:
+        if hook_path == SCENARIO:
+            new = scenario
+        else:
+            blobs[SCENARIO] = git(repo, 'hash-object', '-w', '--stdin', input=scenario)
     if new == old and not blobs:
         return revision
 
