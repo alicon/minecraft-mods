@@ -26,6 +26,33 @@ export function configureExploration(config) {
   explorationState = { seed, attempt, baseAngle, failedZones, calls: 0 };
 }
 
+export function scoutingHeading([fromX, , fromZ], [toX, , toZ]) {
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  const length = Math.hypot(dx, dz);
+  const east = length ? dx / length : 1;
+  const south = length ? dz / length : 0;
+  const headings = [[east, south], [-south, east], [south, -east], [-east, -south]];
+  let index = 0;
+  let furthest = -Infinity;
+  let stalled = 0;
+
+  return ([x, y, z]) => {
+    let [forwardX, forwardZ] = headings[index];
+    const progress = x * forwardX + z * forwardZ;
+    if (progress >= furthest + 2) {
+      furthest = progress;
+      stalled = 0;
+    } else if (++stalled === 4) {
+      index = (index + 1) % headings.length;
+      [forwardX, forwardZ] = headings[index];
+      furthest = x * forwardX + z * forwardZ;
+      stalled = 0;
+    }
+    return [x + 64 * forwardX, y, z + 64 * forwardZ];
+  };
+}
+
 function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   if (!explorationState?.failedZones.length) return 0;
   let penalty = 0;

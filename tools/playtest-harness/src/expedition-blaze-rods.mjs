@@ -3,7 +3,7 @@ import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
+import { hasDrySupport, nearestCover, scoutingHeading } from './expedition-navigation.mjs';
 
 const ROD = 'minecraft:blaze_rod';
 const POWDER = 'minecraft:blaze_powder';
@@ -171,6 +171,7 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
   const visited = [];
   const rejected = new Set();
   const trail = [exit.landing];
+  const search = scoutingHeading(exit.opening, exit.landing);
   let nextMeal = 0;
   let blocked = 0;
   let regroupChecks = 0;
@@ -214,9 +215,10 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
-    if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected)) blocked = 0;
-    else if (++blocked >= 4) break;
+    const observedGoal = fortress ?? (scentLead ? lastDogPosition : undefined);
+    if (await stepOut(action, player, visited, observedGoal ?? search(here), undefined, rejected)) blocked = 0;
+    // Give each heading a dry-route attempt window before declaring the search blocked.
+    else if (++blocked >= (observedGoal ? 4 : 16)) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
 }

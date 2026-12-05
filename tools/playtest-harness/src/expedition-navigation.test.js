@@ -5,6 +5,23 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a scout keeps the exit heading while grounded observations show forward progress', async () => {
+  const { scoutingHeading } = await import('./expedition-navigation.mjs');
+  const search = scoutingHeading([0, 64, 0], [0, 64, -2]);
+  for (const offset of [2, 4, 7, 8, 11, 12, 19]) {
+    assert.deepEqual(search([3, 64, -offset]), [3, 64, -offset - 64]);
+  }
+});
+
+test('a scout turns after four observations without forward progress and keeps the productive turn', async () => {
+  const { scoutingHeading } = await import('./expedition-navigation.mjs');
+  const search = scoutingHeading([0, 64, 0], [2, 64, 0]);
+  assert.deepEqual(search([3, 64, 0]), [67, 64, 0]);
+  for (const x of [3, 2, 3]) assert.deepEqual(search([x, 64, 1]), [x + 64, 64, 1]);
+  assert.deepEqual(search([3, 64, 1]), [3, 64, 65]);
+  assert.deepEqual(search([3, 63, 4]), [3, 63, 68]);
+});
+
 test('a quarry route recognizes the placed cobbled deepslate stair above a cavern', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [448, -37, -287];
