@@ -239,6 +239,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     hud_debug = getattr(args, 'hud_debug', False)
+    chat_debug = getattr(args, 'chat_debug', False)
     resume_standing = getattr(args, 'resume_standing', False)
     bench = qa_home / 'bench'
     resource_path = getattr(args, 'resource_roster', None)
@@ -260,6 +261,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('Keep the live HUD off in held-out runs')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
+                                               'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
                 for name, item in definitions.items() if name in names_to_run}
     if not live_view:
@@ -322,7 +324,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'revision': revision,
         'run_id': run_id,
         'tick_rate': args.tick_rate,
-        'chat_debug': False,
+        'chat_debug': chat_debug,
         'hud_debug': hud_debug,
         'live_view': live_view,
         'started_at': now(),
@@ -593,7 +595,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or result.get('chat_debug', False) or result.get('hud_debug', False)
+                or result.get('chat_debug', False) != getattr(args, 'chat_debug', False) or result.get('hud_debug', False)
                 or result.get('live_view', True) != live_view):
             continue
         accepted = False
@@ -743,6 +745,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             options = argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
                                          reattach=[], reattach_mac=[], resume_standing=resume_standing and not holdout,
+                                         chat_debug=getattr(args, 'chat_debug', False),
                                          gate_priority=True, gate_private_view=bool(holdout))
             if held_out:
                 result = run(options, qa_home, definitions, held_out=held_out)
@@ -872,6 +875,7 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--hud-debug', action='store_true')
+    execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',
@@ -905,6 +909,7 @@ def parse_args():
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
     gate.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     return parser.parse_args()

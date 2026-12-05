@@ -222,7 +222,9 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_TICK_RATE': str(tick_rate),
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
-        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1',
+        'MUSHROOM_EXPEDITION_SEGMENT': segment.get('id', segment['stage']),
+        'MUSHROOM_EXPEDITION_LANE': 'Mac',
         'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }

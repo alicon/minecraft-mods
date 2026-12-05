@@ -189,7 +189,8 @@ class Backlog:
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': False, 'hud_debug': False,
+            'chat_debug': self.definition(trial).get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1') == '1',
+            'hud_debug': False,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,

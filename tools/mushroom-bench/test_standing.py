@@ -104,6 +104,7 @@ class StandingBacklogTests(unittest.TestCase):
             backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
             backlog.guard_digest = None
             backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
+            backlog.definitions = {'S2': {'stage': 'iron'}}
             write_json(backlog.creative.selection_path, {
                 'catalog_version': backlog.creative.version, 'cycle': 42,
                 'scenario': 'companion-feed', 'platform': 'Mac · Java', 'adapter': 'java:feeding',

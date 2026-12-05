@@ -42,7 +42,7 @@ def java_build(revision, bridge_digest):
 def java_inputs(trial, segment, host, bridge_digest):
     mod, harness, version = java_build(trial.revision, bridge_digest)
     identity, seed, archive = trial.case
-    environment = {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0', 'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+    environment = {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1', 'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
                'tick_rate': trial.rate, 'max_ticks': segment.get('max_ticks'), 'environment': environment}

@@ -86,7 +86,7 @@ export function project(log, actions, reviews, previous = {}, run = {}) {
     [run.stage, [objective, progress].filter(Boolean).join(' · ')],
     ['Decision', decision || acted || discarded],
     ['Player and Mushroom', [player && `${player.health}/${player.maxHealth} HP · food ${player.food}/20`, dog].filter(Boolean).join(' · ')],
-    [run.driver, run.label],
+    [run.driver, [run.label, run.narration].filter(Boolean).join(' · ')],
   ] : [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
   const lines = fields.flatMap(([label, value]) => value ? [`${label} · ${value}`] : []);
   return { objective, acted, discarded, dog, companion, decision, progress, player, mushroom, context, lines };
@@ -110,12 +110,16 @@ async function publish(report, deadline = Infinity) {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
-      const [log, actions, reviews] = await Promise.all([
+      const [log, actions, reviews, captions] = await Promise.all([
         tail(join(report, 'playtest.log'), 32_768),
         tail(join(report, 'actions.jsonl'), 65_536),
         tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
+        tail(join(report, 'narration.jsonl'), 8_192),
       ]);
-      current = project(log, actions, reviews, current, run);
+      const narration = records(captions).at(-1)?.line;
+      current = project(log, actions, reviews, current, { ...run,
+        ...(typeof narration === 'string' && { narration: plain(narration) }),
+      });
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });
