@@ -988,14 +988,17 @@ def run_gate(args, qa_home, definitions):
     candidate, base = (git('rev-parse', '--verify', ref + '^{commit}') for ref in (args.candidate, args.base))
     version = getattr(args, 'ladder_version', None)
     ladder = None
+    scope = getattr(args, 'ready_rungs', None)
+    if scope and (version is None or args.override is not None or not args.claims):
+        raise ValueError('A scoped prepared gate needs a ladder version and a measured claim')
     if version is not None:
-        ladder = load_roster(qa_home, args.host, version, definitions)
+        ladder = load_roster(qa_home, args.host, version, definitions, scope=scope)
     elif args.override is None:
         installed = available_roster(qa_home, args.host, definitions)
         if installed and installed.version >= 2:
             ladder = installed
     if ladder:
-        require_prepared_route(ladder, definitions)
+        require_prepared_route(ladder, definitions, scope=scope)
     path = qa_home / 'bench/gates' / f'{candidate}.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix('.lock').open('a') as lock:
@@ -1215,7 +1218,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
         evidence = held_out.evidence if held_out else ladder.root if ladder else qa_home / 'bench'
         prior = preview_receipts[bool(held_out)]
         runtimes = runtime_groups(revision, names)
-        if args.host == 'linux' and gate_hud and not ladder:
+        if args.host == 'linux' and gate_hud:
             prepare_linux_revisions(qa_home, base, runtimes)
         for runtime, scope in runtimes.items():
             scopes = None if scope == list(definitions) else scope
@@ -1493,6 +1496,7 @@ def parse_args():
     roster.add_argument('--ladder-version', type=int, required=True)
     roster.add_argument('--sealed', action='store_true', help='publish the private cohort after its public roster')
     roster.add_argument('--fixture-revision', help='exact public fixture harness reference for older production baselines')
+    roster.add_argument('--ready-rungs', nargs='+', help='publish just the prepared rungs in this comparison')
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
@@ -1520,6 +1524,7 @@ def parse_args():
     gate.add_argument('--full-suite', action='store_true',
                       help='declare that the comparison needs every segment, including settled guards')
     gate.add_argument('--ladder-version', type=int, help='compare every rung in an exact prepared roster')
+    gate.add_argument('--ready-rungs', nargs='+', help='compare the exact public and sealed roster for these rungs')
     return parser.parse_args()
 
 
@@ -1554,7 +1559,7 @@ def main():
             return run_gate(args, qa_home, definitions)
         elif args.command == 'publish-prepared-roster':
             print(publish_prepared_roster(qa_home, args.host, args.ladder_version, definitions,
-                                          sealed=args.sealed, fixture_revision=args.fixture_revision))
+                                          sealed=args.sealed, fixture_revision=args.fixture_revision, scope=args.ready_rungs))
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             if args.ladder_version is None:

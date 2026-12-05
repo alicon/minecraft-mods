@@ -67,11 +67,15 @@ class LadderRoster:
     definitions: dict
     starts: dict
     calibration_revision: Optional[str] = None
+    manifest: str = 'roster.json'
 
     @property
     def identity(self):
-        return {'version': self.version, 'sha256': self.digest, 'core_sha256': self.core_digest,
-                'definitions_sha256': self.definitions_digest}
+        identity = {'version': self.version, 'sha256': self.digest, 'core_sha256': self.core_digest,
+                    'definitions_sha256': self.definitions_digest}
+        if self.manifest != 'roster.json':
+            identity['manifest'] = self.manifest
+        return identity
 
 
 def definition_file(version):
@@ -101,11 +105,20 @@ def rung_priorities(definitions):
     return priorities
 
 
-def require_prepared_route(ladder, core):
+def roster_manifest(scope):
+    if scope is None:
+        return 'roster.json'
+    key = hash_bytes(json.dumps(sorted(set(scope))).encode()).hexdigest()[:16]
+    return f'roster-{key}.json'
+
+
+def require_prepared_route(ladder, core, *, scope=None):
     _, required = rung_specs(core, ladder.version)
-    if ladder.definitions.keys() != required.keys():
-        raise ValueError('The promotion roster must contain every registered rung')
-    validate_route_rungs(ladder.definitions)
+    wanted = set(required if scope is None else scope)
+    if not wanted or not wanted <= required.keys() or ladder.definitions.keys() != wanted:
+        raise ValueError('The promotion roster must cover exactly its declared rungs')
+    if scope is None:
+        validate_route_rungs(ladder.definitions)
     for name, definition in ladder.definitions.items():
         if (definition['start']['origin'] != 'assisted' or definition['start']['kind'] != 'archive'
                 or not ladder.starts.get(name) or any(fixture is None for _, _, fixture in ladder.starts[name])):
@@ -172,16 +185,21 @@ def load_practice_catalog(home, host, version, core):
     return LadderRoster(root, host, version, digest, sha256(CORE), digest, definitions, {})
 
 
-def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None):
+def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None, scope=None):
     _, rungs = rung_specs(core, version)
+    if scope is not None:
+        wanted = set(scope)
+        if not wanted or not wanted <= rungs.keys():
+            raise ValueError('The scoped roster must name registered rungs')
+        rungs = {name: rung for name, rung in rungs.items() if name in wanted}
     if version < 3 or any(rung['start']['kind'] != 'archive' for rung in rungs.values()):
         raise ValueError('Every route rung needs an archived native verifier before the roster can be published')
     if fixture_revision and (sealed or not REVISION.fullmatch(fixture_revision)):
         raise ValueError('A fixture reference must be an exact commit on the public prepared roster')
     public = None
     if sealed:
-        public = load_roster(home, host, version, core)
-        require_prepared_route(public, core)
+        public = load_roster(home, host, version, core, scope=scope)
+        require_prepared_route(public, core, scope=scope)
         from heldout import configured_holdout
 
         root = home / 'bench/held-out' / host / f'prepared-v{version}'
@@ -192,7 +210,7 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
         root = home / 'bench/ladders' / host / f'v{version}'
         fixtures = root / 'fixtures'
 
-    target = root / 'roster.json'
+    target = root / roster_manifest(scope)
     if target.exists() or target.is_symlink():
         raise FileExistsError('A frozen roster already exists at this version')
     entries = {}
@@ -240,14 +258,14 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
     return target
 
 
-def load_roster(qa_home, host, version, core):
+def load_roster(qa_home, host, version, core, *, scope=None):
     if type(version) is not int or version < 1 or not definition_file(version).is_file():
         raise ValueError('Unknown ladder roster version')
     spec_version, rungs = rung_specs(core, version)
     if type(version) is not int or version != spec_version or host not in HOSTS:
         raise ValueError('Unknown ladder roster version or host')
     root = qa_home / 'bench/ladders' / host / f'v{version}'
-    manifest = root / 'roster.json'
+    manifest = root / roster_manifest(scope)
     body = manifest.read_bytes()
     data = json.loads(body)
     core_digest = sha256(CORE)
@@ -261,6 +279,8 @@ def load_roster(qa_home, host, version, core):
     entries = data['rungs']
     if not isinstance(entries, dict) or not entries or not entries.keys() <= rungs.keys():
         raise ValueError('The roster must identify known rungs')
+    if scope is not None and entries.keys() != set(scope):
+        raise ValueError('The prepared roster does not match the declared scope')
     definitions, starts, paired = {}, {}, {}
     for name, rows in entries.items():
         spec = rungs[name]
@@ -298,7 +318,7 @@ def load_roster(qa_home, host, version, core):
         definitions[name] = definition
         starts[name] = cases_for_rung
     return LadderRoster(root, host, version, hash_bytes(body).hexdigest(), core_digest,
-                        definitions_digest, definitions, starts, calibration)
+                        definitions_digest, definitions, starts, calibration, manifest.name)
 
 
 def verified_trials(ladder, revision, name, trials):

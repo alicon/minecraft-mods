@@ -280,7 +280,10 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
                 private = qa_home / 'bench/held-out/mac'
                 if prepared:
                     private /= f"prepared-v{prepared['version']}"
-                roster = private / 'roster.json'
+                manifest = prepared.get('manifest', 'roster.json') if prepared else 'roster.json'
+                if not re.fullmatch(r'roster(?:-[a-f0-9]{16})?\.json', manifest):
+                    raise RuntimeError('Invalid prepared gate roster name')
+                roster = private / manifest
                 if not roster.is_file() or (gate_receipt.get('held_out') or {}).get('verdict') != 'PASS':
                     raise RuntimeError('The promoted walking profile requires the measured private PASS.')
                 bridge = gate_receipt['bridge_sha256']

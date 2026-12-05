@@ -122,7 +122,10 @@ exact source.
 Use `bench.py gate --host HOST --ladder-version 3` with the exact production
 base and candidate. Both arms play the same save for each comparison. A
 promotion requires a native verifier for every rung on both revisions, the
-complete public comparison, and a passing sealed comparison. Standing
+complete public comparison, and a passing sealed comparison. An applicable
+subset can be published and compared with the same `--ready-rungs RUNG ...`
+on both publish commands and on `gate`. It uses its own immutable manifests
+without changing the full route roster. Standing
 dispatch resumes natural full expeditions after every prepared rung has
 recorded a native pass. Until that point it dispatches prepared practice.
 Practice weights favor later milestones at equal results. Parked rungs keep

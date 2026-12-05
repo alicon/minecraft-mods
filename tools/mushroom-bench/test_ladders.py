@@ -207,6 +207,15 @@ class LadderScoreboardTests(unittest.TestCase):
             self.assertEqual(manifest.stat().st_mode & 0o077, 0)
             sealed = configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)
             self.assertEqual(len(sealed.roster[RUNG]), K)
+            scoped_public = publish_prepared_roster(self.home, 'mac', 3, self.core, scope=[RUNG])
+            scoped = load_roster(self.home, 'mac', 3, self.core, scope=[RUNG])
+            self.assertEqual(scoped.identity['manifest'], scoped_public.name)
+            self.assertNotEqual(scoped.identity, visible.identity)
+            scoped_private = publish_prepared_roster(self.home, 'mac', 3, self.core, sealed=True, scope=[RUNG])
+            self.assertEqual(scoped_private.name, scoped_public.name)
+            self.assertEqual(configured_holdout(self.home, 'mac', scoped.definitions, ladder=scoped).roster.keys(),
+                             scoped.definitions.keys())
+            self.assertEqual(load_roster(self.home, 'mac', 3, self.core).identity, visible.identity)
             restore = private / 'seed-100/restore.json'
             write_json(restore, {**read_json(restore), 'inventory': {'slots': []}})
             with self.assertRaisesRegex(ValueError, 'sealed restore identity'):

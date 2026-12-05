@@ -190,7 +190,7 @@ def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
         if world.is_symlink() or (world / 'session.lock').exists() or not (reopened_start or native_handoff):
             raise ValueError('Public practice requires a closed save with native start evidence')
         reserved = any(isinstance(row, dict) and row.get('seed') == seed
-                       for path in private.glob('*/prepared-v*/roster.json')
+                       for path in private.glob('*/prepared-v*/roster*.json')
                        for rows in read_json(path).get('segments', {}).values() for row in rows)
         if reserved or any(private.glob(f'**/seed-{seed}/restore.json')):
             raise ValueError('The practice start is reserved for the sealed cohort')

@@ -31,7 +31,7 @@ def configured_holdout(qa_home, host, definitions, *, ladder=None, manifest=None
         if ladder.host != host or ladder.definitions.keys() != definitions.keys():
             raise ValueError('The prepared private roster must cover the same native rung suite')
         root = root / f'prepared-v{ladder.version}'
-    manifest = manifest or root / 'roster.json'
+    manifest = manifest or root / (ladder.manifest if ladder is not None else 'roster.json')
     if not root.exists() and not root.is_symlink():
         return None
     if (root.is_symlink() or root.parent.is_symlink() or manifest.is_symlink() or not manifest.is_file()
