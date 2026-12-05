@@ -1,6 +1,6 @@
 import { dryWaypoint } from './expedition-navigation.mjs';
 
-const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|apple|wheat_seeds|coal|cobblestone|raw_iron)$/;
+const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|apple|wheat_seeds|coal|cobblestone|raw_iron|poppy|dandelion|cornflower|azure_bluet|oxeye_daisy|[a-z]+_tulip)$/;
 const naturalLog = /^minecraft:(?:oak|spruce|birch|jungle|acacia|dark_oak|pale_oak|mangrove|cherry)_log$/;
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 const coords = ({ position }) => [position.x, position.y, position.z];
@@ -10,12 +10,20 @@ export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
     && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < 11_500
-    && Number.isFinite(pose.gameTime) && !pose.threats?.some(threat => threat.distance <= 10);
+    && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
 }
 
 /** One job inside a known work area. The caller owns the main task and its deadline. */
-export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3 }) {
-  if (!safeIdleWork(pose) || range(coords(pose), anchor) > leash || due - pose.gameTime < 12) return;
+export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, lookOnly = false, surveyFirst = false }) {
+  if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
+  const lookAround = async () => {
+    if (tried.has('look')) return;
+    tried.add('look');
+    await action('look', { yaw: (pose.yaw ?? 0) + 55 });
+    return { job: 'survey' };
+  };
+  if (lookOnly) return lookAround();
   const dog = action.idleCompanion?.();
   let companion;
   if (dog) {
@@ -34,10 +42,21 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3 }
       && String(dryWaypoint(area.cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
         { searchSteps: 3 })) === String(tile);
   };
-  const drops = await action('get_entities', { type: 'item', radius: leash + 1 });
-  for (const item of drops?.entities ?? []) {
-    if (!item.pos || !useful.test(item.item?.id ?? '') || tried.has(item.id)
-        || !viable(item.pos.map(Math.floor))) continue;
+  const drops = await action('get_entities', { type: 'item', radius: Math.min(6, leash + 1) });
+  const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
+  const stock = wanted.length ? await action('get_inventory') : null;
+  const wood = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
+    .reduce((sum, item) => sum + item.count, 0) ?? 0;
+  const need = item => {
+    const id = item.item.id;
+    if (pose.food < 14 && id === 'minecraft:apple') return 0;
+    if (wood < 12 && id.endsWith('_log')) return 0;
+    return 1;
+  };
+  wanted.sort((first, second) => need(first) - need(second)
+    || range(first.pos, coords(pose)) - range(second.pos, coords(pose)));
+  for (const item of wanted) {
+    if (tried.has(item.id) || !viable(item.pos.map(Math.floor))) continue;
     const fresh = await action('observe');
     if (!safeIdleWork(fresh) || fresh.gameTime + 18 >= due) return;
     tried.add(item.id);
@@ -53,10 +72,10 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3 }
     && range([x + 0.5, y + 0.5, z + 0.5], [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2
     && area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3));
-  if (tree) {
+  if (tree && !surveyFirst && pose.gameTime + 70 < due) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
-    if (!safeIdleWork(fresh) || fresh.gameTime + 70 >= due) return;
+    if (!safeIdleWork(fresh)) return;
     tried.add(String(tile));
     await action('look', { at: tile });
     const aimed = await action('observe');
@@ -76,9 +95,5 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3 }
     const moved = await action('go_to', { pos: tile, stopDistance: 0.4, maxTicks: 15 });
     return { job: 'scout', arrived: moved?.arrived === true };
   }
-  if (!tried.has('look')) {
-    tried.add('look');
-    await action('look', { yaw: (pose.yaw ?? 0) + 55 });
-    return { job: 'survey' };
-  }
+  return lookAround();
 }

@@ -727,11 +727,18 @@ Press T to review the campaign ID and recent messages. The relay reads the
 same run reports as the harness and sends a short update at most every six
 seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
 
-In a safe Overworld window, furnace jobs queue the ingredients, close the
-menu, and use bounded nearby work until the expected completion tick. The
-controller reopens the same block and verifies the output before collecting.
-`actions.jsonl` records `idle_work` events and confirmed pickups. Set
-`MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired diagnostic using the menu wait.
+Idle hands observes native movement and productive actions. After roughly four
+safe game seconds of stillness, the controller can offer a short job during
+a wait or at an objective boundary. Fresh watcher and noticer findings inform
+job choice. Waiting for a read-only adviser can yield a stationary look, with
+native input stopped when the reply arrives. Bedtime and companion waits
+have shorter movement limits. Sleeping, danger, and nighttime leave control
+with the current task.
+
+Furnace batches use the same controller with a native finish tick and a
+small leash. The runner closes the menu while it works, reopens the same
+furnace, and verifies the output. `actions.jsonl` records idle jobs and
+confirmed pickups. Set `MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired control.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits

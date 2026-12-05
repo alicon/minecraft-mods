@@ -26,7 +26,8 @@ ACTIVE = frozenset({'go_to', 'move', 'break_block', 'place_block', 'craft', 'att
 BULKY = ('get_blocks', 'scan_blocks', 'get_entities', 'get_block')
 ACTION_NAME = re.compile(r'"action":\s*"([^"]+)"')
 AT = re.compile(r'"at":\s*"([^"]+)"')
-IDLE_SECONDS = 20  # longer than any sensible pause to think, aim or wait for a furnace tick
+IDLE_SECONDS = 20  # report long idle findings for triage
+IDLE_WORK_SECONDS = 4  # measure the threshold used by the live idle-work controller
 IDLE_RADIUS = 1.0  # blocks; hopping in place still counts as standing around
 CYCLE_MAX_PERIOD = 6
 CYCLE_MIN_REPEATS = 3
@@ -116,7 +117,18 @@ def finding(kind, start, end, detail):
             'detail': detail}
 
 
-def idle_stretches(rows):
+def productive_idle_action(row):
+    observed = observation_of(row)
+    name = row['action']
+    if row.get('ok') is False or name not in ACTIVE or name in ('go_to', 'move', 'click_slot'):
+        return False
+    if name in ('craft', 'transfer_items', 'attack_entity'):
+        value = observed.get({'craft': 'crafted', 'transfer_items': 'moved', 'attack_entity': 'attackStrength'}[name])
+        return type(value) in (int, float) and value > 0
+    return any(observed.get(key) is True for key in ('success', 'broken', 'placed', 'completed'))
+
+
+def idle_stretches(rows, threshold=IDLE_SECONDS, productive=False):
     found = []
     anchor = None  # first row of the current stretch, with its position
     origin = None
@@ -125,10 +137,10 @@ def idle_stretches(rows):
         position = position_of(row)
         observation = observation_of(row)
         sleeping = observation.get('sleeping') is True or observation.get('screen') == 'InBedChatScreen'
-        active = row['action'] in ACTIVE or sleeping
+        active = sleeping or (productive_idle_action(row) if productive else row['action'] in ACTIVE)
         moved = position is not None and origin is not None and math.dist(position, origin) > IDLE_RADIUS
         if active or moved:
-            if anchor and last and last['t'] - anchor['t'] >= IDLE_SECONDS:
+            if anchor and last and last['t'] - anchor['t'] >= threshold:
                 found.append(finding('idle', anchor, last, f'no action and under {IDLE_RADIUS:g} block of movement'))
             anchor, origin = (row, position) if position is not None else (None, None)
             if active:
@@ -136,7 +148,7 @@ def idle_stretches(rows):
         elif anchor is None and position is not None:
             anchor, origin = row, position
         last = row
-    if anchor and last and last['t'] - anchor['t'] >= IDLE_SECONDS:
+    if anchor and last and last['t'] - anchor['t'] >= threshold:
         found.append(finding('idle', anchor, last, 'still idle when the log ends'))
     return found
 
@@ -232,9 +244,10 @@ def review(path):
             if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS]
     jobs = [row for row in rows if row['action'] == 'idle_work']
     gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)
+    notices = sum(row['action'] == 'noticed' and row.get('kind') in ('idle', 'long_idle', 'long-idle') for row in rows)
     return {'run': actions.parent.name, 'actions': len(rows),
-            'idle_seconds': round(sum(f['seconds'] for f in idle), 1),
-            'idle_work_jobs': len(jobs), 'idle_work_items': gathered,
+            'idle_seconds': round(sum(f['seconds'] for f in idle_stretches(rows, IDLE_WORK_SECONDS, productive=True)), 1),
+            'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
             'findings': dedupe(hits)}

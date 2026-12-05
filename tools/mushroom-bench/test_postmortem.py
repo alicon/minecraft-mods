@@ -53,11 +53,13 @@ class PostmortemTests(unittest.TestCase):
         rows.extend([
             {'at': at(31), 'action': 'idle_work', 'job': 'gather', 'gathered': 2},
             {'at': at(32), 'action': 'idle_work', 'job': 'gather-wood', 'broken': True},
+            {'at': at(33), 'action': 'noticed', 'kind': 'idle', 'source': 'vision'},
         ])
         report = run(rows)
         self.assertEqual(report['idle_seconds'], 0)
         self.assertEqual(report['idle_work_jobs'], 2)
         self.assertEqual(report['idle_work_items'], 2)
+        self.assertEqual(report['idle_notices'], 1)
 
     def test_a_short_pause_and_steady_walking_are_not_findings(self):
         pause = [observe(t, 5.0) for t in range(0, 12, 2)]

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
+import { safeIdleWork } from './expedition-idle-work.mjs';
+import { scheduledIdleWait } from './expedition-idle-controller.mjs';
 
 const INGOT = 'minecraft:iron_ingot';
 const RAW_IRON = 'minecraft:raw_iron';
@@ -24,17 +25,10 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
   if (!safeIdleWork(pose && { ...pose, screen: undefined }) || canContinue && !await canContinue()) return menu;
   const anchor = [pose.position.x, pose.position.y, pose.position.z];
   const due = pose.gameTime + 200 * amount;
-  const wallDeadline = performance.now() + amount * 16_000;
-  const tried = new Set();
   await action('stop', { closeScreen: true });
-  for (;;) {
-    pose = await action('observe');
-    if (!safeIdleWork(pose) || canContinue && !await canContinue()
-        || pose.gameTime >= due - 12 || performance.now() >= wallDeadline) break;
-    const work = await doIdleWork(action, pose, { anchor, due, tried });
-    if (work) action.reportIdleWork?.(activity, work, pose.gameTime);
-    else await setTimeout(450);
-  }
+  pose = await scheduledIdleWait(action, { ...pose, screen: undefined }, {
+    activity, due, canContinue, wallDeadline: performance.now() + amount * 16_000,
+  });
   if (!pose?.inWorld || pose.dead || pose.onFire || pose.inWater
       || pose.threats?.some(threat => threat.distance <= 6) || canContinue && !await canContinue()) return null;
   const distance = Math.hypot(pose.position.x - pos[0] - 0.5,
