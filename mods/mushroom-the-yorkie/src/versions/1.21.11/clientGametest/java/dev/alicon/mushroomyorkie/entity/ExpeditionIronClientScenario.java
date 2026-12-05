@@ -107,8 +107,11 @@ final class ExpeditionIronClientScenario {
 			if ("finished".equals(state)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
-					if (!owner.isAlive() || !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
-							|| !dog.isAlive() || !dog.isOwnedBy(owner) || !passes.test(owner, dog)) {
+					var animal = recovery.dog() == null ? null : owner.level().getEntity(recovery.dog());
+					var dog = animal instanceof MushroomYorkieEntity mushroom ? mushroom : null;
+					if (!owner.isAlive() || !recovery.benchmarkStart().beforeAdoption()
+								&& (dog == null || !dog.isAlive() || !dog.isOwnedBy(owner))
+							|| !passes.test(owner, dog)) {
 						throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
 					}
 				});

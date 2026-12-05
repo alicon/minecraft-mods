@@ -89,15 +89,15 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			var server = world.getServer();
 			var fixture = server.computeOnServer(minecraft -> stage(minecraft, ownerId, start));
 			context.waitFor(client -> client.level.dimension() == start.dimension
-					&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
+					&& (start.beforeAdoption() || client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity));
 			// Let the portal and its surrounding chunks settle before restoring normal block drops.
 			context.waitTicks(40);
 			manifest = server.computeOnServer(minecraft -> {
 				minecraft.overworld().getGameRules().set(GameRules.BLOCK_DROPS, true, minecraft);
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
-				var dog = (MushroomYorkieEntity) owner.level().getEntity(fixture.dogId());
+				var dog = fixture.dogId() == null ? null : (MushroomYorkieEntity) owner.level().getEntity(fixture.dogId());
 				if (owner.level().dimension() != start.dimension || owner.isCreative() || owner.isSpectator()
-						|| dog == null || !dog.isAlive() || !dog.belongsTo(owner)) {
+						|| !start.beforeAdoption() && (dog == null || !dog.isAlive() || !dog.belongsTo(owner))) {
 					throw new AssertionError("Expected the assisted owner and original dog at the starting site");
 				}
 				start.verify(owner, dog);
@@ -136,8 +136,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			throw new AssertionError("Expected ordinary Survival terrain with generated structures");
 		}
 		var camp = findCamp(home, owner.blockPosition());
-		home.setDayTime(24_000);
+		home.setDayTime(start == ExpeditionBenchmarkStart.ADOPT ? 13_000 : 24_000);
 		prepareCamp(home, camp);
+		if (start == ExpeditionBenchmarkStart.BED) {
+			home.setBlockAndUpdate(camp.south(4), Blocks.AIR.defaultBlockState());
+			home.setBlockAndUpdate(camp.south(5), Blocks.AIR.defaultBlockState());
+		}
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
 			home.setBlockAndUpdate(camp.south(4).east(2), Blocks.FURNACE.defaultBlockState());
 		}
@@ -177,6 +181,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		owner.teleportTo(level, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5, Set.of(), 0, 0, false);
 		equip(owner, start);
+		if (start.beforeAdoption()) return new Fixture(camp, null, -1);
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
 		dog.setMushroomOrderedToSit(false);
@@ -290,8 +295,16 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		if (start.recipe != null) {
 			start.recipe.ingredients().forEach(stack -> inventory.add(stack.copy()));
-			inventory.add(new ItemStack(Items.WHITE_BED));
+			if (start != ExpeditionBenchmarkStart.BED) inventory.add(new ItemStack(Items.WHITE_BED));
 			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
+		if (start == ExpeditionBenchmarkStart.ADOPT) {
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.MUTTON, 5));
+			inventory.add(new ItemStack(Items.COOKED_MUTTON, 4));
+			inventory.add(new ItemStack(Items.STONE_PICKAXE));
+			inventory.add(new ItemStack(Items.FURNACE));
 			return;
 		}
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
@@ -343,7 +356,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		campaign.addProperty("stage", start.stage);
 		campaign.addProperty("phase", start.phase);
 		campaign.addProperty("owner", owner.getGameProfile().name());
-		campaign.addProperty("dog", dog.getUUID().toString());
+		if (dog != null) campaign.addProperty("dog", dog.getUUID().toString());
 		campaign.addProperty("gameTime", owner.level().getGameTime());
 		campaign.add("camp", camp);
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
@@ -354,8 +367,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		manifest.addProperty("origin", "assisted");
 		manifest.addProperty("benchmark_start", start.id);
 		manifest.addProperty("owner", owner.getUUID().toString());
-		manifest.addProperty("dog", dog.getUUID().toString());
-		manifest.add("dogPosition", coordinates(dog.blockPosition()));
+		if (dog != null) {
+			manifest.addProperty("dog", dog.getUUID().toString());
+			manifest.add("dogPosition", coordinates(dog.blockPosition()));
+		}
 		manifest.add("campaign", campaign);
 		manifest.add("inventory", ExpeditionCampaignCheckpoint.inventory(owner));
 		return manifest;

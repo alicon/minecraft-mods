@@ -550,6 +550,11 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-adoption') {
+    const { campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    await narrate('Objective', 'Adopt Mushroom from camp and give him a meal.');
+    companion = await adoptAtNight(action, campaign.camp, craft);
+    assert.ok(await feedAdoptedDog(action, companion, campaign.camp.bed), 'Mushroom did not eat the offered meal');
   } else if (stage === 'prepared-iron-field') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     companion = campaign.dog;

@@ -2,6 +2,7 @@ package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -18,6 +19,9 @@ import net.minecraft.world.level.block.Blocks;
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
+	ADOPT("adopt-mushroom", "prepared-adoption", "starter", Level.OVERWORLD),
+	BED("craft-bed", "starter", new Recipe(Items.WHITE_BED, 1, true,
+			List.of(new ItemStack(Items.WHITE_WOOL, 3), new ItemStack(Items.OAK_PLANKS, 3)))),
 	FIND_IRON("find-exposed-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	MINE_IRON("mine-three-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	RETURN_IRON("return-iron-to-camp", "prepared-iron-field", "iron", Level.OVERWORLD),
@@ -25,6 +29,12 @@ enum ExpeditionBenchmarkStart {
 	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
 	PORTAL_LIGHT("light-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
+	WOODEN_PICKAXE("craft-wooden-pickaxe", "stone", new Recipe(Items.WOODEN_PICKAXE, 1, true,
+			List.of(new ItemStack(Items.OAK_PLANKS, 3), new ItemStack(Items.STICK, 2)))),
+	STONE_PICKAXE("craft-stone-pickaxe", "stone", new Recipe(Items.STONE_PICKAXE, 1, true,
+			List.of(new ItemStack(Items.COBBLESTONE, 3), new ItemStack(Items.STICK, 2)))),
+	STONE_AXE("craft-stone-axe", "stone", new Recipe(Items.STONE_AXE, 1, true,
+			List.of(new ItemStack(Items.COBBLESTONE, 3), new ItemStack(Items.STICK, 2)))),
 	IRON_PICKAXE("craft-iron-pickaxe", "iron", new Recipe(Items.IRON_PICKAXE, 1, true,
 			List.of(new ItemStack(Items.IRON_INGOT, 3), new ItemStack(Items.STICK, 2)))),
 	BUCKET("craft-bucket", "iron", new Recipe(Items.BUCKET, 1, true,
@@ -73,7 +83,8 @@ enum ExpeditionBenchmarkStart {
 		var start = named(manifest.get("benchmark_start").getAsString());
 		var campaign = manifest.getAsJsonObject("campaign");
 		if (!new JsonPrimitive("assisted").equals(manifest.get("origin"))
-				|| manifest.has("continuation") || manifest.has("provision") || !manifest.has("dogPosition")
+				|| manifest.has("continuation") || manifest.has("provision")
+				|| !start.beforeAdoption() && !manifest.has("dogPosition")
 				|| campaign == null || !new JsonPrimitive(start.stage).equals(campaign.get("stage"))
 				|| !new JsonPrimitive(start.phase).equals(campaign.get("phase"))) {
 			throw new IOException("Expected an assisted campaign manifest for " + start.id);
@@ -82,6 +93,17 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (beforeAdoption() && (dog != null || owner.getInventory().countItem(ModItems.FIELD_GUIDE) != 0)) {
+			throw new AssertionError("The prepared starter must precede adoption");
+		}
+		if (this == ADOPT) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.WHITE_BED) != 1 || inventory.countItem(Items.MUTTON) != 5
+					|| !owner.level().getBlockState(owner.blockPosition().south(2)).is(Blocks.RED_BED)) {
+				throw new AssertionError("The prepared adoption needs a camp bed and food for Mushroom");
+			}
+			return;
+		}
 		if (portalRung()) {
 			var opening = owner.blockPosition().north(3);
 			for (int x = -1; x <= 2; x++) {
@@ -120,7 +142,7 @@ enum ExpeditionBenchmarkStart {
 		}
 		if (recipe != null) {
 			var inventory = owner.getInventory();
-			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != 1
+			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != (this == BED ? 0 : 1)
 					|| crafted(owner) != 0 || recipe.ingredients().stream()
 							.anyMatch(stack -> inventory.countItem(stack.getItem()) != stack.getCount())) {
 				throw new AssertionError("Expected exactly the ingredients, a bed, and no crafted result for " + id);
@@ -160,6 +182,10 @@ enum ExpeditionBenchmarkStart {
 
 	boolean portalRung() {
 		return this == PORTAL_LIGHT || this == PORTAL_CROSS;
+	}
+
+	boolean beforeAdoption() {
+		return this == BED || this == ADOPT;
 	}
 
 	boolean ironVeinRung() {

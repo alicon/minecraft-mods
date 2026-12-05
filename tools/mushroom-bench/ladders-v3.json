@@ -11,9 +11,14 @@
         "stone"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-bed",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-bed",
+      "before_bed": true
     },
     {
       "id": "adopt-mushroom",
@@ -25,9 +30,13 @@
         "stone"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-adoption",
+      "benchmark_start": "adopt-mushroom",
+      "max_ticks": 4400,
+      "native_marker": "Expedition native prepared adoption passed: Mushroom adopted and fed"
     },
     {
       "id": "gather-wood",
@@ -53,9 +62,13 @@
         "iron"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-wooden-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-wooden-pickaxe"
     },
     {
       "id": "mine-cobblestone",
@@ -72,18 +85,40 @@
       }
     },
     {
-      "id": "craft-stone-tools",
+      "id": "craft-stone-pickaxe",
       "parent": "S1-stone",
       "level": 4,
-      "label": "Craft a stone pickaxe and axe",
+      "label": "Craft a stone pickaxe",
       "transition": [
         "stone",
         "iron"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-stone-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-stone-pickaxe"
+    },
+    {
+      "id": "craft-stone-axe",
+      "parent": "S1-stone",
+      "level": 5,
+      "label": "Craft a stone axe",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-stone-axe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-stone-axe"
     },
     {
       "id": "iron-smelt",
