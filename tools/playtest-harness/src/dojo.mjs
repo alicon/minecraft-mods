@@ -137,6 +137,7 @@ async function anneal() {
     await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
+    const roundStarted = Date.now();
     for (const [index, key] of plan.arenas.entries()) {
       const [base, challenger] = await runPair(key, plan.incumbent, 'incumbent', plan.candidate, 'candidate',
         state.level ?? 1, (plan.round + index) % 2 === 1);
@@ -150,6 +151,15 @@ async function anneal() {
       continue;
     }
     const verdict = finishRound(state, plan, incumbentScores, candidateScores);
+    // #311: when the live watcher keeps seeing the bot stuck or idle, heat the chain so it tries bolder moves.
+    const stuck = await watcherStuckSince(roundStarted);
+    if (stuck.looks >= 2 && stuck.stuck / stuck.looks >= 0.5) {
+      const heated = state.chains.find(entry => entry.name === chain.name);
+      const before = heated.temperature;
+      heated.temperature = Math.min(1, heated.temperature + 0.25 * (stuck.stuck / stuck.looks));
+      verdict.temperature = heated.temperature;
+      await say(`Watcher saw me stuck ${stuck.stuck}/${stuck.looks} times · ${chain.name} heated ${before.toFixed(2)}→${heated.temperature.toFixed(2)}`);
+    }
     await writeAtomic(statePath, JSON.stringify(state, null, 2));
     const best = state.best.score === null ? 'best pending' : `best ${state.best.score.toFixed(1)} over ${state.best.samples}`;
     await say(`${verdict.accepted ? (verdict.delta > 0 ? 'Better move kept' : 'Accepted (exploring)') : 'Rejected'}`
@@ -208,6 +218,25 @@ async function runPair(key, firstParams, firstArm, secondParams, secondArm, leve
     return [null, null];
   }
   return [a, b];
+}
+
+/** Looks the live watcher (#311) logged since `since`, and how many said the bot was stuck. */
+async function watcherStuckSince(since) {
+  const text = await readIfPresent(join(report, 'watcher.jsonl'));
+  let looks = 0;
+  let stuck = 0;
+  for (const line of (text ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (Date.parse(row.at) < since) continue;
+      looks++;
+      if ((row.noticed ?? []).some(noticing => noticing?.stuck)) stuck++;
+    } catch {
+      // a partly written line
+    }
+  }
+  return { looks, stuck };
 }
 
 function diff(from, to) {
