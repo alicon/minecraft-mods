@@ -4,7 +4,7 @@ import { createIdleController, waitForIdleReply } from './expedition-idle-contro
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
-import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
+import { baritoneClient, blockedWalkRecovery, dojoTerrainPlan } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -166,7 +166,7 @@ const recordPath = (action, evidence) => console.log(JSON.stringify({ at: new Da
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
   : null;
-recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
+recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-terrain' : 'rules' });
 let recoveringWalk = false;
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
@@ -301,6 +301,18 @@ async function lightAtWaypoint() {
 
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (name === 'go_to' && recoverBlockedWalk) {
+    const plannedTicks = dojoTerrainPlan(lastPlayer, args);
+    if (plannedTicks) {
+      recoveringWalk = true;
+      try {
+        const result = await recoverBlockedWalk(args, undefined, plannedTicks);
+        if (result?.arrived) return result;
+      } finally {
+        recoveringWalk = false;
+      }
+    }
+  }
   let result = await playerAction(name, args);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
