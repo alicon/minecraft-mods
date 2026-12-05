@@ -50,6 +50,7 @@ import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
+import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -294,7 +295,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(playerAction, player, companion);
+  companionEmergency = await defendCompanion(sendPlayerAction, player, companion);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
@@ -302,7 +303,11 @@ async function checkCompanion(player) {
   return companionEmergency;
 }
 
-async function playerAction(name, args = {}) {
+const playerAction = process.env.MUSHROOM_EXPEDITION_SMOOTH_LOOK === '1'
+  ? withSmoothLook(sendPlayerAction, { immediate: () => companionEmergency })
+  : sendPlayerAction;
+
+async function sendPlayerAction(name, args = {}) {
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
