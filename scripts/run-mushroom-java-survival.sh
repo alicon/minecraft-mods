@@ -197,7 +197,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   else
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-supplies.mjs \
-      > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
+      >> "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
   fi
   if [ "$expedition_controller" -ne 0 ] && [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ] \
     && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then

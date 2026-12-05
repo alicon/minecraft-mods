@@ -30,6 +30,7 @@ import live_views  # noqa: E402
 
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)')
+NOTICE_KIND = re.compile(r'[a-z][a-z0-9_-]{0,63}')
 
 PROMPT = """You are watching a Minecraft bot play, live, like a friend on the couch. The bot is the player;
 Mushroom is its Yorkie companion. You get the last few frames (oldest first) and its recent actions.
@@ -96,7 +97,7 @@ def recent_actions(report, limit=25):
             row = json.loads(line)
         except (UnicodeError, ValueError):
             continue
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get('action') == 'noticed':
             continue
         obs = row.get('observation') if isinstance(row.get('observation'), dict) else {}
         brief = {'action': row.get('action'), 'reason': obs.get('reason'), 'arrived': obs.get('arrived'),
@@ -114,6 +115,27 @@ def bumping(actions):
     return [spot for spot, count in hits.items() if count >= 3]
 
 
+def noticed_actions(verdict, actions, at):
+    notices = verdict.get('noticed')
+    if not isinstance(notices, list):
+        return []
+    position = next((row['pos'] for row in reversed(actions)
+                     if row.get('action') == 'observe' and 'pos' in row), None)
+    seen = set()
+    results = []
+    for notice in notices[:8]:
+        if not isinstance(notice, dict):
+            continue
+        kind = notice.get('kind')
+        if not isinstance(kind, str) or not NOTICE_KIND.fullmatch(kind) or kind in seen:
+            continue
+        seen.add(kind)
+        results.append({'at': at, 'action': 'noticed', 'kind': kind, 'count': 1,
+                        'source': 'vision', 'stuck': notice.get('stuck') is True,
+                        **({'position': dict(zip(('x', 'y', 'z'), position))} if position else {})})
+    return results
+
+
 def ask(model, key, frames, actions):
     content = [{'type': 'text', 'text': PROMPT + '\n\nRecent actions (oldest first; dojo_try rows are normal drill bookkeeping, not a loop):\n' + json.dumps(actions)[:6000]}]
     for jpeg in frames:
@@ -129,7 +151,10 @@ def ask(model, key, frames, actions):
     with urllib.request.urlopen(request, timeout=60) as response:
         reply = json.load(response)
     text = reply['choices'][0]['message']['content']
-    return json.loads(text), round(time.monotonic() - started, 1)
+    verdict = json.loads(text)
+    if not isinstance(verdict, dict):
+        raise ValueError('Watcher verdict must be a JSON object')
+    return verdict, round(time.monotonic() - started, 1)
 
 
 def main():
@@ -174,10 +199,16 @@ def main():
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
-            row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
-                   'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
+            row = {**verdict, 'at': datetime.now(timezone.utc).isoformat(), 'model': args.model,
+                   'seconds': seconds, 'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic'}
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
+            events = noticed_actions(verdict, actions, row['at'])
+            if events:
+                # The native controller also opens this trace in append mode.
+                entries = ''.join(json.dumps(event) + '\n' for event in events)
+                with (report / 'actions.jsonl').open('ab', buffering=0) as trace:
+                    trace.write(entries.encode())
             line = ' '.join(str(verdict.get('line', '')).split())[:160]
             line_key = line.casefold()
             if line and line_key not in delivered_lines:
@@ -186,10 +217,13 @@ def main():
                 with open(report / 'playtest.log', 'a') as log:
                     log.write(f'[{stamp}] Avatar | {line}\n')
                 delivered_lines.add(line_key)
-            stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
+            stuck = ' [STUCK]' if any(event['stuck'] for event in events) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
-            for noticing in verdict.get('noticed', []):
-                print(f"    · {noticing.get('kind')}: {noticing.get('evidence')}", flush=True)
+            notices = verdict.get('noticed')
+            if isinstance(notices, list):
+                for notice in notices[:8]:
+                    if isinstance(notice, dict):
+                        print(f"    · {notice.get('kind')}: {notice.get('evidence')}", flush=True)
             if args.once:
                 return 0
         time.sleep(1.5)
