@@ -20,7 +20,10 @@ from thermostat import CAP
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ('tools/mushroom-bench/', 'tools/mushroom-pool/', 'tools/mushroom-release/',
-             'tools/mushroom-qa/', 'docs/MUSHROOM_QA_TASTE.md', '.github/')
+             'tools/mushroom-qa/', 'tools/mushroom-dojo/', 'tools/playtest-harness/src/dojo',
+             'docs/MUSHROOM_QA_TASTE.md', '.github/')
+DOJO_FIXTURES = frozenset(('ExpeditionDojoClientScenario.java', 'ExpeditionDojoLesson.java',
+                           'ExpeditionParkourCourse.java'))
 
 
 def command(repo, *args, timeout=120, capture=False, env=None):
@@ -96,8 +99,11 @@ def start_workers(home, repo):
     from dojo_jobs import queue_practice
 
     busy = {row['lane'] for row in rows if row['state'] in ('building', 'gating', 'passed')}
-    with writer(home / KNOWLEDGE_DATABASE) as db:
-        queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
+    try:
+        with writer(home / KNOWLEDGE_DATABASE) as db:
+            queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f'Dojo practice dispatch is pending: {error}', file=sys.stderr)
     return started
 
 
@@ -141,7 +147,7 @@ def focused_tests(worktree, home):
     changed = git(worktree, 'diff', '--cached', '--name-only', '--no-renames').splitlines()
     if not changed:
         raise ValueError('The builder produced no candidate changes')
-    if any(path.startswith(PROTECTED) or Path(path).name in ('AGENTS.md', 'review.py')
+    if any(path.startswith(PROTECTED) or Path(path).name in {'AGENTS.md', 'review.py', *DOJO_FIXTURES}
            or path.endswith(('.plist', '.service')) for path in changed):
         raise ValueError('The candidate changed an approval-gated file or the measurement path')
     git(worktree, 'diff', '--cached', '--check')

@@ -24,7 +24,11 @@ class CurriculumTest(unittest.TestCase):
             self.assertEqual(board(root, {'mac': revision})[0]['level'], 1)
             file.write_text(''.join(json.dumps(row) + '\n' for row in native))
             grade, = board(root, {'mac': revision})
-            self.assertEqual((grade['level'], grade['mastered']), (2, 1))
+            self.assertEqual((grade['level'], grade['mastered'], grade['belt']), (2, 1, 'black'))
+            with file.open('a') as output:
+                for n, row in enumerate(native):
+                    output.write(json.dumps({**row, 'fingerprint': f'{n + 20:016x}', 'completed': False}) + '\n')
+            self.assertEqual(board(root, {'mac': revision})[0]['mastered'], 1)
             self.assertEqual(board(root, {'mac': 'b' * 40}), [])
 
     def test_real_failures_route_to_lessons_by_pin(self):

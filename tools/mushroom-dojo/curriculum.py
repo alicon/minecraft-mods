@@ -57,11 +57,14 @@ def board(root, pins=None):
         by_level = defaultdict(dict)
         for row in sorted(rows, key=lambda row: str(row.get('at', ''))):
             by_level[row['level']].setdefault(row['fingerprint'], row)
-        level, earned = 1, 0
+        level, earned, mastered_score = 1, 0, None
         while level <= cap:
-            cohort = list(by_level[level].values())[-MINIMUM:]
-            if len(cohort) < MINIMUM or sum(success(row) for row in cohort) / len(cohort) < MASTERED:
+            courses = list(by_level[level].values())
+            qualifying = next((courses[end - MINIMUM:end] for end in range(MINIMUM, len(courses) + 1)
+                               if sum(success(row) for row in courses[end - MINIMUM:end]) / MINIMUM >= MASTERED), None)
+            if qualifying is None:
                 break
+            mastered_score = sum(row['score'] for row in qualifying) / MINIMUM
             earned = level
             level += 1
         level = min(level, cap)
@@ -69,7 +72,8 @@ def board(root, pins=None):
         n = len(cohort)
         score = sum(row['score'] for row in cohort) / n if n else None
         rate = sum(success(row) for row in cohort) / n if n else None
-        grade = next((name for name, floor in reversed(BELTS) if n >= MINIMUM and score >= floor), 'white')
+        grade_score = max(score if n >= MINIMUM else 0, mastered_score or 0)
+        grade = next(name for name, floor in reversed(BELTS) if grade_score >= floor)
         result.append({'drill': drill, 'platform': platform, 'revision': revision, 'level': level, 'mastered': earned,
                        'belt': grade, 'n': n, 'rate': rate, 'score': score, 'course_count': len(rows),
                        'last_at': max(str(row.get('at', '')) for row in rows)})
