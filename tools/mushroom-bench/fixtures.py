@@ -167,8 +167,10 @@ def practice_cases(root, segment):
         yield archive.name, seed, archive
 
 
-def add_practice_fixtures(home, root, segment, sources):
+def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
     private = home / 'bench/held-out'
+    if root.resolve().is_relative_to(private.resolve()):
+        raise ValueError('Public practice cannot publish into the sealed fixture store')
     installed = []
     for source in sources:
         if source.resolve().is_relative_to(private.resolve()):
@@ -178,9 +180,10 @@ def add_practice_fixtures(home, root, segment, sources):
         verify_prepared_manifest(source, segment, seed)
         world = source.parent / 'world'
         reopened = source.with_name('restored-checkpoint.json')
-        if (world.is_symlink() or (world / 'session.lock').exists() or not reopened.is_file()
-                or read_json(reopened).get('campaign') != data['campaign']):
-            raise ValueError('Public practice requires a closed save verified by a native reopen')
+        native_handoff = harvested and data.get('practice', {}).get('kind') == 'harvested'
+        reopened_start = reopened.is_file() and read_json(reopened).get('campaign') == data['campaign']
+        if world.is_symlink() or (world / 'session.lock').exists() or not (reopened_start or native_handoff):
+            raise ValueError('Public practice requires a closed save with native start evidence')
         reserved = any(isinstance(row, dict) and row.get('seed') == seed
                        for path in private.glob('*/prepared-v*/roster.json')
                        for rows in read_json(path).get('segments', {}).values() for row in rows)
@@ -190,6 +193,8 @@ def add_practice_fixtures(home, root, segment, sources):
         pool.mkdir(parents=True, exist_ok=True)
         if pool.is_symlink() or not pool.resolve().is_relative_to(root.resolve()):
             raise ValueError('Practice pools must use local public fixture directories')
+        if harvested and any(other_seed == seed for _, other_seed, _ in practice_cases(root, segment)):
+            continue
         with tempfile.TemporaryDirectory(dir=pool, prefix='.practice-') as temporary:
             pending = Path(temporary) / 'fixture'
             copy_fixture(source, pending, data, 'assisted', {'practice': data.get('practice', {})})

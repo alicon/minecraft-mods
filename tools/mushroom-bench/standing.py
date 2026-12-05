@@ -27,7 +27,7 @@ from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
 from display_profile import display_runtime
 from gate_runtime import prepare_linux_revisions
-from fixtures import K, cases, now, practice_cases, read_json, sha256, write_json
+from fixtures import K, add_practice_fixtures, cases, now, practice_cases, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
@@ -163,6 +163,7 @@ class Backlog:
         self.pins = read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout', {})
         self.ladders = {}
         self.practice_hosts = set()
+        self.practice_successors = {}
         self.ladder_priorities = {}
         for host in HOSTS:
             if plan.get('ladder_version') is not None and plan.get(host):
@@ -171,6 +172,12 @@ class Backlog:
                     if len(plan[host]) != 1 or plan[host][0]['segments'] != ['all']:
                         raise ValueError('Public practice needs one exact lane pin and every prepared rung')
                     self.practice_hosts.add(host)
+                    milestones = {spec['transition'][0]: spec for spec in ladder.definitions.values()
+                                  if spec.get('milestone_pass')}
+                    self.practice_successors[host] = {
+                        spec['id']: milestones[spec['transition'][1]]
+                        for spec in milestones.values() if spec['transition'][1] in milestones
+                    }
                 else:
                     ladder = load_roster(qa, host, plan['ladder_version'], self.definitions)
                 if any(definition['start']['origin'] != 'assisted' for definition in ladder.definitions.values()):
@@ -252,6 +259,11 @@ class Backlog:
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
         segment = self.definition(trial, host)
+        if successor := self.practice_successor(host, trial):
+            pool = self.ladders[host].root / 'practice'
+            if not any(seed == trial.case[1] for _, seed, _ in practice_cases(pool, successor)):
+                segment = {**segment, 'environment': {**segment.get('environment', {}),
+                           'MUSHROOM_BENCH_PRACTICE_NEXT_START': successor['benchmark_start']}}
         revision = self.native_revisions[trial.revision]
         if host == 'windows':
             return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, revision, root,
@@ -277,6 +289,25 @@ class Backlog:
             observer = {'observer_thread': self.observer_thread} if self.observer_thread else {}
             return launch_trial(self.runtime, self.jar, revision, source, root, segment, trial.case,
                                 slot, lease, trial.rate, self.native_stop, **observer)
+
+    def practice_successor(self, host, trial):
+        return getattr(self, 'practice_successors', {}).get(host, {}).get(trial.name)
+
+    def harvest_practice(self, host, trial, result):
+        successor = self.practice_successor(host, trial)
+        if successor is None or result['outcome'] != 'pass':
+            return
+        manifest = Path(result['report']) / 'prepared-next/restore.json'
+        if not manifest.is_file():
+            return
+        try:
+            if int(read_json(manifest)['seed']) != trial.case[1]:
+                raise ValueError('The native handoff came from a different seed')
+            pool = self.ladders[host].root / 'practice'
+            for archive in add_practice_fixtures(self.qa, pool, successor, [manifest], harvested=True):
+                print(f'{host} harvested {successor["id"]}/{archive.name}', flush=True)
+        except (OSError, ValueError, KeyError) as error:
+            print(f'{host} practice handoff skipped: {error}', flush=True)
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
@@ -304,6 +335,7 @@ class Backlog:
         hud_debug = hud_debug_value(trial.revision, definition) == '1'
         result = record_hud_condition(result, hud_debug)
         result = record_world(record_chat_condition(result, chat_debug), trial.case[1])
+        self.harvest_practice(host, trial, result)
         finished = now()
         qa_home = self.bench.parent
         record_trial(qa_home, trial.revision, trial.name, result, finished)

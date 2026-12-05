@@ -126,7 +126,20 @@ complete public comparison, and a passing sealed comparison. Standing
 dispatch resumes natural full expeditions after every prepared rung has
 recorded a native pass. Until that point it dispatches prepared practice.
 Practice weights favor later milestones at equal results. Parked rungs keep
-their maintenance cadence.
+their maintenance cadence. A rung can occupy up to one third of the configured
+seats, rounded up. Dispatch chooses a random eligible start and keeps
+simultaneous starts on the same rung on different seeds.
+
+For live practice, use `ladder_version: 3`, `practice_pools: true`,
+`information_value: true`, and a single group with `segments: ["all"]` and an
+exact supported source on each enabled lane. This uses the public practice
+archives as they arrive. Generate them with the native fixture client and
+`MUSHROOM_BENCH_FIXTURE_PRACTICE=1` to vary weather, time and spare food.
+Import the reopened saves with `bench.py freeze --practice --host HOST
+--ladder-version 3 RUNG RESTORE.json ...`. Successful milestone runs can also
+contribute a save for the next rung when its native start checks accept the
+player, companion and world state. Practice growth keeps the frozen visible
+comparison and sealed held-out roster intact.
 
 ## Profile resource-poor starts
 

@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from bench import run
-from fixtures import K, copy_fixture, read_json, sha256, verify_prepared_manifest, write_json
+from fixtures import (K, add_practice_fixtures, copy_fixture, practice_cases, read_json, sha256,
+                      verify_prepared_manifest, write_json)
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
 from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
@@ -78,6 +79,35 @@ class RungSchedulingTests(unittest.TestCase):
             write_json(path, {**manifest, 'inventory': {'slots': []}})
             with self.assertRaisesRegex(ValueError, 'requires a bed'):
                 verify_prepared_manifest(path, rung, 14721)
+
+    def test_practice_pool_accepts_native_archives_and_keeps_sealed_seeds_private(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            pool = home / 'bench/ladders/mac/v3/practice'
+            rung = {'id': 'craft-bed', 'stage': 'prepared-craft', 'benchmark_start': 'craft-bed',
+                    'before_bed': True}
+            source = home / 'generated/restore.json'
+            (source.parent / 'world/region').mkdir(parents=True)
+            (source.parent / 'world/region/r.0.0.mca').write_text('region')
+            (source.parent / 'world/level.dat').write_text('world')
+            campaign = {'stage': rung['stage']}
+            save = {'seed': '9', 'origin': 'assisted', 'benchmark_start': rung['id'], 'campaign': campaign}
+            write_json(source, save)
+            with self.assertRaisesRegex(ValueError, 'native start evidence'):
+                add_practice_fixtures(home, pool, rung, [source])
+            write_json(source.with_name('restored-checkpoint.json'), {'campaign': campaign})
+            paths = add_practice_fixtures(home, pool, rung, [source])
+            self.assertEqual(list(practice_cases(pool, rung)), [(paths[0].name, 9, paths[0])])
+            self.assertEqual(add_practice_fixtures(home, pool, rung, [source]), paths)
+            write_json(home / 'bench/held-out/linux/prepared-v3/roster.json',
+                       {'segments': {rung['id']: [{'seed': 10}]}})
+            write_json(source, {**save, 'seed': '10'})
+            with self.assertRaisesRegex(ValueError, 'sealed cohort'):
+                add_practice_fixtures(home, pool, rung, [source])
+            source.with_name('restored-checkpoint.json').unlink()
+            write_json(source, {**save, 'seed': '11', 'practice': {'kind': 'harvested'}})
+            harvested, = add_practice_fixtures(home, pool, rung, [source], harvested=True)
+            self.assertEqual(read_json(harvested / 'fixture.json')['practice']['kind'], 'harvested')
 
     def test_parks_and_unparks_with_hysteresis_and_ignores_rig_failures(self):
         outcomes = ['pass'] * 8 + ['fail'] * 2

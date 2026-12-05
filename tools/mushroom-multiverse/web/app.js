@@ -714,7 +714,11 @@ async function render() {
         if (request!==state.request||!snapshot.lanes.length) return;
         const labels={mac:"Mac",linux:"Dad’s Beast · Linux",windows:"Windows"};
         const rows=snapshot.lanes.map(lane=>el("li",{},el("strong",{},labels[lane.host]),
-          el("ul",{},lane.rungs.map(rung=>el("li",{},`${rung.label} · ${rung.wins}/${rung.tries} wins · ${rung.parked?"Parked":"Active"}`)))));
+          el("ul",{},lane.rungs.map(rung=>{
+            const starts=Number.isInteger(rung.start_count)?` · ${rung.start_count} starts`:"";
+            const status=rung.start_count===0?"Waiting for starts":rung.parked?"Parked":"Active";
+            return el("li",{},`${rung.label} · ${rung.wins}/${rung.tries} wins · ${status}${starts}`);
+          }))));
         board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
         board.hidden=false;
       }).catch(()=>{});

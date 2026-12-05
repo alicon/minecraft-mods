@@ -66,7 +66,15 @@ def ladder_progress(qa_home):
                         or not 0 <= wins <= tries <= 10):
                     continue
                 label = row.get("label") or name.replace("-", " ").capitalize()
-                items.append({"label": label, "tries": tries, "wins": wins, "parked": parked})
+                item = {"label": label, "tries": tries, "wins": wins, "parked": parked}
+                starts = row.get("start_count")
+                if type(starts) is int and starts >= 0:
+                    item["start_count"] = starts
+                edge = row.get("transition")
+                if isinstance(edge, list) and len(edge) == 2 and all(isinstance(key, str) and key in INDEX for key in edge):
+                    item["transition"] = edge
+                    item["milestone_pass"] = row.get("milestone_pass") is True
+                items.append(item)
             if items:
                 lanes.append({"host": lane, "rungs": items})
         except (OSError, KeyError, TypeError, ValueError, AttributeError):

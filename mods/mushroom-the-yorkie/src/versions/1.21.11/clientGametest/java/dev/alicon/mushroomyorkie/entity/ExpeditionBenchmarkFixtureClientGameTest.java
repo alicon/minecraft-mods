@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -148,6 +149,70 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		Files.writeString(closedManifest, manifest.toString());
 		Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE);
 		System.out.printf("Assisted benchmark fixture verified: start=%s seed=%s dog=%s%n", start.id, seed, recovery.dog());
+	}
+
+	static void harvest(TestServerContext server, UUID ownerId, Path world, Path status, ExpeditionSaveRecovery recovery) {
+		String id = System.getenv("MUSHROOM_BENCH_PRACTICE_NEXT_START");
+		if (id == null || "1".equals(System.getenv("MUSHROOM_EXPEDITION_PRIVATE_RUN"))) return;
+		Path target = status.resolveSibling("prepared-next");
+		try {
+			var next = ExpeditionBenchmarkStart.named(id);
+			server.runOnServer(minecraft -> {
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (owner == null || !owner.isAlive() || owner.level().dimension() != next.dimension) return;
+				var dog = recovery.dog() == null
+						? owner.level().getEntitiesOfClass(MushroomYorkieEntity.class, owner.getBoundingBox().inflate(12),
+								animal -> animal.isAlive() && animal.belongsTo(owner)).stream().findFirst().orElse(null)
+						: owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity animal ? animal : null;
+				if (dog == null || !dog.isAlive() || !dog.belongsTo(owner)
+						|| owner.getInventory().countItem(Items.WHITE_BED) == 0) return;
+				try {
+					next.verify(owner, dog);
+				} catch (AssertionError prerequisites) {
+					System.out.println("Practice handoff skipped: " + prerequisites.getMessage());
+					return;
+				}
+				var result = new JsonObject();
+				result.addProperty("origin", "assisted");
+				result.addProperty("seed", Long.toString(minecraft.overworld().getSeed()));
+				result.addProperty("owner", ownerId.toString());
+				result.addProperty("dog", dog.getUUID().toString());
+				result.add("dogPosition", coordinates(dog.blockPosition()));
+				result.addProperty("benchmark_start", next.id);
+				var campaign = recovery.campaign().deepCopy();
+				campaign.addProperty("dog", dog.getUUID().toString());
+				campaign.addProperty("stage", next.stage);
+				campaign.addProperty("phase", next.phase);
+				campaign.addProperty("gameTime", owner.level().getGameTime());
+				recordMilestoneFlags(campaign, next);
+				if (next == ExpeditionBenchmarkStart.END_HOME || next == ExpeditionBenchmarkStart.END_SURFACE) {
+					var camp = new JsonObject();
+					camp.add("shelter", coordinates(dog.blockPosition()));
+					camp.add("mat", coordinates(dog.blockPosition().east()));
+					campaign.add("endCamp", camp);
+				}
+				result.add("campaign", campaign);
+				result.add("inventory", ExpeditionCampaignCheckpoint.inventory(owner));
+				var practice = new JsonObject();
+				practice.addProperty("kind", "harvested");
+				practice.addProperty("from_rung", recovery.benchmarkStart().id);
+				practice.addProperty("biome", owner.level().getBiome(owner.blockPosition()).unwrapKey()
+						.map(key -> key.identifier().toString()).orElse("unknown"));
+				result.add("practice", practice);
+				try {
+					if (!minecraft.saveEverything(true, true, true)) return;
+					var pending = Files.createTempDirectory(status.getParent(), ".prepared-next-");
+					ExpeditionSaveRecovery.copyWorld(world, pending.resolve("world"));
+					result.addProperty("source", target.resolve("world").toString());
+					Files.writeString(pending.resolve("restore.json"), result.toString());
+					Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE);
+				} catch (IOException failure) {
+					throw new UncheckedIOException(failure);
+				}
+			});
+		} catch (IOException | RuntimeException failure) {
+			System.out.println("Practice handoff skipped: " + failure.getMessage());
+		}
 	}
 
 	private static Fixture stage(MinecraftServer server, UUID ownerId, ExpeditionBenchmarkStart start) {
@@ -507,13 +572,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			endCamp.add("mat", coordinates(dog.blockPosition().east()));
 			campaign.add("endCamp", endCamp);
 		}
-		if (start == ExpeditionBenchmarkStart.IRON_SMELT || start == ExpeditionBenchmarkStart.IRON_PICKAXE) {
-			campaign.addProperty("firstIronHome", true);
-		}
-		if (start == ExpeditionBenchmarkStart.FILL_BUCKET || start == ExpeditionBenchmarkStart.PORTAL_SITE) {
-			campaign.addProperty("earnedIronPickaxe", true);
-		}
-		if (start == ExpeditionBenchmarkStart.PORTAL_SITE) campaign.addProperty("hasWaterBucket", true);
+		recordMilestoneFlags(campaign, start);
 		var manifest = new JsonObject();
 		manifest.addProperty("seed", Long.toString(seed));
 		manifest.addProperty("origin", "assisted");
@@ -526,6 +585,19 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		manifest.add("campaign", campaign);
 		manifest.add("inventory", ExpeditionCampaignCheckpoint.inventory(owner));
 		return manifest;
+	}
+
+	private static void recordMilestoneFlags(JsonObject campaign, ExpeditionBenchmarkStart start) {
+		campaign.remove("firstIronHome");
+		campaign.remove("earnedIronPickaxe");
+		campaign.remove("hasWaterBucket");
+		if (start == ExpeditionBenchmarkStart.IRON_SMELT || start == ExpeditionBenchmarkStart.IRON_PICKAXE) {
+			campaign.addProperty("firstIronHome", true);
+		}
+		if (start == ExpeditionBenchmarkStart.FILL_BUCKET || start == ExpeditionBenchmarkStart.PORTAL_SITE) {
+			campaign.addProperty("earnedIronPickaxe", true);
+		}
+		if (start == ExpeditionBenchmarkStart.PORTAL_SITE) campaign.addProperty("hasWaterBucket", true);
 	}
 
 	private static JsonArray coordinates(BlockPos position) {
