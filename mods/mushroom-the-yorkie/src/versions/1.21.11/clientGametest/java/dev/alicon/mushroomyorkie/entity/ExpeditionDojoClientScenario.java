@@ -214,6 +214,7 @@ final class ExpeditionDojoClientScenario {
 			if (start == null || target == null || Math.abs(start.getY() - target.getY()) > maxRise) continue;
 			// Higher levels insist on some relief so the walk is not a flat stroll.
 			if (difficulty > 1 && Math.abs(start.getY() - target.getY()) < Math.min(maxRise / 3, 8)) continue;
+			if (!watchBiome(level, start, arenaKey, site)) continue;
 			level.setBlockAndUpdate(target.below(), Blocks.GOLD_BLOCK.defaultBlockState());
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			owner.setHealth(owner.getMaxHealth());
@@ -225,6 +226,20 @@ final class ExpeditionDojoClientScenario {
 					distance, target.getY() - start.getY(), difficulty, biome);
 		}
 		return null;
+	}
+
+	/** Assisted practice rotates scenery by arena key, with a small search budget and a dry-site fallback. */
+	private static boolean watchBiome(net.minecraft.server.level.ServerLevel level, BlockPos pos, int arenaKey, int site) {
+		if (site >= 3 || !"1".equals(System.getenv("MUSHROOM_DOJO_VARIETY"))) return true;
+		String biome = level.getBiome(pos).unwrapKey().map(key -> key.identifier().getPath()).orElse("");
+		return switch (Math.floorMod(arenaKey, 4)) {
+			case 0 -> biome.contains("snow") || biome.contains("taiga") || biome.contains("frozen");
+			case 1 -> biome.contains("mountain") || biome.contains("peaks") || biome.contains("windswept")
+					|| biome.contains("grove");
+			case 2 -> biome.contains("savanna") || biome.contains("desert") || biome.contains("badlands")
+					|| biome.contains("beach") || biome.contains("swamp");
+			default -> biome.contains("forest") || biome.contains("plains") || biome.contains("meadow");
+		};
 	}
 
 	private static final Pattern START = Pattern.compile("\"start\":\\[(-?\\d+),(-?\\d+),(-?\\d+)\\]");
@@ -301,7 +316,7 @@ final class ExpeditionDojoClientScenario {
 		for (int site = 0; site < SITE_ATTEMPTS; site++) {
 			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
 					spawn.getZ() + random.nextInt(-radius, radius + 1));
-			if (start == null) continue;
+			if (start == null || !watchBiome(level, start, arenaKey, site)) continue;
 			for (var old : level.getEntitiesOfClass(Monster.class, new AABB(start).inflate(64))) old.discard();
 			int count = Math.min(5, 1 + random.nextInt(2) + (difficulty - 1));
 			List<String> placed = new ArrayList<>();

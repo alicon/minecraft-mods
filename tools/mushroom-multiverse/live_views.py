@@ -44,9 +44,18 @@ class LiveView:
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark", "creative": "Creative scenario"}.get(self.stage, "Survival campaign")
         lines = self.debug_lines()
         decision = next((line.removeprefix("Decision · ") for line in lines if line.startswith("Decision · ")), None)
+        dojo = None
+        if lines and (match := re.fullmatch(r"Dojo · ([a-z-]{2,24}) · (.+) · ([a-z]+) belt", lines[0])):
+            drill, title, belt = match.groups()
+            banner = next((line.split(' · ', 1)[0] for line in lines
+                           if line.startswith(('NEW RECORD', 'LEVEL ')) or re.match(r'^[A-Z]+ BELT · ', line)), None)
+            dojo = {'drill': drill, 'belt': belt, 'banner': banner,
+                    'progress': lines[1] if len(lines) > 1 else '', 'arena': lines[3] if len(lines) > 3 else ''}
+            if banner:
+                decision = f'{banner} · {decision or "Dojo"}'
         return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
                 "frame_available": self.frame_available, "debug_lines": lines,
-                **({"thinking": decision} if decision else {})}
+                **({"thinking": decision} if decision else {}), **({"dojo": dojo} if dojo else {})}
 
     def debug_lines(self):
         if self.remote_run:
@@ -86,7 +95,7 @@ def _fresh_report(report, now, allow_assisted, benchmark=False, creative=False):
         stage = setup.get('stage')
         frame_available = True
         if benchmark and (report / 'debug-view.json').is_file():
-            stage = 'creative' if creative else 'benchmark'
+            stage = 'dojo' if stage == 'dojo' else 'creative' if creative else 'benchmark'
             frame_available = (not (report.parent / '.mushroom-text-only').is_file()
                                and ((report / 'live-view-enabled').is_file()
                                     or (report / 'restored-checkpoint.json').is_file()))

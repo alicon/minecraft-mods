@@ -15,6 +15,7 @@ from uuid import UUID
 
 from bench import benchmark_host_receipts, production_pin
 from convergence_filing import github_client, post_memo
+from dojo_jobs import reel as dojo_reel
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
@@ -280,7 +281,11 @@ def render(qa_home, facts):
         lines.append(f'{len(facts["bets"]) - 5} more open in the evidence receipt.')
     elif not improvement and not facts['bets']:
         lines.append('None open.')
-    lines += ['', '**Taste check**']
+    highlights = facts.get('dojo_highlights', [])
+    clip_links = [f"[{entry['drill'].replace('-', ' ')} {entry['kind']}]"
+                  f"(https://mushroommultiverse.com/#dojo-{entry['drill']}-{entry['day']}-{entry['kind']})"
+                  for entry in highlights[:3]]
+    lines += ['', '**Taste check**' + (' · ' + ' · '.join(clip_links) if clip_links else '')]
     lines.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
                  f'{relative_image(qa_home, row["screenshot"])}' for row in facts['highlights'])
     if not facts['highlights']:
@@ -315,6 +320,8 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'score': frozen_score(qa_home, pin, at),
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
+                     'dojo_highlights': [{key: row[key] for key in ('drill', 'day', 'kind')}
+                                         for row in dojo_reel(qa_home / 'dojo', at.date())],
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
             if facts.get('improvement'):
                 try:

@@ -25,3 +25,22 @@ test('only a better try replaces the kept clip', async () => {
   best = await keepIfBest(root, await shoot('c', 5), { score: 90, try: 3 }, best);
   assert.equal(JSON.parse(await readFile(join(root, 'best-clip', 'clip.json'), 'utf8')).try, 3);
 });
+
+test('keeps a daily failure replay independently of the best score', async () => {
+  const { keepTryClips } = await import('./dojo-clip.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'dojo-daily-'));
+  const directory = join(root, 'frames');
+  await mkdir(directory);
+  const capture = async () => {
+    const names = ['one.png', 'two.png', 'three.png'];
+    await Promise.all(names.map(name => writeFile(join(directory, name), 'frame')));
+    return { directory, names };
+  };
+  const at = '2026-12-05T12:00:00Z';
+  const best = await keepTryClips(root, await capture(), { at, drill: 'gap', try: 1, score: 95 }, null);
+  await keepTryClips(root, await capture(), { at, drill: 'gap', try: 2, score: 15, falls: 3 }, best);
+  const day = join(root, 'dojo-highlights', '2026-12-05');
+  assert.equal(JSON.parse(await readFile(join(day, 'best', 'clip.json'), 'utf8')).try, 1);
+  assert.equal(JSON.parse(await readFile(join(day, 'fall', 'clip.json'), 'utf8')).try, 2);
+  assert.deepEqual(await readdir(directory), []);
+});

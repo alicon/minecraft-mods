@@ -19,6 +19,8 @@ from world_variety import seed_case
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/mushroom-dojo'))
+sys.path.append(str(ROOT / 'tools/mushroom-multiverse'))
+from dojo_highlights import import_native_clips, prune_old_clips, read_clip, reel  # noqa: E402
 from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # noqa: E402
 
 SCHEDULES = ('fast-cool', 'slow-cool', 'high-reheat')
@@ -56,7 +58,7 @@ def rejected_transfers(db, lane, revision):
 
 
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None,
-                 resume_tuning=False, transfer_rejects=None, on_native_receipt=None):
+                 resume_tuning=False, transfer_rejects=None, on_native_receipt=None, sample_fps=False, watch_frames=False):
     from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
@@ -86,6 +88,16 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                                           'MUSHROOM_DOJO_TRIES': str(planned_tries)}}
         if tune_pairs and member:
             segments[name]['environment']['MUSHROOM_DOJO_CHAIN'] = member
+        env = segments[name]['environment']
+        if profile.get('watch') is False:
+            env['MUSHROOM_DOJO_WATCH'] = '0'
+        if profile.get('camera') == 'follow' and lane == 'mac':
+            env['MUSHROOM_DOJO_CAMERA'] = 'follow'
+        if profile.get('variety', bool(tune_pairs)):
+            env['MUSHROOM_DOJO_VARIETY'] = '1'
+        best_clip = read_clip(qa / 'dojo' / profile['drill'] / 'best-clip')
+        if best_clip and best_clip.get('level') == profile['level']:
+            env['MUSHROOM_DOJO_WATCH_BEST'] = str(best_clip['score'])
         if tune_pairs and resume_tuning:
             path = tuning_path(qa, revision, lane, profile['drill'])
             if path.exists():
@@ -107,7 +119,8 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                          baseline=False, tick_rate=20, slot_wait=3600 if priority or tune_pairs else 600,
                          hud_debug=None, chat_debug=False, baritone_jar=None, gate_preview=True,
                          gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
-                         resume=[], reattach=[], reattach_mac=[], on_native_receipt=on_native_receipt), qa, segments)
+                         resume=[], reattach=[], reattach_mac=[], on_native_receipt=on_native_receipt,
+                         sample_hud_fps=sample_fps, watch=watch_frames and lane == 'linux'), qa, segments)
 
 
 def native_rows(result, item, drill, level, count):
@@ -293,6 +306,11 @@ def import_sessions(qa, directory, plan, profiles, result):
     for name, profile in profiles.items():
         drill = profile['drill']
         for item in result['segments'][name]['runs']:
+            if item['outcome'] == 'pass' and item.get('report'):
+                clips_root = qa / 'dojo'
+                with filing_lock(clips_root / drill / 'highlights.lock'):
+                    import_native_clips(clips_root, drill, Path(item['report']))
+                    prune_old_clips(clips_root / drill, datetime.now(timezone.utc).date())
             if plan.get('tune_pairs'):
                 report = Path(item['report'])
                 rows = list(rows_in(report / 'dojo-results.jsonl'))
@@ -381,7 +399,8 @@ def cohort(qa, directory):
 
                 result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'),
                                       resume_tuning=not preview, transfer_rejects=plan.get('transfer_rejects'),
-                                      on_native_receipt=publish_member if plan.get('parallel') else None)
+                                      on_native_receipt=publish_member if plan.get('parallel') else None,
+                                      sample_fps=plan.get('sample_fps', False), watch_frames=plan.get('watch_frames', False))
                 evidence = import_sessions(qa, directory, plan, profiles, result)
                 write_json(checkpoint, evidence)
             history.extend(evidence)

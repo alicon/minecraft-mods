@@ -103,3 +103,17 @@ test('a held-out snapshot omits its seed and replaces seed mentions in controlle
     assert.match(text, /held-out/);
   }
 });
+
+test('projects native Dojo watch state and the record announcement to both views', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const watch = {
+    drill: 'ledge', title: 'Step up a ledge', belt: 'blue', try: 7, temperature: 1,
+    score: 92, best: 92, strategy: 'pillar up', biome: 'minecraft:desert',
+    award: { text: 'NEW RECORD', at: new Date().toISOString() },
+  };
+  const view = project([], [], [], {}, { stage: 'dojo', drill: 'ledge' }, watch);
+  assert.equal(view.lines[0], 'Dojo · ledge · Step up a ledge · blue belt');
+  assert.match(view.lines[1], /Try 7.*T=1.00.*92.0/);
+  assert.match(view.context.thinking, /NEW RECORD.*pillar up/);
+  assert.equal(view.context.dojo.biome, 'minecraft:desert');
+});

@@ -8,13 +8,13 @@
 // MUSHROOM_DOJO_MODE (fixed | anneal), MUSHROOM_DOJO_PARAMS (JSON overrides, fixed mode),
 // MUSHROOM_DOJO_LABEL, MUSHROOM_DOJO_STATE (absolute JSON path, anneal mode), MUSHROOM_DOJO_BATCH.
 import assert from 'node:assert/strict';
-import { appendFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
-import { keepIfBest, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, MIN_SAMPLES, applyHotStart, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
+import { DEFAULT_SCHEDULES, MIN_SAMPLES, applyHotStart, belt, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -111,6 +111,28 @@ async function say(text) {
 const results = join(report, 'dojo-results.jsonl');
 let attempt = 0;
 
+const watch = process.env.MUSHROOM_DOJO_WATCH !== '0';
+const spectator = process.platform === 'darwin' && process.env.MUSHROOM_DOJO_CAMERA === 'follow' ? 'follow' : 'first-person';
+let watchState = { drill, title: curriculum.drills[drill].title, belt: 'white', camera: spectator };
+let watchedBest = Number(process.env.MUSHROOM_DOJO_WATCH_BEST ?? NaN);
+const watchFile = join(report, 'dojo-watch.json');
+async function publishWatch(fields) {
+  if (!watch) return;
+  watchState = { ...watchState, ...fields, at: new Date().toISOString() };
+  await writeAtomic(watchFile, JSON.stringify(watchState));
+}
+
+function strategy(params, baseline = production) {
+  const changed = Object.entries(diff(baseline, params));
+  const labels = { pillar: 'pillar up', dig: 'dig a step', reroute: 'reroute', stairs: 'cut a staircase',
+    detour: 'take a detour', jump: 'jump when stuck', direct: 'take the direct route',
+    'step_or_dig': 'step up or dig', 'eat-in-window': 'eat at the first safe opening',
+    defend: 'stand and defend', alternating: 'dig an alternating shaft' };
+  if (changed.length) return changed.map(([key, value]) => labels[value]
+    ?? `${key.replace(/([A-Z])/g, ' $1').toLowerCase()} ${typeof value === 'boolean' ? (value ? 'on' : 'off') : value}`).join(', ');
+  return 'current strategy';
+}
+
 /** Runs one try on arena `key`. Returns the scored outcome, or null when the client skipped the site. */
 // The kept clip's score, seeded from disk so a later session must beat it to replace the clip.
 let bestClipScore = null;
@@ -120,7 +142,7 @@ try {
   // no clip yet
 }
 
-async function runTry(key, params, arm, level = 1) {
+async function runTry(key, params, arm, level = 1, roundView = {}) {
   attempt++;
   if (attempt > tries) return undefined;
   await writeAtomic(join(report, `dojo-request-${attempt}`), `${key} ${level}`);
@@ -135,6 +157,10 @@ async function runTry(key, params, arm, level = 1) {
     await sleep(100);
   }
   const arena = JSON.parse(arenaText);
+  const biome = arena.biome ?? 'assisted arena';
+  await publishWatch({ ...roundView, try: attempt, level: arena.level ?? level, biome, arm,
+    strategy: roundView.strategy ?? strategy(params), scoring: true,
+    best: Number.isFinite(watchedBest) ? watchedBest : null });
   const started = Date.now();
   let outcome;
   // #320: standing around costs points, the same for every arm, so the search learns to keep busy.
@@ -144,7 +170,7 @@ async function runTry(key, params, arm, level = 1) {
     if (name === 'observe') idle.see(result);
     return result;
   };
-  const recording = recordTry(report, attempt);
+  const recording = watch ? recordTry(report, attempt) : null;
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
     outcome = await runDrill(watched, arena, params, { say,
@@ -156,7 +182,7 @@ async function runTry(key, params, arm, level = 1) {
       score: Math.max(0, Math.round((outcome.score - penalty) * 10) / 10) };
   } catch (error) {
     // A flaky observation (no position mid-teleport, say) voids this try and so its pair; keep the session.
-    await recording.stop().then(({ directory, names }) => Promise.all(names.map(name => rm(join(directory, name), { force: true })))).catch(() => {});
+    if (recording) await recording.stop().then(discardFrames).catch(() => {});
     await say(`Try ${attempt} on arena ${key} voided: ${error?.message ?? error}`);
     await writeFile(donePath, 'voided');
     return null;
@@ -167,12 +193,18 @@ async function runTry(key, params, arm, level = 1) {
     origin: 'assisted', session_seed: arenaSeed,
     dogVariant: Boolean(arena.dog_variant),
     committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
+    chain: watchState.chain, strategy: watchState.strategy, belt: watchState.belt, camera: spectator, dojo_watch: watch,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
-  // Keep the best try's frames as the drill's highlight clip.
-  bestClipScore = await keepIfBest(dirname(statePath ?? results), await recording.stop(), row, bestClipScore)
-    .catch(() => bestClipScore);
+  if (watch) {
+    const record = outcome.score > (Number.isFinite(watchedBest) ? watchedBest : 0);
+    watchedBest = Number.isFinite(watchedBest) ? Math.max(watchedBest, outcome.score) : outcome.score;
+    const award = record ? { id: `record-${attempt}`, text: 'NEW RECORD', at: row.at } : watchState.award;
+    await publishWatch({ score: outcome.score, best: watchedBest, scoring: false, award });
+    bestClipScore = await keepTryClips(dirname(statePath ?? results), await recording.stop(), row, bestClipScore)
+      .catch(() => bestClipScore);
+  }
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
   await writeFile(donePath, 'done');
   return { ...outcome, fingerprint: arena.fingerprint ?? null, start: arena.start };
@@ -208,6 +240,7 @@ async function anneal() {
     const plan = planRound(state, practiceSpace, Math.floor((tries - attempt) / 2));
     const targetPairs = plan.arenas.length;
     const chain = state.chains[plan.chain];
+    const roundView = { chain: chain.name, temperature: chain.temperature, belt: belt(state.best.score ?? 0) };
     await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · ${targetPairs} pairs · ${plan.mutation} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
@@ -218,7 +251,7 @@ async function anneal() {
     // Bound each look even when an arena voids. Keep time available for the other schedules.
     while (incumbentScores.length < targetPairs && key < startKey + targetPairs + 2 && attempt + 2 <= tries) {
       const [base, challenger] = await runPair(key, plan.incumbent, 'incumbent', plan.candidate, 'candidate',
-        state.level ?? 1, (plan.round + key) % 2 === 0);
+        state.level ?? 1, (plan.round + key) % 2 === 0, roundView);
       if (base && challenger) {
         incumbentScores.push(base.score);
         candidateScores.push(challenger.score);
@@ -234,6 +267,7 @@ async function anneal() {
       await say(`Round voided · ${incumbentScores.length}/${targetPairs} matched pairs scored`);
       continue;
     }
+    const previousBelt = roundView.belt;
     const verdict = finishRound(state, plan, incumbentScores, candidateScores);
     state.nextArena = key;
     // #311: when the live watcher keeps seeing the bot stuck or idle, heat the chain so it tries bolder moves.
@@ -246,6 +280,10 @@ async function anneal() {
       await say(`Watcher saw me stuck ${stuck.stuck}/${stuck.looks} times · ${chain.name} heated ${before.toFixed(2)}→${heated.temperature.toFixed(2)}`);
     }
     await writeAtomic(statePath, JSON.stringify(state, null, 2));
+    const promoted = verdict.leveled || (verdict.belt !== previousBelt && verdict.belt !== 'white');
+    await publishWatch({ temperature: chain.temperature, belt: verdict.leveled ? previousBelt : verdict.belt, level: state.level,
+      award: promoted ? { id: `belt-${plan.round}`, text: verdict.leveled ? `LEVEL ${state.level} UNLOCKED`
+        : `${verdict.belt.toUpperCase()} BELT`, at: new Date().toISOString() } : watchState.award });
     const best = state.best.score === null ? 'best pending' : `best ${state.best.score.toFixed(1)} over ${state.best.samples}`;
     await say(`${verdict.accepted ? (verdict.delta > 0 ? 'Better move kept' : 'Accepted (exploring)') : 'Rejected'}`
       + ` Δ=${verdict.delta.toFixed(1)} · ${chain.name} T→${verdict.temperature.toFixed(2)} · ${best} · ${verdict.belt} belt`
@@ -289,11 +327,12 @@ async function confirm() {
  * Runs both arms of a pair on one arena key. The client restores the terrain for the second arm; a pair
  * whose arms saw different starts or terrain fingerprints is dropped. `swap` alternates who goes first.
  */
-async function runPair(key, firstParams, firstArm, secondParams, secondArm, level, swap) {
+async function runPair(key, firstParams, firstArm, secondParams, secondArm, level, swap, roundView = {}) {
   const order = swap ? [[secondParams, secondArm], [firstParams, firstArm]] : [[firstParams, firstArm], [secondParams, secondArm]];
   const results = {};
   for (const [params, arm] of order) {
-    const outcome = await runTry(key, params, arm, level);
+    const outcome = await runTry(key, params, arm, level, { ...roundView, strategy: arm === firstArm
+      ? (firstArm === 'incumbent' ? 'current strategy' : strategy(params)) : strategy(params, firstParams) });
     if (outcome === undefined) return [undefined, undefined];
     results[arm] = outcome;
   }

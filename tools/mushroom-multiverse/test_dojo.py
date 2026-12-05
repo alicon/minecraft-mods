@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import dojo
+from dojo_highlights import import_native_clips
 
 
 class DojoSummaryTest(unittest.TestCase):
@@ -75,6 +76,29 @@ class ClipTest(unittest.TestCase):
             self.assertEqual(dojo.clip_frame(home, 'walk', 'frame-000.png'), png)
             for drill, frame in (('walk', '../secret.png'), ('../walk', 'frame-000.png'), ('walk', 'frame-1.png')):
                 self.assertIsNone(dojo.clip_frame(home, drill, frame))
+
+
+    def test_native_archive_serves_a_fragment_link_to_a_daily_fall(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            day = '2026-12-05'
+            report = root / 'native'
+            source = report / 'dojo-highlights' / day / 'fall'
+            source.mkdir(parents=True)
+            png = b'\x89PNG\r\n\x1a\nrest'
+            frames = [f'frame-{index:03d}.png' for index in range(3)]
+            for name in frames:
+                (source / name).write_bytes(png)
+            (source / 'clip.json').write_text(json.dumps({
+                'at': day + 'T12:00:00Z', 'rank': 13, 'score': 10, 'frames': frames,
+            }))
+            import_native_clips(root / 'dojo', 'gap', report)
+            summary = dojo.summary(home, highlight_key='dojo-gap-' + day + '-fall')
+            self.assertEqual(summary['highlights'][0]['kind'], 'fall')
+            self.assertEqual(dojo.clip_frame(root, 'gap', frames[0], day, 'fall'), png)
+            self.assertIsNone(dojo.clip_frame(root, 'gap', frames[0], day, '../fall'))
+            live = dojo.summary(home, [{'dojo': {'drill': 'ledge'}, 'platform': 'Mac'}])
+            self.assertEqual(next(row for row in live['drills'] if row['drill'] == 'ledge')['live'][0]['platform'], 'Mac')
 
 
     def test_clip_refuses_directory_links_and_partial_png_headers(self):

@@ -49,6 +49,8 @@ def run(args):
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(args.fps),
         'MUSHROOM_EXPEDITION_HUD_DEBUG': os.environ.get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_DOJO_DRILL': args.drill,
+        **({'MUSHROOM_DOJO_CAMERA': 'follow'} if getattr(args, 'follow_cam', False) else {}),
+        **({'MUSHROOM_DOJO_VARIETY': '1'} if args.mode == 'anneal' else {}),
         'MUSHROOM_DOJO_MODE': args.mode,
         'MUSHROOM_DOJO_TRIES': str(args.tries),
         'MUSHROOM_DOJO_STATE': str(state_dir / 'state.json'),
@@ -141,6 +143,7 @@ def main():
     r.add_argument('--state', required=True)
     r.add_argument('--drill', choices=tuple(DRILLS), default='walk')
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
+    r.add_argument('--follow-cam', action='store_true', help='show a third-person follow camera on Mac')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')
     r.add_argument('--tries', type=int, default=44)

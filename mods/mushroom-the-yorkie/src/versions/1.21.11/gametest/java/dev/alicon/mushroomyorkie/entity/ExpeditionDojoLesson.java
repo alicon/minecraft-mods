@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -61,6 +63,9 @@ final class ExpeditionDojoLesson {
 	private float startHealth;
 	private boolean inLava;
 	private int lavaEscapes;
+	private boolean lavaEncounter;
+	private boolean creeperBlast;
+	private boolean fallFailure;
 
 	ExpeditionDojoLesson(ServerLevel world, ServerPlayer owner, BlockPos center, Random random, String drill, int level) {
 		this.world = world;
@@ -348,6 +353,8 @@ final class ExpeditionDojoLesson {
 		row.addProperty("try", attempt);
 		row.addProperty("arena", key);
 		row.addProperty("level", level);
+		row.addProperty("biome", world.getBiome(origin).unwrapKey()
+				.map(biome -> biome.identifier().toString()).orElse("unknown"));
 		row.addProperty("drill", drill);
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
@@ -375,6 +382,16 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject observe() {
+		if (!completed) {
+			var damage = owner.getLastDamageSource();
+			if (damage != null) {
+				lavaEncounter |= damage.is(DamageTypes.LAVA);
+				creeperBlast |= damage.is(DamageTypeTags.IS_EXPLOSION)
+						&& (drill.equals("creeper") || damage.getEntity() instanceof net.minecraft.world.entity.monster.Creeper);
+				fallFailure |= damage.is(DamageTypes.FALL) && !owner.isAlive();
+			}
+			lavaEncounter |= owner.isInLava();
+		}
 		if (!completed && owner.isAlive()) {
 			ticks = (int) Math.max(0L, world.getGameTime() - started);
 			hp = Math.min(hp, owner.getHealth());
@@ -406,6 +423,9 @@ final class ExpeditionDojoLesson {
 		row.addProperty("completed", completed);
 		row.addProperty("health", owner.isAlive() ? hp : 0);
 		row.addProperty("dead", !owner.isAlive());
+		row.addProperty("lava_encounter", lavaEncounter);
+		row.addProperty("creeper_blast", creeperBlast);
+		row.addProperty("fall_failure", fallFailure);
 		row.addProperty("health_lost", startHealth - (owner.isAlive() ? hp : 0));
 		if (drill.equals("safe-descent")) row.addProperty("lava_encounters_survived", lavaEscapes);
 		row.addProperty("submerged", submerged);

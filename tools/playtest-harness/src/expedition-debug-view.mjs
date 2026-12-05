@@ -11,7 +11,7 @@ const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
 import { dojoIdentity } from './dojo-identity.mjs';
 
-const dojoGoals = { walk: 'Reach the drill target', log: 'Collect wood in the drill', survive: 'Survive the drill', parkour: 'Run the parkour course' };
+const dojoGoals = { walk: 'Reach the drill target', log: 'Reach the log', survive: 'Survive the drill', parkour: 'Run the parkour course' };
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 
 function plain(value) {
@@ -47,7 +47,7 @@ function records(lines) {
   });
 }
 
-export function project(log, actions, reviews, previous = {}, run = {}) {
+export function project(log, actions, reviews, previous = {}, run = {}, dojo = null) {
   const { privateSeed, ...identity } = run;
   const clean = value => {
     if (privateSeed && /^[+-]?\d+$/.test(privateSeed)) {
@@ -117,9 +117,27 @@ export function project(log, actions, reviews, previous = {}, run = {}) {
   const thinking = advice && (!decision || advice.at && advice.at >= decisionAt)
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
     : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
-  const goal = objective || dojoGoals[identity.drill] || 'Starting';
+  const goal = dojo?.strategy ? clean(`Trying: ${dojo.strategy}`) : objective || dojoGoals[identity.drill] || 'Starting';
   const context = { ...identity, objective: goal, progress, decision, advice, thinking,
     acted, discarded, player, mushroom, driver };
+  if (identity.stage === 'dojo' && dojo?.drill === identity.drill) {
+    const recentRecord = dojo.award?.text && Date.now() - Date.parse(dojo.award.at) < 30_000;
+    const title = clean(dojo.title);
+    const strategy = clean(dojo.strategy || 'current strategy');
+    const temperature = Number.isFinite(dojo.temperature)
+      ? `${dojo.temperature >= 0.45 ? '🔥' : '❄️'} T=${dojo.temperature.toFixed(2)}` : 'Practice';
+    const format = score => Number.isFinite(score) ? score.toFixed(1) : '–';
+    const biome = clean((dojo.biome || 'assisted arena').replace('minecraft:', '').replaceAll('_', ' '));
+    const lines = [
+      `Dojo · ${identity.drill} · ${title} · ${dojo.belt} belt`,
+      `Try ${dojo.try ?? '–'} · ${temperature} · ${dojo.scoring ? "last" : "score"} ${format(dojo.score)} / best ${format(dojo.best)}`,
+      `Decision · Trying: ${strategy}`,
+      recentRecord ? `${clean(dojo.award.text)} · ${biome}` : `${biome} · ${dojo.chain || 'fixed practice'}`,
+    ].map(line => line.slice(0, 220));
+    Object.assign(context, { dojo: { ...dojo, award: recentRecord ? dojo.award : null },
+      thinking: recentRecord ? `${clean(dojo.award.text)} · Trying: ${strategy}` : `Trying: ${strategy}` });
+    return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, context, lines };
+  }
   const fields = run.stage ? [
     [run.stage, [goal, progress].filter(Boolean).join(' · ')],
     ['Decision', thinking],
@@ -136,7 +154,8 @@ async function publish(report, deadline = Infinity) {
   let lastContext = '';
   const seed = process.env.MUSHROOM_EXPEDITION_SEED;
   const anonymous = process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN === '1';
-  const stage = process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE;
+  const segment = process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE;
+  const stage = segment?.startsWith('dojo-') || process.env.MUSHROOM_EXPEDITION_STAGE === 'dojo' ? 'dojo' : segment;
   const reportLabel = basename(report).replace(/^expedition-survival\./, '');
   const run = {
     stage,
@@ -149,16 +168,23 @@ async function publish(report, deadline = Infinity) {
   const pending = join(report, `debug-view-${process.pid}.tmp`);
   const context = join(report, 'thought-view.json');
   const pendingContext = join(report, `thought-view-${process.pid}.tmp`);
+  let logsAt = 0;
+  let streams = [[], [], []];
   try {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
-      const [log, actions, reviews] = await Promise.all([
-        tail(join(report, 'playtest.log'), 32_768),
-        tail(join(report, 'actions.jsonl'), 65_536),
-        tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
-      ]);
-      current = project(log, actions, reviews, current, run);
+      if (Date.now() - logsAt >= 6000) {
+        streams = await Promise.all([
+          tail(join(report, 'playtest.log'), 32_768),
+          tail(join(report, 'actions.jsonl'), 65_536),
+          tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
+        ]);
+        logsAt = Date.now();
+      }
+      const dojo = stage === 'dojo'
+        ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
+      current = project(...streams, current, run, dojo);
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });
@@ -179,7 +205,7 @@ async function publish(report, deadline = Infinity) {
           if (!['EACCES', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
         }
       }
-      await setTimeout(Math.min(6000, Math.max(0, deadline - Date.now())));
+      await setTimeout(Math.min(stage === 'dojo' ? 1000 : 6000, Math.max(0, deadline - Date.now())));
     }
   } finally {
     for (const path of [pending, pendingContext]) {

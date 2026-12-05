@@ -6,6 +6,9 @@ import sys
 from collections import deque
 from contextlib import closing
 from pathlib import Path
+from datetime import datetime, timezone
+
+from dojo_highlights import DAY, KINDS, highlight, read_clip, reel
 
 BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
 MIN_SAMPLES = 12
@@ -52,7 +55,7 @@ def portfolio_summary(state):
             'name': chain['name'], 'temperature': round(chain['temperature'], 3),
             'rounds': rounds, 'accepted': chain['accepted'], 'improvements': chain['improvements'],
             'accept_rate': round(chain['accepted'] / rounds, 3) if rounds else None,
-            'pairs': chain.get('pairs'),
+            'pairs': chain.get('pairs'), 'score': chain.get('incumbentScore'),
         })
     return {
         'level': state.get('level', 1), 'rounds': state.get('round', 0),
@@ -143,31 +146,20 @@ MAX_FRAME = 4 * 1024 * 1024
 
 def clip(folder):
     """The drill's best-try highlight clip, if one was kept."""
-    clip_root = Path(folder) / 'best-clip'
-    metadata = clip_root / 'clip.json'
-    if clip_root.is_symlink() or metadata.is_symlink():
-        return None
-    try:
-        with metadata.open('rb') as source:
-            body = source.read(65537)
-        if len(body) > 65536:
-            return None
-        data = json.loads(body)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get('frames'), list):
-        return None
-    frames = [name for name in data.get('frames', []) if isinstance(name, str) and FRAME_NAME.fullmatch(name)]
-    keys = ('at', 'arm', 'try', 'level', 'biome', 'score', 'reached', 'collected', 'survived', 'completed', 'cleared', 'total', 'falls', 'ticks', 'dogVariant', 'dog_cleared', 'dog_falls', 'dog_regrouped', 'frameMs')
-    return {**{key: data.get(key) for key in keys}, 'frames': frames} if frames else None
+    return read_clip(Path(folder) / 'best-clip')
 
 
-def clip_frame(qa_home, drill, frame):
+def clip_frame(qa_home, drill, frame, day=None, kind=None):
     """One PNG of a drill's best-try clip; names are validated so no other file can be read."""
     if not DRILL_NAME.fullmatch(drill or '') or not FRAME_NAME.fullmatch(frame or ''):
         return None
     root = (Path(qa_home) / 'dojo').resolve()
-    folder = root / drill / 'best-clip'
+    if day or kind:
+        if not DAY.fullmatch(day or '') or kind not in KINDS:
+            return None
+        folder = root / drill / 'highlights' / day / kind
+    else:
+        folder = root / drill / 'best-clip'
     path = folder / frame
     if folder.resolve() != folder or path.is_symlink() or not path.is_file():
         return None
@@ -179,10 +171,20 @@ def clip_frame(qa_home, drill, frame):
     return pixels if len(pixels) <= MAX_FRAME and pixels.startswith(b'\x89PNG\r\n\x1a\n') else None
 
 
-def summary(qa_home):
+def summary(qa_home, live=(), highlight_key=None):
     root = Path(qa_home) / 'dojo'
-    drills = [drill_summary(folder) for folder in sorted(root.iterdir()) if folder.is_dir() and not folder.is_symlink()] if root.is_dir() else []
-    result = {'drills': drills, 'belts': [name for name, _ in BELTS]}
+    known = {folder.name: drill_summary(folder) for folder in sorted(root.glob('*'))
+             if folder.is_dir() and not folder.is_symlink() and DRILL_NAME.fullmatch(folder.name)}
+    for view in live:
+        if drill := (view.get('dojo') or {}).get('drill'):
+            row = known.setdefault(drill, {'drill': drill, 'tries': 0, 'recent': []})
+            row.setdefault('live', []).append(view)
+    result = {'drills': list(known.values()), 'belts': [name for name, _ in BELTS],
+              'highlights': reel(root, datetime.now(timezone.utc).date())}
+    if picked := highlight(root.resolve(), highlight_key):
+        if not any((row['drill'], row['day'], row['kind']) == (picked['drill'], picked['day'], picked['kind'])
+                   for row in result['highlights']):
+            result['highlights'].insert(0, picked)
     thermostat = system_thermostat(qa_home)
     if thermostat:
         result['thermostat'] = thermostat
