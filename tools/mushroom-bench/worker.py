@@ -23,6 +23,7 @@ DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from linux_benchmark import LinuxBenchmark, launch_budget  # noqa: E402
 from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
@@ -84,11 +85,19 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
         raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
     while True:
         live_windows = None
+        live_linux, linux_settings = None, None
         sampled_slots = 0
         if host == 'windows':
             sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
             if sampled_slots:
                 live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
+        elif host == 'linux':
+            settings = read_json(pool / 'pool-config.json')
+            sampled_slots = benchmark_slots(settings, 'linux')
+            if sampled_slots:
+                linux_settings = settings.get('linux_benchmark')
+                with suppress(OSError, ValueError, subprocess.SubprocessError):
+                    live_linux = LinuxBenchmark(linux_settings).worker('capacity')
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             if defer_to_gate:
                 yield_to_gate(pool, host)
@@ -144,7 +153,15 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 except BlockingIOError:
                     occupied += 1
                     handle.close()
-            if host == 'windows':
+            if host == 'linux':
+                budget = 0
+                if (acknowledged and live_linux is not None and sampled_slots == reserved
+                        and linux_settings == config.get('linux_benchmark')):
+                    budget = min(wanted, launch_budget(live_linux, reserved, occupied, linux_settings))
+                for _, handle in claimed[budget:]:
+                    handle.close()
+                claimed = claimed[:budget]
+            elif host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
                 if acknowledged and 'bench_active_slots' in current:

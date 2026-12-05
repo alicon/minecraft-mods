@@ -18,6 +18,7 @@ import time
 import zipfile
 
 from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room
+from linux_benchmark import LinuxBenchmark
 import mac_side_trips
 from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
                          session_reaper_script, shared_connection)
@@ -2068,6 +2069,9 @@ def main():
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
         win = observe_host(inspect_and_reap_windows, cfg)
+        linux_bench_reserved = benchmark_slots(cfg, 'linux')
+        linux = (observe_host(lambda settings: LinuxBenchmark(settings.get('linux_benchmark')).worker('capacity'), cfg)
+                 if linux_bench_reserved else None)
         win_checkpoints = win.get("checkpoints") or []
         mac_checkpoints = mac.get("checkpoints") or []
         synced = []
@@ -2389,6 +2393,9 @@ def main():
                 "reserved_before_exploration": {"mac": mac_bench_idle, "windows": windows_bench_idle},
                 "search_steering": "frozen",
             }
+        if linux is not None:
+            summary['linux'] = linux
+            summary['bench_slots']['linux'] = linux_bench_reserved
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)
             summary["side_quest_allocation"] = {

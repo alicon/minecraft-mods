@@ -10,8 +10,10 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
+from tempfile import TemporaryDirectory
 
-from fixtures import now, prepare_restore, read_json, sha256, write_json
+from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
 from linux_storage import discard_job_workspace, linux_disk_has_room, storage_lock
 from results import classify, record_native_proof, wall_timeout_seconds
@@ -19,6 +21,14 @@ from results import classify, record_native_proof, wall_timeout_seconds
 
 JOB_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9-]{0,79}')
 REVISION = re.compile(r'[a-f0-9]{40}')
+FIXTURE = re.compile(r'[a-f0-9]{64}-[a-f0-9]{64}')
+
+
+def fixture_key(world_digest, restore_digest):
+    key = f'{world_digest}-{restore_digest}'
+    if not FIXTURE.fullmatch(key):
+        raise ValueError('Linux frozen fixture requires exact world and restore digests')
+    return key
 
 
 def stage_workspace(bench, job, revision):
@@ -92,7 +102,8 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_HUD_DEBUG': '0', 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0',
     }
     if request.get('fixture_sha256'):
-        fixture = bench / 'fixtures' / request['fixture_sha256']
+        key = fixture_key(request['fixture_sha256'], request['restore_sha256'])
+        fixture = bench / 'fixtures' / key
         frozen = read_json(fixture / 'fixture.json')
         if frozen['sha256_of_tar'] != request['fixture_sha256'] or frozen['restore_sha256'] != request['restore_sha256']:
             raise ValueError('The Linux frozen fixture differs from the admitted inputs')
@@ -173,6 +184,43 @@ def host_capacity(bench):
             'disk_admission': linux_disk_has_room(bench)}
 
 
+def runtime_receipt(bench, revision):
+    manifest = bench / 'runtime' / revision / 'runtime.json'
+    if not manifest.is_file():
+        return {}
+    data = read_json(manifest)
+    return {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
+            'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+
+
+def install_fixture(bench, key, stream):
+    fixtures = bench / 'fixtures'
+    fixtures.mkdir(exist_ok=True)
+    destination = fixtures / key
+    if destination.is_dir():
+        return
+    if not linux_disk_has_room(bench):
+        raise ValueError('Linux benchmark admission is paused at 85% disk usage')
+    with TemporaryDirectory(dir=fixtures, prefix='.incoming-') as incoming:
+        temporary = Path(incoming)
+        with tarfile.open(fileobj=stream, mode='r|') as archive:
+            for entry in archive:
+                name = Path(entry.name)
+                if not (name.parts and not name.is_absolute() and '..' not in name.parts
+                        and (name.parts[0] == 'world' or name.name in ('fixture.json', 'restore.json') and len(name.parts) == 1)
+                        and (entry.isfile() or entry.isdir())):
+                    raise ValueError('Unexpected Linux frozen fixture archive member')
+                archive.extract(entry, temporary, filter='data')
+        frozen = read_json(temporary / 'fixture.json')
+        if (key != fixture_key(frozen['sha256_of_tar'], frozen['restore_sha256'])
+                or sha256(temporary / 'restore.json') != frozen['restore_sha256']
+                or tar_digest(temporary / 'world') != frozen['sha256_of_tar']):
+            raise ValueError('Transferred Linux fixture fails the archived input digests')
+        with storage_lock(bench):
+            if not destination.exists():
+                temporary.rename(destination)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bench', type=Path)
@@ -182,6 +230,12 @@ if __name__ == '__main__':
     bench = argv.bench.resolve()
     if argv.operation == 'capacity' and argv.job is None:
         print(json.dumps(host_capacity(bench)))
+    elif argv.operation == 'runtime' and argv.job and REVISION.fullmatch(argv.job):
+        print(json.dumps(runtime_receipt(bench, argv.job)))
+    elif argv.operation == 'has-fixture' and argv.job and FIXTURE.fullmatch(argv.job):
+        print(json.dumps((bench / 'fixtures' / argv.job).is_dir()))
+    elif argv.operation == 'install-fixture' and argv.job and FIXTURE.fullmatch(argv.job):
+        install_fixture(bench, argv.job, sys.stdin.buffer)
     elif argv.operation in ('stage', 'inspect') and argv.job and JOB_ID.fullmatch(argv.job):
         result = (stage_job(bench, argv.job, json.load(sys.stdin)) if argv.operation == 'stage'
                   else inspect_job(bench, argv.job))

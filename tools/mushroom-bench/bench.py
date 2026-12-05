@@ -24,6 +24,7 @@ from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_conditions, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from heldout import configured_holdout
+from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
@@ -255,7 +256,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private_resource = bool(resource and resource['cohort'] == 'held-out')
     private = bool(held_out or private_resource)
-    live_view = not private and not getattr(args, 'gate_private_view', False)
+    live_view = args.host != 'linux' and not private and not getattr(args, 'gate_private_view', False)
+    if args.host == 'linux' and hud_debug:
+        raise ValueError('The Linux benchmark lane uses an uninstrumented native display for scoring')
     if private and hud_debug:
         raise ValueError('Keep the live HUD off in held-out runs')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -295,11 +298,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 raise ValueError('Keep the held-out evidence directory readable only by its operator')
     if args.baseline:
         config = read_json(pool / 'pool-config.json')
-        mac_pin = config.get('fleet_campaign_rollout', {}).get('mac', {})
-        pin = mac_pin.get('revision') if mac_pin.get('enabled') else None
-        pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
+        if args.host == 'linux':
+            pin_host, pin = 'Linux', production_pin(qa_home, 'linux')
+        else:
+            pin_host = 'Mac'
+            mac_pin = config.get('fleet_campaign_rollout', {}).get('mac', {})
+            pin = mac_pin.get('revision') if mac_pin.get('enabled') else None
+            pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
         if git('rev-parse', '--verify', pin + '^{commit}') != revision:
-            raise ValueError(f'{revision} is not the Mac production pin {pin}')
+            raise ValueError(f'{revision} is not the {pin_host} production pin {pin}')
     if resource:
         if resource['profiles'].keys() & configured_cases(fixtures, definitions):
             raise ValueError('A resource start reuses a frozen archive seed')
@@ -419,12 +426,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
                                                   revision, case_root, selected[name], case, slot,
                                                   args.tick_rate, stop)
+                elif host == 'linux':
+                    result = launch_linux_trial(pool, digest, output['bridge_sha256'], revision, case_root,
+                                                selected[name], case, slot, args.tick_rate, stop)
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
                 finish_case(host, name, case, trial_id, case_root, result)
-                if host == 'windows':
-                    # A lease admits one Windows startup. The next trial needs
+                if host in ('windows', 'linux'):
+                    # A remote lease admits one startup. The next trial needs
                     # a new memory check because the host can change during play.
                     return
 
@@ -546,13 +556,14 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     checkpoint(finished=True)
     if replay or resource or held_out:
         return output
-    canonical = results / f'{revision}.json'
+    prefix = 'linux-' if args.host == 'linux' else ''
+    canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
     if not hud_debug and (args.baseline or args.segments is None and args.k == K or not existing):
         write_json(canonical, output)
     if args.baseline:
-        write_json(results / f'baseline-{revision}.json', output)
+        write_json(results / f'baseline-{prefix}{revision}.json', output)
     print(json.dumps(output['headline']), flush=True)
     return output
 
@@ -872,7 +883,7 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--hud-debug', action='store_true')
-    execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
+    execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',
                          help='reuse matching native trial receipts from the standing backlog')
