@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,29 @@ class DojoSummaryTest(unittest.TestCase):
             drill = dojo.summary(home)['drills'][0]
             self.assertEqual((drill['best_score'], drill['belt'], drill['level']), (91.2, 'brown', 2))
             self.assertEqual(drill['chains'][0]['temperature'], 0.42)
+
+    def test_fleet_and_system_temperatures_use_the_existing_qa_state(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / 'dojo/walk/tuning/linux'
+            folder.mkdir(parents=True)
+            revision = 'a' * 40
+            state = {
+                'optimizer': 'portfolio', 'drill': 'walk', 'source_revision': revision, 'preview': True,
+                'best': {'score': 87.0, 'samples': 12, 'level': 1},
+                'chains': [{'name': 'fast-cool', 'temperature': 0.51, 'accepted': 2, 'rounds': 4, 'improvements': 2}],
+            }
+            (folder / f'{revision}.json').write_text(json.dumps(state))
+            database = Path(home) / 'knowledge/knowledge.sqlite3'
+            database.parent.mkdir()
+            with sqlite3.connect(database) as db:
+                db.execute('CREATE TABLE improvement_cycle (hour INTEGER, snapshot TEXT)')
+                db.execute('INSERT INTO improvement_cycle VALUES (?, ?)',
+                           (1, json.dumps({'temperature': 0.83, 'entropy': 0.5, 'measured_at': 100})))
+            payload = dojo.summary(home)
+            self.assertEqual(payload['thermostat']['temperature'], 0.83)
+            fleet, = payload['drills'][0]['portfolios']
+            self.assertEqual((fleet['platform'], fleet['best_score'], fleet['belt']), ('linux', 87.0, 'blue'))
+            self.assertEqual(fleet['chains'][0]['accept_rate'], 0.5)
 
     def test_missing_dojo_is_empty(self):
         with tempfile.TemporaryDirectory() as home:

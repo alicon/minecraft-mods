@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { keepIfBest, recordTry } from './dojo-clip.mjs';
-import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { DEFAULT_SCHEDULES, MIN_SAMPLES, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -37,7 +37,7 @@ const DRILLS = {
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const report = dirname(statusFile);
-const { drill, seed: arenaSeed, tries, level: requestedLevel, tunePairs } = dojoIdentity(process.env);
+const { drill, seed: arenaSeed, tries, level: requestedLevel, tunePairs, tuneChain } = dojoIdentity(process.env);
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
@@ -191,8 +191,12 @@ async function anneal() {
   assert.ok(!previous || previous.drill === drill, 'Tuning state belongs to a different drill');
   const batch = Number(process.env.MUSHROOM_DOJO_BATCH ?? tunePairs ?? 6);
   assert.ok(Number.isInteger(batch) && batch >= 2, 'The Dojo needs at least two matched pairs');
-  const state = previous?.optimizer === 'portfolio' && previous.batch === batch
-    ? previous : newState({ drill, production, batch, seed: arenaSeed, optimizer: 'portfolio' });
+  const member = process.env.MUSHROOM_DOJO_CHAIN ?? tuneChain;
+  const schedules = member ? DEFAULT_SCHEDULES.filter(chain => chain.name === member) : DEFAULT_SCHEDULES;
+  assert.ok(schedules.length, `Unknown annealing schedule ${member}`);
+  const sameChains = previous?.chains?.map(chain => chain.name).join() === schedules.map(chain => chain.name).join();
+  const state = previous?.optimizer === 'portfolio' && previous.batch === batch && sameChains
+    ? previous : newState({ drill, production, batch, seed: arenaSeed, optimizer: 'portfolio', schedules });
   if (reheatFromTransfer(state, process.env.MUSHROOM_DOJO_TRANSFER_REJECT)) await say('Reheated after transfer rejection');
   state.history ??= [];
   assert.ok(tries >= 4, 'The session must allow at least two matched pairs');

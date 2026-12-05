@@ -3,6 +3,7 @@ from argparse import ArgumentParser, Namespace
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
+from math import log, sqrt
 import json
 import sqlite3
 from pathlib import Path
@@ -19,6 +20,8 @@ from world_variety import seed_case
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/mushroom-dojo'))
 from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # noqa: E402
+
+SCHEDULES = ('fast-cool', 'slow-cool', 'high-reheat')
 
 
 def installed(revision):
@@ -66,33 +69,42 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
     segments = {}
     roster = {}
     for name, profile in profiles.items():
+        planned_tries = profile.get('tries', count)
+        member = profile.get('chain')
         marker = f"Dojo {profile['drill']} finished "
-        launch_id = f"dojo-{profile['drill']}-level-{profile['level']}-tries-{count}"
+        launch_id = f"dojo-{profile['drill']}-level-{profile['level']}-tries-{planned_tries}"
         if tune_pairs:
             launch_id += f'-tune-{tune_pairs}'
+            if member:
+                launch_id += f'-{member}'
         segments[name] = {'id': launch_id, 'stage': 'dojo', 'start': {'kind': 'fresh', 'origin': 'assisted'},
-                          'max_ticks': count * 1_500 + 400,
+                          'max_ticks': planned_tries * 1_500 + 400,
                           'pass': {'status': 'finished', 'native_markers': [marker],
                                    'log_markers': ['Benchmark native | ' + marker]},
                           'environment': {'MUSHROOM_DOJO_DRILL': profile['drill'],
                                           'MUSHROOM_DOJO_LEVEL': str(profile['level']),
-                                          'MUSHROOM_DOJO_TRIES': str(count)}}
+                                          'MUSHROOM_DOJO_TRIES': str(planned_tries)}}
+        if tune_pairs and member:
+            segments[name]['environment']['MUSHROOM_DOJO_CHAIN'] = member
         if tune_pairs and resume_tuning:
             path = tuning_path(qa, revision, lane, profile['drill'])
             if path.exists():
                 state = read_json(path)
+                if member:
+                    state = state.get('members', {}).get(member, {})
                 compact = {key: value for key, value in state.items() if key not in ('history', 'stats')}
                 # Carry the current level's observations across short sessions. Bound the request size.
                 records = ((key, value) for key, value in (state.get('stats') or {}).items()
                            if value['level'] == state.get('level'))
                 compact['stats'] = dict(sorted(records, key=lambda row: -row[1]['n'])[:36])
-                segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
+                if state:
+                    segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
         reject = (transfer_rejects or {}).get(profile['drill'])
         if tune_pairs and reject:
             segments[name]['environment']['MUSHROOM_DOJO_TRANSFER_REJECT'] = reject
         roster[name] = [seed_case(seed) for seed in profile['seeds']]
     return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
-                         baseline=False, tick_rate=20, slot_wait=3600 if priority else 600,
+                         baseline=False, tick_rate=20, slot_wait=3600 if priority or tune_pairs else 600,
                          hud_debug=None, chat_debug=False, baritone_jar=None, gate_preview=True,
                          gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
                          resume=[], reattach=[], reattach_mac=[]), qa, segments)
@@ -176,6 +188,43 @@ def profiles_for(sessions, seed):
     return profiles
 
 
+def portfolio_profiles(qa, plan, profiles):
+    """One native worker per schedule, sharing only the drill's measurement and admission rules."""
+    expanded = {}
+    lane, revision = plan['lane'], plan['revision']
+    for name, profile in profiles.items():
+        path = tuning_path(qa, revision, lane, profile['drill'])
+        members = read_json(path).get('members', {}) if path.exists() else {}
+        chains = {member: state['chains'][0] for member, state in members.items()}
+        total = 1 + sum(chain.get('pairs', 0) for chain in chains.values())
+        leaders = sorted(SCHEDULES, key=lambda member: (
+            chains.get(member, {}).get('reward', 0)
+            + 1.5 * sqrt(log(total) / max(1, chains.get(member, {}).get('pairs', 0)))), reverse=True)
+        for index, schedule in enumerate(SCHEDULES):
+            # Everyone gets a round. Spend additional attempts on stronger or under-measured schedules.
+            tries = (22, 16, 12)[leaders.index(schedule)] if len(chains) == len(SCHEDULES) else 16
+            expanded[f'{name}-{schedule}'] = {**profile, 'chain': schedule, 'tries': tries,
+                                              'seeds': [profile['seeds'][0] * len(SCHEDULES) + index]}
+    return expanded
+
+
+def store_portfolio(qa, plan, drill, learned):
+    lane, revision = plan['lane'], plan['revision']
+    path = tuning_path(qa, revision, lane, drill)
+    with filing_lock(path.with_suffix('.lock')):
+        previous = read_json(path) if path.exists() else {}
+        members = {**previous.get('members', {}), **learned}
+        states = list(members.values())
+        leader = max(states, key=lambda state: (state['level'], (state.get('best') or {}).get('score') or 0))
+        histories = [entry for state in states for entry in state.get('history', [])]
+        write_json(path, {'optimizer': 'portfolio', 'drill': drill, 'members': members,
+                          'chains': [state['chains'][0] for state in states], 'level': leader['level'],
+                          'best': leader['best'], 'elites': leader.get('elites', {}),
+                          'history': histories[-12:], 'round': sum(state['round'] for state in states),
+                          'platform': lane, 'source_revision': revision,
+                          'updated_at': datetime.now(timezone.utc).isoformat(), 'preview': plan['preview']})
+
+
 def queue_practice(qa, pins, busy, db, as_of):
     config = read_json(qa / 'dads-beast' / 'pool-config.json')
     for lane, revision in pins.items():
@@ -215,7 +264,8 @@ def queue_practice(qa, pins, busy, db, as_of):
                                    'profiles': profiles_for(sessions, seed), 'preview': False,
                                    'hour': hour, 'seed': seed, 'seats': slots,
                                    'wave_limit': 1 if tuning or not allocation else 4,
-                                   **({'tune_pairs': 6, 'transfer_rejects': rejected_transfers(db, lane, revision)} if tuning else {})})
+                                   **({'tune_pairs': 6, 'parallel': True,
+                                      'transfer_rejects': rejected_transfers(db, lane, revision)} if tuning else {})})
             with (directory / 'job.log').open('ab') as log:
                 subprocess.Popen([sys.executable, '-B', str(Path(__file__)), 'cohort', str(qa), str(directory)],
                                  cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -235,6 +285,7 @@ def append_receipts(target, rows):
 
 def import_sessions(qa, directory, plan, profiles, result):
     evidence = []
+    learned = {}
     for name, profile in profiles.items():
         drill = profile['drill']
         for item in result['segments'][name]['runs']:
@@ -243,12 +294,20 @@ def import_sessions(qa, directory, plan, profiles, result):
                 rows = list(rows_in(report / 'dojo-results.jsonl'))
                 tuning = report / 'dojo-tuning.json'
                 entry = {'drill': drill, 'seed': item['seed'], 'report': str(report)}
+                member = profile.get('chain')
+                if member:
+                    entry['chain'] = member
                 if item['outcome'] == 'pass' and tuning.is_file():
                     result_path = directory / drill / f"{item['seed']}-tuning.json"
                     result_path.parent.mkdir(parents=True, exist_ok=True)
                     state = read_json(tuning)
                     write_json(result_path, state)
-                    if state.get('optimizer') == 'portfolio' or not plan['preview']:
+                    if member and [chain['name'] for chain in state.get('chains', [])] == [member]:
+                        learned.setdefault(drill, {})[member] = state
+                    elif member:
+                        evidence.append({**entry, 'error': 'Worker did not run its assigned annealing schedule'})
+                        continue
+                    elif state.get('optimizer') == 'portfolio' or not plan['preview']:
                         path = tuning_path(qa, plan['revision'], plan['lane'], drill)
                         path.parent.mkdir(parents=True, exist_ok=True)
                         write_json(path, {**state, 'platform': plan['lane'], 'source_revision': plan['revision'],
@@ -268,6 +327,8 @@ def import_sessions(qa, directory, plan, profiles, result):
             destination = directory / drill / 'results.jsonl' if plan['preview'] else qa / 'dojo' / drill / 'results.jsonl'
             append_receipts(destination, rows)
             evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
+    for drill, members in learned.items():
+        store_portfolio(qa, plan, drill, members)
     return evidence
 
 
@@ -297,6 +358,8 @@ def cohort(qa, directory):
         if done.exists() or not preview and production_pin(qa, lane) != revision:
             return
         profiles = plan['profiles']
+        if plan.get('parallel'):
+            profiles = portfolio_profiles(qa, plan, profiles)
         history = []
         for index in range(plan.get('wave_limit', 1)):
             if not profiles:

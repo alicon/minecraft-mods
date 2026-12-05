@@ -53,6 +53,15 @@ export function propose(params, space, temperature, random, singleKnob = false) 
     const key = keys[Math.floor(random() * keys.length)];
     next[key] = mutate(key);
   }
+  if (keys.every(key => next[key] === params[key])) {
+    const key = keys.find(key => Number.isFinite(space[key].min) && space[key].min < space[key].max);
+    if (key) {
+      const dim = space[key];
+      const unit = dim.type === 'int' ? 1 : 0.01;
+      const value = params[key] + unit <= dim.max ? params[key] + unit : params[key] - unit;
+      next[key] = Math.max(dim.min, Math.min(dim.max, value));
+    }
+  }
   return next;
 }
 

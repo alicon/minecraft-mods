@@ -44,7 +44,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class ExpeditionDojoClientScenario {
 	private static final int TRY_TIMEOUT_TICKS = 2_400;
 	private static final int SITE_ATTEMPTS = 40;
-	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)(?:-tune-[0-9]+)?");
+	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)(?:-tune-[0-9]+(?:-[a-z][a-z-]+)?)?");
 
 	private ExpeditionDojoClientScenario() {
 	}
