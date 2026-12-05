@@ -204,9 +204,14 @@ def java_lane(target):
     return target.removesuffix('-java')
 
 
-def check_native_java(candidate, report, *, policy='fleet-hybrid'):
+def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha256=None):
     revision = (report / 'source-build.txt').read_text().splitlines()
-    if revision != [f"Revision {candidate['revision']}"]:
+    expected = [f"Revision {candidate['revision']}"]
+    if baritone_sha256:
+        expected.append(f'Baritone 1.17.0 SHA-256 {baritone_sha256}')
+        if 'walk_driver=baritone' not in (report / 'campaign-launch').read_text().splitlines():
+            raise RuntimeError('The native canary did not use the tested Baritone walk driver.')
+    if revision != expected:
         raise RuntimeError('The native report must come from the exact clean staged commit.')
     game = (report / 'game.log').read_text(errors='replace')
     play = (report / 'playtest.log').read_text(errors='replace')
@@ -216,11 +221,11 @@ def check_native_java(candidate, report, *, policy='fleet-hybrid'):
     return {'run': report.name, 'verified_at': timestamp()}
 
 
-def promote_mac_java(candidate, work, qa_home, production_path, report):
-    return promote_java(candidate, work, qa_home, production_path, report, 'mac')
+def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None):
+    return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar)
 
 
-def promote_java(candidate, work, qa_home, production_path, report, lane):
+def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None):
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
@@ -234,8 +239,27 @@ def promote_java(candidate, work, qa_home, production_path, report, lane):
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
+        walking_profile = {}
         if lane == 'mac':
-            evidence = check_native_java(candidate, report)
+            driver = (gate_receipt.get('walk_driver') or {}).get('candidate')
+            if driver == 'baritone':
+                digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
+                if baritone_jar is None or not digest or sha(baritone_jar) != digest:
+                    raise RuntimeError('The exact Baritone artifact from the gate is required.')
+                roster = qa_home / 'bench/held-out/mac/roster.json'
+                if not roster.is_file() or (gate_receipt.get('held_out') or {}).get('verdict') != 'PASS':
+                    raise RuntimeError('The promoted walking profile requires the measured private PASS.')
+                bridge = gate_receipt['bridge_sha256']
+                walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
+            elif baritone_jar is not None:
+                raise RuntimeError('The gate did not authorize a Baritone walk driver.')
+            evidence = check_native_java(candidate, report, baritone_sha256=walking_profile.get('baritone_sha256'))
+            if walking_profile:
+                native_jar = qa_home / 'mac-runtime' / f'baritone-{digest}.jar'
+                if not native_jar.exists():
+                    atomic(native_jar, baritone_jar.read_bytes())
+                if sha(native_jar) != digest:
+                    raise RuntimeError('The installed Baritone artifact differs from the winning receipt.')
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:
                 raise RuntimeError('A different archive already uses the candidate name.')
@@ -252,6 +276,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane):
             evidence['runtime_sha256'] = runtime['runtime_sha256']
         pin = {'enabled': previous.get('enabled', True) if previous else True,
                'revision': candidate['revision'][:8], 'exact_revision': candidate['revision']}
+        if walking_profile:
+            pin['walking_profile'] = walking_profile
         lanes[lane] = pin
         save(work / f'{lane}-pin-before.json', previous)
         save(config, state)
@@ -364,6 +390,8 @@ def main():
         java = commands.add_parser(f'promote-{lane}-java')
         java.add_argument('candidate')
         java.add_argument('--native-report', type=Path, required=True)
+        if lane == 'mac':
+            java.add_argument('--baritone-jar', type=Path)
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -416,7 +444,7 @@ def main():
                 save(path, candidate)
                 raise
         elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
-            promote_mac_java(candidate, work, args.qa_home, production, args.native_report)
+            promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar)
             candidate['status'] = 'live'
         elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
               and candidate['status'] == 'awaiting-native-canary'):

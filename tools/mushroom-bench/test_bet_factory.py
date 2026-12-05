@@ -1,11 +1,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import bet_queue
 from bet_factory import assign
 from bet_selection import confirmed_pass, private_roster
 from fixtures import sha256, write_json
+from gate_transfer import publish_transfer
 from kb import KNOWLEDGE_DATABASE, record_gate_result, writer
 
 
@@ -63,6 +65,31 @@ class BetFactoryTests(unittest.TestCase):
             confirmed_pass(self.home, row)
         with self.assertRaisesRegex(ValueError, 'currently installed private roster'):
             confirmed_pass(self.home, {**row, 'lane': 'linux'})
+
+    def test_different_profile_cannot_select_or_publish_a_transfer(self):
+        path = self.home / 'bench/gates' / f'{CANDIDATE}.json'
+        with writer(self.database) as db:
+            self.register(db, 1)
+            bet_queue.begin_gate(db, 1, CANDIDATE, BASE, 'mac')
+            db.execute("INSERT INTO candidate_transfer VALUES (1, 301, '/verified.jar', 'profile')")
+        ordinary = {'version': 1, 'candidate': CANDIDATE, 'base': BASE, 'host': 'mac', 'verdict': 'PASS',
+                    'at': '2026-12-05T04:00:00+00:00', 'reason': 'Declared improvement measured',
+                    'measured_scope': ['S0-adopt']}
+        record_gate_result(self.home, path, ordinary)
+        with writer(self.database) as db:
+            self.assertEqual(bet_queue.inventory(db)[0]['state'], 'gating')
+        exact = {**ordinary, 'baritone_sha256': {'candidate': 'profile'}, 'held_out_attempts': ['private-fixture']}
+        record_gate_result(self.home, path, exact)
+        write_json(path, {'version': 2, 'hosts': {'mac': exact}})
+        with writer(self.database) as db:
+            row, = bet_queue.inventory(db)
+        with patch('gate_transfer.github_client'), patch('gate_transfer.gate_table', return_value='Visible summary'), \
+                patch('gate_transfer.post_memo') as publish:
+            publish_transfer(self.home, row)
+        self.assertEqual(publish.call_args.kwargs['issue'], 301)
+        self.assertIn(CANDIDATE, publish.call_args.args[3])
+        self.assertIn('private comparison still required', publish.call_args.args[3])
+        self.assertNotIn('private-fixture', publish.call_args.args[3])
 
     def test_recombined_proposals_reference_existing_retired_lineage(self):
         with writer(self.database) as db:

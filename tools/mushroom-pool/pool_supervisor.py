@@ -1414,7 +1414,10 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
         and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
         and (exploration_only or fleet_broker_path().is_file())
     )
+    mac_profile = mac
     mac = {"revision": mac_pin} if mac_enabled else {}
+    if mac_enabled and mac_profile.get("walking_profile"):
+        mac["walking_profile"] = mac_profile["walking_profile"]
     windows = {"revision": revision, "sha256": digest} if windows_enabled else {}
     if exploration_only:
         for pin in (mac, windows):
@@ -1426,6 +1429,8 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
 def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
     policy = rollout.get("policy", "fleet-hybrid") if rollout else "rules"
     if host == "mac":
+        if rollout and rollout.get("walking_profile"):
+            options["walking_profile"] = rollout["walking_profile"]
         return spawn_mac_client(rollout["revision"] if rollout else revision, policy, port, seed, **options)
     if rollout:
         return spawn_windows_client(rollout["revision"], policy, port, seed,
@@ -1880,7 +1885,7 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=(), comparison_archive=None, side_trip=None):
+                     *, shared_zones=(), comparison_archive=None, side_trip=None, walking_profile=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     if side_trip:
@@ -1894,6 +1899,19 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
     jar_path = jar_candidates[0].resolve()
+    baritone = None
+    if walking_profile:
+        digest = walking_profile.get("baritone_sha256", "")
+        bridge = walking_profile.get("bridge_sha256", "")
+        if (walking_profile.get("driver") != "baritone" or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not re.fullmatch(r"[a-f0-9]{64}", bridge)):
+            raise ValueError("The Mac Java walking profile has invalid exact artifact digests")
+        baritone = MAC_RUNTIME / f"baritone-{digest}.jar"
+        if not baritone.is_file() or hashlib.sha256(baritone.read_bytes()).hexdigest() != digest:
+            raise ValueError("The Mac Java walking profile needs its promoted Baritone artifact")
+        jar_path = next((path.resolve() for path in jar_candidates if hashlib.sha256(path.read_bytes()).hexdigest() == bridge), None)
+        if jar_path is None:
+            raise ValueError("The Mac Java walking profile needs its promoted mc-agent bridge")
 
     if not (work / "gradlew").is_file():
         pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
@@ -1946,6 +1964,16 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if background_jar.is_file():
         env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
                                     f'-javaagent:"{background_jar}"')
+
+    if baritone:
+        with socket.socket() as bridge_socket:
+            bridge_socket.bind(("127.0.0.1", 0))
+            baritone_port = bridge_socket.getsockname()[1]
+        if baritone_port == port:
+            raise RuntimeError("The Mac Java walking bridge needs a second loopback port")
+        env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(baritone),
+                   MUSHROOM_EXPEDITION_BARITONE_PORT=str(baritone_port),
+                   MUSHROOM_EXPEDITION_WALK_DRIVER="baritone")
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()

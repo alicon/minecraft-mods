@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS candidate_job (
     lineage INTEGER REFERENCES candidate_bet(issue),
     reason TEXT
 );
+CREATE TABLE IF NOT EXISTS candidate_transfer (
+    issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
+    receipt_issue INTEGER NOT NULL,
+    profile_path TEXT NOT NULL,
+    profile_sha256 TEXT NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_gates ON candidate_bet(candidate, base, lane)
     WHERE candidate IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_active_tweak ON candidate_bet(target)
@@ -121,14 +127,18 @@ def apply_gate(db, digest, receipt):
     db.execute("""UPDATE candidate_bet SET state = ?, updated_at = ?,
         generation = (SELECT generation FROM gate_generation WHERE receipt_sha256 = ?)
         WHERE state = 'gating' AND candidate = ? AND base = ? AND lane = ?
-          AND (? IS NULL OR issue = ?)""",
+          AND (? IS NULL OR issue = ?)
+          AND NOT EXISTS (SELECT 1 FROM candidate_transfer t WHERE t.issue = candidate_bet.issue
+                          AND t.profile_sha256 <> coalesce(?, ''))""",
                (state, receipt.get('completed_at') or now(), digest, receipt['candidate'], receipt['base'], receipt['host'],
-                receipt.get('bet_issue'), receipt.get('bet_issue')))
+                receipt.get('bet_issue'), receipt.get('bet_issue'),
+                (receipt.get('baritone_sha256') or {}).get('candidate')))
 
 
 def inventory(db):
     with closing(db.cursor()) as cursor:
         cursor.row_factory = sqlite3.Row
-        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,\n                   j.segment, j.category, j.lineage, j.reason AS worker_reason
-            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) ORDER BY b.issue""")
+        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,\n                   j.segment, j.category, j.lineage, j.reason AS worker_reason,
+                   t.receipt_issue, t.profile_path, t.profile_sha256
+            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_transfer t USING (issue) ORDER BY b.issue""")
         return [dict(row) for row in cursor.fetchall()]

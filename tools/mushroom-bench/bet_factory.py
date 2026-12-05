@@ -12,7 +12,7 @@ import sys
 import bet_queue
 from bench import DEFINITIONS, production_pin
 from file_violations import filing_lock
-from fixtures import now, read_json, write_json
+from fixtures import now, read_json, sha256, write_json
 from gate_runtime import prepare_linux
 from kb import KNOWLEDGE_DATABASE, writer
 from thermostat import CAP
@@ -62,8 +62,14 @@ def start_workers(home, repo):
         rows = assign(db, pins, limits)
     started = []
     from bet_selection import private_roster
+    from gate_transfer import publish_transfer
 
     for row in rows:
+        if row.get('receipt_issue') and row.get('generation'):
+            try:
+                publish_transfer(home, row)
+            except (OSError, ValueError, sqlite3.Error) as error:
+                print(f'Transfer receipt for #{row["issue"]} is pending: {error}', file=sys.stderr)
         directory = home / 'knowledge/candidate-jobs' / str(row['issue'])
         runnable = row['state'] == 'building'
         if row['state'] == 'gating':
@@ -226,9 +232,15 @@ def worker(home, repo, issue):
                                "WHERE issue=? AND state='passed'", (now(), issue))
             if row['lane'] == 'linux':
                 prepare_linux(home, repo, row['base'], candidate)
+            walking = []
+            if row.get('profile_path'):
+                artifact = Path(row['profile_path'])
+                if sha256(artifact) != row['profile_sha256']:
+                    raise ValueError('The candidate walking artifact changed before its exact recheck')
+                walking = ['--candidate-baritone-jar', str(artifact)]
             args = [sys.executable, str(ROOT / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
                     'gate', '--host', row['lane'], '--candidate', candidate, '--base', row['base'],
-                    '--slot-wait', '3600', '--issue', str(issue), *declared]
+                    '--slot-wait', '3600', '--issue', str(issue), *declared, *walking]
             env = {**os.environ, 'GH_TOKEN': github_client(home).token}
             subprocess.run(args, cwd=repo, check=False, stdin=subprocess.DEVNULL, env=env)
             state = current(home, issue)
