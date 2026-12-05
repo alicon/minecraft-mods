@@ -43,7 +43,9 @@ around doing nothing is itself worth calling out, sarcastically): walking into t
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
 
-Use kind "idle" if the player is standing around doing nothing. Sleeping, crafting, eating and
+Use kind "idle" if the player is standing around doing nothing. Use "repeated_block" for bumping an
+obstacle, even if the material changes. Use "wall_stare", "oscillation", "crab_walk", "repeated_action",
+or "other_stuck" for other recurring problems. Keep the kind stable between frames. Sleeping, crafting, eating and
 waiting for an active action to finish are not idle. For other stalls set stuck=true. Use consistent
 names for the same trouble across looks. Vary the wording of each line.
 
@@ -176,12 +178,10 @@ def caption_due(kinds, previous, elapsed, min_gap=30, reminder=90):
     return bool(kinds and elapsed >= (reminder if kinds & previous else min_gap))
 
 
-def publish_caption(report, line, at):
+def publish_caption(report, line):
     pending = report / f'.watcher-hud-{os.getpid()}.tmp'
     pending.write_text(line, encoding='utf-8')
     pending.replace(report / 'watcher-hud.txt')
-    with (report / 'playtest.log').open('a', encoding='utf-8') as out:
-        out.write(f"[{at}] Vision | {line}\n")
 
 
 def ask(model, key, frames, actions):
@@ -226,7 +226,7 @@ def main():
     delivered_lines = set()
     boredom = Boredom()
     recorded_episode = None
-    spoke_at, spoke_kinds = float('-inf'), frozenset()
+    spoke_at, last_by_kind = float('-inf'), {}
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         jpeg = None
@@ -278,10 +278,12 @@ def main():
             line_key = line.casefold()
             kinds = frozenset(event['kind'] for event in events if event['stuck'] or event['kind'] == 'idle')
             now = time.monotonic()
-            if line and line_key not in delivered_lines and caption_due(kinds, spoke_kinds, now - spoke_at):
-                publish_caption(report, line, row['at'])
+            recent_kinds = {kind for kind, at in last_by_kind.items() if now - at < 90}
+            if line and line_key not in delivered_lines and caption_due(kinds, recent_kinds, now - spoke_at):
+                publish_caption(report, line)
                 delivered_lines.add(line_key)
-                spoke_at, spoke_kinds = now, kinds
+                spoke_at = now
+                last_by_kind.update({kind: now for kind in kinds})
             stuck = ' [STUCK]' if any(event['stuck'] for event in events) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             notices = verdict.get('noticed')

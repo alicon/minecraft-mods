@@ -6,7 +6,7 @@ from watch import Boredom, caption_due, noticed_actions, publish_caption, recent
 
 
 class WatcherTests(unittest.TestCase):
-    def test_caption_writes_the_hud_and_relay_and_respects_trouble_gaps(self):
+    def test_caption_writes_only_the_hud_and_respects_trouble_gaps(self):
         idle, blocked = {'idle'}, {'blocked'}
         self.assertFalse(caption_due(blocked, idle, 29))
         self.assertTrue(caption_due(blocked, idle, 30))
@@ -15,10 +15,10 @@ class WatcherTests(unittest.TestCase):
         self.assertFalse(caption_due(set(), idle, 900))
         with TemporaryDirectory() as directory:
             report = Path(directory)
-            publish_caption(report, 'First line', 'first')
-            publish_caption(report, 'Latest line', 'second')
+            publish_caption(report, 'First line')
+            publish_caption(report, 'Latest line')
             self.assertEqual((report / 'watcher-hud.txt').read_text(), 'Latest line')
-            self.assertEqual((report / 'playtest.log').read_text().splitlines()[-1], '[second] Vision | Latest line')
+            self.assertFalse((report / 'playtest.log').exists())
 
     def test_notice_records_include_observed_position_and_ignore_bad_kinds(self):
         verdict = {'noticed': [{'kind': 'idle', 'stuck': True, 'evidence': 'Standing near table'},

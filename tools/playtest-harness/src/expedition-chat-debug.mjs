@@ -6,10 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { latestNotice, noticeQuip } from './expedition-noticing.mjs';
 
 const historyBytes = 32_768;
-const recentMillis = 90_000;
+const recentMillis = 120_000;
 const intervalMillis = 6_000;
-const avatarInterval = 42_000;
-const rulesEvents = new Set(['Objective', 'Run', 'Decision', 'Action', 'Result', 'Fortress', 'Status', 'Scouting']);
+const chatInterval = 90_000;
 
 async function tail(path, limit = historyBytes) {
   const file = await open(path, 'r').catch(error => {
@@ -36,42 +35,20 @@ function chatLine(source, message) {
   return `[${source}] ${plain.length > max ? plain.slice(0, max - 1).trimEnd() + '…' : plain}`;
 }
 
-export function latestDebugMessages(log, reviews, now) {
+export function latestDebugMessages(log, now) {
   const messages = new Map();
-  const recent = timestamp => {
-    const age = now - Date.parse(timestamp);
-    return age >= 0 && age < recentMillis;
-  };
   for (const line of log) {
     const match = /^\[([^\]]+)\] (\w+) \| (.+)$/.exec(line);
-    if (!match || !recent(match[1])) continue;
-    const [, , kind, body] = match;
-    if (kind === 'Vision') messages.set('Vision', chatLine('Avatar', body));
-    if (['Avatar', 'Companion', 'Design'].includes(kind)) messages.set(kind, chatLine(kind, body));
-    if (kind === 'Decision' && body.startsWith('Campaign coach chose ')) {
-      messages.set('Adviser', chatLine('Adviser', body.replace('Campaign coach chose ', '')));
-    } else if (rulesEvents.has(kind)) {
-      messages.set('Rules', chatLine('Rules', body));
+    if (!match) continue;
+    const [, stamp, kind, body] = match;
+    const age = now - Date.parse(stamp);
+    if (!(age >= 0 && age < recentMillis)) continue;
+    if (['Avatar', 'Companion', 'Design', 'Milestone', 'Failure'].includes(kind)) {
+      messages.set(kind, chatLine(kind, body));
     }
   }
-  for (const line of reviews) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (row?.event !== 'outcome' || !recent(row.at) || typeof row.goal !== 'string' || typeof row.result !== 'string') continue;
-    const evidence = row.evidence ?? {};
-    const details = [
-      Number.isFinite(evidence.healthNow) ? `health ${Math.round(evidence.healthNow)}/20` : null,
-      Number.isFinite(evidence.foodNow) ? `food ${evidence.foodNow}/20` : null,
-      Number.isFinite(evidence.to) ? `${evidence.to} blocks from bed` : null,
-    ].filter(Boolean).join(', ');
-    messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
-  }
-  if (messages.has('Vision')) messages.set('Avatar', messages.get('Vision'));
-  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
+  return ['Failure', 'Milestone', 'Avatar', 'Companion', 'Design'].flatMap(source =>
+    messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
 async function connect(configPath, gameLog) {
@@ -141,8 +118,7 @@ async function run(report, configPath) {
   const handledNotices = new Set();
   const spoken = new Set();
   const avatarPrefix = '[Avatar] ';
-  let welcome = true;
-  let lastAvatarAt = 0;
+  let lastChatAt = 0;
   const voice = { model: process.env.MUSHROOM_EXPEDITION_NARRATOR_MODEL || 'openai/gpt-4o-mini',
     key: process.env.OPENROUTER_API_KEY };
   const history = await readFile(narrationPath, 'utf8').catch(error => {
@@ -156,50 +132,37 @@ async function run(report, configPath) {
     } catch {
       continue;
     }
-    if (row?.source !== 'Avatar' || typeof row.line !== 'string') continue;
+    if (typeof row?.source !== 'string' || typeof row.line !== 'string') continue;
     if (typeof row.notice === 'string') handledNotices.add(row.notice);
-    spoken.add(row.line.slice(avatarPrefix.length));
+    if (row.source === 'Avatar') spoken.add(row.line.slice(avatarPrefix.length));
     const at = Date.parse(row.at);
-    if (at >= lastAvatarAt && at <= Date.now()) {
-      lastAvatarAt = at;
-      sent.set('Avatar', row.line);
-    }
+    if (at >= 0 && at <= Date.now()) lastChatAt = Math.max(lastChatAt, at);
+    sent.set(row.source, row.line);
   }
   while (await active()) {
     const now = Date.now();
-    const avatarDue = now - lastAvatarAt >= avatarInterval;
-    const [log, reviews, actions] = await Promise.all([
-      tail(join(report, 'playtest.log')), tail(join(report, 'expedition-review-decisions.jsonl')),
-      !welcome && avatarDue ? tail(join(report, 'actions.jsonl'), 262_144) : [],
-    ]);
-    const relay = latestDebugMessages(log, reviews, now);
-    // Give a fresh behavior notice the next Avatar turn.
-    const avatar = relay.find(([source, line]) => source === 'Avatar' && !spoken.has(line.slice(avatarPrefix.length)));
-    const notice = avatar ? null : latestNotice(actions, now, recentMillis, handledNotices);
-    const quip = notice ? await noticeQuip(notice, spoken, voice) : null;
-    if (notice) handledNotices.add(notice.id);
-    const message = welcome ? ['QA', `[QA] ${basename(report)}. Press T for the debug chat history.`]
-      : quip ? ['Avatar', chatLine('Avatar', quip.line)]
-        : relay.find(([source, line]) => (source !== 'Avatar' || avatarDue && !spoken.has(line.slice(avatarPrefix.length)))
-          && sent.get(source) !== line);
-    if (message) {
-      const [source, line] = message;
-      if (!await active()) break;
-      // Record the attempt before I/O so a delayed receipt cannot cause duplicate chat.
-      sent.set(source, line);
-      welcome = false;
-      if (source === 'Avatar') {
-        lastAvatarAt = now;
-        spoken.add(line.slice(avatarPrefix.length));
-      }
-      try {
-        await send(line);
-        if (source === 'Avatar' || source === 'Companion') {
+    if (now - lastChatAt >= chatInterval) {
+      const log = await tail(join(report, 'playtest.log'));
+      const notable = latestDebugMessages(log, now).find(([source, line]) =>
+        sent.get(source) !== line && (source !== 'Avatar' || !spoken.has(line.slice(avatarPrefix.length))));
+      const actions = notable ? [] : await tail(join(report, 'actions.jsonl'), 262_144);
+      const notice = latestNotice(actions, now, recentMillis, handledNotices);
+      const quip = notice ? await noticeQuip(notice, spoken, voice) : null;
+      if (notice) handledNotices.add(notice.id);
+      const message = notable ?? (quip && ['Avatar', chatLine('Avatar', quip.line)]);
+      if (message) {
+        const [source, line] = message;
+        if (!await active()) break;
+        sent.set(source, line);
+        lastChatAt = now;
+        if (source === 'Avatar') spoken.add(line.slice(avatarPrefix.length));
+        try {
+          await send(line);
           await appendFile(narrationPath, JSON.stringify({ at: new Date(now).toISOString(), source, line,
             ...(quip && { notice: notice.id, kind: notice.kind, provider: quip.provider }) }) + '\n');
+        } catch (error) {
+          console.error(`[expedition chat] ${error.message}`);
         }
-      } catch (error) {
-        console.error(`[expedition chat] ${error.message}`);
       }
     }
     await setTimeout(intervalMillis);

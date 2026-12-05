@@ -99,7 +99,7 @@ export function latestNotice(lines, now, maxAge, seen) {
     } catch {
       continue;
     }
-    if (row?.action !== 'noticed' || typeof row.kind !== 'string') continue;
+    if (row?.action !== 'noticed' || row.source === 'vision' || typeof row.kind !== 'string') continue;
     const kind = row.kind.replaceAll('-', '_');
     const at = Date.parse(row.at);
     const age = now - at;

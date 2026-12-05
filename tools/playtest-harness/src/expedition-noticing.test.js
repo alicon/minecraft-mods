@@ -114,7 +114,9 @@ test('the running chat relay delivers the noticed line and archives it for live 
     writeFile(join(report, 'status'), 'ready'),
     writeFile(join(report, 'game.log'), `MCP server listening on http://127.0.0.1:${port}/mcp (test)\n`
       + 'x'.repeat(85_000) + '\nStarting integrated minecraft server\n'),
-    writeFile(join(report, 'actions.jsonl'), [...attempts, ...events].map(entry).join('')),
+    writeFile(join(report, 'actions.jsonl'), [...attempts, ...events, { ...events[0], source: 'vision', block: 'minecraft:birch_log' }]
+      .map(entry).join('')),
+    writeFile(join(report, 'playtest.log'), `[${events[0].at}] Vision | Watching a birch\n`),
   ]);
 
   child = spawn(process.execPath, [join(__dirname, 'expedition-chat-debug.mjs'), report, configPath], {
@@ -133,10 +135,9 @@ test('the running chat relay delivers the noticed line and archives it for live 
   const row = JSON.parse(archive);
   assert.equal(row.kind, 'repeated_block');
   assert.equal(row.provider, 'template');
-  assert.equal(received.length, 2);
-  assert.match(received[0], /^\[QA\]/);
-  assert.match(received[1], /^\[Avatar\].+oak log/);
-  assert.equal(row.line, received[1]);
+  assert.equal(received.length, 1);
+  assert.match(received[0], /^\[Avatar\].+oak log/);
+  assert.equal(row.line, received[0]);
   await writeFile(join(report, 'status'), 'finished');
   assert.equal((await exit)[0], 0);
 });
