@@ -54,7 +54,7 @@ def java_inputs(trial, segment, host, bridge_digest):
             'platform': host, 'lane': JAVA_LANES[host]}
 
 
-def choose_trial(db, candidates, active, host, at):
+def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
     due = heartbeat_ready(db, JAVA_LANES[host], at)
@@ -65,9 +65,9 @@ def choose_trial(db, candidates, active, host, at):
             continue
         recent.add(key)
         score = history(db, key)
-        if not score['settled']:
+        if not score['settled'] and (not new_inputs_only or not score['n']):
             return trial, position, inputs, 'routine'
-        if due and not score['known_failure']:
+        if due and score['settled'] and not score['known_failure']:
             last = db.execute('SELECT max(started) FROM qa_sample WHERE fingerprint=?', (key,)).fetchone()[0]
             if heartbeat is None or last < heartbeat[0]:
                 heartbeat = last, (trial, position, inputs, 'heartbeat')
