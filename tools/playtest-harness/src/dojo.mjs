@@ -8,11 +8,12 @@
 // MUSHROOM_DOJO_MODE (fixed | anneal), MUSHROOM_DOJO_PARAMS (JSON overrides, fixed mode),
 // MUSHROOM_DOJO_LABEL, MUSHROOM_DOJO_STATE (absolute JSON path, anneal mode), MUSHROOM_DOJO_BATCH.
 import assert from 'node:assert/strict';
-import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
+import { keepIfBest, recordTry } from './dojo-clip.mjs';
 import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
 import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
@@ -88,6 +89,14 @@ const results = join(report, 'dojo-results.jsonl');
 let attempt = 0;
 
 /** Runs one try on arena `key`. Returns the scored outcome, or null when the client skipped the site. */
+// The kept clip's score, seeded from disk so a later session must beat it to replace the clip.
+let bestClipScore = null;
+try {
+  bestClipScore = JSON.parse(await readFile(join(dirname(statePath ?? results), 'best-clip', 'clip.json'), 'utf8')).score ?? null;
+} catch {
+  // no clip yet
+}
+
 async function runTry(key, params, arm, level = 1) {
   attempt++;
   if (attempt > tries) return undefined;
@@ -112,6 +121,7 @@ async function runTry(key, params, arm, level = 1) {
     if (name === 'observe') idle.see(result);
     return result;
   };
+  const recording = recordTry(report, attempt);
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
     outcome = await runDrill(watched, arena, params);
@@ -121,6 +131,7 @@ async function runTry(key, params, arm, level = 1) {
       score: Math.max(0, Math.round((outcome.score - penalty) * 10) / 10) };
   } catch (error) {
     // A flaky observation (no position mid-teleport, say) voids this try and so its pair; keep the session.
+    await recording.stop().then(({ directory, names }) => Promise.all(names.map(name => rm(join(directory, name), { force: true })))).catch(() => {});
     await say(`Try ${attempt} on arena ${key} voided: ${error?.message ?? error}`);
     await writeFile(donePath, 'voided');
     return null;
@@ -131,6 +142,9 @@ async function runTry(key, params, arm, level = 1) {
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
+  // Keep the best try's frames as the drill's highlight clip.
+  bestClipScore = await keepIfBest(dirname(statePath ?? results), await recording.stop(), row, bestClipScore)
+    .catch(() => bestClipScore);
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
   await writeFile(donePath, 'done');
   return { ...outcome, fingerprint: arena.fingerprint ?? null, start: arena.start };
