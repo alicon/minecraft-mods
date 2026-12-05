@@ -68,7 +68,8 @@ async function saveClip(clip, { directory, names }, row) {
   const metadata = Object.fromEntries(['at', 'drill', 'arm', 'try', 'arena', 'level', 'biome', 'score', 'reached',
     'collected', 'survived', 'completed', 'falls', 'ticks', 'chain', 'strategy', 'belt', 'kind', 'rank']
     .filter(key => row[key] !== undefined).map(key => [key, row[key]]));
-  await writeFile(join(pending, 'clip.json'), JSON.stringify({ ...metadata, frameMs: FRAME_MS, frames }));
+  const caption = row.captions?.[row.kind ?? 'best'];
+  await writeFile(join(pending, 'clip.json'), JSON.stringify({ ...metadata, caption, frameMs: FRAME_MS, frames }));
   await rm(clip, { recursive: true, force: true });
   await rename(pending, clip);
   return true;

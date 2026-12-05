@@ -721,11 +721,16 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
-The Java Survival launchers show Rules decisions, adviser summaries,
-and watchdog outcomes in Minecraft chat by default for disposable campaigns.
-Press T to review the campaign ID and recent messages. The relay reads the
-same run reports as the harness and sends a short update at most every six
-seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+Java QA chat is on by default for staged starts, benchmarks, both gate arms,
+Dojo drills and creative scenarios. Press T to review the avatar's quips,
+Mushroom's reactions and occasional Rules, adviser and watchdog updates.
+Ordinary narration runs about every 42 seconds, with a faster cooldown for
+reactions and achievements. The same narration appears in Multiverse, and
+the Dojo uses it to caption replays. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0`
+for a quiet local run. Standalone launchers can opt into generated quips by
+setting `MUSHROOM_EXPEDITION_NARRATOR_MODEL` to an OpenRouter model and
+providing `OPENROUTER_API_KEY` in the environment. Only a compact gameplay cue
+is sent to the model, and curated lines are available whenever it is offline.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits

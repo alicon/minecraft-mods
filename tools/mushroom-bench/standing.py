@@ -33,7 +33,7 @@ from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
-from results import record_hud_condition, summarize
+from results import record_chat_condition, record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
@@ -230,7 +230,8 @@ class Backlog:
         definition = self.definition(trial)
         chat_debug = chat_debug_value(definition) != '0'
         hud_debug = hud_debug_value(trial.revision, definition) == '1'
-        result = record_world(record_hud_condition(result, hud_debug), trial.case[1])
+        result = record_hud_condition(result, hud_debug)
+        result = record_world(record_chat_condition(result, chat_debug), trial.case[1])
         native_rev = getattr(self, 'native_revisions', {}).get(trial.revision, trial.revision)
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,

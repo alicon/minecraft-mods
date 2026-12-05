@@ -44,6 +44,8 @@ class LiveView:
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark", "creative": "Creative scenario"}.get(self.stage, "Survival campaign")
         lines = self.debug_lines()
         decision = next((line.removeprefix("Decision · ") for line in lines if line.startswith("Decision · ")), None)
+        spoken = next((line for line in lines if line.startswith(('Avatar · ', 'Mushroom · '))), None)
+        thinking = spoken or decision
         dojo = None
         if lines and (match := re.fullmatch(r"Dojo · ([a-z-]{2,24}) · (.+) · ([a-z]+) belt", lines[0])):
             drill, title, belt = match.groups()
@@ -52,10 +54,10 @@ class LiveView:
             dojo = {'drill': drill, 'belt': belt, 'banner': banner,
                     'progress': lines[1] if len(lines) > 1 else '', 'arena': lines[3] if len(lines) > 3 else ''}
             if banner:
-                decision = f'{banner} · {decision or "Dojo"}'
+                thinking = f'{banner} · {thinking or "Dojo"}'
         return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
                 "frame_available": self.frame_available, "debug_lines": lines,
-                **({"thinking": decision} if decision else {}), **({"dojo": dojo} if dojo else {})}
+                **({"thinking": thinking} if thinking else {}), **({"dojo": dojo} if dojo else {})}
 
     def debug_lines(self):
         if self.remote_run:
@@ -69,7 +71,7 @@ class LiveView:
             if len(data) > 2048:
                 return []
             lines = json.loads(data)
-            if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+            if isinstance(lines, list) and len(lines) <= 5 and all(isinstance(line, str) for line in lines):
                 return lines
         except (OSError, ValueError):
             pass
@@ -115,7 +117,7 @@ def _remote_benchmark(projection, now, run_pattern, host):
             return None
         data = json.loads(projection.read_text(encoding="utf-8"))
         run, lines = data["run"], data["lines"]
-        if run_pattern.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
+        if run_pattern.fullmatch(run) and isinstance(lines, list) and len(lines) <= 5 and all(
                 isinstance(line, str) for line in lines):
             return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines),
                             data.get("frame_available") is True, host=host)

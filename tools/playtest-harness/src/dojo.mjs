@@ -21,6 +21,7 @@ import { AGILITY } from './expedition-agility.mjs';
 import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
 import { LESSON_SPACE, PRODUCTION_LESSON, lessonTry } from './dojo-lesson.mjs';
 import { dojoIdentity } from './dojo-identity.mjs';
+import { captionFor } from './expedition-narration.mjs';
 
 const curriculum = JSON.parse(await readFile(new URL('./dojo-curriculum.json', import.meta.url)));
 const lessons = Object.entries(curriculum.drills).filter(([, entry]) => entry.arena === 'lesson');
@@ -109,11 +110,16 @@ async function say(text) {
 }
 
 const results = join(report, 'dojo-results.jsonl');
+const chatDebug = process.env.MUSHROOM_EXPEDITION_CHAT_DEBUG !== '0';
+async function queueVoice(kind, text, at = new Date().toISOString()) {
+  if (chatDebug) await appendFile(join(report, 'dojo-voice.jsonl'), `${JSON.stringify({ at, kind, text })}\n`);
+}
 let attempt = 0;
 
 const watch = process.env.MUSHROOM_DOJO_WATCH !== '0';
 const spectator = process.platform === 'darwin' && process.env.MUSHROOM_DOJO_CAMERA === 'follow' ? 'follow' : 'first-person';
 let watchState = { drill, title: curriculum.drills[drill].title, belt: 'white', camera: spectator };
+let lastVoicedStrategy;
 let watchedBest = Number(process.env.MUSHROOM_DOJO_WATCH_BEST ?? NaN);
 const watchFile = join(report, 'dojo-watch.json');
 async function publishWatch(fields) {
@@ -163,9 +169,14 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
   }
   const arena = JSON.parse(arenaText);
   const biome = arena.biome ?? 'assisted arena';
+  const trying = roundView.strategy ?? strategy(params);
   await publishWatch({ ...roundView, try: attempt, level: arena.level ?? level, biome, arm,
-    strategy: roundView.strategy ?? strategy(params), scoring: true,
+    strategy: trying, scoring: true,
     best: Number.isFinite(watchedBest) ? watchedBest : null });
+  if (trying !== lastVoicedStrategy) {
+    await queueVoice('drill', captionFor('drill', attempt, trying));
+    lastVoicedStrategy = trying;
+  }
   const started = Date.now();
   let outcome;
   // #320: standing around costs points, the same for every arm, so the search learns to keep busy.
@@ -192,22 +203,27 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     await writeFile(donePath, 'voided');
     return null;
   }
+  const record = outcome.score > (Number.isFinite(watchedBest) ? watchedBest : 0);
+  const event = outcome.creeper_blast ? 'blast' : outcome.lava_encounter ? 'lava'
+    : outcome.fall_failure || outcome.falls > 0 ? 'fall' : record ? 'record' : null;
+  const captions = Object.fromEntries(Object.entries({ best: record ? 'record' : event ?? 'progress',
+    fall: 'fall', creeper: 'blast', lava: 'lava' }).map(([name, kind]) => [name, captionFor(kind, attempt)]));
   const row = {
     at: new Date().toISOString(), drill, mode, label, arm, try: attempt, arena: arena.arena ?? key,
     level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog,
     origin: 'assisted', session_seed: arenaSeed,
     dogVariant: Boolean(arena.dog_variant),
     committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
-    chain: watchState.chain, strategy: watchState.strategy, belt: watchState.belt, camera: spectator, dojo_watch: watch,
+    chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
+  if (event) await queueVoice(event, captionFor(event, attempt), row.at);
+  watchedBest = Number.isFinite(watchedBest) ? Math.max(watchedBest, outcome.score) : outcome.score;
   if (watch) {
-    const record = outcome.score > (Number.isFinite(watchedBest) ? watchedBest : 0);
-    watchedBest = Number.isFinite(watchedBest) ? Math.max(watchedBest, outcome.score) : outcome.score;
     const award = record ? { id: `record-${attempt}`, text: 'NEW RECORD', at: row.at } : watchState.award;
     await publishWatch({ score: outcome.score, best: watchedBest, scoring: false, award });
-    bestClipScore = await keepTryClips(dirname(statePath ?? results), await recording.stop(), row, bestClipScore)
+    bestClipScore = await keepTryClips(dirname(statePath ?? results), await recording.stop(), { ...row, captions }, bestClipScore)
       .catch(() => bestClipScore);
   }
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
@@ -288,6 +304,7 @@ async function anneal() {
     const currentBelt = earnedBelt(state);
     const promoted = verdict.leveled || BELTS.findIndex(([name]) => name === currentBelt)
       > BELTS.findIndex(([name]) => name === previousBelt);
+    if (promoted) await queueVoice('belt', captionFor('belt', plan.round));
     await publishWatch({ temperature: chain.temperature, belt: currentBelt, level: state.level,
       award: promoted ? { id: `belt-${plan.round}`, text: verdict.leveled ? `LEVEL ${state.level} UNLOCKED`
         : `${currentBelt.toUpperCase()} BELT`, at: new Date().toISOString() } : watchState.award });

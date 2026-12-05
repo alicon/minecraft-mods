@@ -37,7 +37,7 @@ from parkour_transfer import AGILITY_PATHS, AGILITY_PROFILE, verify_parkour_tran
 from dojo_transfer import NATURAL_SUITE, compare_dojo
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
-from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_chat_condition, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -306,7 +306,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     requested_hud = getattr(args, 'hud_debug', None)
-    chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
+    chat_debug = getattr(args, 'chat_debug', True)
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
     if baritone_jar and (resume_standing or getattr(args, 'reattach_mac', ())):
@@ -582,7 +582,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 else:
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
-                result = record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug)
+                result = record_chat_condition(record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug), chat_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
                         'S1-stone', 'S2-iron'):
@@ -610,12 +610,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     def recover(name, root, request, case):
         item = collect_windows_trial(root, selected[name], case, request, stop)
-        finish_case('windows', name, case, run_id, root, record_hud_condition(item, hud_debug))
+        finish_case('windows', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
 
     def recover_mac(name, root, request, case):
         item = collect_mac_trial(root, request, selected[name], case, stop)
         if item is not None:
-            finish_case('mac', name, case, run_id, root, record_hud_condition(item, hud_debug))
+            finish_case('mac', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
         elif not stop.is_set():
             print(f'Retry Mac fixture {name}/{case[0]} after missing its native exit marker: {root}', flush=True)
             with pending_lock:
@@ -779,7 +779,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
+                or result.get('chat_debug', False) != getattr(args, 'chat_debug', True)
                 or result.get('hud_fps_sampled')
                 or result.get('hud_debug', False) != hud_debug
                 or result.get('baritone_sha256') != baritone_sha256
@@ -1007,7 +1007,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not holdout and not arm_jar,
-                                         chat_debug=getattr(args, 'chat_debug', args.host == 'linux'), hud_debug=gate_hud,
+                                         chat_debug=getattr(args, 'chat_debug', True), hud_debug=gate_hud,
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
                                          world_roster=visible_roster, world_pool=world_pool)
             if held_out:

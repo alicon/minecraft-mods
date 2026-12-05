@@ -117,7 +117,7 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         roster[name] = [seed_case(seed) for seed in profile['seeds']]
     return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
                          baseline=False, tick_rate=20, slot_wait=3600 if priority or tune_pairs else 600,
-                         hud_debug=None, chat_debug=False, baritone_jar=None, gate_preview=True,
+                         hud_debug=None, chat_debug=True, baritone_jar=None, gate_preview=True,
                          gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
                          resume=[], reattach=[], reattach_mac=[], on_native_receipt=on_native_receipt,
                          sample_hud_fps=sample_fps, watch=watch_frames and lane == 'linux'), qa, segments)

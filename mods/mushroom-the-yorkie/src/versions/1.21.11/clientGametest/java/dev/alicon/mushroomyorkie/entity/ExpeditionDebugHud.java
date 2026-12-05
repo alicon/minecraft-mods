@@ -181,7 +181,7 @@ final class ExpeditionDebugHud {
 			byte[] bytes = input.readNBytes(MAX_BYTES + 1);
 			if (bytes.length > MAX_BYTES) return;
 			var value = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
-			if (!value.isJsonArray() || value.getAsJsonArray().size() > 4) return;
+			if (!value.isJsonArray() || value.getAsJsonArray().size() > 5) return;
 			var lines = new ArrayList<String>();
 			for (var line : value.getAsJsonArray()) {
 				if (!line.isJsonPrimitive() || !line.getAsJsonPrimitive().isString()) return;

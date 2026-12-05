@@ -47,7 +47,7 @@ function records(lines) {
   });
 }
 
-export function project(log, actions, reviews, previous = {}, run = {}, dojo = null) {
+export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null) {
   const { privateSeed, ...identity } = run;
   const clean = value => {
     if (privateSeed && /^[+-]?\d+$/.test(privateSeed)) {
@@ -118,8 +118,13 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
     : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
   const goal = dojo?.strategy ? clean(`Trying: ${dojo.strategy}`) : objective || dojoGoals[identity.drill] || 'Starting';
+  const voiced = ['Avatar', 'Mushroom', 'Companion'].includes(narration?.source) && typeof narration.line === 'string'
+    && Date.now() - Date.parse(narration.at) < 90_000
+    ? clean(narration.line.replace(/^\[(?:Avatar|Mushroom|Companion)\]\s*/, '')) : null;
+  const voiceLine = voiced ? `${narration.source === 'Avatar' ? 'Avatar' : 'Mushroom'} · ${voiced}` : null;
   const context = { ...identity, objective: goal, progress, decision, advice, thinking,
-    acted, discarded, player, mushroom, driver };
+    acted, discarded, player, mushroom, driver,
+    ...(voiced ? { narration: { at: narration.at, source: narration.source, line: voiced }, thinking: voiced } : {}) };
   if (identity.stage === 'dojo' && dojo?.drill === identity.drill) {
     const recentRecord = dojo.award?.text && Date.now() - Date.parse(dojo.award.at) < 30_000;
     const title = clean(dojo.title);
@@ -133,9 +138,10 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
       `Try ${dojo.try ?? '–'} · ${temperature} · ${dojo.scoring ? "last" : "score"} ${format(dojo.score)} / best ${format(dojo.best)}`,
       `Decision · Trying: ${strategy}`,
       recentRecord ? `${clean(dojo.award.text)} · ${biome}` : `${biome} · ${dojo.chain || 'fixed practice'}`,
-    ].map(line => line.slice(0, 220));
+      voiceLine,
+    ].filter(Boolean).map(line => line.slice(0, 220));
     Object.assign(context, { dojo: { ...dojo, award: recentRecord ? dojo.award : null },
-      thinking: recentRecord ? `${clean(dojo.award.text)} · Trying: ${strategy}` : `Trying: ${strategy}` });
+      thinking: [recentRecord && clean(dojo.award.text), voiced || `Trying: ${strategy}`].filter(Boolean).join(' · ') });
     return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, context, lines };
   }
   const fields = run.stage ? [
@@ -145,6 +151,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     [driver, [run.label, run.seedLabel].filter(Boolean).join(' · ')],
   ] : [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
   const lines = fields.flatMap(([label, value]) => value ? [`${label} · ${value}`.slice(0, 220)] : []);
+  if (voiceLine) lines.push(voiceLine);
   return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, context, lines };
 }
 
@@ -170,21 +177,25 @@ async function publish(report, deadline = Infinity) {
   const pendingContext = join(report, `thought-view-${process.pid}.tmp`);
   let logsAt = 0;
   let streams = [[], [], []];
+  let voice = null;
   try {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
       if (Date.now() - logsAt >= 6000) {
-        streams = await Promise.all([
+        const [log, actions, reviews, spoken] = await Promise.all([
           tail(join(report, 'playtest.log'), 32_768),
           tail(join(report, 'actions.jsonl'), 65_536),
           tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
+          tail(join(report, 'narration.jsonl'), 2048),
         ]);
+        streams = [log, actions, reviews];
+        voice = records(spoken).at(-1) ?? null;
         logsAt = Date.now();
       }
       const dojo = stage === 'dojo'
         ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
-      current = project(...streams, current, run, dojo);
+      current = project(...streams, current, run, dojo, voice);
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });

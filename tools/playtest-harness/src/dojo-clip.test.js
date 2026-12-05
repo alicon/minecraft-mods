@@ -38,9 +38,12 @@ test('keeps a daily failure replay independently of the best score', async () =>
   };
   const at = '2026-12-05T12:00:00Z';
   const best = await keepTryClips(root, await capture(), { at, drill: 'gap', try: 1, score: 95 }, null);
-  await keepTryClips(root, await capture(), { at, drill: 'gap', try: 2, score: 15, falls: 3 }, best);
+  const caption = 'I jumped. Gravity had a counterargument.';
+  await keepTryClips(root, await capture(), { at, drill: 'gap', try: 2, score: 15, falls: 3, captions: { fall: caption } }, best);
   const day = join(root, 'dojo-highlights', '2026-12-05');
   assert.equal(JSON.parse(await readFile(join(day, 'best', 'clip.json'), 'utf8')).try, 1);
-  assert.equal(JSON.parse(await readFile(join(day, 'fall', 'clip.json'), 'utf8')).try, 2);
+  const fall = JSON.parse(await readFile(join(day, 'fall', 'clip.json'), 'utf8'));
+  assert.equal(fall.try, 2);
+  assert.equal(fall.caption, caption);
   assert.deepEqual(await readdir(directory), []);
 });

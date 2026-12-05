@@ -167,7 +167,7 @@ export function createDojo({ el, api }) {
     return el("figure", { class: "dojo-clip-figure", id: key }, image,
       el("figcaption", {}, el("strong", {}, caption),
         ` · ${DRILL_NAMES[drill] ?? drill.replaceAll("-", " ")} · ${clip.score ?? "–"} pts`,
-        clip.day ? ` · ${clip.day}` : "", play));
+        clip.day ? ` · ${clip.day}` : "", typeof clip.caption === "string" ? el("p", {}, `“${clip.caption}”`) : null, play));
   }
 
   function stopPlayers(prefix) {
