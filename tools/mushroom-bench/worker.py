@@ -308,6 +308,15 @@ def legacy_debug_view(runtime, source, root, timeout, *, enabled):
                 viewer.wait()
 
 
+def clean_source_build(report, revision, baritone_sha256=None):
+    lines = [f'Revision {revision}']
+    if baritone_sha256:
+        lines.append(f'Baritone 1.17.0 SHA-256 {baritone_sha256}')
+    if read_log(report, 'source-build.txt').splitlines() != lines:
+        return False
+    return not baritone_sha256 or 'walk_driver=baritone' in read_log(report, 'campaign-launch').splitlines()
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
     _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
@@ -319,10 +328,16 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         restore = prepare_restore(fixture, root) if fixture else None
         # The capacity lease owns a worker slot. Give each client a fresh port
         # so a previous bridge's TCP connections can finish closing independently.
-        with socket.socket() as probe:
+        baritone_sha256 = segment.get('baritone_sha256')
+        with socket.socket() as probe, socket.socket() as path_probe:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
+            if baritone_sha256:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = path_probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        if baritone_sha256:
+            env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(path_port)
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
@@ -364,6 +379,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if report == root and returncode:
             detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
             raise ValueError(detail or 'The native launcher exited before creating a report')
+        if baritone_sha256 and not clean_source_build(report, revision, baritone_sha256):
+            raise ValueError('Native report did not attest the exact tested Baritone artifact')
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
@@ -373,7 +390,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
 def mac_trial_result(report, segment, case, returncode, timed_out):
     fixture_id, seed, fixture = case
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
@@ -387,6 +404,12 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+    if baritone_sha256 := segment.get('baritone_sha256'):
+        settings = report / 'baritone-settings.json'
+        result['baritone_sha256'] = baritone_sha256
+        result['walk_driver'] = 'baritone'
+        result['baritone_settings'] = read_json(settings) if settings.is_file() else None
+    return result
 
 
 def collect_mac_trial(root, request, segment, case, stop):

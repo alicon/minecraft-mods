@@ -34,7 +34,7 @@ from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
-from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
@@ -54,7 +54,7 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=REPO, text=True).strip()
 
 
-def reclassify_trial(path, trial, case, revision, definition, *, verify_source=False):
+def reclassify_trial(path, trial, case, revision, definition, *, verify_source=False, baritone_sha256=None):
     fixture_id, seed, fixture = case
     timed_out = trial.get('timed_out')
     if timed_out is None:
@@ -81,6 +81,10 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
     report = Path(trial['report'])
     if not report.is_dir():
         raise ValueError(f'Prior attempt is missing its report: {report}')
+    if baritone_sha256 and (trial.get('baritone_sha256') != baritone_sha256
+                             or trial.get('walk_driver') != 'baritone'
+                             or not clean_source_build(report, revision, baritone_sha256)):
+        raise ValueError(f'Prior attempt did not verify the Baritone profile: {report}')
     if verify_source:
         if read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}':
             raise ValueError(f'Prior attempt did not verify native source {revision}: {report}')
@@ -100,7 +104,7 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
-                  'resource_roster', 'held_out_roster')
+                  'resource_roster', 'held_out_roster', 'baritone_sha256', 'walk_driver')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
@@ -124,7 +128,8 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
                             or not linux_evidence_matches(trial, linux_settings)):
                         continue
                 item = reclassify_trial(path, trial, match, revision, definitions[name],
-                                        verify_source=linux_settings is not None)
+                                        verify_source=linux_settings is not None,
+                                        baritone_sha256=expected.get('baritone_sha256'))
                 if item is None:
                     continue
                 fixture_id = trial['fixture']
@@ -254,6 +259,17 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
     return requests
 
 
+def walking_profile(path, host):
+    if path is None:
+        return None, None
+    if host != 'mac':
+        raise ValueError('The pinned Baritone walking profile requires the Mac native lane')
+    jar = path.resolve(strict=True)
+    if not jar.is_file():
+        raise ValueError('Select the pinned Fabric Baritone artifact')
+    return jar, sha256(jar)
+
+
 def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
@@ -263,6 +279,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     hud_debug = getattr(args, 'hud_debug', False)
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
     resume_standing = getattr(args, 'resume_standing', False)
+    baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
+    if baritone_jar and (args.baseline or resume_standing or getattr(args, 'reattach_mac', ())):
+        raise ValueError('The Baritone candidate needs its own exact native benchmark results')
     bench = qa_home / 'bench'
     resource_path = getattr(args, 'resource_roster', None)
     resource_selection = getattr(args, 'resource_case', None)
@@ -296,6 +315,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
                 for name, item in definitions.items() if name in names_to_run}
+    if baritone_jar:
+        for segment in selected.values():
+            segment['baritone_sha256'] = baritone_sha256
+            segment['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(baritone_jar),
+                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='0',
+                                          MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     if not live_view:
         for segment in selected.values():
             segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
@@ -381,6 +406,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'suite_sha256': None if replay else hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
         'git_status_short': status.splitlines(),
     }
+    if baritone_jar:
+        output.update(baritone_sha256=baritone_sha256, walk_driver='baritone')
     if replay:
         output['scope'] = 'category-replay'
     if adapter:
@@ -650,7 +677,7 @@ def production_pin(qa_home, host):
     return git('rev-parse', '--verify', selected + '^{commit}')
 
 
-def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False):
+def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None):
     root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
     live_view = args.host != 'linux' and not private_view and not held_out
     prefix = 'linux-' if args.host == 'linux' else ''
@@ -675,6 +702,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
                 or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
                 or result.get('hud_debug', False)
+                or result.get('baritone_sha256') != baritone_sha256
+                or result.get('walk_driver') != ('baritone' if baritone_sha256 else None)
                 or result.get('live_view', True) != live_view):
             continue
         accepted = False
@@ -706,7 +735,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
                         verified.append(trial)
                     else:
                         verified.append(reclassify_trial(path, trial, by_fixture[trial['fixture']],
-                                                         revision, definitions[name], verify_source=True))
+                                                         revision, definitions[name], verify_source=True,
+                                                         baritone_sha256=baritone_sha256))
             except (KeyError, OSError, TypeError, ValueError):
                 continue
             if any(trial is None for trial in verified) or tick_rate_mismatches(verified, args.tick_rate):
@@ -771,20 +801,24 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')
+    baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None), args.host)
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
     if args.issue is not None and args.issue <= 0:
         raise ValueError('--issue must identify a positive GitHub issue number')
-    if args.override is not None and (not args.override.strip() or args.change_kind != 'infrastructure'
+    if args.override is not None and (baritone_jar or not args.override.strip() or args.change_kind != 'infrastructure'
                                       or args.claims or any(p.startswith('mods/') for p in changed)):
         raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
     selected = list(definitions)
     if args.override is not None or (
-            not args.claims and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
+            not args.claims and not baritone_jar and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind}
+    if baritone_jar:
+        metadata['baritone_sha256'] = {'base': None, 'candidate': baritone_sha256}
+        metadata['walk_driver'] = {'base': 'rules', 'candidate': 'baritone'}
     try:
         host_receipts = benchmark_host_receipts(path, candidate)
     except FileNotFoundError:
@@ -836,9 +870,11 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         for runtime, scope in runtime_groups(revision, names).items():
             scopes = None if scope == list(definitions) else scope
             resume = list(prior[runtime]) if k == K and resume_preview else []
+            arm_jar = baritone_jar if revision == candidate else None
             options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
-                                         reattach=[], reattach_mac=[], resume_standing=resume_standing and not holdout,
+                                         reattach=[], reattach_mac=[], baritone_jar=arm_jar,
+                                         resume_standing=resume_standing and not holdout and not arm_jar,
                                          chat_debug=getattr(args, 'chat_debug', args.host == 'linux'),
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K)
             if held_out:
@@ -858,6 +894,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             combined = {'segments': {}}
             for runtime, scope in runtime_groups(revision, selected).items():
                 options = {'held_out': held_out, 'private_view': True} if holdout else {}
+                if baritone_sha256 and revision == candidate:
+                    options['baritone_sha256'] = baritone_sha256
                 cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope, **options)
                 (private_attempts if held_out else attempts)[revision].extend(run_ids)
                 if cached['segments']:
@@ -1008,6 +1046,7 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--baritone-jar', type=Path)
     execute.add_argument('--hud-debug', action='store_true')
     execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     execute.add_argument('--watch', action='store_true',
@@ -1039,6 +1078,7 @@ def parse_args():
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
+    gate.add_argument('--candidate-baritone-jar', type=Path)
     gate.add_argument('--claims', type=lambda value: value.split(','), action='extend', default=[],
                       help='comma-separated claims without embedded commas')
     gate.add_argument('--claim', dest='claims', action='append',
