@@ -325,6 +325,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
             (root / '.mushroom-private-benchmark').touch()
+        else:
+            write_json(source / 'benchmark-view.json', {'stage': segment['stage'], 'report_root': str(root)})
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)

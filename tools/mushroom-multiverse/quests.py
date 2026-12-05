@@ -23,11 +23,19 @@ SIDE_OBJECTIVES = {
     "adoption": "Adopt and feed Mushroom",
     "camp-return": "Bring Mushroom back to the camp bed",
     "defense": "Verify companion defense",
+    "end": "Defeat the Ender Dragon and return with Mushroom",
     "end-crystal": "Verify End crystal targeting",
+    "end-entry": "Enter the End with Mushroom",
     "end-return": "Verify the dragon fight and return from the End",
+    "generated-end-crystals": "Clear the End crystals with Mushroom sheltered",
+    "iron": "Mine and smelt iron for the expedition kit",
+    "nether": "Prepare and enter the Nether with Mushroom",
+    "nether-powder": "Earn blaze powder in the Nether",
     "quarry-care": "Feed Mushroom and return from the quarry",
     "quarry-iron": "Recover iron from the quarry",
     "quarry-wake": "Wake Mushroom at the quarry",
+    "stone": "Craft stone tools during Survival",
+    "stronghold": "Find the stronghold and open the End portal",
 }
 
 

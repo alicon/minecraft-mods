@@ -312,6 +312,46 @@ def latest_mac_report(root):
     return max(reports, key=lambda entry: entry[0], default=(0, None))[1]
 
 
+def mac_benchmark_reports(roots, sampled):
+    """Match benchmark clients to the report roots written by the worker."""
+    reports, stages, unresolved = {}, {}, set()
+    bench = (QA_HOME / "bench").resolve()
+    for root in roots:
+        if not root.name.startswith("mushroom-bench-") or (root / ".mushroom-private-benchmark").is_file():
+            continue
+        launch = read_json(root / "benchmark-view.json")
+        if not isinstance(launch, dict) or not isinstance(launch.get("report_root"), str):
+            unresolved.add(root.resolve())
+            continue
+        report_root = Path(launch["report_root"]).resolve()
+        if (not report_root.is_relative_to(bench) or report_root.is_relative_to(bench / "held-out")
+                or (report_root / ".mushroom-private-benchmark").is_file()):
+            continue
+        stage = launch.get("stage")
+        if isinstance(stage, str) and re.fullmatch(r"[a-z0-9-]{1,40}", stage):
+            stages[root] = stage
+        report = next(report_root.glob("expedition-survival.*"), None)
+        if report is not None:
+            reports[root.resolve()] = report
+    if unresolved:
+        # Older active launchers already record their exact source root in the native report.
+        for report in (bench / "runs").glob("*/*/*/*/expedition-survival.*"):
+            with suppress(OSError):
+                marker = report / "source-root"
+                observed = marker.stat()
+                if not -1 <= sampled - observed.st_mtime <= 8 * 3600:
+                    continue
+                value = read(marker, 4096).strip()
+                if value and (root := Path(value).resolve()) in unresolved:
+                    status = read(report / "status", 100).strip().lower()
+                    if status in {"failed", "finished", "stopped", "error", "launch_failed"}:
+                        continue
+                    previous = reports.get(root)
+                    if previous is None or observed.st_mtime_ns > (previous / "source-root").stat().st_mtime_ns:
+                        reports[root] = report
+    return reports, stages
+
+
 def mac_java_commands():
     processes = subprocess.run(["/usr/bin/pgrep", "-x", "java"], text=True, capture_output=True, timeout=5)
     if processes.returncode == 1:
@@ -354,14 +394,19 @@ def mac_clients(sampled):
                 roots[root].add(line.split()[0][0])
     results = assisted_java_client(commands, sampled)
     private = 0
+    benchmark_reports, benchmark_stages = mac_benchmark_reports(roots, sampled)
     for root, states in roots.items():
-        report = latest_mac_report(root)
+        report = benchmark_reports.get(root.resolve()) or latest_mac_report(root)
         if private_mac_benchmark(root, report):
             private += 1
             continue
         if report is None:
             state = "held" if states == {"T"} else "starting"
-            results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
+            reason = "Java client detected · awaiting its Survival report"
+            if root in benchmark_stages:
+                results[root.name] = (sampled, state, reason, describe({"stage": benchmark_stages[root]}))
+            else:
+                results[root.name] = (sampled, state, reason)
             continue
         log = report/"playtest.log"
         status = read(report/"status",100).strip().lower() or "starting"

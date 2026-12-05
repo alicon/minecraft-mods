@@ -871,6 +871,32 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(list(runs), [newer.name])
         self.assertEqual(runs[newer.name][1], "starting")
 
+    def test_mac_benchmark_shows_the_planned_objective_then_finds_its_external_report(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "mushroom-bench-example"
+            root.mkdir()
+            attempt = home / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt"
+            launch = root / "benchmark-view.json"
+            launch.write_text(json.dumps({"report_root": str(attempt), "stage": "iron"}))
+            command = (f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                       f"-Dfabric.dli.config={root}/.gradle/loom-cache/launch.cfg KnotClient")
+            with patch("telemetry.mac_java_commands", return_value=[command]), patch("telemetry.QA_HOME", home):
+                runs, _ = mac_clients(NOW)
+                self.assertEqual(runs[root.name][3]["objective"], "Mine and smelt iron for the expedition kit")
+
+                report = attempt / "expedition-survival.example"
+                report.mkdir(parents=True)
+                (report / "source-root").write_text(str(root))
+                os.utime(report / "source-root", (NOW, NOW))
+                (report / "status").write_text("ready")
+                (report / "campaign-launch").write_text("stage=iron\n")
+                (report / "playtest.log").write_text(
+                    f"[{stamp(NOW - 5)}] Objective | Stock Mushroom's camp before mining.\n")
+                launch.unlink()  # Existing clients only publish their native source-root marker.
+                runs, _ = mac_clients(NOW)
+                self.assertEqual(runs[report.name][3]["objective"], "Stock Mushroom's camp before mining.")
+
     def test_mac_sampler_counts_private_benchmarks_without_publishing_their_runs(self):
         from telemetry import mac_clients
         with TemporaryDirectory() as directory:
