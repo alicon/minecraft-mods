@@ -421,8 +421,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 pending.append((name, case, run_id, requires_mac))
 
     stop = Event()
+    gate_priority = getattr(args, 'gate_priority', False)
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and getattr(args, 'gate_priority', False) else nullcontext())
+                  if pending and gate_priority else nullcontext())
     gate_request = None
 
     def checkpoint(finished=False):
@@ -573,7 +574,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host)
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:

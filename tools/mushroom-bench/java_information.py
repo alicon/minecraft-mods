@@ -61,6 +61,15 @@ def java_inputs(trial, segment, host, bridge_digest):
             'platform': host, 'lane': JAVA_LANES[host]}
 
 
+def needs_rig_review(db, key):
+    """Allow one routine retry without counting setup failures as gameplay."""
+    recent = db.execute(
+        """SELECT outcome FROM qa_sample WHERE fingerprint=? AND finished IS NOT NULL
+           ORDER BY started DESC, run_id DESC LIMIT 2""", (key,)
+    ).fetchall()
+    return recent == [(None,), (None,)]
+
+
 def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
@@ -71,8 +80,11 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
         if key in active or key in recent:
             continue
         recent.add(key)
+        if needs_rig_review(db, key):
+            continue
         score = history(db, key)
-        if not score['settled'] and (not new_inputs_only or not score['n']):
+        if (not getattr(trial, 'heartbeat_only', False)
+                and not score['settled'] and (not new_inputs_only or not score['n'])):
             return trial, position, inputs, 'routine'
         if due and score['settled'] and not score['known_failure']:
             last = db.execute('SELECT max(started) FROM qa_sample WHERE fingerprint=?', (key,)).fetchone()[0]

@@ -1,12 +1,49 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
-from information_value import HEARTBEAT_SECONDS, INPUTS, fingerprint, finish, information, reserve, samples
+from information_value import HEARTBEAT_SECONDS, INPUTS, fingerprint, finish, history, information, reserve, samples
+from java_information import choose_trial
 from kb import KNOWLEDGE_DATABASE, writer
 
 
 class InformationValueTests(unittest.TestCase):
+    def test_heartbeat_only_control_never_uses_a_routine_slot(self):
+        with TemporaryDirectory() as directory, samples(Path(directory), write=True) as db:
+            control = dict.fromkeys(INPUTS, 'old') | {'lane': 'Linux · Java'}
+            new = {**control, 'fixture': 'island'}
+            heartbeat = SimpleNamespace(heartbeat_only=True)
+            routine = SimpleNamespace(heartbeat_only=False)
+            eligible = [(heartbeat, 0, control), (routine, 1, new)]
+            self.assertEqual(choose_trial(db, eligible, set(), 'linux', 10)[3], 'routine')
+            self.assertIsNone(choose_trial(db, eligible[:1], set(), 'linux', 10))
+            for index in range(5):
+                self.assertTrue(reserve(db, str(index), control, 'routine', index))
+                finish(db, str(index), 'pass', '2026-12-05T00:00:00Z', '/result')
+            self.assertEqual(choose_trial(db, eligible, set(), 'linux', 10)[3], 'routine')
+            self.assertEqual(choose_trial(db, eligible[:1], set(), 'linux', 10)[3], 'heartbeat')
+
+    def test_java_dispatch_skips_repeated_setup_failures_without_scoring_them(self):
+        with TemporaryDirectory() as directory, samples(Path(directory), write=True) as db:
+            stamp = '2026-12-05T00:00:00Z'
+            for host, label in (('mac', 'Mac'), ('linux', 'Linux'), ('windows', 'Windows')):
+                inputs = dict.fromkeys(INPUTS, 'same') | {'lane': f'{label} · Java', 'platform': host}
+                changed = {**inputs, 'fixture': 'rebuilt'}
+                candidates = [('bad fixture', 0, inputs), ('rebuilt fixture', 1, changed)]
+                self.assertTrue(reserve(db, f'{host}-1', inputs, 'routine', 1))
+                finish(db, f'{host}-1', None, stamp, '/first')
+                self.assertEqual(choose_trial(db, candidates, set(), host, 2, new_inputs_only=True)[0],
+                                 'bad fixture')
+                self.assertTrue(reserve(db, f'{host}-2', inputs, 'routine', 2))
+                finish(db, f'{host}-2', None, stamp, '/second')
+                self.assertEqual(history(db, fingerprint(inputs))['n'], 0)
+                self.assertEqual(choose_trial(db, candidates, set(), host, 3, new_inputs_only=True)[0],
+                                 'rebuilt fixture')
+                self.assertTrue(reserve(db, f'{host}-gate', inputs, 'gate', 3, purpose='fixture recovery', budget=1))
+                finish(db, f'{host}-gate', 'pass', stamp, '/gate')
+                self.assertEqual(choose_trial(db, candidates, set(), host, 4)[0], 'bad fixture')
+
     def test_fingerprint_is_stable_and_every_input_can_wake_a_run(self):
         inputs = dict.fromkeys(INPUTS, 'old')
         initial = fingerprint(inputs)
