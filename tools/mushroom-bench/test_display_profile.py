@@ -16,6 +16,10 @@ class ThoughtDisplayTests(unittest.TestCase):
         for host in ('mac', 'windows'):
             with self.subTest(host=host):
                 revision = LEGACY_ADAPTERS[host][0]
+                try:
+                    git(REPO, 'cat-file', '-e', revision + '^{commit}')
+                except ValueError:
+                    self.skipTest('Legacy production objects are not included in this checkout')
                 runtime = display_runtime(REPO, revision)
                 self.assertEqual(git(REPO, 'rev-parse', runtime + '^'), revision)
                 self.assertIn(set(git(REPO, 'diff', '--name-only', revision, runtime).splitlines()), (

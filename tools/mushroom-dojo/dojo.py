@@ -45,6 +45,7 @@ def run(args):
         # Keep dojo sessions away from the live repair inbox.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(inbox),
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(args.fps),
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': os.environ.get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_DOJO_DRILL': args.drill,
         'MUSHROOM_DOJO_MODE': args.mode,
         'MUSHROOM_DOJO_TRIES': str(args.tries),
