@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 
+from idle_score import CAP as IDLE_PENALTY_CAP
 from results import fisher_exact, read_log, summarize
 
 
 SIGNIFICANCE = 0.10
 FIRST_LOOK = 5
 FIRST_LOOK_SIGNIFICANCE = 0.025
+IDLE_STALL = 'idle-stall'
 BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
 DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
@@ -86,6 +88,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     categories = (Counter(), Counter())
     totals = [0, 0]
     measures_categories = any(claim.startswith('category:') for claim in claims)
+    measures_idle = f'category:{IDLE_STALL}' in claims
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
@@ -117,6 +120,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 or a['pass_rate'] is None or b['pass_rate'] is None):
             invalid.append(name)
             continue
+        if measures_idle and (a['play_score'] is None or b['play_score'] is None):
+            row['idle_trace_missing'] = True
+            invalid.append(name)
+            continue
         a_runs, b_runs = eligible(before), eligible(after)
         row.update(
             base_counts={'passes': a['pass'], 'trials': len(a_runs)},
@@ -131,7 +138,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 totals[side] += len(runs)
                 for trial in runs:
                     keys = category_evidence(name, trial) if category_evidence else (trial.get('category'),)
-                    categories[side].update(set(filter(None, keys)))
+                    observed = set(filter(None, keys))
+                    if measures_idle and trial['idle_penalty'] >= IDLE_PENALTY_CAP:
+                        observed.add(IDLE_STALL)
+                    categories[side].update(observed)
 
     measured = {}
     category_counts = {}
@@ -263,6 +273,8 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        if segment.get('idle_trace_missing'):
+            rows.append(f'\n{name} has missing native idle observations.')
         if mismatches := segment.get('tick_rate_mismatches'):
             a, b = (value if isinstance(value, int) else len(value)
                     for value in (mismatches['base'], mismatches['candidate']))
