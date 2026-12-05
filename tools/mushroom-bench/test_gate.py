@@ -471,6 +471,45 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.evaluate(attempt(9), attempt(4))['regressions'], ['S4-blaze'])
         self.assertEqual(self.evaluate(attempt(4), attempt(9), ('S4-blaze',))['verdict'], 'PASS')
 
+    def test_metric_claim_passes_on_paired_less_idle_time_with_flat_pass_rates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, candidate = attempt(2), attempt(2)
+            for side, arm in ((0, base), (1, candidate)):
+                for trial in arm['segments']['S4-blaze']['runs']:
+                    report = Path(directory) / f"{side}-{trial['fixture']}"
+                    report.mkdir()
+                    still = 60 if side == 0 else 25 + trial['seed']
+                    rows = [{'at': f'2026-12-05T11:00:{t:02d}Z', 'action': 'observe',
+                             'observation': {'position': {'x': 0, 'y': 64, 'z': 0}}} for t in range(0, still, 2)]
+                    rows.append({'at': f'2026-12-05T11:0{1 + (still >= 60)}:{still % 60:02d}Z', 'action': 'go_to',
+                                 'args': {'pos': [5, 64, 0]}, 'observation': {'arrived': True}})
+                    rows += [{'at': f'2026-12-05T11:0{3 + i // 60}:{i % 60:02d}Z', 'action': 'go_to',
+                              'args': {'pos': [i, 64, 0]}, 'observation': {'arrived': True, 'position': [i, 64, 0]}}
+                             for i in range(0, 100, 2)]
+                    (report / 'actions.jsonl').write_text(''.join(__import__('json').dumps(r) + '\n' for r in rows))
+                    trial['report'] = str(report)
+            result = self.evaluate(base, candidate, ('metric:dumb-share',), change_kind='fix')
+        self.assertEqual(result['verdict'], 'PASS')
+        self.assertEqual(result['unmet_claims'], [])
+        self.assertEqual(result['metric_effects']['metric:dumb-share']['pairs'], 10)
+        self.assertLess(result['metric_effects']['metric:dumb-share']['mean_difference'], 0)
+        self.assertLess(result['claims']['metric:dumb-share'], 0.01)
+
+    def test_metric_claim_without_logs_is_unmet_not_a_pass(self):
+        result = self.evaluate(attempt(2), attempt(2), ('metric:dumb-share',), change_kind='fix')
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['unmet_claims'], ['metric:dumb-share'])
+
+    def test_metric_claims_must_name_a_known_metric_and_segment(self):
+        for claim in ('metric:vibes', 'metric:dumb-share:S9-moon'):
+            with self.assertRaises(ValueError):
+                self.evaluate(attempt(2), attempt(2), (claim,))
+
+    def test_stage_regression_still_rejects_a_metric_win(self):
+        result = self.evaluate(attempt(8), attempt(1), ('metric:dumb-share',), change_kind='fix')
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['reason'], 'Measured regression')
+
     def test_category_claim_counts_failures_even_when_pass_rates_are_flat(self):
         result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
         self.assertEqual(result['verdict'], 'PASS')
