@@ -89,7 +89,8 @@ class AdmissionTests(unittest.TestCase):
             revision = 'a' * 40
             args = Namespace(revision=revision, segments=None, k=1, tick_rate=20, baseline=False,
                              host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
-            definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
+            definitions = {'S4': {'id': 'S4', 'stage': 'nether-supplies',
+                                  'start': {'kind': 'staged', 'origin': 'assisted'}, 'max_ticks': 200}}
 
             def admit(*arguments, **options):
                 self.assertFalse(options['defer_to_gate'])
@@ -101,6 +102,7 @@ class AdmissionTests(unittest.TestCase):
                 return admit_workers(*arguments, **options)
 
             def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
+                self.assertEqual(_segment['environment']['MUSHROOM_EXPEDITION_WATCHER'], '0')
                 standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
                 with standing_lease:
                     self.assertEqual((gate_slot, standing_slot), (0, 1))
@@ -156,7 +158,8 @@ class AdmissionTests(unittest.TestCase):
             revision = 'a' * 40
             args = Namespace(revision=revision, segments=None, k=2, tick_rate=20, baseline=False,
                              host='windows', slot_wait=10, resume=[], reattach=[], reattach_mac=[])
-            definitions = {'S0': {'id': 'S0', 'start': {}, 'max_ticks': 200}}
+            definitions = {'S0': {'id': 'S0', 'stage': 'adoption',
+                                  'start': {'kind': 'fresh', 'origin': 'natural'}, 'max_ticks': 200}}
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
             events = []
 
@@ -502,7 +505,7 @@ class MacWorkerTests(unittest.TestCase):
             runtime.mkdir()
             (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
             options = Namespace(slot_wait=10, segments=[name], baseline=False, host='mac',
-                                tick_rate=20, revision=revision, resume=[], reattach=[], reattach_mac=[])
+                                tick_rate=20, revision=revision, k=1, resume=[], reattach=[], reattach_mac=[])
             definitions = {name: {'stage': 'adoption', 'start': {'kind': 'fresh', 'origin': 'natural'},
                                   'max_ticks': 1, 'pass': PASS}}
             held_out = HeldOut(private, 1, 'f' * 64, {name: [(identity, 90210, None)]})
@@ -511,6 +514,7 @@ class MacWorkerTests(unittest.TestCase):
                 self.assertTrue(root.is_relative_to(private))
                 self.assertEqual(case, (identity, 90210, None))
                 self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+                self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_WATCHER'], '0')
                 return {'host': 'mac', 'fixture': identity, 'seed': 90210, 'outcome': 'pass', 'category': None,
                         'report': str(root), 'returncode': 0}
 
