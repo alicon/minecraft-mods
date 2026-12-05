@@ -76,6 +76,7 @@ final class ExpeditionEndCrystalClientScenario {
 				&& client.level.getEntity(fixture.dogRuntimeId()) instanceof MushroomYorkieEntity
 				&& client.level.getEntity(fixture.crystalRuntimeId()) instanceof EndCrystal);
 		Files.writeString(status.resolveSibling("end-crystal-companion"), fixture.dogId().toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 1_200; tick += 5) {
 			String result = Files.readString(status);
@@ -102,6 +103,7 @@ final class ExpeditionEndCrystalClientScenario {
 				return;
 			}
 			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The controller did not finish the native End crystal replay");
@@ -209,13 +211,14 @@ final class ExpeditionEndCrystalClientScenario {
 		}
 		UUID originalDragon = duelOnly ? beginDuel(server, camp, recordedCrystals) : null;
 		Files.writeString(status.resolveSibling("end-crystal-companion"), camp.dogId().toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY"))) {
-			verifyWaterLanding(context, server, ownerId, status, camp);
+			verifyWaterLanding(context, server, ownerId, status, camp, liveView);
 			return;
 		}
 		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_REFUGE_ONLY"))) {
-			verifyEndermanRefuge(context, server, ownerId, status, camp);
+			verifyEndermanRefuge(context, server, ownerId, status, camp, liveView);
 			return;
 		}
 		boolean controllerFinished = false;
@@ -226,6 +229,7 @@ final class ExpeditionEndCrystalClientScenario {
 				break;
 			}
 			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		var evidence = server.computeOnServer(minecraft -> {
@@ -308,9 +312,10 @@ final class ExpeditionEndCrystalClientScenario {
 	}
 
 	private static void verifyEndermanRefuge(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp) throws IOException {
+			Path status, GeneratedCamp camp, boolean liveView) throws IOException {
 		for (int tick = 0; tick < 200 && !"refuge-ready".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		if (!"refuge-ready".equals(Files.readString(status))) throw new AssertionError("The refuge observer did not start");
@@ -329,6 +334,7 @@ final class ExpeditionEndCrystalClientScenario {
 		});
 		for (int tick = 0; tick < 300 && !"finished".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		server.runOnServer(minecraft -> {
@@ -349,9 +355,10 @@ final class ExpeditionEndCrystalClientScenario {
 	}
 
 	private static void verifyWaterLanding(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp) throws IOException {
+			Path status, GeneratedCamp camp, boolean liveView) throws IOException {
 		for (int tick = 0; tick < 200 && !"fall-ready".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		if (!"fall-ready".equals(Files.readString(status))) throw new AssertionError("The bucket reflex was not armed");
@@ -365,6 +372,7 @@ final class ExpeditionEndCrystalClientScenario {
 		});
 		for (int tick = 0; tick < 300 && !"finished".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		server.runOnServer(minecraft -> {

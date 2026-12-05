@@ -51,7 +51,6 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
-		boolean liveView = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
@@ -259,7 +258,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
 					world.getClientWorld().waitForChunksRender();
 				}
-				if (liveView) Files.writeString(status.resolveSibling("live-view-enabled"), "1");
+				boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
