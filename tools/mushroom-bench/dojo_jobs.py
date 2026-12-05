@@ -7,6 +7,7 @@ from math import log, sqrt
 import json
 import sqlite3
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -34,6 +35,11 @@ def installed(revision):
 
 def tuning_path(qa, revision, lane, drill):
     return qa / 'dojo' / drill / 'tuning' / lane / f'{revision}.json'
+
+
+def practice_results(qa, lane, revision, preview):
+    root = qa / 'dojo'
+    return root / '.practice-preview' / lane / revision if preview else root
 
 
 def rejected_transfers(db, lane, revision):
@@ -247,23 +253,30 @@ def store_portfolio(qa, plan, drill, learned):
 
 def queue_practice(qa, pins, busy, db, as_of):
     config = read_json(qa / 'dads-beast' / 'pool-config.json')
-    for lane, revision in pins.items():
+    fallback = config.get('bench_dojo_preview_revision')
+    if fallback is not None and (not isinstance(fallback, str) or not re.fullmatch(r'[0-9a-f]{40}', fallback)):
+        raise ValueError('The Dojo preview requires an exact commit SHA')
+    for lane, production in pins.items():
         allocation = mix(config, lane)
-        if not installed(revision) or lane in busy and not allocation:
+        if lane in busy and not allocation:
             continue
-        ratings = board(qa / 'dojo', {lane: revision})
+        preview = not installed(production)
+        revision = fallback if preview else production
+        if preview and (not allocation or not revision or not installed(revision)):
+            continue
+        ratings = board(practice_results(qa, lane, revision, preview), {lane: revision})
         known = {row['drill']: row for row in ratings}
         hour = int(as_of.timestamp() // 3600)
-        focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,))]
+        focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(production,))]
         slots = partition(config['bench_slots'][lane], allocation).count('dojo') if allocation else 1
         count = 4
         sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour)
         # Alternate the broad practice wave with one full knob comparison per foundation.
         # Older production pins can still run their existing curriculum.
         supports_tuning = (
-            subprocess.run(['git', 'grep', '-q', 'reheatFromTransfer', revision, '--', 'tools/playtest-harness/src/dojo.mjs'],
-                           cwd=ROOT, check=False).returncode == 0
-            and all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in FOUNDATIONS)
+            all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in FOUNDATIONS)
+            and subprocess.run(['git', 'grep', '-q', 'reheatFromTransfer', revision, '--',
+                                'tools/playtest-harness/src/dojo.mjs'], cwd=ROOT, check=False).returncode == 0
         )
         tuning = allocation and slots >= len(FOUNDATIONS) and hour % 2 == 1 and supports_tuning
         if tuning:
@@ -281,7 +294,8 @@ def queue_practice(qa, pins, busy, db, as_of):
                 continue
             seed = hour * 1_000 + (500 if lane == 'linux' else 0)
             write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
-                                   'profiles': profiles_for(sessions, seed), 'preview': False,
+                                   'profiles': profiles_for(sessions, seed), 'preview': preview,
+                                   **({'production_base': production} if preview else {}),
                                    'hour': hour, 'seed': seed, 'seats': slots,
                                    'wave_limit': 1 if tuning or not allocation else 4,
                                    **({'tune_pairs': 6, 'parallel': True,
@@ -349,7 +363,10 @@ def import_sessions(qa, directory, plan, profiles, result):
                 evidence.append({'drill': drill, 'seed': item['seed'], 'error': str(failure),
                                  'report': item['report']})
                 continue
-            destination = directory / drill / 'results.jsonl' if plan['preview'] else qa / 'dojo' / drill / 'results.jsonl'
+            if plan['preview'] and not plan.get('production_base'):
+                destination = directory / drill / 'results.jsonl'
+            else:
+                destination = practice_results(qa, plan['lane'], plan['revision'], plan['preview']) / drill / 'results.jsonl'
             append_receipts(destination, rows)
             evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
     for drill, members in learned.items():
@@ -360,27 +377,38 @@ def import_sessions(qa, directory, plan, profiles, result):
 def following_wave(qa, lane, revision, plan, index):
     from kb import KNOWLEDGE_DATABASE
 
-    ratings = board(qa / 'dojo', {lane: revision})
+    ratings = board(practice_results(qa, lane, revision, bool(plan.get('production_base'))), {lane: revision})
     db_uri = (qa / KNOWLEDGE_DATABASE).resolve().as_uri() + '?mode=ro'
     with closing(sqlite3.connect(db_uri, uri=True)) as db:
         focus = [item['drill'] for item in recommend(db, datetime.now(timezone.utc),
-                                                    ratings=ratings, pins=(revision,))]
+                                                    ratings=ratings, pins=(plan.get('production_base', revision),))]
     known = {row['drill']: row for row in ratings}
     sessions = wave(DRILLS, known, focus, plan['seats'], MINIMUM, plan['count'], plan['hour'])
     return profiles_for(sessions, plan['seed'] + 40 * index)
 
 
-def cohort(qa, directory):
+def active_practice(qa, plan):
     from bench import production_pin
 
+    if not plan['preview']:
+        return production_pin(qa, plan['lane']) == plan['revision']
+    if base := plan.get('production_base'):
+        config = read_json(qa / 'dads-beast/pool-config.json')
+        return (production_pin(qa, plan['lane']) == base
+                and config.get('bench_dojo_preview_revision') == plan['revision'])
+    return True
+
+
+def cohort(qa, directory):
     plan = read_json(directory / 'scheduled.json')
     lane = plan['lane']
     revision = plan['revision']
     preview = plan['preview']
-    lock = directory / 'cohort.lock' if preview else qa / 'dojo' / '.queue' / lane / 'lane.lock'
+    adhoc_preview = preview and not plan.get('production_base')
+    lock = directory / 'cohort.lock' if adhoc_preview else qa / 'dojo' / '.queue' / lane / 'lane.lock'
     with filing_lock(lock, blocking=True):
         done = directory / 'imported.json'
-        if done.exists() or not preview and production_pin(qa, lane) != revision:
+        if done.exists() or not active_practice(qa, plan):
             return
         profiles = plan['profiles']
         if plan.get('parallel'):
@@ -401,7 +429,8 @@ def cohort(qa, directory):
                         print(f'Dojo dashboard will retry {name} after the cohort: {error}', file=sys.stderr)
 
                 result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'),
-                                      resume_tuning=plan.get('resume_tuning', not preview), transfer_rejects=plan.get('transfer_rejects'),
+                                      resume_tuning=plan.get('resume_tuning', not adhoc_preview),
+                                      transfer_rejects=plan.get('transfer_rejects'),
                                       on_native_receipt=publish_member if plan.get('parallel') else None,
                                       sample_fps=plan.get('sample_fps', False), watch_frames=plan.get('watch_frames', False))
                 evidence = import_sessions(qa, directory, plan, profiles, result)
@@ -410,7 +439,7 @@ def cohort(qa, directory):
             if (index + 1 >= plan.get('wave_limit', 1)
                     or not any(item.get('tries') for item in evidence)
                     or int(datetime.now(timezone.utc).timestamp() // 3600) != plan['hour']
-                    or production_pin(qa, lane) != revision):
+                    or not active_practice(qa, plan)):
                 break
             profiles = following_wave(qa, lane, revision, plan, index + 1)
         write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history})

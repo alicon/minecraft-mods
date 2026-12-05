@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 import fcntl
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,13 +7,45 @@ import unittest
 from unittest.mock import patch
 
 from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work
-from dojo_jobs import DRILLS, SCHEDULES, portfolio_profiles, profiles_for, store_portfolio
+from dojo_jobs import (DRILLS, SCHEDULES, active_practice, portfolio_profiles, practice_results, profiles_for,
+                       queue_practice, store_portfolio)
 from dojo_order import FIRST_DRILLS, FOUNDATIONS, wave
-from fixtures import now, write_json
+from fixtures import now, read_json, write_json
 from worker import admit_workers
 
 
 class WorkMixTest(unittest.TestCase):
+    def test_pinned_preview_uses_training_seats_until_production_has_the_dojo(self):
+        with TemporaryDirectory() as folder:
+            qa = Path(folder)
+            base, preview = 'a' * 40, 'b' * 40
+            config = qa / 'dads-beast/pool-config.json'
+            settings = {'bench_slots': {'linux': 11}, 'bench_work_mix': TRAINING_FIRST,
+                        'bench_dojo_preview_revision': preview}
+            write_json(config, settings)
+            at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+            state = qa / 'dojo/.queue/linux'
+            with (patch('dojo_jobs.installed', side_effect=lambda revision: revision == preview),
+                  patch('dojo_jobs.recommend', return_value=[]), patch('dojo_jobs.subprocess.Popen') as launch,
+                  patch('bench.production_pin', return_value=base)):
+                queue_practice(qa, {'linux': base}, {'linux'}, None, at)
+                queue_practice(qa, {'linux': base}, {'linux'}, None, at)
+                self.assertEqual(launch.call_count, 1)
+                plan, = (read_json(path) for path in state.glob('*/scheduled.json'))
+                self.assertTrue(plan['preview'])
+                self.assertEqual(plan['revision'], preview)
+                self.assertEqual(plan['production_base'], base)
+                self.assertEqual(plan['seats'], 6)
+                self.assertTrue(active_practice(qa, plan))
+                fallback = practice_results(qa, 'linux', preview, True)
+                self.assertNotEqual(fallback, practice_results(qa, 'linux', base, False))
+                write_json(config, {key: value for key, value in settings.items() if key != 'bench_dojo_preview_revision'})
+                self.assertFalse(active_practice(qa, plan))
+                queue_practice(qa, {'linux': preview}, {'linux'}, None, at + timedelta(hours=1))
+                latest = read_json(sorted(state.glob('*/scheduled.json'))[-1])
+                self.assertFalse(latest['preview'])
+                self.assertEqual(latest['revision'], preview)
+
     def test_targets_and_movement_curriculum_order(self):
         self.assertEqual(Counter(partition(8, TRAINING_FIRST)), {'dojo': 5, 'exam': 2, 'exploration': 1})
         self.assertEqual(Counter(partition(11, TRAINING_FIRST)), {'dojo': 6, 'exam': 3, 'exploration': 2})

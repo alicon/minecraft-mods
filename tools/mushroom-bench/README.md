@@ -396,3 +396,11 @@ Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
 `--bet NUMBER` options to select proposals on the first publication. A retry
 uses the saved selection and checks GitHub receipts before repeating writes.
 Published experiments appear before failure categories in `kb.py brief`.
+## Dojo practice with an older production pin
+
+When a Java lane uses `bench_work_mix`, set `bench_dojo_preview_revision` in the
+pool configuration to a full commit SHA with the Dojo curriculum. The hourly
+worker uses that build for its Dojo seats until the lane’s production pin has a
+curriculum. The preview's receipts and levels are keyed by lane and revision
+under `dojo/.practice-preview/`. Production transfer uses the exact Survival
+gate and its usual production receipts.
