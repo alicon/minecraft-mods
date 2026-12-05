@@ -727,6 +727,14 @@ Press T to review the campaign ID and recent messages. The relay reads the
 same run reports as the harness and sends a short update at most every six
 seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
 
+The Rules controller writes one `noticed` event to `actions.jsonl` when
+three movement attempts hit the same block within 30 seconds. The chat relay
+uses typed notices for Avatar quips and archives the delivered line with its
+notice kind in `narration.jsonl`. The relay uses a local line bank when it has
+no OpenRouter key or the configured model cannot supply a fresh line. Set
+`MUSHROOM_EXPEDITION_NARRATOR_MODEL` to override the default model when
+`OPENROUTER_API_KEY` is present in the relay environment.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the
