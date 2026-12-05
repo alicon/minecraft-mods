@@ -2942,7 +2942,7 @@ async function rebuildQuarryExit(action, player, pos) {
   return false;
 }
 
-async function raiseQuarryStance(action, player, landing) {
+export async function raiseQuarryStance(action, player, landing) {
   const here = feet(player);
   const [x, y, z] = here;
   const [targetX, targetY, targetZ] = landing;

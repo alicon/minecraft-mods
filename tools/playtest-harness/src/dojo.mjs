@@ -20,8 +20,14 @@ import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mj
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
 import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
+import { LESSON_SPACE, PRODUCTION_LESSON, lessonTry } from './dojo-lesson.mjs';
+
+const curriculum = JSON.parse(await readFile(new URL('../../mushroom-dojo/curriculum.json', import.meta.url)));
+const lessons = Object.entries(curriculum.drills).filter(([, entry]) => entry.arena === 'lesson');
 
 const DRILLS = {
+  ...Object.fromEntries(lessons.map(([id, entry]) =>
+    [id, { production: PRODUCTION_LESSON, space: LESSON_SPACE[id] ?? LESSON_SPACE[entry.group] ?? {}, run: lessonTry }])),
   walk: { production: PRODUCTION_WALK, space: WALK_SPACE, run: walkTry },
   log: { production: PRODUCTION_LOG, space: LOG_SPACE, run: logTry },
   survive: { production: PRODUCTION_SURVIVE, space: SURVIVE_SPACE, run: surviveTry },
@@ -34,9 +40,12 @@ const report = dirname(statusFile);
 const drill = process.env.MUSHROOM_DOJO_DRILL ?? 'walk';
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
+const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
+const arenaSeed = Number(process.env.MUSHROOM_DOJO_SEED ?? process.env.MUSHROOM_EXPEDITION_SEED ?? 301);
 const tries = Number(process.env.MUSHROOM_DOJO_TRIES ?? 30);
 const mode = process.env.MUSHROOM_DOJO_MODE ?? 'fixed';
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
+assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
 const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : 'production');
 const statePath = process.env.MUSHROOM_DOJO_STATE;
 assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
@@ -128,7 +137,7 @@ async function runTry(key, params, arm, level = 1) {
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
     outcome = await runDrill(watched, arena, params, { say,
-      readState: async () => JSON.parse(await readFile(join(report, `dojo-parkour-${attempt}.json`), 'utf8')),
+      readState: async () => JSON.parse(await readFile(join(report, `dojo-${arenaType}-${attempt}.json`), 'utf8')),
     });
     const penalty = idle.penalty();
     outcome = { ...outcome, rawScore: outcome.score, idleSeconds: Math.round(idle.idleSeconds * 10) / 10,
@@ -144,6 +153,9 @@ async function runTry(key, params, arm, level = 1) {
   const row = {
     at: new Date().toISOString(), drill, mode, label, arm, try: attempt, arena: arena.arena ?? key,
     level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog,
+    origin: 'assisted', session_seed: arenaSeed,
+    dogVariant: Boolean(arena.dog_variant),
+    committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
@@ -158,7 +170,7 @@ async function runTry(key, params, arm, level = 1) {
 async function fixed() {
   const params = { ...production, ...JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') };
   for (let key = 1; attempt < tries; key++) {
-    if ((await runTry(key, params, 'fixed', Number(process.env.MUSHROOM_DOJO_LEVEL ?? 1))) === undefined) break;
+    if ((await runTry(key, params, 'fixed', Math.min(levelCap, Number(process.env.MUSHROOM_DOJO_LEVEL ?? 1)))) === undefined) break;
   }
 }
 
@@ -166,6 +178,8 @@ async function anneal() {
   const saved = await readIfPresent(statePath);
   const state = saved ? JSON.parse(saved)
     : newState({ drill, production, batch: Number(process.env.MUSHROOM_DOJO_BATCH ?? 4) });
+  state.maxLevel = levelCap;
+  state.level = Math.min(state.level ?? 1, levelCap);
   while (attempt + state.batch * 2 <= tries) {
     const plan = planRound(state, space);
     const chain = state.chains[plan.chain];
@@ -211,7 +225,7 @@ async function confirm() {
   const champion = override ? { ...production, ...JSON.parse(override) }
     : state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
   assert.ok(champion, 'The anneal state has no best with enough samples to confirm');
-  const level = Number(process.env.MUSHROOM_DOJO_LEVEL ?? state.best.level ?? 1);
+  const level = Math.min(levelCap, Number(process.env.MUSHROOM_DOJO_LEVEL ?? state.best.level ?? 1));
   const base = [];
   const challenger = [];
   // Fresh arena keys well past anything the search has seen.

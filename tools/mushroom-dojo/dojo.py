@@ -21,13 +21,14 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+
+from curriculum import BELTS, DRILLS
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 DEFAULT_JAR = QA_HOME / 'mac-runtime' / 'mc-agent-mcp-combat-response-dev.jar'
 BARITONE_JAR = QA_HOME / 'feature-evidence' / 'epic-191-190' / 'baritone-fabric-pin-20261204T174014Z' / 'baritone-api-fabric-1.17.0.jar'
-BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
 
 
 def belt(score):
@@ -40,7 +41,9 @@ def current_focus(qa_home):
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
             row = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
         drill = json.loads(row[0]).get('dojo_focus') if row else None
-        if drill in ('walk', 'log', 'survive'):
+        if isinstance(drill, list):
+            drill = next((item.get('drill') for item in drill if isinstance(item, dict)), None)
+        if isinstance(drill, str) and drill in DRILLS:
             return drill
     except (sqlite3.Error, TypeError, ValueError):
         pass
@@ -154,7 +157,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     r = sub.add_parser('run')
     r.add_argument('--state', help='state directory, defaulting to the selected drill under MushroomQA/dojo')
-    r.add_argument('--drill', choices=('walk', 'log', 'survive', 'parkour'), help='drill name, defaulting to the thermostat focus for the standard state directory')
+    r.add_argument('--drill', choices=tuple(DRILLS), help='drill name, defaulting to the thermostat focus for the standard state directory')
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')

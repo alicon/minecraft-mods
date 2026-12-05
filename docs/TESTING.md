@@ -1989,7 +1989,32 @@ Run comparative parkour sessions with the production and candidate commits, usin
 platform, seed, level, number of tries, input bridge, frame cap, and HUD settings. Pass their separate
 `results.jsonl` files to the existing Java gate through
 `--parkour-evidence BASE_JSONL CANDIDATE_JSONL`. The gate requires a positive paired result
-on at least 12 distinct course fingerprints before running its natural guards, including S0–S2.
+on at least 12 distinct course fingerprints before running the full natural S0–S8 guard suite and checking the declared improvement.
 Use the existing Dojo annealing mode to explore shared agility parameters before confirming
 changes with the exact committed profiles. Applying these inputs to natural Survival is a
 separate candidate with its own transfer gate.
+
+
+### Training curriculum and natural transfer
+
+The Dojo catalogue lists the 30 movement, gathering, crafting, combat, survival,
+and companion drills. The existing Dojo runner accepts the catalogue IDs through
+`--drill`. Fixed sessions replay a course from the revision, seed, arena key, and
+level. The new lessons measure server-side outcomes through the same Survival
+inputs that the bot uses. Rehearsal starts are assisted.
+
+Curriculum progress requires at least 12 distinct, fixed production courses at a
+level and at least 90% completion. Progress and belts are tracked per skill and
+lane. The existing hourly factory scheduler can offer one bounded practice batch
+per idle lane. It uses recent scored natural failures to select the skill and
+lets queued gates claim capacity first. Settled failures at a level guide the
+next bet instead of consuming repeated practice on the same revision.
+
+Once the production pin includes the curriculum, the factory selects the most
+relevant practice drill and a related guard where available. It runs exact-SHA
+matched preflights and forwards their receipts to the existing gate as
+`--dojo-evidence BASE_JSONL CANDIDATE_JSONL`. Multiple uses add guard drills.
+The gate requires a Dojo gain, rejects measured guard-drill regressions, and
+still requires a declared improvement and the full natural S0–S8 guard suite
+before promotion. The Multiverse Dojo chart shows every skill, and the memo
+highlights the current focus and its belts.

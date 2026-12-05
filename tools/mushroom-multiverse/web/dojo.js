@@ -14,7 +14,8 @@ function heat(t) {
 function outcome(row) {
   if (row.reached !== undefined) return row.reached ? "reached" : "missed";
   if (row.collected !== undefined) return row.collected ? "got a log" : (row.reason ?? "no log");
-  if (row.completed !== undefined) return `${row.cleared}/${row.total} obstacles · ${row.falls} falls · ${(row.ticks / 20).toFixed(1)}s`;
+  if (row.cleared !== undefined) return `${row.cleared}/${row.total} obstacles · ${row.falls} falls · ${(row.ticks / 20).toFixed(1)}s`;
+  if (row.completed !== undefined) return row.completed ? "completed" : "still learning";
   if (row.survived !== undefined) return row.survived ? "survived" : "died";
   return "";
 }
@@ -22,12 +23,34 @@ function outcome(row) {
 export function createDojo({ el, api }) {
   const status = el("p", { class: "muted", role: "status" }, "Loading the dojo…");
   const grid = el("div", { class: "dojo-grid" });
+  const belts = el("details", { class: "dojo-curriculum" });
+  const chart = el("div", {});
+  belts.append(el("summary", {}, "Curriculum belts by skill"), chart);
   const element = el("section", { class: "dojo" },
     el("div", { class: "heading-row" }, el("h2", {}, "Skill dojo"),
       el("span", { class: "muted" }, "Short drills, annealed: hot chains try bold strategies, cold chains polish winners.")),
-    grid, status);
+    belts, grid, status);
   let closed = false;
   let timer;
+
+  function renderCurriculum(rows) {
+    const groups = Map.groupBy(rows, row => row.group);
+    const sections = [];
+    for (const [group, skills] of groups) {
+      const list = el("ul", {});
+      for (const skill of skills) {
+        const item = el("li", {}, el("strong", {}, skill.title), " · ");
+        if (!skill.lanes.length) item.append("Unmeasured");
+        for (const lane of skill.lanes) {
+          item.append(el("span", { class: "dojo-belt", style: `background:${BELT_COLORS[lane.belt]}` }),
+            ` ${lane.platform} ${lane.belt} L${lane.level}${lane.mastered ? ` (mastered L${lane.mastered})` : ""} `);
+        }
+        list.append(item);
+      }
+      sections.push(el("section", {}, el("h3", {}, group[0].toUpperCase() + group.slice(1)), list));
+    }
+    chart.replaceChildren(...sections);
+  }
 
   function card(drill) {
     const beltColor = BELT_COLORS[drill.belt ?? "white"];
@@ -94,7 +117,8 @@ export function createDojo({ el, api }) {
   async function refresh() {
     if (closed) return;
     try {
-      const { drills } = await api("qa/dojo");
+      const { drills, curriculum } = await api("qa/dojo");
+      renderCurriculum(curriculum ?? []);
       if (closed) return;
       const signature = JSON.stringify(drills);
       if (signature !== shown) {

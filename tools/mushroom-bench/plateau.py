@@ -194,7 +194,7 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False, 
     if autonomous and not historical:
         if not dry_run:
             thermostat.reconcile_gates(qa_home, db, record_gate_generation)
-        improvement = thermostat.cycle(db, as_of, dry_run=dry_run)
+        improvement = thermostat.cycle(db, as_of, dry_run=dry_run, qa_home=qa_home)
         covered = set(last_review.get('covered_triggers', ()))
         current_bets = [row['issue'] for row in bet_queue.inventory(db) if row['state'] in bet_queue.PENDING]
         inputs = {**improvement, 'in_flight': len(current_bets), 'active_issues': current_bets}

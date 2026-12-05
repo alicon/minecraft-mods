@@ -35,7 +35,8 @@ from java_information import hud_supported, java_build, record_gate_start, recor
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
-from parkour_transfer import AGILITY_PATHS, AGILITY_PROFILE, REQUIRED_NATURAL, verify_parkour_transfer
+from parkour_transfer import AGILITY_PATHS, AGILITY_PROFILE, verify_parkour_transfer
+from dojo_transfer import NATURAL_SUITE, compare_dojo
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
@@ -977,24 +978,27 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         host_receipts[args.host] = receipt
         write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
 
-    proof = getattr(args, 'parkour_evidence', None)
-    if proof or AGILITY_PATHS.intersection(changed) and AGILITY_PATHS.issubset(
-            git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines()):
+    parkour_proof = getattr(args, 'parkour_evidence', None)
+    dojo_proof = getattr(args, 'dojo_evidence', None)
+    movement_bet = AGILITY_PATHS.intersection(changed) and AGILITY_PATHS.issubset(
+        git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines())
+    if parkour_proof or dojo_proof or movement_bet:
         try:
-            if not proof or not REQUIRED_NATURAL.issubset(selected):
-                raise ValueError('An agility candidate needs paired parkour evidence and natural S0–S2 guard runs')
-            if any(claim in definitions and claim not in REQUIRED_NATURAL for claim in args.claims):
-                raise ValueError('Parkour transfer covers natural S0–S2')
-            selected = [name for name in selected if name in REQUIRED_NATURAL]
-            metadata['scope'] = selected
-
-            def profile(revision):
-                return json.loads(git('show', f'{revision}:{AGILITY_PROFILE}'))
-
-            metadata['parkour_transfer'] = verify_parkour_transfer(
-                *proof, base, candidate, args.host, profile(base), profile(candidate))
-        except (OSError, subprocess.CalledProcessError, TypeError, ValueError) as error:
+            if (not (parkour_proof or dojo_proof) or not NATURAL_SUITE.issubset(selected)
+                    or not args.claims or args.change_kind != 'fix'):
+                raise ValueError('Dojo transfer needs paired skill evidence and a declared natural claim across S0–S8')
+            if dojo_proof:
+                metadata['dojo_transfer'] = compare_dojo(dojo_proof, base, candidate, args.host)
+                if movement_bet and 'parkour' not in metadata['dojo_transfer'] and not parkour_proof:
+                    raise ValueError('A shared agility change needs a matched parkour guard')
+            if parkour_proof:
+                def profile(revision):
+                    return json.loads(git('show', f'{revision}:{AGILITY_PROFILE}'))
+                metadata['parkour_transfer'] = verify_parkour_transfer(
+                    *parkour_proof, base, candidate, args.host, profile(base), profile(candidate))
+        except (OSError, KeyError, subprocess.CalledProcessError, TypeError, ValueError) as error:
             publish({**metadata, 'verdict': 'REJECT', 'reason': str(error)})
+            print(str(error), file=sys.stderr)
             return 1
 
     if args.issue is not None and selected and args.override is None:
@@ -1240,6 +1244,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         if name in guards:
             row['regression_guard'] = guards[name]
     table = gate_table(decision)
+    for drill, row in metadata.get('dojo_transfer', {}).items():
+        table += f"\nDojo {drill} matched {row['pairs']} courses with a {row['mean_gain']:+.1f}-point change."
     if parkour := metadata.get('parkour_transfer'):
         table += (f"\nMatched parkour gained {parkour['mean_gain']:.1f} points "
                   f"on {parkour['pairs']} courses with one-sided p={parkour['one_sided_p']:.3g}.")
@@ -1326,6 +1332,8 @@ def parse_args():
     gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
+    gate.add_argument('--dojo-evidence', action='append', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
+                      help='repeat for affected drills before the full S0–S8 transfer gate')
     gate.add_argument('--parkour-evidence', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
                       help='require parkour improvement on the exact SHAs before natural guard runs')
     gate.add_argument('--world-focus', choices=tuple(FOCUS_GROUPS),
