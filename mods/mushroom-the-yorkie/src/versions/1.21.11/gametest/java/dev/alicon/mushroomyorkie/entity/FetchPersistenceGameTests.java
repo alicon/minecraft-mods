@@ -244,6 +244,16 @@ public final class FetchPersistenceGameTests {
 		LeaveItTrainingScenarios.train(helper, dog -> roundTrip(helper, dog));
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 220)
+	public void diveTrainingEarnsAndSavesPaws(GameTestHelper helper) {
+		DiveTrainingScenarios.earnAndSave(helper, dog -> roundTrip(helper, dog));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 220)
+	public void diveTrainingAirPocketAndMastery(GameTestHelper helper) {
+		DiveTrainingScenarios.airPocketAndMastery(helper);
+	}
+
 	@GameTest
 	public void parkourCourseReplaysAndRestoresCheckpoint(GameTestHelper helper) {
 		var world = helper.getLevel();
