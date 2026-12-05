@@ -28,7 +28,8 @@ You have every tool the game bridge offers. Use them however you like: walk or p
 craft, fight, eat, sleep, play with Mushroom, do something silly. You don't share the autopilot's fear of
 water: swim across, bridge it with blocks, or craft a boat (5 planks) and paddle. Observe when you need to. Coordinates are block
 positions. Think briefly, act, check the result, adapt. When you are done, or you'd rather let the autopilot carry
-on, call hand_back with a short reason. Narrate with say (short first-person lines) when something's worth saying."""
+on, call hand_back with a short reason. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
+(batch is good for that) rather than one small step at a time."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -93,7 +94,7 @@ def image_part(picture):
 def chat(model, key, messages, tools):
     body = {'model': model, 'messages': messages, 'tools': tools}
     if model.startswith('gpt-5'):
-        body['reasoning_effort'] = 'low'
+        body['reasoning_effort'] = 'minimal'  # act like a player, not a planner
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -169,7 +170,7 @@ def drive(report, key, model, intent, frame, say):
                 if not grant.exists():
                     done, reason = True, 'the controller took the wheel back'
                     break
-                name = call['function']['name']
+                name = call['function']['name'].removeprefix('functions.')
                 try:
                     args = json.loads(call['function'].get('arguments') or '{}')
                 except ValueError:
@@ -180,6 +181,20 @@ def drive(report, key, model, intent, frame, say):
                     say(str(args.get('line', ''))[:120])
                     result = {'ok': True}
                 else:
+                    if name == 'batch' and isinstance(args.get('steps'), list):
+                        # say and hand_back are the watcher's own tools; take them out of a bridge batch.
+                        kept = []
+                        for step in args['steps']:
+                            step = step if isinstance(step, dict) else {}
+                            tool = str(step.get('tool', '')).removeprefix('functions.')
+                            inner = step.get('args') if isinstance(step.get('args'), dict) else {}
+                            if tool == 'say':
+                                say(str(inner.get('line', ''))[:120])
+                            elif tool == 'hand_back':
+                                done, reason = True, str(inner.get('reason', ''))[:200]
+                            else:
+                                kept.append({**step, 'tool': tool})
+                        args = {**args, 'steps': kept}
                     try:
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
