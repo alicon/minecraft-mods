@@ -51,6 +51,7 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	private static final EntityDataAccessor<Integer> DATA_FLIGHT_TRICK_TICKS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Boolean> DATA_SLEEPING = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
 	private static final EntityDataAccessor<Boolean> DATA_HARNESS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
+	private static final EntityDataAccessor<Integer> DATA_DIVE_PAWS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
 	static final double CREATIVE_FLIGHT_FOLLOW_DISTANCE_SQ = 6.25D;
 	static final double CREATIVE_FLIGHT_SPEED = 0.22D;
 
@@ -63,6 +64,8 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	final MushroomTrustState trust = new MushroomTrustState();
 	final MushroomOwnerPresenceState ownerPresence = new MushroomOwnerPresenceState();
 	final MushroomLeaveItTraining leaveItTraining = new MushroomLeaveItTraining();
+	final MushroomDiveTraining diveTraining = new MushroomDiveTraining();
+	final MushroomDiveSwim diveSwim = new MushroomDiveSwim();
 	final MushroomCampState expeditionCamp = new MushroomCampState();
 	net.minecraft.core.GlobalPos lastWarnedTrailStep;
 	MushroomTrailFollowingGoal trailFollowingGoal;
@@ -91,6 +94,27 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		builder.define(DATA_FLIGHT_TRICK_TICKS, 0);
 		builder.define(DATA_SLEEPING, false);
 		builder.define(DATA_HARNESS, false);
+		builder.define(DATA_DIVE_PAWS, 0);
+	}
+
+	/** Earned shared swims, synchronized for the guide and native observations. */
+	public int getDiveTrainingPaws() {
+		return this.entityData.get(DATA_DIVE_PAWS);
+	}
+
+	void setDiveTrainingPaws(int paws) {
+		this.entityData.set(DATA_DIVE_PAWS, MushroomDiveTraining.bounded(paws));
+	}
+
+	@Override
+	public int getMaxAirSupply() {
+		return super.getMaxAirSupply() + (this.diveTraining != null && this.getDiveTrainingPaws() >= MushroomDiveTraining.TRAINED
+				? MushroomDiveTraining.TRAINED_EXTRA_AIR : 0);
+	}
+
+	@Override
+	protected int decreaseAirSupply(int air) {
+		return this.getDiveTrainingPaws() >= MushroomDiveTraining.MASTER ? this.getMaxAirSupply() : super.decreaseAirSupply(air);
 	}
 
 	public static AttributeSupplier.Builder createAttributes() {

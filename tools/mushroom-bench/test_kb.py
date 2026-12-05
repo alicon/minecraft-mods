@@ -137,6 +137,25 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
         self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
 
+    def test_linux_benchmarks_stay_out_of_the_existing_benchmark_cohort(self):
+        manifest = self.root / 'result.json'
+        run = {'fixture': 'seed-1', 'outcome': 'fail-bot', 'category': 'Linux failure',
+               'report': 'report/one', 'host': 'linux'}
+        result = {'run_id': 'one', 'revision': 'a' * 40, 'finished_at': self.at, 'tick_rate': 20,
+                  'platform': 'linux', 'hosts': ['linux'], 'segments': {'S1-stone': {'runs': [run]}}}
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench-linux']['inserted'], 1)
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest), refresh=True)['bench-linux']['duplicates'], 1)
+        self.assertIn('| Linux failure | 1 |', categories(self.database, 'bench-linux', 15))
+        self.assertNotIn('Linux failure', categories(self.database, 'bench', 15))
+        self.assertIn('No completed benchmark attempt', brief(self.database))
+
+        result.pop('platform')
+        result['hosts'].append('windows')
+        manifest.write_text(json.dumps(result))
+        with self.assertRaisesRegex(ValueError, 'separate Linux attempt'):
+            list(benchmark_runs(manifest))
+
     def test_can_freeze_and_run_an_alternate_with_the_registered_fixture_intact(self):
         category = 'Error: Could not finish the stage'
         original = self.root / 'registered'

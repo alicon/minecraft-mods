@@ -1,4 +1,5 @@
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -24,6 +25,12 @@ class ReleaseTests(unittest.TestCase):
             'before': release.fingerprints(self.live, ['server.py']),
             'staged_files': release.fingerprints(self.source, ['server.py']),
         }
+
+    def test_web_startup_retries_socket_read_timeout(self):
+        with patch.object(release, 'request_check', side_effect=[socket.timeout('timed out'), None]) as request, \
+                patch.object(release.time, 'sleep'):
+            release.wait_for_web(8764, self.live, self.source)
+        self.assertEqual(request.call_count, 2)
 
     def test_new_production_drift_cannot_overwrite_a_release(self):
         (self.live / 'server.py').write_text('other thread')
@@ -102,6 +109,78 @@ class ReleaseTests(unittest.TestCase):
                                      self.work, self.home, self.production, self.work)
         self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
         self.assertFalse(self.production.exists())
+
+
+    def test_linux_promotion_uses_the_exact_canary_runtime_and_leaves_mac_alone(self):
+        revision, base = 'a' * 40, 'b' * 40
+        config = release.pool_config(self.home)
+        previous = {'revision': base[:8], 'exact_revision': base}
+        mac = {'exact_revision': 'c' * 40, 'enabled': True}
+        release.save(config, {'fleet_campaign_rollout': {'linux': previous, 'mac': mac}, 'linux_benchmark': {}})
+        gate = {'version': 1, 'verdict': 'PASS', 'base': base, 'candidate': revision, 'host': 'linux',
+                'bridge_sha256': 'bridge'}
+        release.save(self.home / 'bench' / 'gates' / f'{revision}.json', gate)
+        archive = self.work / 'candidate.zip'
+        archive.write_bytes(b'exact archive')
+        report = self.work / 'reports/survival'
+        report.mkdir(parents=True)
+        (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+        (report / 'game.log').write_text('World loading finished\n')
+        (report / 'playtest.log').write_text('[time] Run | policy rules.\n[time] Result | Completed Survival.\n')
+        launch = self.work / 'linux-job.json'
+        release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'unrelated'}})
+        candidate = {'id': 'linux-candidate', 'before_pin': previous, 'revision': revision,
+                     'artifact': archive.name, 'sha256': release.sha(archive)}
+        with patch.object(release, 'LinuxBenchmark') as worker:
+            worker.return_value.worker.return_value = {'runtime_sha256': 'native', 'bridge_sha256': 'bridge'}
+            with self.assertRaisesRegex(RuntimeError, 'exact native canary'):
+                release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
+            self.assertFalse(self.production.exists())
+            release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'native'}})
+            release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], mac)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['linux']['exact_revision'], revision)
+        self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
+
+
+    def test_mac_walking_promotion_retains_the_exact_winning_native_profile(self):
+        revision, base = 'a' * 40, 'b' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': base[:8], 'exact_revision': base}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        jar = self.work / 'baritone.jar'
+        jar.write_bytes(b'candidate route library')
+        digest = release.sha(jar)
+        private = self.home / 'bench/held-out/mac/roster.json'
+        release.save(private, {'version': 1})
+        private.parent.chmod(0o700)
+        private.chmod(0o600)
+        gate = {'version': 1, 'verdict': 'PASS', 'base': base, 'candidate': revision, 'host': 'mac',
+                'scope': ['S1-stone'], 'overfit_suspect': [],
+                'walk_driver': {'base': 'rules', 'candidate': 'baritone'},
+                'baritone_sha256': {'base': None, 'candidate': digest}, 'bridge_sha256': 'c' * 64,
+                'held_out': {'verdict': 'PASS', 'segments': ['S1-stone']},
+                'held_out_roster': {'sha256': release.sha(private)}}
+        release.save(self.home / 'bench/gates' / f'{revision}.json', gate)
+        archive = self.work / 'candidate.zip'
+        archive.write_bytes(b'exact package')
+        report = self.work / 'canary'
+        report.mkdir()
+        (report / 'campaign-launch').write_text('walk_driver=baritone\n')
+        (report / 'source-build.txt').write_text(f'Revision {revision}\nBaritone 1.17.0 SHA-256 {digest}\n')
+        (report / 'game.log').write_text('World loading finished\n')
+        (report / 'playtest.log').write_text('[time] Run | policy fleet-hybrid.\n[time] Result | Completed Survival.\n')
+        candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
+                     'artifact': archive.name, 'sha256': release.sha(archive)}
+        with self.assertRaisesRegex(RuntimeError, 'exact Baritone artifact'):
+            release.promote_mac_java(candidate, self.work, self.home, self.production, report)
+        if self.production.exists():
+            self.fail('The release proceeded without the winning Baritone artifact')
+        release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
+        profile = release.load(config)['fleet_campaign_rollout']['mac']['walking_profile']
+        self.assertEqual(profile, {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64})
+        self.assertEqual(release.sha(self.home / 'mac-runtime' / f'baritone-{digest}.jar'), digest)
+        self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
 
 
 if __name__ == '__main__':

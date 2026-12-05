@@ -17,7 +17,9 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
-from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
+from live_views import LINUX_RUN as LINUX_LIVE_RUN
+from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_health, fleet_hosts, list_views
+import dojo
 import pokes
 from poke_delivery import run_delivery
 from threading import Event, Thread
@@ -29,13 +31,14 @@ from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
-          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
 
 LIVE_CAPTURE = LiveCapture()
+LIVE_VIEW_INDEX = LiveViewIndex()
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -174,13 +177,14 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":"Route unavailable"},404)
             return
         if route == "api/live-views":
-            self.json({"views": [view.summary() for view in list_views(QA_HOME)]})
+            self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME), "health": fleet_health(QA_HOME)})
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")
             view = None
-            if route.endswith("/frame") and (LIVE_RUN.fullmatch(run) or WINDOWS_LIVE_RUN.fullmatch(run)):
-                view = next((view for view in list_views(QA_HOME) if view.run == run), None)
+            if route.endswith("/frame") and any(pattern.fullmatch(run)
+                                               for pattern in (LIVE_RUN, WINDOWS_LIVE_RUN, LINUX_LIVE_RUN)):
+                view = next((view for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views) if view.run == run), None)
             if view is None:
                 self.json({"error": "Live run unavailable."}, 404)
                 return
@@ -189,6 +193,18 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.wfile.write(pixels)
             else:
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
+        if route == "api/qa/dojo":
+            self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
+            return
+        if route == "api/qa/dojo/clip-frame":
+            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0],
+                                     query.get('day', [None])[0], query.get('kind', [None])[0])
+            if pixels is None:
+                self.json({"error": "No such clip frame."}, 404)
+            else:
+                self.response(200, "image/png", len(pixels))
+                self.wfile.write(pixels)
             return
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))

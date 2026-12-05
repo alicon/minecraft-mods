@@ -6,14 +6,17 @@ from hashlib import sha256 as hash_bytes
 import json
 from pathlib import Path
 import re
+from typing import Optional
 
 from fixtures import K, cases, read_json, sha256
-from results import OUTCOMES, read_log, summarize
+from results import OUTCOMES, classify, read_log, summarize
 
 
 SPEC = Path(__file__).with_suffix('.json')
 CORE = Path(__file__).with_name('segments.json')
 HASH = re.compile(r'[a-f0-9]{64}\Z')
+REVISION = re.compile(r'[a-f0-9]{40}\Z')
+HOSTS = ('mac', 'linux', 'windows')
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,7 @@ class LadderRoster:
     definitions_digest: str
     definitions: dict
     starts: dict
+    calibration_revision: Optional[str] = None
 
     @property
     def identity(self):
@@ -43,7 +47,7 @@ def rung_specs(definitions):
 
 def load_roster(qa_home, host, version, core):
     spec_version, rungs = rung_specs(core)
-    if type(version) is not int or version != spec_version or host not in ('mac', 'windows'):
+    if type(version) is not int or version != spec_version or host not in HOSTS:
         raise ValueError('Unknown ladder roster version or host')
     root = qa_home / 'bench/ladders' / host / f'v{version}'
     manifest = root / 'roster.json'
@@ -54,6 +58,9 @@ def load_roster(qa_home, host, version, core):
     if (data.get('version') != version or data.get('host') != host
             or data.get('core_sha256') != core_digest or data.get('definitions_sha256') != definitions_digest):
         raise ValueError('The ladder roster does not match the frozen rung definitions')
+    calibration = data.get('calibration_revision')
+    if calibration is not None and (not isinstance(calibration, str) or not REVISION.fullmatch(calibration)):
+        raise ValueError('The calibration revision must be an exact commit SHA')
     entries = data['rungs']
     if not isinstance(entries, dict) or not entries or not entries.keys() <= rungs.keys():
         raise ValueError('The roster must identify known rungs')
@@ -91,7 +98,7 @@ def load_roster(qa_home, host, version, core):
         definitions[name] = definition
         starts[name] = cases_for_rung
     return LadderRoster(root, host, version, hash_bytes(body).hexdigest(), core_digest,
-                        definitions_digest, definitions, starts)
+                        definitions_digest, definitions, starts, calibration)
 
 
 def verified_trials(ladder, revision, name, trials):
@@ -101,19 +108,19 @@ def verified_trials(ladder, revision, name, trials):
     if len(trials) != K or observed != expected:
         return False
     reports_root = (ladder.root / 'runs').resolve()
+    criteria = ladder.definitions[name]['pass']
     for trial in trials:
         if trial.get('host') != ladder.host or trial.get('outcome') not in OUTCOMES:
             return False
         if trial['outcome'] == 'fail-harness':
-            continue
-        report = Path(trial['report']).resolve()
-        if not report.is_relative_to(reports_root) or read_log(report, 'source-build.txt').strip() != f'Revision {revision}':
             return False
-        if trial['outcome'] == 'pass':
-            proof = ladder.definitions[name]['pass']['log_markers'][0]
-            if (trial.get('returncode') != 0 or read_log(report, 'status').strip() != 'finished'
-                    or not any(line.startswith(proof) for line in read_log(report, 'playtest.log').splitlines())):
-                return False
+        report = Path(trial['report']).resolve()
+        if (not report.is_relative_to(reports_root)
+                or read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}'):
+            return False
+        verdict, _ = classify(report, criteria, trial.get('returncode'), trial.get('timed_out', False))
+        if verdict != trial['outcome']:
+            return False
     return True
 
 
@@ -128,8 +135,8 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
         if (attempt.get('revision') != revision or attempt.get('scope') != 'ladder'
                 or attempt.get('ladder_roster') != identity or attempt.get('suite_sha256') != ladder.core_digest
                 or attempt.get('hosts') != [ladder.host]
-                or attempt.get('hud_debug') is not False or attempt.get('live_view') != live_view
-                or attempt.get('chat_debug') is not False or attempt.get('tick_rate') != 20
+                or attempt.get('hud_debug') is not True or attempt.get('live_view') != live_view
+                or attempt.get('chat_debug') is not True or attempt.get('tick_rate') != 20
                 or not attempt.get('bridge_sha256') or (bridge and attempt['bridge_sha256'] != bridge) or not stamp):
             continue
         when = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
@@ -139,17 +146,19 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
             if name not in ladder.starts or (name in newest and when <= newest[name][0]):
                 continue
             trials = segment['runs']
-            if not verified_trials(ladder, revision, name, trials):
+            if not verified_trials(ladder, attempt.get('native_revision', revision), name, trials):
                 continue
             summary = summarize(trials)
             if not summary['invalid'] and summary['pass_rate'] is not None:
-                newest[name] = when, {'pass': summary['pass'], 'scored': K - summary['fail-harness'],
+                newest[name] = when, {'pass': summary['pass'], 'scored': K,
                                       'attempt': path.name, 'sha256': sha256(path),
                                       'bridge_sha256': attempt['bridge_sha256']}
     return {name: result for name, (_, result) in newest.items()}
 
 
 def available_roster(qa_home, host, core):
+    if host not in HOSTS:
+        return None
     version = read_json(SPEC)['version']
     manifest = qa_home / 'bench/ladders' / host / f'v{version}' / 'roster.json'
     return load_roster(qa_home, host, version, core) if manifest.is_file() else None

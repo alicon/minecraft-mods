@@ -5,11 +5,38 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bench import DEFINITIONS
-from fixtures import read_json
+from creative_rotation import CreativeRotation
+from fixtures import read_json, write_json
+from java_information import java_inputs
+from kb import KNOWLEDGE_DATABASE, creative_findings
+from results import LAUNCH_PASS
 from standing import Backlog, Trial, roster
 
 
 class StandingBacklogTests(unittest.TestCase):
+    def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            backlog = Backlog.__new__(Backlog)
+            backlog.bench = root
+            backlog.bridge_digest = 'bridge'
+            backlog.suite_digest = 'suite'
+            backlog.archives = {revision: (root / 'archive', 'snapshot')}
+            trial = Trial('linux-control', revision, 20, 'S1', ('seed-1', 1, None))
+            fingerprints = []
+            for label, environment, expected in (('default', {}, True),
+                                                   ('muted', {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0'}, False)):
+                definition = {'stage': 'stone', 'start': {'origin': 'natural'}, 'environment': environment}
+                backlog.definitions = {'S1': definition}
+                with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+                    fingerprints.append(java_inputs(trial, definition, 'linux', 'bridge')['fixture'])
+                backlog.publish('linux', trial, label, '2026-12-05T00:00:00+00:00', None)
+                receipt = read_json(backlog.receipt_path(trial, label))
+                self.assertEqual(receipt['chat_debug'], expected)
+                self.assertFalse(receipt['live_view'])
+            self.assertNotEqual(*fingerprints)
+
     def test_first_seed_of_each_segment_is_queued_before_the_second(self):
         revision = 'a' * 40
         plan = [{'label': 'visible', 'revision': revision, 'tick_rate': 20, 'segments': ['S2', 'S4']},
@@ -54,6 +81,7 @@ class StandingBacklogTests(unittest.TestCase):
             backlog.archives = {'a' * 40: (root/'archive', 'digest')}
             backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
             backlog.guard_digest = None
+            backlog.creative = None
             backlog.may_admit = lambda: not drained.is_set()
             backlog.publish = Mock()
             leases = [Mock(), old_lease, Mock()]
@@ -87,3 +115,62 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual(claims, ['initial', 'refill'])
             self.assertEqual(read_json(root/'mac-trials.json')['next'], 3)
             self.assertEqual(backlog.publish.call_count, 3)
+
+    def test_scout_cycle_runs_once_and_imports_native_proof_outside_benchmark_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            standard = Trial('ordinary', revision, 20, 'S2', ('seed-1', 1, None))
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = backlog.pool = backlog.state_dir = root
+            backlog.rosters = {'mac': [standard]}
+            backlog.archives = {revision: (root / 'archive', 'digest')}
+            backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
+            backlog.guard_digest = None
+            backlog.observer_thread = None
+            backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
+            backlog.definitions = {'S2': {'stage': 'iron'}}
+            write_json(backlog.creative.selection_path, {
+                'catalog_version': backlog.creative.version, 'cycle': 42,
+                'scenario': 'companion-feed', 'platform': 'Mac · Java', 'adapter': 'java:feeding',
+            })
+            drain = Event()
+            backlog.may_admit = lambda: not drain.is_set()
+            pending = [(0, Mock()), (1, Mock())]
+
+            def admit(*_args, **_kwargs):
+                if pending:
+                    return [pending.pop(0)]
+                drain.set()
+                return []
+
+            def native(_host, _slot, _lease, trial, run_id):
+                report = backlog.trial_path(trial, run_id) / f'expedition-survival.{run_id}'
+                report.mkdir(parents=True)
+                if trial.creative:
+                    (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+                    (report / 'campaign-launch').write_text('stage=feeding\n')
+                    (report / 'playtest.log').write_text(f'[2026-12-04T12:00:00Z] {LAUNCH_PASS}\n')
+                    (report / 'game.log').write_text('Expedition native feeding passed: dog=example\n')
+                return {'host': 'mac', 'outcome': 'pass', 'category': None, 'report': str(report)}
+
+            backlog.native_trial = native
+            with patch('standing.admit_workers', side_effect=admit):
+                backlog.run_host('mac')
+
+            state = read_json(root / 'mac-trials.json')
+            self.assertEqual(state['next'], 1)
+            self.assertEqual(state['creative_cycle'], 42)
+            self.assertFalse(state['creative_imports'])
+            receipt, = (root / 'creative').rglob('creative-result.json')
+            self.assertEqual(read_json(receipt)['scenario'], 'companion-feed')
+            self.assertEqual(read_json(receipt.with_name('knowledge-import.json'))['creative_evidence_added'], 1)
+            restarted = {'creative_imports': {'unacknowledged-import': str(receipt)}}
+            backlog.sync_creative(restarted)
+            self.assertFalse(restarted['creative_imports'])
+            self.assertEqual(read_json(receipt.with_name('knowledge-import.json'))['creative_evidence_added'], 0)
+            ordinary, = (root / 'results').rglob('*.json')
+            self.assertEqual(list(read_json(ordinary)['segments']), ['S2'])
+            findings = creative_findings(root / KNOWLEDGE_DATABASE)
+            self.assertEqual([(row['failure_kind'], row['outcome']) for row in findings],
+                             [('companion-feeding', 'pass')])

@@ -104,6 +104,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var recovery = ExpeditionSaveRecovery.read(closedManifest, status);
 		try (var reopened = recovery.openCopy(builder)) {
 			reopened.getClientWorld().waitForChunksRender();
+			// Score a disposable reopen after fluids have had time to settle.
+			if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) context.waitTicks(200);
 			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
 			recovery.verifyAndWriteCheckpoint(context, reopened, ownerId, status);
 		}
@@ -180,7 +182,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			for (var column : BlockPos.spiralAround(linkedColumn.above(delta), 12, Direction.EAST, Direction.SOUTH)) {
 				for (var direction : Direction.Plane.HORIZONTAL) {
 					int edge = direction.getAxis() == Direction.Axis.Z ? 5 : direction == Direction.EAST ? 4 : 3;
-					if (leadsIntoCave(level, column.relative(direction, edge), direction)) return column.immutable();
+					if (leadsIntoCave(level, column.relative(direction, edge), direction)
+							&& ExpeditionPortalClientScenario.hasDryPortalClearance(level, column)) {
+						return column.immutable();
+					}
 				}
 			}
 		}

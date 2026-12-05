@@ -93,6 +93,8 @@ class AgentCreditTest(unittest.TestCase):
         self.assertEqual(scenario_catalog(lane, 71)['scenario'], 'companion-feed')
         selection = scenario_catalog(lane, 71, 'creative-portal-round-trip')
         self.assertEqual(selection['launch'], 'java:portal')
+        storm = scenario_catalog(lane, 71, 'creative-thunderstorm')
+        self.assertEqual(storm['variation']['id'], 'thunderstorm')
 
     def test_any_lane_can_receive_a_scenario_plan_once(self):
         assignment = dict(agent="coordinator", platform="Mac · Bedrock", scenario="quiet-city", seed=71)

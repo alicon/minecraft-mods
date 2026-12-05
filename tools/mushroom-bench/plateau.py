@@ -14,10 +14,14 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+import bet_queue
+
 from fix_attempts import ARCHITECTURE_LABEL, repeated_patching
 from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
-from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, writer
+from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, record_gate_generation, writer
+from java_priority import gate_omissions
+import thermostat
 
 
 REVIEW_PERIOD = timedelta(days=7)
@@ -59,17 +63,19 @@ def measured_gates(root, segment_names, as_of):
         records = bundle.get('hosts', {}) if bundle.get('version') == 2 else {bundle.get('host'): bundle}
         for host, record in records.items():
             rows = record.get('segments', {})
-            if (host not in ('mac', 'windows') or record.get('host') != host
+            omitted = gate_omissions(record)
+            names = tuple(name for name in segment_names if name not in omitted)
+            if (host not in ('mac', 'linux', 'windows') or record.get('host') != host
                     or record.get('candidate') != path.stem or record.get('verdict') != 'PASS'
                     or record.get('override') or record.get('invalid_segments')
-                    or set(rows) != set(segment_names) or not record.get('suite_sha256')
+                    or not names or set(rows) != set(names) or not record.get('suite_sha256')
                     or not record.get('bridge_sha256') or not record.get('tick_rate')):
                 continue
             at = utc(record['at'])
-            rates = tuple((name, rows[name].get('candidate_rate')) for name in segment_names)
+            rates = tuple((name, rows[name].get('candidate_rate')) for name in names)
             if at > as_of or any(rate is None or not 0 <= rate <= 1 for _, rate in rates):
                 continue
-            counts = tuple(rows[name].get('candidate_counts') for name in segment_names)
+            counts = tuple(rows[name].get('candidate_counts') for name in names)
             if all(counts):
                 counts = tuple((item['passes'], item['trials']) for item in counts)
                 if any(not 0 <= a <= b or b == 0 or a / b != rate for (a, b), (_, rate) in zip(counts, rates)):
@@ -167,7 +173,7 @@ def architecture_suspects(db, as_of, historical):
     return sorted(key for key, rows in attempts.items() if repeated_patching(rows)[1])
 
 
-def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False):
+def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False, autonomous=False):
     knowledge = qa_home / 'knowledge'
     pending_path = knowledge / REQUEST
     pending = read_optional(pending_path)
@@ -184,6 +190,15 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False):
     cohorts = measured_gates(qa_home / 'bench' / 'gates', names, as_of)
     suspects = architecture_suspects(db, as_of, historical)
     signals, grades = review_signals(cohorts, suspects, last_review, started, as_of)
+    improvement = None
+    if autonomous and not historical:
+        if not dry_run:
+            thermostat.reconcile_gates(qa_home, db, record_gate_generation)
+        improvement = thermostat.cycle(db, as_of, dry_run=dry_run, qa_home=qa_home)
+        covered = set(last_review.get('covered_triggers', ()))
+        current_bets = [row['issue'] for row in bet_queue.inventory(db) if row['state'] in bet_queue.PENDING]
+        inputs = {**improvement, 'in_flight': len(current_bets), 'active_issues': current_bets}
+        signals.extend(signal for signal in thermostat.review_triggers(inputs) if signal['key'] not in covered)
     if not dry_run:
         for grade in grades:
             message = f'Convergence window {grade["key"]}'
@@ -194,7 +209,7 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False):
             pending = {'version': 1, 'id': str(uuid4()), 'requested_at': as_of.isoformat(), 'triggers': signals}
             write_json(pending_path, pending)
     return {'as_of': as_of.isoformat(), 'gated_revisions': sum(map(len, cohorts.values())),
-            'pending': pending or None, 'triggers': signals, 'windows': grades}
+            'pending': pending or None, 'triggers': signals, 'windows': grades, 'improvement': improvement}
 
 
 def finish_review(qa_home, request_id, evidence, at):

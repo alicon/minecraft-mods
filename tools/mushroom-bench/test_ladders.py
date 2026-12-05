@@ -38,14 +38,17 @@ class LadderScoreboardTests(unittest.TestCase):
             if index < wins:
                 (report / 'status').write_text('finished\n')
                 (report / 'playtest.log').write_text(self.ladder.definitions[RUNG]['pass']['log_markers'][0] + '\n')
-            trials.append({'fixture': fixture, 'seed': seed, 'host': 'mac', 'fixture_sha256': None,
+            else:
+                (report / 'status').write_text('failed\n')
+                (report / 'controller.log').write_text('Error: The frame did not light\n')
+            trials.append({'fixture': fixture, 'seed': seed, 'host': self.ladder.host, 'fixture_sha256': None,
                            'report': str(report), 'returncode': 0 if index < wins else 1,
                            'outcome': 'pass' if index < wins else 'fail-bot', 'category': None})
         path = self.root / 'results' / REVISION / f'{name}.json'
         write_json(path, {'revision': REVISION, 'finished_at': stamp.isoformat(), 'scope': 'ladder',
-                          'suite_sha256': sha256(CORE), 'bridge_sha256': bridge, 'hosts': ['mac'],
+                          'suite_sha256': sha256(CORE), 'bridge_sha256': bridge, 'hosts': [self.ladder.host],
                           'ladder_roster': self.ladder.identity, 'tick_rate': 20,
-                          'live_view': False, 'hud_debug': False, 'chat_debug': False,
+                          'live_view': False, 'hud_debug': True, 'chat_debug': True,
                           'segments': {RUNG: {'runs': trials}}})
         return path
 
@@ -78,6 +81,16 @@ class LadderScoreboardTests(unittest.TestCase):
         self.assertIn('Headline product unavailable', text)
         self.assertLessEqual(len(text.splitlines()), 40)
 
+    def test_memo_labels_calibration_from_a_separate_exact_revision(self):
+        write_json(self.root / 'roster.json', {**self.roster, 'calibration_revision': REVISION})
+        self.ladder = load_roster(self.home, 'mac', 1, self.core)
+        self.receipt('calibration')
+        with writer(self.home / KNOWLEDGE_DATABASE):
+            pass
+        with patch('memo.production_pin', return_value='b' * 40):
+            path, _ = owner_memo(self.home, at=AT)
+        self.assertIn('Cast from lava bank 4/10 (calibration `aaaaaaaa`)', path.read_text())
+
     def test_gate_reports_the_rung_and_the_unmeasured_candidate(self):
         self.receipt('known-base')
         scores, text = gate_scoreboard(self.ladder, {'base': REVISION, 'candidate': 'b' * 40}, AT,
@@ -85,6 +98,19 @@ class LadderScoreboardTests(unittest.TestCase):
         self.assertEqual(scores['scores']['base'][RUNG]['pass'], 4)
         self.assertFalse(scores['scores']['candidate'])
         self.assertIn('S3-portal rung 2, Cast from lava bank · 4/10 → Unmeasured', text)
+
+    def test_linux_ladder_keeps_its_own_scores_and_requires_all_trials_scorable(self):
+        mac = self.ladder
+        self.root = self.home / 'bench/ladders/linux/v1'
+        write_json(self.root / 'roster.json', {**self.roster, 'host': 'linux'})
+        self.ladder = load_roster(self.home, 'linux', 1, self.core)
+        valid = self.receipt('linux', wins=6)
+        self.assertEqual(baseline_scores(mac, REVISION, AT), {})
+        self.assertEqual(baseline_scores(self.ladder, REVISION, AT)[RUNG]['pass'], 6)
+        attempt = read_json(valid)
+        attempt['segments'][RUNG]['runs'][-1]['outcome'] = 'fail-harness'
+        write_json(valid, attempt)
+        self.assertEqual(baseline_scores(self.ladder, REVISION, AT), {})
 
     def test_paired_rungs_refuse_different_starting_worlds(self):
         self.roster['rungs']['s3-portal-prebuilt-frame'] = [{'seed': seed} for seed in range(1, K + 1)]
@@ -100,21 +126,27 @@ class LadderScoreboardTests(unittest.TestCase):
         archive = runtime / 'fixture.zip'
         archive.touch()
         lease_path = self.home / 'test-slot'
+        write_json(self.home / 'dads-beast/pool-config.json',
+                   {'bench_work_mix': {'dojo': 60, 'exam': 25, 'exploration': 15}})
         args = Namespace(revision=REVISION, segments=[RUNG], k=K, tick_rate=20, slot_wait=15,
-                         baseline=False, host='mac', resume=[], reattach=[], reattach_mac=[])
+                         baseline=False, host='mac', hud_debug=True, resume=[], reattach=[], reattach_mac=[])
 
         def finish(runtime, jar, revision, source, root, segment, case, slot, lease, rate, stop):
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_HUD_DEBUG'], '1')
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_CHAT_DEBUG'], '1')
             self.assertEqual(segment['stage'], 'portal-cast')
             return {'fixture': case[0], 'seed': case[1], 'host': 'mac', 'outcome': 'pass',
                     'category': None, 'report': str(root), 'returncode': 0}
 
-        with (patch('bench.git', return_value=REVISION), patch('bench.snapshot', return_value=(archive, 'digest')),
+        with (patch('bench.git', return_value=REVISION), patch('bench.display_runtime', return_value=REVISION),
+              patch('bench.hud_supported', return_value=True), patch('bench.snapshot', return_value=(archive, 'digest')),
               patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True),
+              patch('bench.record_hud_condition', side_effect=lambda result, _enabled: result),
               patch('bench.launch_trial', side_effect=finish),
               patch('bench.admit_workers', side_effect=lambda *_args, **_kw: [(0, lease_path.open('a'))]) as admit):
             result = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
-        self.assertTrue(all(call.kwargs == {'defer_to_gate': True} for call in admit.call_args_list))
+        self.assertTrue(all(call.kwargs == {'defer_to_gate': True, 'work_type': 'exploration'} for call in admit.call_args_list))
         self.assertEqual(result['scope'], 'ladder')
         self.assertEqual(result['segments'][RUNG]['pass'], K)
         self.assertIsNone(result['headline']['product_of_pass_rates'])

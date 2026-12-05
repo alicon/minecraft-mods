@@ -1192,29 +1192,36 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
   }
 }
 
-async function harvestReachableLog(action, camp, timberSite) {
+// Dojo (#301) drill 2 anneals these; the defaults are the production values.
+export const LOG_HARVEST_DEFAULTS = Object.freeze({
+  scanRadius: 12, wideRadius: 32, eyeWindow: 4, maxScouting: 32, searchLimit: 8,
+  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8,
+});
+
+export async function harvestReachableLog(action, camp, timberSite, options = {}) {
+  const knobs = { ...LOG_HARVEST_DEFAULTS, ...options };
   const visited = [];
   const rejected = new Set();
   const attempted = new Set();
   const attemptedDrops = new Set();
   const detoured = new Set();
-  const scan = { blocks: WOOD_LOGS, radius: 12, max: 40 };
+  const scan = { blocks: WOOD_LOGS, radius: knobs.scanRadius, max: 40 };
   const candidatesFrom = (view, { x, y, z }) => view.matches
     .flatMap(({ name, positions }) => positions.map(pos => ({ name, pos })))
     .filter(({ pos }) => !attempted.has(String(pos)))
-    .filter(({ pos }) => Math.abs(pos[1] + 0.5 - y - 1.62) < 4)
+    .filter(({ pos }) => Math.abs(pos[1] + 0.5 - y - 1.62) < knobs.eyeWindow)
     .filter(({ pos }) => !camp || Math.hypot(...pos.map((axis, index) => axis - camp[index])) <= 9)
     .sort((a, b) => Math.hypot(a.pos[0] + 0.5 - x, a.pos[1] + 0.5 - y - 1.62, a.pos[2] + 0.5 - z)
       - Math.hypot(b.pos[0] + 0.5 - x, b.pos[1] + 0.5 - y - 1.62, b.pos[2] + 0.5 - z));
   const initial = (await action('observe')).position;
   const remembered = timberSite && Math.hypot(timberSite[0] - initial.x, timberSite[2] - initial.z) <= 48
     && Math.abs(timberSite[1] - initial.y) <= 10 ? timberSite : undefined;
-  const maxScouting = 32;
-  const searchLimit = timberSite ? maxScouting : 8;
+  const maxScouting = knobs.maxScouting;
+  const searchLimit = timberSite ? maxScouting : knobs.searchLimit;
   let candidates = candidatesFrom(await action('scan_blocks', scan), initial);
   let scouting = 0;
   let distantTree;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < knobs.attempts; attempt++) {
     while (!candidates.length) {
       let player = await action('observe');
       candidates = candidatesFrom(await action('scan_blocks', scan), player.position);
@@ -1242,7 +1249,7 @@ async function harvestReachableLog(action, camp, timberSite) {
         if (scouting >= searchLimit) return;
         continue;
       }
-      const wider = await action('scan_blocks', { ...scan, radius: 32 });
+      const wider = await action('scan_blocks', { ...scan, radius: knobs.wideRadius });
       const { x, y, z } = player.position;
       const tree = candidatesFrom(wider, player.position)[0]?.pos;
       if (tree) {
@@ -1260,7 +1267,7 @@ async function harvestReachableLog(action, camp, timberSite) {
     const tree = candidates.shift();
     attempted.add(String(tree.pos));
     const column = `${tree.pos[0]},${tree.pos[2]}`;
-    const approach = () => action('go_to', { pos: tree.pos, stopDistance: 2.1, maxTicks: 65 });
+    const approach = () => action('go_to', { pos: tree.pos, stopDistance: knobs.approachStop, maxTicks: knobs.approachTicks });
     let approached = await approach();
     const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
@@ -1269,7 +1276,7 @@ async function harvestReachableLog(action, camp, timberSite) {
     if (!approached?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);
-      for (let detour = 0; detour < 6; detour++) {
+      for (let detour = 0; detour < knobs.detours; detour++) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || player.health < 8) return;
         const { x, y, z } = player.position;
@@ -2935,7 +2942,7 @@ async function rebuildQuarryExit(action, player, pos) {
   return false;
 }
 
-async function raiseQuarryStance(action, player, landing) {
+export async function raiseQuarryStance(action, player, landing) {
   const here = feet(player);
   const [x, y, z] = here;
   const [targetX, targetY, targetZ] = landing;
