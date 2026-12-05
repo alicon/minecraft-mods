@@ -20,6 +20,8 @@ from results import classify, record_native_proof, wall_timeout_seconds
 
 
 JOB_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9-]{0,79}')
+LIVE_JOB = re.compile(r'linux-[a-f0-9]{24}')
+NATIVE_REPORT = re.compile(r'expedition-survival\.[A-Za-z0-9]{6,32}')
 REVISION = re.compile(r'[a-f0-9]{40}')
 FIXTURE = re.compile(r'[a-f0-9]{64}-[a-f0-9]{64}')
 
@@ -102,7 +104,8 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0', 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
     }
     if request.get('fixture_sha256'):
         key = fixture_key(request['fixture_sha256'], request['restore_sha256'])
@@ -139,6 +142,31 @@ def run_job(bench, job_id):
     return score
 
 
+def watched_report(job, report):
+    if (job.is_symlink() or report is None or report.is_symlink() or not report.is_dir()
+            or not LIVE_JOB.fullmatch(job.name) or not NATIVE_REPORT.fullmatch(report.name)):
+        return None
+    request = job / 'request.json'
+    if request.is_symlink() or not request.is_file() or read_json(request).get('owner_live_view') is not True:
+        return None
+    return report
+
+
+def owner_view(report):
+    projection = report / 'debug-view.json'
+    lines = []
+    if not projection.is_symlink():
+        try:
+            with projection.open('rb') as stream:
+                value = json.loads(stream.read(2049))
+            if isinstance(value, list) and len(value) <= 4 and all(
+                    isinstance(line, str) and len(line) <= 220 for line in value):
+                lines = value
+        except (OSError, ValueError):
+            pass
+    return {'lines': lines, 'frame_available': (report / 'live-view-enabled').is_file()}
+
+
 def inspect_job(bench, job_id):
     job = bench / 'jobs' / job_id
     if not job.is_dir():
@@ -152,8 +180,23 @@ def inspect_job(bench, job_id):
     if state in ('active', 'activating'):
         report = next((job / 'reports').glob('expedition-survival.*'), None)
         marker = report / 'status' if report else None
-        return {'state': 'running', 'native': marker.read_text().strip() if marker and marker.is_file() else None}
+        native = marker.read_text().strip() if marker and marker.is_file() else None
+        view = watched_report(job, report) if native == 'ready' else None
+        return {'state': 'running', 'native': native, **({'owner_view': owner_view(view)} if view else {})}
     return {'state': 'staged' if not (job / 'launcher.log').exists() else 'interrupted'}
+
+
+def owner_frame(bench, job_id):
+    if not LIVE_JOB.fullmatch(job_id) or not inspect_job(bench, job_id).get('owner_view', {}).get('frame_available'):
+        return None
+    report = watched_report(bench / 'jobs' / job_id,
+                            next((bench / 'jobs' / job_id / 'reports').glob('expedition-survival.*'), None))
+    if report is None:
+        return None
+    # The remote runner uses the same native capture inbox as the Multiverse API.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+    from live_views import capture_native_frame
+    return capture_native_frame(report, timeout=1.4)
 
 
 def stage_job(bench, job_id, request):
@@ -239,6 +282,10 @@ if __name__ == '__main__':
         print(json.dumps((bench / 'fixtures' / argv.job).is_dir()))
     elif argv.operation == 'install-fixture' and argv.job and FIXTURE.fullmatch(argv.job):
         install_fixture(bench, argv.job, sys.stdin.buffer)
+    elif argv.operation == 'owner-frame' and argv.job and LIVE_JOB.fullmatch(argv.job):
+        frame = owner_frame(bench, argv.job)
+        if frame:
+            sys.stdout.buffer.write(frame)
     elif argv.operation in ('stage', 'inspect') and argv.job and JOB_ID.fullmatch(argv.job):
         result = (stage_job(bench, argv.job, json.load(sys.stdin)) if argv.operation == 'stage'
                   else inspect_job(bench, argv.job))
