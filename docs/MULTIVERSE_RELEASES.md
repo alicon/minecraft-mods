@@ -23,7 +23,9 @@ For Java, run the segment benchmark against the host's current production pin. U
 
 The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Its waiting trials get first claim on that host's next benchmark slots within the existing memory limits. Standing trials already running can finish. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
 
-Both Java gate arms use the same client-side thought HUD. The gate records its setting, the shared display source blobs, and the native runtime revisions in the receipt. An older pinned build gets the shared HUD and its local launcher hook in a derived QA runtime. The release still promotes the original candidate SHA. Held-out runs display an anonymous label and keep their live feed private.
+Both Java gate arms use the same thought HUD setting. The receipt records the setting, fallback HUD source blobs, and the native runtime revisions. A pinned build gets the fallback HUD files or launcher hook it lacks in a derived QA runtime. The release still promotes the original candidate SHA. Held-out runs display an anonymous label and keep their live feed private.
+
+In-game chat, overlays, HUD feedback, and narration are eligible gameplay bets. A bot or adviser can use those signals as part of the candidate. Match fixtures and shared launch settings across both arms, preserve each revision’s implementation, and judge the candidate on the benchmark scoreboard.
 
 Both gate arms use the Baritone goal and path display policy. Native reports record the actual settings when Baritone is loaded. The gate reuses completed results under matching conditions. It takes a first look at five matched starts per arm, beginning with declared segment claims. A decisive regression can end the gate there. A decisive pass covers every in-scope segment and the existing held-out cohort when installed. Close results continue to the full cohort. The knowledge store records the exact decision and receipt path.
 

@@ -163,7 +163,10 @@ try {
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
     if (!(Select-String -LiteralPath $launcher -SimpleMatch 'tools/playtest-harness/src/expedition-debug-view.mjs' -Quiet)) {
-        $projector = Join-Path $Job 'expedition-debug-view.mjs'
+        $projector = Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'
+        if (!(Test-Path -LiteralPath $projector -PathType Leaf)) {
+            $projector = Join-Path $Job 'expedition-debug-view.mjs'
+        }
         $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
         try {
             $debugView = Start-Process $runtime.nodeExe -ArgumentList ('"{0}"' -f $projector), `
