@@ -181,10 +181,11 @@ class AdmissionTests(unittest.TestCase):
                     patch('bench.cases', return_value=roster), \
                     patch('bench.admit_workers', side_effect=admit), \
                     patch('bench.launch_windows_trial', side_effect=launch):
-                run_benchmark(args, qa, definitions)
+                result = run_benchmark(args, qa, definitions)
             self.assertEqual(events, ['seed-1', 'launch deferred for memory', 'seed-2'])
-            result = read_json(qa / 'bench' / 'results' / f'{revision}.json')
             self.assertEqual(result['segments']['S0']['pass'], 2)
+            self.assertTrue((qa / 'bench' / 'results' / revision / f'{result["run_id"]}.json').is_file())
+            self.assertFalse((qa / 'bench' / 'results' / f'{revision}.json').exists(), 'HUD-off evidence is attempt-only')
 
     def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
         with tempfile.TemporaryDirectory() as directory:
