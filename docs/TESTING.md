@@ -197,10 +197,16 @@ the portal. Record this test separately from the staged-frame crossing.
 
 ### Java dragon QA
 
-The dragon lane runs Java benchmarks on Mac and Windows. Benchmarks and
+The dragon lane runs Java benchmarks on Mac and bare-metal Linux. Windows
+Java is available on demand for Windows-specific tests. Benchmarks and
 structural experiments claim the reserved slots first. Remaining capacity
 runs fresh Rules campaigns from the explicit production pins, preserving
 their reports for failure discovery. The release gate owns pin changes.
+
+Linux scores use a separate platform baseline. Run it with
+`bench.py run --host linux --revision <production-SHA> --baseline`.
+To read it alongside a Linux candidate result from the same suite, use
+`bench.py report baseline-linux-<production-SHA> linux-<candidate-SHA>`.
 
 The fast loop records evidence automatically. Sol picks the next structural
 bet or eligible failure category from the knowledge brief and verifies it
