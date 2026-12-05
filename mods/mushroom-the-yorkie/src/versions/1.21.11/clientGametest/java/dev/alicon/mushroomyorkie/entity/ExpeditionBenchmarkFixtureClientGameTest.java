@@ -47,6 +47,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
 		try {
 			String requested = System.getenv("MUSHROOM_BENCH_FIXTURE_START");
+			boolean keepGoing = "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_CONTINUE"));
+			var failures = new ArrayList<Throwable>();
 			List<ExpeditionBenchmarkStart> starts = new ArrayList<>();
 			if (requested == null) {
 				starts.addAll(List.of(ExpeditionBenchmarkStart.NETHER_ENTRY, ExpeditionBenchmarkStart.POST_BLAZE));
@@ -55,7 +57,19 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			}
 			if (Set.copyOf(starts).size() != starts.size()) throw new IllegalArgumentException("Prepared starts must be distinct");
 			for (long seed : seeds) {
-				for (var start : starts) create(context, root, seed, start);
+				for (var start : starts) {
+					try {
+						create(context, root, seed, start);
+					} catch (IOException | RuntimeException | AssertionError failure) {
+						if (!keepGoing) throw failure;
+						failures.add(new AssertionError("Fixture failed to reopen for " + start.id + " on seed " + seed, failure));
+					}
+				}
+			}
+			if (!failures.isEmpty()) {
+				var incomplete = new AssertionError(failures.size() + " prepared fixture starts did not verify");
+				failures.forEach(incomplete::addSuppressed);
+				throw incomplete;
 			}
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
