@@ -2,6 +2,7 @@ import json
 import threading
 import time
 import unittest
+from unittest.mock import Mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,7 +81,10 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(outcome, 'cozy now')
         self.assertEqual(said, ['time for a nap hole'])
         self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
-        self.assertEqual(FakeBridge.calls, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
+        self.assertEqual(FakeBridge.calls, [
+            {'name': 'set_reflexes', 'arguments': {}},
+            {'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}},
+        ])
         self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
         self.assertTrue(all(row['by'] == 'watcher' for row in rows))
 
@@ -94,6 +98,17 @@ class WheelTests(unittest.TestCase):
 
 
 class BrainstemTests(unittest.TestCase):
+    def test_native_reflex_replaces_polling_only_when_enabled(self):
+        for settings, expected in [
+            ({'nativeHazardReflex': True, 'escapeFluids': True}, True),
+            ({'nativeHazardReflex': True, 'escapeFluids': False}, False),
+            ({'escapeFluids': True}, False),
+        ]:
+            with self.subTest(settings=settings):
+                bridge = Mock()
+                bridge.call.return_value = {'structuredContent': settings}
+                self.assertEqual(wheel.bridge_handles_hazards(bridge), expected)
+
     def test_low_air_in_water_swims_up_without_waiting_for_the_slow_brain(self):
         calls = []
 

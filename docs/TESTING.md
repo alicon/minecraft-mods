@@ -711,6 +711,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-interaction-aim.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-hazard-reflex.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -721,6 +722,13 @@ fire, or exposure expiry hands movement to the client before the next driver
 command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
+
+The hazard patch uses the existing `escapeFluids` switch. Below 200 air with
+eyes underwater, the client holds jump until it can breathe. In lava it
+jumps for adjacent footing, and in fire it steps toward adjacent water or
+out of the flames when it can find a safe step. This movement has priority
+over Rules and Avatar input until the immediate danger clears. The watcher
+keeps its polling fallback for older bridges.
 
 Java QA chat is on by default for staged starts, benchmarks, both gate arms,
 Dojo drills and creative scenarios. Press T to review the avatar's quips,

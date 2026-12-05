@@ -128,9 +128,17 @@ def ask_for_wheel(report, intent):
 AIR_LOW = 200  # air runs 300 -> 0 in 15 s underwater; below 200 leaves 10 s to reach the surface
 
 
+def bridge_handles_hazards(bridge):
+    try:
+        result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+        settings = result.get('structuredContent') or {}
+        return settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def brainstem(report, finished, actions):
-    """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
-    can't be what keeps him breathing. Every half second: out of air in water -> swim up."""
+    """Surface between watcher turns on older bridges that rely on the polling fallback."""
     try:
         bridge = Bridge(report)
     except Exception:
@@ -170,12 +178,14 @@ def drive(report, key, model, intent, frame, say):
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
     actions = report / 'actions.jsonl'
-    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
-    reflexes.start()
+    reflexes = None
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
     try:
         bridge = Bridge(report)
+        if not bridge_handles_hazards(bridge):
+            reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
+            reflexes.start()
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         first = frame()
         messages = [{'role': 'system', 'content': DRIVE_PROMPT.format(intent=intent)},
@@ -245,7 +255,8 @@ def drive(report, key, model, intent, frame, say):
     finally:
         finished.set()
         keeper.join()
-        reflexes.join(timeout=6)
+        if reflexes is not None:
+            reflexes.join(timeout=6)
         (report / REQUEST).unlink(missing_ok=True)
         append(actions, {'at': now(), 'action': 'watcher_hand_back', 'by': 'watcher', 'reason': reason})
     return reason
