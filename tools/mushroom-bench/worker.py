@@ -12,11 +12,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
-from fixtures import prepare_restore, read_json, sha256, write_json
+from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from gate import BARITONE_OVERLAY
+from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -25,6 +26,7 @@ OBSERVER_HANDOFF = Path('tools/playtest-harness/src/expedition-observer-stop.mjs
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from linux_benchmark import LinuxBenchmark, launch_budget  # noqa: E402
 from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
@@ -86,11 +88,19 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
         raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
     while True:
         live_windows = None
+        live_linux, linux_settings = None, None
         sampled_slots = 0
         if host == 'windows':
             sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
             if sampled_slots:
                 live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
+        elif host == 'linux':
+            settings = read_json(pool / 'pool-config.json')
+            sampled_slots = benchmark_slots(settings, 'linux')
+            if sampled_slots:
+                linux_settings = settings.get('linux_benchmark')
+                with suppress(OSError, ValueError, subprocess.SubprocessError):
+                    live_linux = LinuxBenchmark(linux_settings).worker('capacity')
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             if defer_to_gate:
                 yield_to_gate(pool, host)
@@ -146,7 +156,15 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 except BlockingIOError:
                     occupied += 1
                     handle.close()
-            if host == 'windows':
+            if host == 'linux':
+                budget = 0
+                if (acknowledged and live_linux is not None and sampled_slots == reserved
+                        and linux_settings == config.get('linux_benchmark')):
+                    budget = min(wanted, launch_budget(live_linux, reserved, occupied, linux_settings))
+                for _, handle in claimed[budget:]:
+                    handle.close()
+                claimed = claimed[:budget]
+            elif host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
                 if acknowledged and 'bench_active_slots' in current:
@@ -185,23 +203,6 @@ def snapshot(revision, target):
         return archive, digest
 
 
-def unpack(archive, digest, source, revision):
-    if sha256(archive) != digest:
-        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
-    with zipfile.ZipFile(archive) as repo:
-        # Git-created ZIPs contain only files from the selected commit.
-        for name in repo.namelist():
-            path = Path(name)
-            if path.is_absolute() or '..' in path.parts:
-                raise ValueError(f'Unsafe archive member: {name}')
-        repo.extractall(source)
-    wrapper = source / 'gradlew'
-    wrapper.chmod(0o755)
-    launcher = source / 'scripts/run-mushroom-java-survival.sh'
-    if f"expedition_archive_revision='{revision}'" not in launcher.read_text(encoding='utf-8'):
-        raise ValueError(f'Worker launcher has no archive receipt for {revision}')
-
-
 def environment(runtime, revision, root, segment, seed, port, restore, tick_rate):
     java = runtime / 'jdk21/Contents/Home'
     env = {
@@ -223,8 +224,10 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_TICK_RATE': str(tick_rate),
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
-        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1',
+        'MUSHROOM_EXPEDITION_SEGMENT': segment.get('id', segment['stage']),
+        'MUSHROOM_EXPEDITION_LANE': 'Mac',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
@@ -284,22 +287,19 @@ def close_trial(process, root, reason):
     return None
 
 
-def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
-    # A faster requested rate can still advance at vanilla cadence when the
-    # client and integrated server synchronize. Keep the same backstop for
-    # those trials so phase deadlines do not bias a fidelity comparison.
-    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
-
-
 @contextmanager
-def legacy_debug_view(runtime, source, root, timeout, *, enabled):
+def legacy_debug_view(runtime, source, root, timeout, env, *, enabled):
     """Project logs outside snapshots that predate the native launcher hook."""
     viewer = None
-    if enabled and not (source / DEBUG_VIEW).is_file():
+    launcher = source / 'scripts/run-mushroom-java-survival.sh'
+    if enabled and (not launcher.is_file() or str(DEBUG_VIEW) not in launcher.read_text()):
+        projector = source / DEBUG_VIEW
+        if not projector.is_file():
+            projector = REPO / DEBUG_VIEW
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
-                [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                [str(runtime / 'bin/node'), str(projector), '--benchmark-root', str(root), str(timeout)],
+                env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             )
     try:
         yield
@@ -313,6 +313,15 @@ def legacy_debug_view(runtime, source, root, timeout, *, enabled):
                 with suppress(ProcessLookupError):
                     viewer.kill()
                 viewer.wait()
+
+
+def clean_source_build(report, revision, baritone_sha256=None):
+    lines = [f'Revision {revision}']
+    if baritone_sha256:
+        lines.append(f'Baritone 1.17.0 SHA-256 {baritone_sha256}')
+    if read_log(report, 'source-build.txt').splitlines() != lines:
+        return False
+    return not baritone_sha256 or 'walk_driver=baritone' in read_log(report, 'campaign-launch').splitlines()
 
 
 def attach_observer(qa_home, root, revision, launcher_pid, implementer):
@@ -349,27 +358,43 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
     criteria = segment['pass']
     returncode = None
     timed_out = False
+    armed = False
     report = root
     try:
         restore = prepare_restore(fixture, root) if fixture else None
         # The capacity lease owns a worker slot. Give each client a fresh port
         # so a previous bridge's TCP connections can finish closing independently.
-        with socket.socket() as probe:
+        baritone_sha256 = segment.get('baritone_sha256')
+        with socket.socket() as probe, socket.socket() as path_probe:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
+            if baritone_sha256:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = path_probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        if baritone_sha256:
+            env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(path_port)
+            env['MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'] = '1'
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
-            (root / '.mushroom-private-benchmark').touch()
+            if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1' or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') != '1':
+                (root / '.mushroom-private-benchmark').touch()
+            else:
+                (root / '.mushroom-text-only').touch()
+        else:
+            write_json(source / 'benchmark-view.json',
+                       {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
         armed = bool(observer_thread and live_view and (source / OBSERVER_HANDOFF).is_file())
         if armed:
             env['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
+        show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
+                         or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout, enabled=live_view):
+                runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -405,16 +430,18 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if report == root and returncode:
             detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
             raise ValueError(detail or 'The native launcher exited before creating a report')
+        if baritone_sha256 and not clean_source_build(report, revision, baritone_sha256):
+            raise ValueError('Native report did not attest the exact tested Baritone artifact')
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
-    return mac_trial_result(report, segment, case, returncode, timed_out)
+    return mac_trial_result(report, segment, case, returncode, timed_out, observer_handoff=armed)
 
 
-def mac_trial_result(report, segment, case, returncode, timed_out):
+def mac_trial_result(report, segment, case, returncode, timed_out, *, observer_handoff=False):
     fixture_id, seed, fixture = case
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
@@ -426,8 +453,18 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'report': str(report),
         'returncode': returncode,
         'timed_out': timed_out,
+        'observer_handoff': observer_handoff,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+    if baritone_sha256 := segment.get('baritone_sha256'):
+        settings = report / 'baritone-settings.json'
+        result['baritone_sha256'] = baritone_sha256
+        result['walk_driver'] = 'baritone'
+        observed = read_json(settings) if settings.is_file() else {}
+        result['baritone_settings'] = observed or None
+        if outcome != 'fail-harness' and any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()):
+            result.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
+    return result
 
 
 def collect_mac_trial(root, request, segment, case, stop):
@@ -452,8 +489,10 @@ def collect_mac_trial(root, request, segment, case, stop):
     for line in reversed(read_log(report, 'playtest.log').splitlines()):
         if line.endswith(LAUNCH_PASS):
             record_native_proof(report, segment['pass'], 0)
-            return mac_trial_result(report, segment, case, 0, False)
+            return mac_trial_result(report, segment, case, 0, False,
+                                    observer_handoff=request.get('observer_handoff', False))
         failed = re.search(r'Verification \| The native game test exited with code (\d+)\. See game\.log\.$', line)
         if failed:
-            return mac_trial_result(report, segment, case, int(failed[1]), False)
+            return mac_trial_result(report, segment, case, int(failed[1]), False,
+                                    observer_handoff=request.get('observer_handoff', False))
     return None

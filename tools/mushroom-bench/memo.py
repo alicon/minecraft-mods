@@ -2,20 +2,26 @@
 
 import argparse
 from contextlib import closing
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from math import prod
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from urllib.error import URLError
 from uuid import UUID
 
 from bench import benchmark_host_receipts, production_pin
 from convergence_filing import github_client, post_memo
+from display_profile import display_runtime
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
+from information_value import samples
+from java_information import java_build
+from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from plateau import LAST_REVIEW, SEGMENTS, utc
 
@@ -30,19 +36,24 @@ def tally(row):
     return None if row.get('invalid') or trials < 1 else [wins, trials]
 
 
-def measured_pin(qa_home, pin, names, at):
+def measured_pin(qa_home, pin, names, at, host='mac'):
     gates = qa_home / 'bench/gates'
     results = qa_home / 'bench/results'
     newest = None
     for path in gates.glob('*.json'):
         if not REVISION.fullmatch(path.stem):
             continue
-        row = benchmark_host_receipts(path, path.stem).get('mac', {})
+        row = benchmark_host_receipts(path, path.stem).get(host, {})
         stamp = row.get('at')
         side = next((arm for arm in ('candidate', 'base') if row.get(arm) == pin), None)
+        omitted = gate_omissions(row)
+        expected = set(names) - omitted
         if (not side or row.get('verdict') != 'PASS' or row.get('tick_rate') != 20 or not stamp
-                or utc(stamp) > at or row.get('invalid_segments') or set(row.get('segments', {})) != set(names)):
+                or utc(stamp) > at or row.get('invalid_segments') or not expected
+                or set(row.get('segments', {})) != expected):
             continue
+        if row.get('world_pool'):
+            continue  # Rotating comparisons have their own scoreboard.
         attempts = row.get('attempts', {}).get(pin) or []
         scores, source = {}, []
         for attempt in attempts:
@@ -57,48 +68,58 @@ def measured_pin(qa_home, pin, names, at):
                         and value[1] > 0 and segment['k'] >= 10):
                     scores[name] = value
             source.append(reference(qa_home, matches[0]))
-        if set(scores) != set(names):
+        if set(scores) != expected:
             continue
         if newest is None or utc(stamp) > utc(newest['measurement_at']):
             adapter = row.get('fixture_adapter') or {}
             baritone = row.get('baritone_sha256') or {}
-            newest = {'segments': {name: scores[name] for name in names}, 'measurement_at': stamp,
-                      'cohort': ['mac', row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
+            newest = {'segments': {name: scores.get(name) for name in names}, 'measurement_at': stamp,
+                      'omitted_regression_guards': sorted(omitted),
+                      'cohort': [host, row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
                                  baritone.get(side), adapter.get('diff_sha256')],
                       'result': reference(qa_home, path), 'attempts': source}
     return newest
 
 
-def frozen_score(qa_home, pin, at):
+def frozen_score(qa_home, pin, at, host='mac'):
     root = qa_home / 'bench' / 'results'
     names = [segment['id'] for segment in read_json(SEGMENTS)]
-    measured = measured_pin(qa_home, pin, names, at)
-    if measured:
-        return measured
+    measured = measured_pin(qa_home, pin, names, at, host)
+    key = f'linux-{pin}' if host == 'linux' else pin
+    baseline = root / f'baseline-{key}.json'
     newest = None
-    for path in [root / f'baseline-{pin}.json', root / f'{pin}.json', *(root / pin).glob('*.json')]:
+    for path in [baseline, root / f'{key}.json', *(root / key).glob('*.json')]:
         if not path.is_file():
             continue
         result = read_json(path)
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
-        if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
-                or set(segments) != set(names) or result.get('tick_rate') != 20):
+        omitted = result.get('omitted_regression_guards', [])
+        if not isinstance(omitted, list) or not set(omitted) < set(names):
             continue
-        scores = {name: tally(segments[name]) for name in names}
+        expected = set(names) - set(omitted)
+        linux = result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
+        if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
+                or linux != (host == 'linux') or set(segments) != expected or result.get('tick_rate') != 20):
+            continue
+        scores = {name: tally(segments[name]) if name in segments else None for name in names}
         available = sum(score is not None for score in scores.values())
+        if measured and (path != baseline or available != len(expected) or utc(stamp) <= utc(measured['measurement_at'])):
+            continue
         # A recorded ten-trial baseline outranks a short full-suite retry.
         complete_size = all(segments[name]['k'] >= 10 for name in names if scores[name] is not None)
         if not complete_size:
             continue
         rank = (available, utc(stamp))
         if newest is None or rank > newest[0]:
-            newest = rank, {'segments': scores, 'measurement_at': stamp,
+            newest = rank, {'segments': scores, 'measurement_at': stamp, 'omitted_regression_guards': omitted,
                             'cohort': [result.get(key) for key in
                                        ('hosts', 'tick_rate', 'suite_sha256', 'bridge_sha256', 'baritone_sha256')],
                             'result': reference(qa_home, path)}
     if newest is not None:
         return newest[1]
+    if measured:
+        return measured
     return {'segments': dict.fromkeys(names), 'measurement_at': None, 'cohort': None, 'result': None}
 
 
@@ -128,10 +149,46 @@ def knowledge_facts(database, pin, since, until):
                     FROM qa_sample WHERE settled_at_start=1 AND started BETWEEN ? AND ?''',
                                            (since.timestamp(), until.timestamp())).fetchone()
             scheduling = {'settled_runs': spent, 'declared_exceptions': exceptions, 'waste': spent - exceptions}
+        improvement = None
+        if 'improvement_cycle' in tables:
+            cycle = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
+            if cycle:
+                import json
+                from bet_queue import PENDING
+
+                improvement = json.loads(cycle[0])
+                count = db.execute("""SELECT count(*) FROM candidate_bet WHERE state='promoted'
+                    AND julianday(updated_at) BETWEEN julianday(?) AND julianday(?)""", window).fetchone()[0]
+                improvement['weekly_promotions'] = count
+                labels = ','.join('?' for _ in PENDING)
+                improvement['bets'] = [dict(row) for row in db.execute(
+                    f'SELECT issue, mechanism, lens, state FROM candidate_bet WHERE state IN ({labels}) ORDER BY issue',
+                    PENDING)]
     facts = {'failures': failures, 'bets': bets, 'highlights': highlights}
     if scheduling is not None:
         facts['scheduling'] = scheduling
+    if improvement:
+        facts['improvement'] = improvement
     return facts
+
+
+def weekly_java_weights(home, mac_pin, at):
+    names = [row['id'] for row in read_json(SEGMENTS)]
+    result = {}
+    with samples(home) as db:
+        for host in ('mac', 'linux'):
+            evidence = JavaEvidence(db, host, at.timestamp())
+            if not evidence.by_stage:
+                continue
+            try:
+                pin = mac_pin if host == 'mac' else production_pin(home, host)
+                version = java_build(pin, '')[2]
+                runtime = display_runtime(ROOT, pin)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            result[host] = {name: asdict(value) | {'faded': value.faded}
+                            for name, value in evidence.stages(runtime, names, version).items()}
+    return result
 
 
 def promotion(qa_home, pin, since, until):
@@ -169,6 +226,8 @@ def score_lines(score, previous):
     for segment, pair in score['segments'].items():
         old = before.get(segment)
         count = '/'.join(map(str, pair)) if pair else 'unavailable'
+        if segment in score.get('omitted_regression_guards', []):
+            count = 'regression guard'
         if pair and old:
             difference = Fraction(*pair) - Fraction(*old)
             direction = '▲' if difference > 0 else '▼' if difference < 0 else '='
@@ -188,13 +247,16 @@ def relative_image(root, value):
 def render(qa_home, facts):
     this = facts['score']
     scoreboard, previous = score_lines(this, facts['previous_score'])
-    new = list(this['segments'].values())
-    old = [previous.get(key) for key in this['segments']]
+    omitted = this.get('omitted_regression_guards', [])
+    scored_names = [key for key in this['segments'] if key not in omitted]
+    new = [this['segments'][key] for key in scored_names]
+    old = [previous.get(key) for key in scored_names]
+    headline_label = 'active-stage product' if omitted else 'frozen-suite headline'
     product = prod(Fraction(*pair) for pair in new) if all(new) else None
     if product is not None and all(old):
         delta = product - prod(Fraction(*pair) for pair in old)
         direction = 'better' if delta > 0 else 'worse' if delta < 0 else 'flat'
-        bottom = f'{direction.capitalize()} on the comparable frozen-suite headline.'
+        bottom = f'{direction.capitalize()} on the comparable {headline_label}.'
     elif this['measurement_at']:
         zero = [key.split('-', 1)[0] for key, pair in this['segments'].items() if pair and pair[0] == 0]
         signal = f'{", ".join(zero)} have zero passes' if zero else 'the current pin has a measured baseline'
@@ -206,10 +268,23 @@ def render(qa_home, facts):
              f'**Scoreboard** Mac production `{facts["pin"][:12]}`'
              + (f' · measured {this["measurement_at"][:10]}' if this['measurement_at'] else ''),
              *scoreboard,
-             f'Headline product {float(product):.2%}' if product is not None else 'Headline product unavailable', '',
+             (f'{"Active-stage" if omitted else "Headline"} product {float(product):.2%}'
+              if product is not None else 'Headline product unavailable'), '',
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
+    if linux := facts.get('linux_score'):
+        score = linux['score']
+        displayed, before = score_lines(score, facts.get('previous_linux_score'))
+        trend = ' · previous comparable' if before else ''
+        lines[4:4] = [f'**Linux scoreboard** {linux["pin"][:12]}{trend} · ' + ' · '.join(displayed)]
+    if improvement := facts.get('improvement'):
+        lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
+                      f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
+                      f'{improvement["entropy"]:.0%}']
+        if 'world_biomes_per_hour' in improvement:
+            lines.insert(4, f'**World variety, last hour** {improvement["world_biomes_per_hour"]} biomes · '
+                         f'{improvement["world_scenarios_per_hour"]} scenarios')
     lines.extend(f'- {preview(row["kind"], 95)} · {row["count"]} · '
                  f'{"patching" if row["patching"] else "triage"}' for row in facts['failures'])
     if not facts['failures']:
@@ -219,15 +294,28 @@ def render(qa_home, facts):
     if scheduling := facts.get('scheduling'):
         lines.append(f'Runs spent on settled scenarios {scheduling["settled_runs"]} · '
                      f'{scheduling["declared_exceptions"]} declared · {scheduling["waste"]} unplanned')
+    for host, weights in facts.get('java_weights', {}).items():
+        scores = ' · '.join(f'{name.split("-", 1)[0]} {row["weight"]:.2f}'
+                            + ('↓' if row['faded'] else '↑' if row['churn'] else '')
+                            for name, row in weights.items())
+        lines.append(f'**{host.title()} test weights** {scores}')
+    if facts.get('java_weights'):
+        lines[-1] += ' · ↓ faded, ↑ changed'
     lines += ['', '**Structural bets**']
-    for row in facts['bets'][:5]:
+    if improvement:
+        for row in improvement['bets']:
+            lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) '
+                         f'· {row["lens"]} · {row["state"]} · {preview(row["mechanism"], 90)}')
+        if not improvement['bets']:
+            lines.append('None in flight.')
+    for row in ([] if improvement else facts['bets'][:5]):
         lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) · '
                      f'{preview(row["claim"], 105)} · {row["status"]}')
         lines.append(f'  Test {preview(row["experiment"], 110)}')
         lines.append(f'  Exit {preview(row["success"], 110)}')
-    if len(facts['bets']) > 5:
+    if not improvement and len(facts['bets']) > 5:
         lines.append(f'{len(facts["bets"]) - 5} more open in the evidence receipt.')
-    elif not facts['bets']:
+    elif not improvement and not facts['bets']:
         lines.append('None open.')
     lines += ['', '**Taste check**']
     lines.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
@@ -262,7 +350,17 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'score': frozen_score(qa_home, pin, at),
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
+                     'java_weights': weekly_java_weights(qa_home, pin, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
+            if facts.get('improvement'):
+                try:
+                    linux = production_pin(qa_home, 'linux')
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    linux = None
+                if linux:
+                    facts['linux_score'] = {'pin': linux, 'score': frozen_score(qa_home, linux, at, 'linux')}
+                    previous_linux = read_json(prior).get('linux_score') if prior.is_file() else None
+                    facts['previous_linux_score'] = previous_linux['score'] if previous_linux else None
             write_json(evidence, facts)
         body = render(qa_home, read_json(evidence))
         if not output.is_file():
@@ -271,6 +369,27 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
             raise ValueError('Memo text differs from its frozen facts')
         receipt = post_memo(github_client(qa_home), archive, key, body, marker_namespace='mushroom-owner-memo') if publish else None
         return output, receipt
+
+
+def publish_improvement_card(qa_home, snapshot):
+    if snapshot['empty_cycles'] < 2:
+        return
+    key = f'improvement-stall-{snapshot["stalled_since"]}'
+    archive = qa_home / 'knowledge' / 'memos' / '.receipts' / key
+    with filing_lock(archive / 'memo.lock'):
+        card = archive / 'card.md'
+        if not card.is_file():
+            states = ', '.join(f'{count} {state}' for state, count in sorted(snapshot['states'].items()))
+            card.write_text('## Mushroom QA decision card\n\n'
+                            f'Two consecutive hourly checks recorded no gated promotion. '
+                            f'Current candidates are {states or "absent"}. '
+                            f'Target temperature is {snapshot["temperature"]:.0%}, with '
+                            f'{snapshot["entropy"]:.0%} measured exploration.\n\n'
+                            'The next convergence review is looking for a structural bet. '
+                            'Send a priority change through the existing owner channel if you want a different '
+                            'failure addressed first.\n', encoding='utf-8')
+        return post_memo(github_client(qa_home), archive, key, card.read_text(encoding='utf-8'),
+                         marker_namespace='mushroom-owner-memo')
 
 
 def publish_due_memos(qa_home, at):

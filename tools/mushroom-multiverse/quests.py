@@ -23,12 +23,38 @@ SIDE_OBJECTIVES = {
     "adoption": "Adopt and feed Mushroom",
     "camp-return": "Bring Mushroom back to the camp bed",
     "defense": "Verify companion defense",
+    "end": "Defeat the Ender Dragon and return with Mushroom",
     "end-crystal": "Verify End crystal targeting",
+    "end-entry": "Enter the End with Mushroom",
     "end-return": "Verify the dragon fight and return from the End",
+    "generated-end-crystals": "Clear the End crystals with Mushroom sheltered",
+    "iron": "Mine and smelt iron for the expedition kit",
+    "nether": "Prepare and enter the Nether with Mushroom",
+    "nether-powder": "Earn blaze powder in the Nether",
     "quarry-care": "Feed Mushroom and return from the quarry",
     "quarry-iron": "Recover iron from the quarry",
     "quarry-wake": "Wake Mushroom at the quarry",
+    "stone": "Craft stone tools during Survival",
+    "stronghold": "Find the stronghold and open the End portal",
 }
+
+BENCHMARK_OBJECTIVES = {
+    "S0-adopt": "Adopt and feed Mushroom",
+    "S1-stone": "Craft stone tools during Survival",
+    "S2-iron": "Mine and smelt iron for the expedition kit",
+    "S3-portal": "Build, light, and enter a Nether portal",
+    "S4-blaze": "Earn a blaze rod with Mushroom",
+    "S5-eyes": "Craft Eyes of Ender",
+    "S6-end-entry": "Enter the End with Mushroom",
+    "S7-crystals": "Clear the End crystals with Mushroom sheltered",
+    "S8-dragon": "Defeat the Ender Dragon and return with Mushroom",
+}
+
+
+def benchmark_quest(segment, stage):
+    if isinstance(segment, str) and segment in BENCHMARK_OBJECTIVES:
+        return {"kind": "side", "objective": BENCHMARK_OBJECTIVES[segment]}
+    return describe({"stage": stage})
 
 
 def milestone(campaign):

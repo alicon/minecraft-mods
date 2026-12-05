@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -5,7 +6,7 @@ from unittest.mock import patch
 
 from control import APPLICATION_PAUSE
 from qa_team import scenario_browser
-from scenario_scout import CREATIVE_CYCLE_SECONDS, tick
+from scenario_scout import CREATIVE_CYCLE_SECONDS, CREATIVE_PLATFORM, tick
 
 
 class CreativeScenarioTests(unittest.TestCase):
@@ -44,3 +45,21 @@ class CreativeScenarioTests(unittest.TestCase):
             hard_starts = [item for item in scenarios if item['adapter'] == 'java:resource-start']
             self.assertEqual({item['variation'] for item in hard_starts}, {'desert', 'island'})
             self.assertEqual({item['failure_kind'] for item in hard_starts}, {'resource-poor-start'})
+
+    def test_settled_selection_waits_and_changed_inputs_wake_the_same_cycle(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'meta-supervisor').mkdir()
+            catalog = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
+            managed = [row['id'] for row in json.loads(catalog.read_text())['cases']
+                       if 'creative' in row and CREATIVE_PLATFORM in row['lanes']]
+            settled = {'managed': managed, 'eligible': [], 'fingerprints': {'companion-feed': 'old'}}
+            with patch('scenario_scout.standing_eligibility', return_value=settled) as eligibility:
+                paused = tick(home, 0, creative_only=True)
+                self.assertIsNone(paused['scenario'])
+                self.assertFalse(scenario_browser(home, {'cases': []})['proposals'])
+                eligibility.return_value = {**settled, 'eligible': ['companion-feed'],
+                                            'fingerprints': {'companion-feed': 'changed'}}
+                selected = tick(home, 300, creative_only=True)
+                self.assertEqual(selected['scenario'], 'companion-feed')
+                self.assertEqual(tick(home, 600, creative_only=True), selected)

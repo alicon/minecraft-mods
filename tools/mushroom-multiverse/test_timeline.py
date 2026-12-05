@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_report, import_switch_reports, import_workers
 from incident_queue import incident_queue
 from quests import describe, local_quest, store_quest, worker_quest
-from telemetry import requested_mac_capture, assisted_java_client, bedrock_server_clients, classify, last_gameplay, mac_clients, save, stationary_activity, switch_clients, windows_clients
+from telemetry import requested_mac_capture, assisted_java_client, bedrock_server_clients, classify, last_gameplay, linux_clients, mac_clients, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
 
 NOW = 1800000000
@@ -574,7 +574,8 @@ class TimelineTest(unittest.TestCase):
              "timeline_actions": [{"at": NOW - 2, "action": "break_block", "ok": True,
                                    "observation": {"broken": True}}]},
         ]})
-        runs, complete = windows_clients(NOW)
+        with patch('telemetry.windows_on_demand', return_value=False):
+            runs, complete = windows_clients(NOW)
         self.assertTrue(complete)
         self.assertEqual({run: data[1] for run, data in runs.items()},
                          {"slow-start": "starting", "rewind": "starting", "mining": "active"})
@@ -589,7 +590,8 @@ class TimelineTest(unittest.TestCase):
                 {"run": "boot", "status": "starting", "worker_running": True, "bridge_listening": False},
             ]}),
         )]
-        runs, complete = windows_clients(NOW)
+        with patch('telemetry.windows_on_demand', return_value=False):
+            runs, complete = windows_clients(NOW)
         self.assertTrue(complete)
         self.assertEqual({run: data[1] for run, data in runs.items()},
                          {"in-world": "in_game", "boot": "starting"})
@@ -870,6 +872,70 @@ class TimelineTest(unittest.TestCase):
         self.assertTrue(complete)
         self.assertEqual(list(runs), [newer.name])
         self.assertEqual(runs[newer.name][1], "starting")
+
+    def test_mac_benchmark_shows_the_planned_objective_then_finds_its_external_report(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "mushroom-bench-example"
+            root.mkdir()
+            attempt = home / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt"
+            launch = root / "benchmark-view.json"
+            launch.write_text(json.dumps({"report_root": str(attempt), "stage": "iron"}))
+            command = (f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                       f"-Dfabric.dli.config={root}/.gradle/loom-cache/launch.cfg KnotClient")
+            with patch("telemetry.mac_java_commands", return_value=[command]), patch("telemetry.QA_HOME", home):
+                runs, _ = mac_clients(NOW)
+                self.assertEqual(runs[root.name][3]["objective"], "Mine and smelt iron for the expedition kit")
+
+                report = attempt / "expedition-survival.example"
+                report.mkdir(parents=True)
+                (report / "source-root").write_text(str(root))
+                os.utime(report / "source-root", (NOW, NOW))
+                (report / "status").write_text("ready")
+                (report / "campaign-launch").write_text("stage=iron\n")
+                (report / "playtest.log").write_text(
+                    f"[{stamp(NOW - 5)}] Objective | Stock Mushroom's camp before mining.\n")
+                launch.unlink()  # Existing clients only publish their native source-root marker.
+                runs, _ = mac_clients(NOW)
+                self.assertEqual(runs[report.name][3]["objective"], "Stock Mushroom's camp before mining.")
+
+    def test_linux_timeline_shows_public_benchmark_objectives_and_anonymizes_unmatched_clients(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            pool = home / "dads-beast/pool-state.json"
+            pool.parent.mkdir()
+            public, private = ('linux-' + marker * 24 for marker in ('a', 'b'))
+            pool.write_text(json.dumps({
+                "at_utc": stamp(NOW),
+                "linux": {"status": "online", "native_jobs": [
+                    {"job": public, "native": "ready"},
+                    {"job": private, "native": "ready"},
+                ]},
+                "windows": {"reason": "booted on demand"},
+            }))
+            for base, run in (("bench/runs", public), ("bench/held-out/linux/v1/runs", private)):
+                receipt = home / base / ("c" * 40) / "S8-dragon/seed-1/attempt/linux-job.json"
+                receipt.parent.mkdir(parents=True)
+                receipt.write_text(json.dumps({"job": run, "request": {"stage": "generated-end-crystals"}}))
+                os.utime(receipt, (NOW, NOW))
+            with patch("telemetry.QA_HOME", home), patch("telemetry.subprocess.run") as ssh:
+                rows, complete = linux_clients(NOW)
+                self.assertEqual(windows_clients(NOW), ({}, True))
+                ssh.assert_not_called()
+            self.assertTrue(complete)
+            self.assertEqual(rows[public][3]["objective"], "Defeat the Ender Dragon and return with Mushroom")
+            self.assertNotIn(private, rows)
+            self.assertIn("anonymous-linux-benchmark-1", rows)
+
+    def test_configured_windows_offline_skips_ssh_even_without_a_fresh_pool_sample(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / 'dads-beast/pool-config.json'
+            config.parent.mkdir()
+            config.write_text('{"dads_beast_os":"linux"}')
+            with patch('telemetry.QA_HOME', home), patch('telemetry.subprocess.run') as ssh:
+                self.assertEqual(windows_clients(NOW), ({}, True))
+                ssh.assert_not_called()
 
     def test_mac_sampler_counts_private_benchmarks_without_publishing_their_runs(self):
         from telemetry import mac_clients

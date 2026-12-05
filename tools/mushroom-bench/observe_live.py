@@ -175,7 +175,8 @@ def main():
             parser.error('The requested Mac benchmark launcher is unavailable or does not own this report')
     if not ((report / 'live-view-enabled').is_file() or (report / 'restored-checkpoint.json').is_file()):
         parser.error('The native client has not advertised its viewport capture inbox')
-    if 'held-out' in report.parts or (report.parent / '.mushroom-private-benchmark').is_file():
+    if 'held-out' in report.parts or any((report.parent / marker).is_file() for marker in
+                                        ('.mushroom-private-benchmark', '.mushroom-text-only')):
         parser.error('Private benchmarks do not publish observer frames')
     if args.implementer_thread and not calibrated(args.qa_home):
         parser.error('Live routing requires a current passing calibration and a non-held-out disposable client')

@@ -14,7 +14,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials, mac_reattach_requests, run as run_benchmark
+from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
@@ -91,13 +91,14 @@ class AdmissionTests(unittest.TestCase):
                              host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
             definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertFalse(options['defer_to_gate'])
                 with self.assertRaisesRegex(TimeoutError, 'gate is first'):
                     admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)
                 mac_slot, mac_lease = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)[0]
                 with mac_lease:
                     self.assertEqual(mac_slot, 0)
-                return admit_workers(*arguments)
+                return admit_workers(*arguments, **options)
 
             def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
                 standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
@@ -159,7 +160,8 @@ class AdmissionTests(unittest.TestCase):
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
             events = []
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertTrue(options['defer_to_gate'])
                 if sample['available_gib'] == 7:
                     with self.assertRaises(TimeoutError):
                         admit_workers(*arguments)
@@ -351,6 +353,16 @@ class ClassifierTests(unittest.TestCase):
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_linux_report_selectors_keep_platform_in_result_path(self):
+        revision = '0123456789abcdef0123456789abcdef01234567'
+        results = Path('/bench/results')
+        with patch('bench.git', return_value=revision) as resolve:
+            for prefix in ('', 'baseline-', 'linux-', 'baseline-linux-'):
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(result_path(results, prefix + revision[:8]),
+                                     results / f'{prefix}{revision}.json')
+            resolve.assert_called_with('rev-parse', '--verify', revision[:8] + '^{commit}')
+
     def test_known_wilson_and_fisher_values(self):
         low, high = wilson95(3, 9)
         self.assertAlmostEqual(low, 0.1205838183869109)
@@ -464,15 +476,16 @@ class MacWorkerTests(unittest.TestCase):
             self.assertEqual(result['returncode'], 0)
             self.assertEqual(read_json(root / 'observer-launch.json')['pid'], 1002)
             self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
+            self.assertTrue(result['observer_handoff'])
 
     def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with patch('worker.subprocess.Popen') as launch:
-                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=False):
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=False):
                     launch.assert_not_called()
                 self.assertFalse((root / 'debug-view-launcher.log').exists())
-                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=True):
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=True):
                     launch.assert_called_once()
                 self.assertTrue((root / 'debug-view-launcher.log').is_file())
 
@@ -743,6 +756,38 @@ class WindowsTransportTests(unittest.TestCase):
 
 
 class AttemptImportTests(unittest.TestCase):
+    def test_linux_baseline_reuses_only_native_scores_with_the_matching_fixture_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            production, adapted = 'a' * 40, 'b' * 40
+            settings = {'display': 'nvidia', 'fps_cap': 60, 'heap_mib': 1792}
+            identity = {'revision': production, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite', 'chat_debug': True}
+            runs, cases = [], []
+            changes = ({}, {'revision': production}, {'display': 'xvfb'}, {'outcome': 'fail-harness'})
+            for seed, change in enumerate(changes, start=1):
+                case = f'seed-{seed}'
+                report = root / case
+                report.mkdir()
+                (report / 'status').write_text('failed', encoding='utf-8')
+                (report / 'controller.log').write_text('AssertionError [ERR_ASSERTION]: stuck\n', encoding='utf-8')
+                row = {'revision': adapted, 'host': 'linux', 'fixture': case, 'seed': seed,
+                       'fixture_sha256': None, 'returncode': 1, 'outcome': 'fail-bot', 'report': str(report),
+                       **settings, **change}
+                (report / 'source-build.txt').write_text(f"Revision {row['revision']}", encoding='utf-8')
+                runs.append(row)
+                cases.append((case, seed, None))
+            name = 'S4-blaze'
+            attempt = root / 'prior.json'
+            write_json(attempt, {**identity, 'segments': {name: {'runs': runs}}})
+            expected = {**identity, 'fixture_adapter': {
+                'segments': [name], 'runtime_revisions': {'base': adapted},
+            }}
+            resumed = import_trials([attempt], expected, {name: cases}, {name: {'pass': PASS}},
+                                    linux_settings=settings)
+            self.assertEqual([row['revision'] for row in resumed.values()], [adapted])
+            self.assertEqual(list(resumed), [(name, 'seed-1')])
+
     def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -35,8 +35,10 @@ def scenario_catalog(platform="", seed=None, scenario=None):
     if not available:
         return {"platform": platform, "seed": seed, "scenario": None}
 
+    version = catalog.get("selection_version", catalog["version"]) if scenario is None else catalog["version"]
+
     def pick(key, values):
-        digest = sha256(f"{catalog['version']}/{seed}/{key}".encode()).digest()
+        digest = sha256(f"{version}/{seed}/{key}".encode()).digest()
         return values[int.from_bytes(digest[:8], "big") % len(values)]
 
     case = pick("case", available)

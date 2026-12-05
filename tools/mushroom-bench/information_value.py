@@ -7,6 +7,7 @@ from math import log2
 from pathlib import Path
 import sqlite3
 
+from regression_guards import END_ENTRY, END_ENTRY_SPOT_CHECK_SECONDS
 from results import normalize_category, wilson95
 
 
@@ -19,6 +20,10 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS qa_sample (
     run_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, lane TEXT NOT NULL,
     inputs TEXT NOT NULL, intent TEXT NOT NULL, purpose TEXT, started REAL NOT NULL,
     settled_at_start INTEGER NOT NULL, outcome TEXT, finished TEXT, category TEXT, report TEXT
+);
+CREATE TABLE IF NOT EXISTS qa_sample_world (
+    run_id TEXT PRIMARY KEY REFERENCES qa_sample(run_id),
+    identity TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS qa_sample_fingerprint ON qa_sample(fingerprint, started);
 CREATE INDEX IF NOT EXISTS qa_sample_lane ON qa_sample(lane, intent, started);
@@ -86,7 +91,15 @@ def heartbeat_ready(db, lane, at):
     return last is None or at >= last + HEARTBEAT_SECONDS
 
 
-def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None):
+def end_entry_spot_check_ready(db, lane, at):
+    last = db.execute(
+        """SELECT max(started) FROM qa_sample WHERE lane=?
+           AND json_extract(inputs, '$.scenario')=?""", (lane, END_ENTRY)
+    ).fetchone()[0]
+    return last is None or at >= last + END_ENTRY_SPOT_CHECK_SECONDS
+
+
+def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=None, priority=None):
     """Check the policy and account for the run before committing a slot."""
     if intent not in ('routine', 'heartbeat', 'soak', 'gate'):
         raise ValueError('Unknown QA run intent')
@@ -99,14 +112,23 @@ def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None):
             return False
     key = fingerprint(inputs)
     stats = history(db, key)
-    if intent == 'routine' and stats['settled']:
+    end_entry = inputs['scenario'] == END_ENTRY
+    faded = priority is not None and priority.faded
+    if intent == 'routine' and (stats['settled'] or faded or end_entry and not (priority and priority.churn)):
         return False
-    if intent == 'heartbeat' and (not stats['settled'] or stats['known_failure']
-                                  or not heartbeat_ready(db, inputs['lane'], at)):
-        return False
+    if intent == 'heartbeat':
+        lane = inputs['lane']
+        if stats['known_failure'] or not heartbeat_ready(db, lane, at):
+            return False
+        if end_entry and not end_entry_spot_check_ready(db, lane, at):
+            return False
+        if not end_entry and not stats['settled'] and not (faded and priority.spot_due):
+            return False
     changed = db.execute('INSERT INTO qa_sample VALUES (?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL) ON CONFLICT DO NOTHING',
                          (run, key, inputs['lane'], json.dumps(inputs, sort_keys=True), intent, purpose, at,
-                          int(stats['settled']))).rowcount
+                         int(stats['settled'] or faded))).rowcount
+    if changed and world:
+        db.execute('INSERT INTO qa_sample_world VALUES (?, ?)', (run, world))
     return changed == 1
 
 
@@ -129,4 +151,5 @@ def finish(db, run, outcome, finished, report, *, reason=None, kind=None):
         db.execute('''INSERT INTO run (id,revision,segment,fixture,source,outcome,category,report,finished_at)
                       VALUES (?,?,?,?,'scheduled-qa',?,?,?,?) ON CONFLICT DO NOTHING''',
                    (run, inputs['mod_build'], inputs['scenario'], inputs['fixture'],
-                    'fail-mushroom' if kind == 'mushroom' else 'fail-harness', category, str(report), finished))
+                    {'mushroom': 'fail-mushroom', 'bot': 'fail-bot'}.get(kind, 'fail-harness'),
+                    category, str(report), finished))

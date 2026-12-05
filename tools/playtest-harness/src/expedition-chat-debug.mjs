@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { open, readFile } from 'node:fs/promises';
+import { appendFile, open, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -7,7 +7,30 @@ import { pathToFileURL } from 'node:url';
 const historyBytes = 32_768;
 const recentMillis = 90_000;
 const intervalMillis = 6_000;
+const avatarInterval = 42_000;
 const rulesEvents = new Set(['Objective', 'Run', 'Decision', 'Action', 'Result', 'Fortress', 'Status', 'Scouting']);
+
+const captions = [
+  [/creeper/i, ["Creeper. Nope, nope, nope.", "I’m taking a few very confident steps backward.", "That green thing can keep the path."]],
+  [/lava|f(ell|all)|died/i, ["I meant to test the floor. It failed.", "I would like to undo the last five seconds.", "Mushroom, please tell them I planned that."]],
+  [/tunnel|quarry|mine|pickaxe/i, ["I’m going in. If the mountain objects, I’ll dig a suggestion box.", "I came for ore. The mountain seems to have other plans.", "I’m calling this tunnel a renovation."]],
+  [/mushroom|companion|dog/i, ["Come on, Mushroom. You’re the sensible one.", "Mushroom, I’m very glad you’re on my team.", "I checked with Mushroom. The official answer was a tail wag."]],
+  [/record|belt|success|completed/i, ["I did it. Mushroom is available for autographs.", "New best. I’m going to pretend that was easy.", "I’m putting that one on the highlight reel."]],
+];
+
+export function avatarCaption(log, now, previous) {
+  for (let index = log.length - 1; index >= 0; index--) {
+    const match = /^\[([^\]]+)\] (Objective|Decision|Result|Action) \| (.+)$/.exec(log[index]);
+    const at = Date.parse(match?.[1]);
+    if (!(now >= at && now - at < recentMillis)) continue;
+    const bank = captions.find(([pattern]) => pattern.test(match[3]))?.[1];
+    if (bank) {
+      const start = Math.floor(at / 1000) % bank.length;
+      return [...bank.slice(start), ...bank.slice(0, start)].find(line => line !== previous);
+    }
+  }
+  return null;
+}
 
 async function tail(path) {
   const file = await open(path, 'r').catch(error => {
@@ -116,25 +139,50 @@ async function run(report, configPath) {
   const owner = await readFile(ownerPath, 'utf8');
   assert.ok(owner.length);
   const launch = await readFile(join(report, 'campaign-launch'), 'utf8');
-  assert.match(launch, /^mode=(assisted|fresh|restore)\r?\n/m);
+  assert.match(launch, /^mode=(assisted|fresh|restore|staged)\r?\n/m);
   const active = async () => ['ready', 'held'].includes((await readFile(join(report, 'status'), 'utf8')).trim())
     && await readFile(ownerPath, 'utf8') === owner;
+  for (let attempt = 0; attempt < 30 && !await active(); attempt++) {
+    const state = (await readFile(join(report, 'status'), 'utf8')).trim();
+    if (['failed', 'finished', 'victory'].includes(state)) return;
+    await setTimeout(1000);
+  }
+  if (!await active()) return;
   const send = await connect(configPath, join(report, 'game.log'));
   const sent = new Map();
   let welcome = true;
+  let lastAvatarAt = 0;
+  let lastCaption = null;
   while (await active()) {
     const [log, reviews] = await Promise.all([
       tail(join(report, 'playtest.log')), tail(join(report, 'expedition-review-decisions.jsonl')),
     ]);
+    const now = Date.now();
+    const relay = latestDebugMessages(log, reviews, now);
+    const avatarDue = now - lastAvatarAt >= avatarInterval;
+    const fallback = avatarDue && !relay.some(([source]) => source === 'Avatar')
+      ? avatarCaption(log, now, lastCaption) : null;
+    if (fallback) relay.unshift(['Avatar', chatLine('Avatar', fallback)]);
     const message = welcome ? ['QA', `[QA] ${basename(report)}. Press T for the debug chat history.`]
-      : latestDebugMessages(log, reviews, Date.now()).find(([source, line]) => sent.get(source) !== line);
+      : relay.find(([source, line]) => (source !== 'Avatar' || avatarDue) && sent.get(source) !== line);
     if (message) {
       const [source, line] = message;
       if (!await active()) break;
       // Record the attempt before I/O so a delayed receipt cannot cause duplicate chat.
       sent.set(source, line);
       welcome = false;
-      await send(line).catch(error => console.error(`[expedition chat] ${error.message}`));
+      if (source === 'Avatar') {
+        lastAvatarAt = now;
+        if (fallback) lastCaption = fallback;
+      }
+      try {
+        await send(line);
+        if (source === 'Avatar' || source === 'Companion') {
+          await appendFile(join(report, 'narration.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), source, line }) + '\n');
+        }
+      } catch (error) {
+        console.error(`[expedition chat] ${error.message}`);
+      }
     }
     await setTimeout(intervalMillis);
   }

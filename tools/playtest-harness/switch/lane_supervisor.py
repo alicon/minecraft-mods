@@ -22,7 +22,7 @@ from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
-from retail_host import WINDOWS_QA_LEASE_WAIT, windows_desktop_blocker
+from retail_host import WINDOWS_BOOT_ON_DEMAND, WINDOWS_QA_LEASE_WAIT, windows_boot_on_demand, windows_desktop_blocker
 from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
@@ -344,12 +344,15 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unava
 def tick(config, runtime):
     status_path = runtime / "status.json"
     scheduler_path = runtime / "rotation.json"
+    windows_offline = windows_boot_on_demand(runtime.parent)
 
     def report_state(status, reason, **details):
         stamp = datetime.now(timezone.utc).isoformat()
         if status == "running":
             details["pid"] = os.getpid()
         fields = {"status": status, "reason": reason, **details}
+        if windows_offline:
+            fields["windows_retail"] = WINDOWS_BOOT_ON_DEMAND
         previous = read_json(status_path)
         atomic_json(status_path, {**fields, "observed_at": stamp})
         if not config.get("information_value") or fields != {key: value for key, value in previous.items() if key != "observed_at"}:
@@ -367,7 +370,8 @@ def tick(config, runtime):
     outcomes = state.get("outcomes", {})
     learning = None
     heartbeat = None
-    skipped = ()
+    unavailable_hosts = (RETAIL_PAIR,) if windows_offline else ()
+    skipped = unavailable_hosts
     if config.get("information_value"):
         from lane_information import SwitchInformation, case_inputs, gameplay_digest
 
@@ -387,7 +391,7 @@ def tick(config, runtime):
             if old and learning.changed(case['id'], old):
                 old['retry_at'] = 0
         ready = {case['id'] for case in configured if scenario_ready(case, outcomes.get(case['id'], {}), now)}
-        allowed, heartbeat = learning.allowed((), outcomes, ready)
+        allowed, heartbeat = learning.allowed(unavailable_hosts, outcomes, ready)
         if heartbeat in outcomes and outcomes[heartbeat].get('status') == 'passed':
             outcomes[heartbeat]['retry_at'] = 0
         skipped = tuple(name for name in learning.cases if name not in allowed)
@@ -405,7 +409,7 @@ def tick(config, runtime):
                      attempts=rig.get("attempts"))
         return
     retail = next((case for case in config["scenarios"] if case["id"] == RETAIL_PAIR), None)
-    desktop_blocker = None
+    desktop_blocker = WINDOWS_BOOT_ON_DEMAND if windows_offline else None
     if retail and RETAIL_PAIR not in skipped and (scenario_ready(retail, outcomes.get(RETAIL_PAIR, {}), now)
                    or (config.get("mission_jobs") and outcomes.get(RETAIL_PAIR, {}).get("status") == "passed")):
         desktop_blocker = windows_desktop_blocker(runtime.parent)
@@ -551,9 +555,13 @@ def tick(config, runtime):
         if result.get("lan_transport_exhausted"):
             state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
-            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
-            max_rig_backoff = 3600 if learning else 900
-            delay = min(max_rig_backoff, 60 * 2 ** min(attempts - 1, 6 if learning else 4))
+            if learning:
+                # The same unavailable rig can surface different symptoms on successive probes.
+                attempts = rig.get("attempts", 0) + 1
+                delay = min(3600, 300 * 2 ** min(attempts - 1, 4))
+            else:
+                attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+                delay = min(900, 60 * 2 ** min(attempts - 1, 4))
             state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
             atomic_json(scheduler_path, state)
             report_state("cooldown", result["reason"], run=result["run"],
