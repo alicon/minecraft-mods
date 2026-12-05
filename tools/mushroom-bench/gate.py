@@ -17,7 +17,7 @@ FIRST_LOOK_SIGNIFICANCE = 0.01
 DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
-                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
+                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view')
 DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True}
 
 
