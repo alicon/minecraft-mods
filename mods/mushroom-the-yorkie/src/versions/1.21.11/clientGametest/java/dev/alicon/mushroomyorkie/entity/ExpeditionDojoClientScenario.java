@@ -122,6 +122,8 @@ final class ExpeditionDojoClientScenario {
 				String state = Files.readString(status).trim();
 				if ("failed".equals(state)) throw new AssertionError("The dojo controller failed on try " + n);
 				if (waited >= TRY_TIMEOUT_TICKS) throw new AssertionError("The dojo controller did not finish try " + n);
+				// Live frames for Multiverse and the watcher (#311).
+				ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 				context.waitTicks(5);
 				waited += 5;
 			}

@@ -100,7 +100,15 @@ async function runTry(key, params, arm, level = 1) {
   }
   const arena = JSON.parse(arenaText);
   const started = Date.now();
-  const outcome = await runDrill(action, arena, params);
+  let outcome;
+  try {
+    outcome = await runDrill(action, arena, params);
+  } catch (error) {
+    // A flaky observation (no position mid-teleport, say) voids this try and so its pair; keep the session.
+    await say(`Try ${attempt} on arena ${key} voided: ${error?.message ?? error}`);
+    await writeFile(donePath, 'voided');
+    return null;
+  }
   const row = {
     at: new Date().toISOString(), drill, mode, label, arm, try: attempt, arena: arena.arena ?? key,
     level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog,
