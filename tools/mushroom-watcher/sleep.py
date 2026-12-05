@@ -13,6 +13,7 @@ Lessons live in QA_HOME/brain/lessons.json; games already slept on in QA_HOME/br
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -20,9 +21,18 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
-QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
+def qa_home():
+    if override := os.environ.get('MUSHROOM_QA_HOME'):
+        return Path(override).expanduser()
+    if sys.platform == 'linux':
+        return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'MushroomQA'
+    return Path.home() / 'Library/Application Support/MushroomQA'
+
+
+QA_HOME = qa_home()
 BRAIN = QA_HOME / 'brain'
 LESSONS = BRAIN / 'lessons.json'
+PEER_LESSONS = BRAIN / 'peer-lessons.json'
 SLEPT = BRAIN / 'slept.json'
 MAX_LESSONS = 40
 DEATH = re.compile(r'\] Player0 (.+)$')
@@ -68,6 +78,8 @@ def save(path, value):
 
 def rung_of(report):
     parts = report.parts
+    if report.parent.name == 'reports' and report.parents[2].name == 'jobs':
+        return load(report.parents[1] / 'request.json', {}).get('segment') or '?'
     return parts[-4] if len(parts) >= 4 else '?'
 
 
@@ -113,13 +125,20 @@ def digest(report):
 
 
 def finished_games(slept):
-    for status in QA_HOME.glob('bench/runs/*/*/*/*/expedition-survival.*/status'):
+    layouts = (
+        'bench/runs/*/*/*/*/expedition-survival.*/status',
+        'bench/jobs/*/reports/expedition-survival.*/status',
+    )
+    for status in (status for layout in layouts for status in QA_HOME.glob(layout)):
         report = status.parent
         try:
             state = status.read_text().strip()
         except OSError:
             continue
-        if state not in ('ready', 'starting') and str(report) not in slept and (report / 'actions.jsonl').exists():
+        # An actual watcher trace is the training-lane opt-in. Gate receipts keep their watcher off.
+        if (state not in ('ready', 'starting') and str(report) not in slept
+                and (report / 'actions.jsonl').is_file() and (report / 'watcher.jsonl').is_file()
+                and not (report / 'watcher-disabled').exists()):
             yield report
 
 
@@ -158,12 +177,16 @@ WORD = re.compile(r'[a-z]+')
 def recall(rung='', situation='', limit=6):
     """The lessons that fit this game: general ones plus any whose situation shares words with the rung or
     what's happening now. Most-backed first."""
-    lessons = load(LESSONS, [])
+    lessons = load(LESSONS, []) + load(PEER_LESSONS, [])
     context = set(WORD.findall(f'{rung} {situation}'.lower().replace('-', ' ')))
     def fits(lesson):
         when = set(WORD.findall(str(lesson.get('when', '')).lower()))
         return 'any' in when or bool(when & context)
-    chosen = sorted((l for l in lessons if fits(l)), key=lambda l: -(l.get('seen') or 0))[:limit]
+    ranked = sorted((l for l in lessons if fits(l)), key=lambda l: -(l.get('seen') or 0))
+    distinct = {}
+    for lesson in ranked:
+        distinct.setdefault(' '.join(WORD.findall(lesson['lesson'].lower())), lesson)
+    chosen = list(distinct.values())[:limit]
     return '\n'.join(f"- ({l.get('when')}) {l.get('lesson')}" for l in chosen)
 
 
