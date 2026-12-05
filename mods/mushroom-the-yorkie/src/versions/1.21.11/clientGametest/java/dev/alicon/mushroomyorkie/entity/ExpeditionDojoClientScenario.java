@@ -174,7 +174,7 @@ final class ExpeditionDojoClientScenario {
 				String biome = server.computeOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					return minecraft.overworld().getBiome(owner.blockPosition()).unwrapKey()
-							.map(biome -> biome.identifier().toString()).orElse("unknown");
+							.map(biomeKey -> biomeKey.identifier().toString()).orElse("unknown");
 				});
 				layout.addProperty("biome", biome);
 			}
