@@ -5,8 +5,8 @@
 
 Every couple of seconds it grabs a frame through the in-game frame inbox. Every --every seconds, or
 right away when the action log shows the bot bumping the same block again, it sends the latest frames
-and recent actions to a fast vision model. The reply (what it noticed, plus a one-liner in the bot's
-voice) is appended to REPORT/watcher.jsonl and printed.
+and recent actions to a fast vision model. Observations go to REPORT/watcher.jsonl. Spoken thoughts
+go to REPORT/watcher-narration.jsonl for the HUD and live views.
 
 The OpenAI key comes from OPENAI_API_KEY, or else the macOS keychain item "mushroom-watcher".
 """
@@ -41,11 +41,13 @@ around doing nothing is itself worth calling out, sarcastically): walking into t
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
 
-Vary your jokes; never reuse the wording of a recent line.
+Think out loud as the player. Say what you're trying now, what you're considering next, or how
+the last move went. A quick aside or a joke to Mushroom is welcome. Use the visible situation and
+actions for context. Vary the wording, and never repeat one of the recent thoughts.
 
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
- "line": "one short funny line in the bot's own first-person voice about what's happening (max 20 words)",
+ "line": "one first-person thought about what's happening, aim for 8 words or fewer",
  "suggestion": "one concrete thing it should do instead, or empty"}"""
 
 
@@ -114,42 +116,17 @@ def nudge(report, verdict):
     return True
 
 
-SAY_PREFIX = 'Says · '
-SAY_SECONDS = 60
-
-
-def show_on_hud(report, line):
-    """Put the spoken line under the HUD's own lines. The game rereads debug-view.json every couple of
-    seconds and the controller rewrites it as it goes, so this is re-applied each loop while the line is fresh."""
-    path = report / 'debug-view.json'
-    try:
-        view = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return
-    if not isinstance(view, list):
-        return
-    rest = [entry for entry in view if not str(entry).startswith(SAY_PREFIX)]
-    # Second slot: the HUD gives its first two entries two wrapped lines each, the rest one.
-    wanted = rest[:1] + [SAY_PREFIX + line] + rest[1:]
-    if wanted == view:
-        return
-    temporary = path.with_name(f'.{path.name}.watcher')
-    try:
-        temporary.write_text(json.dumps(wanted))
-        temporary.replace(path)
-    except OSError:
-        pass
-
-
-def small_jpeg(png):
-    """Shrink a frame to 768 px wide JPEG so a burst stays fast and cheap."""
+def model_frame(png):
+    """Use native PNG when the platform has no bundled image converter."""
+    if sys.platform != 'darwin':
+        return 'image/png', png
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / 'f.png'
         target = Path(folder) / 'f.jpg'
         source.write_bytes(png)
         subprocess.run(['sips', '-Z', '768', '-s', 'format', 'jpeg', '-s', 'formatOptions', '60',
                         str(source), '--out', str(target)], capture_output=True)
-        return target.read_bytes() if target.exists() else None
+        return ('image/jpeg', target.read_bytes()) if target.exists() else ('image/png', png)
 
 
 def recent_actions(report, limit=25):
@@ -182,11 +159,13 @@ def bumping(actions):
     return [spot for spot, count in hits.items() if count >= 3]
 
 
-def ask(model, key, frames, actions):
-    content = [{'type': 'text', 'text': PROMPT + '\n\nRecent actions (oldest first; dojo_try rows are normal drill bookkeeping, not a loop):\n' + json.dumps(actions)[:6000]}]
-    for jpeg in frames:
+def ask(model, key, frames, actions, recent_thoughts):
+    context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    context += '\nRecent actions (oldest first; dojo_try is routine bookkeeping):\n' + json.dumps(actions)[:6000]
+    content = [{'type': 'text', 'text': PROMPT + context}]
+    for mime, pixels in frames:
         content.append({'type': 'image_url', 'image_url': {
-            'url': 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode(), 'detail': 'low'}})
+            'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
     body = json.dumps({'model': model, 'messages': [{'role': 'user', 'content': content}],
                        'response_format': {'type': 'json_object'},
                        # Real time matters more than deep thought here.
@@ -207,8 +186,8 @@ def main():
     parser.add_argument('--frames', type=int, default=4)
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
     parser.add_argument('--once', action='store_true', help='one look, then exit')
-    parser.add_argument('--min-gap', type=float, default=30, help='seconds between spoken lines')
-    parser.add_argument('--reminder', type=float, default=90, help='speak again about the same trouble after this long')
+    parser.add_argument('--min-gap', type=float, default=12, help='seconds between spoken lines')
+    parser.add_argument('--reminder', type=float, default=26, help='speak again about the same trouble after this long')
     args = parser.parse_args()
     key = api_key()
     report = args.report or latest_report()
@@ -221,14 +200,12 @@ def main():
     seen_bumps = set()
     spoke_at = -1e9
     spoke_kinds = frozenset()
-    saying, say_until = '', 0.0
+    recent_thoughts = deque(maxlen=3)
     stuck_looks, nudged_at = 0, -1e9
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
-            jpeg = small_jpeg(png)
-            if jpeg:
-                frames.append(jpeg)
+            frames.append(model_frame(png))
         actions = recent_actions(report)
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every
@@ -236,7 +213,7 @@ def main():
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
             try:
-                verdict, seconds = ask(args.model, key, list(frames), actions)
+                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -251,20 +228,16 @@ def main():
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
-            line = ' '.join(str(verdict.get('line', '')).split())[:160]
+            line = verdict.get('line')
+            line = ' '.join(line.split())[:160] if isinstance(line, str) else ''
             kinds = frozenset(str(n.get('kind', '')) for n in verdict.get('noticed', []) if n.get('stuck'))
-            # Look often, speak rarely: only something new, or a reminder when the same trouble drags on.
-            since = time.monotonic() - spoke_at
-            fresh = kinds and not (kinds & spoke_kinds)
-            if line and (fresh and since >= args.min_gap or since >= args.reminder):
-                spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
+            now = time.monotonic()
+            gap = args.reminder if kinds & spoke_kinds else args.min_gap
+            if line and now - spoke_at >= gap and line.casefold() not in {s.casefold() for s in recent_thoughts}:
+                spoke_at, spoke_kinds = now, kinds
+                recent_thoughts.append(line)
                 with open(report / 'watcher-narration.jsonl', 'a') as log:
                     log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
-                # Pins older than the watcher-narration HUD read only playtest.log (chat) and debug-view.json.
-                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-                with open(report / 'playtest.log', 'a') as log:
-                    log.write(f'[{stamp}] Avatar | {line}\n')
-                saying, say_until = line, time.monotonic() + SAY_SECONDS
             stuck_looks = stuck_looks + 1 if any(n.get('stuck') for n in verdict.get('noticed', [])) else 0
             if (stuck_looks >= NUDGE_LOOKS and time.monotonic() - nudged_at >= NUDGE_GAP and log_agrees(report)
                     and nudge(report, verdict)):
