@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { AGILITY, steerToward } from './expedition-agility.mjs';
 
 export const PARKOUR_SPACE = Object.freeze({
@@ -46,7 +47,9 @@ export function parkourPulse(pose, station, params) {
   }
   if (station.kind === 'water-drop') return { target: land, gait: { ...base, ticks: 2 } };
   const jump = toLip <= params.jumpAt;
-  const target = station.kind === 'corner' && !jump ? launch : land;
+  // Aim past takeoff so a corner approach does not turn back at the launch block's center.
+  const target = station.kind === 'corner' && !jump
+    ? { x: launch.x + ax * 0.75, z: launch.z + az * 0.75 } : land;
   return { target, gait: { ...base, ticks: jump ? params.jumpPulse : toLip < 1.25 ? 1 : params.cruiseTicks, sprint, jump } };
 }
 
@@ -66,7 +69,7 @@ export async function parkourTry(action, arena, overrides, { readState, say }) {
     if (state.completed) {
       finishTick ??= state.ticks;
       if (!arena.dog_variant || state.dog_cleared === total || state.ticks - finishTick >= DOG_WAIT) break;
-      await action('move', { ticks: 5 });
+      await wait(150);
     } else {
       const pose = await action('observe');
       if (!pose?.inWorld || !pose.position || pose.dead) throw new Error('Parkour player lost the live world');

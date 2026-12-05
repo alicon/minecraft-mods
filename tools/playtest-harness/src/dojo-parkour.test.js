@@ -33,3 +33,14 @@ test('shared steering faces the travel direction for jumps and natural walks', a
   await steerToward(action, pose, target, { jump: true });
   assert.deepEqual(actions.at(-1).args, { forward: true, yaw: -90, ticks: 4, jump: true });
 });
+
+test('a corner approach keeps travelling past the launch block center', async () => {
+  const { parkourPulse } = await import('./dojo-parkour.mjs');
+  const { AGILITY } = await import('./expedition-agility.mjs');
+  const corner = { kind: 'corner', launch: [5.5, 280, 0.5], land: [8.5, 280, 1.5] };
+  const pulse = x => parkourPulse({ position: { x, y: 280, z: 0.5 }, onGround: true }, corner, AGILITY);
+  assert.ok(pulse(5.6).target.x > 5.6);
+  assert.equal(pulse(5.6).target.z, 0.5);
+  assert.equal(pulse(5.8).target.z, 1.5);
+  assert.equal(pulse(5.8).gait.jump, true);
+});

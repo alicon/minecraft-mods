@@ -15,6 +15,8 @@ def parkour_samples(payload, revision, host, profile):
     samples = {}
     for line in payload.splitlines():
         row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError('A parkour receipt must be a JSON object')
         if (row.get('source_revision') != revision or row.get('platform') != host
                 or row.get('drill') != 'parkour' or row.get('arm') != 'fixed'
                 or row.get('origin') != 'assisted' or row.get('dogVariant') is not False
