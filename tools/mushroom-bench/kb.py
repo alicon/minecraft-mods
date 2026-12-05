@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS category (
 CREATE TABLE IF NOT EXISTS decision (
     id INTEGER PRIMARY KEY, at TEXT, decision TEXT, why TEXT, supersedes INT
 );
+CREATE TABLE IF NOT EXISTS gate_generation (
+    generation INTEGER PRIMARY KEY, receipt_sha256 TEXT NOT NULL UNIQUE,
+    at TEXT NOT NULL, candidate TEXT NOT NULL, base TEXT NOT NULL, host TEXT NOT NULL,
+    verdict TEXT NOT NULL, reason TEXT NOT NULL, receipt TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hypothesis (
     id INTEGER PRIMARY KEY, claim TEXT, experiment TEXT, result TEXT, status TEXT,
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
@@ -100,6 +105,7 @@ def record_gate_result(qa_home, path, receipt):
         raise ValueError('The gate file path must match the candidate revision')
 
     with writer(qa_home / KNOWLEDGE_DATABASE, timeout=10) as db:
+        record_gate_generation(db, path, receipt)
         if receipt['verdict'] == 'PASS':
             decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
             why = f'{receipt["reason"]}. Gate file {path}.'
@@ -107,6 +113,15 @@ def record_gate_result(qa_home, path, receipt):
                 SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
                        (receipt['at'], decision, why, decision))
         return fix_attempts.record_attempts(db, path, receipt)
+
+
+def record_gate_generation(db, path, receipt):
+    digest = hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    db.execute('''INSERT INTO gate_generation
+        (receipt_sha256, at, candidate, base, host, verdict, reason, receipt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_sha256) DO NOTHING''',
+               (digest, receipt['at'], receipt['candidate'], receipt['base'], receipt['host'],
+                receipt['verdict'], receipt['reason'], str(path)))
 
 
 def record_gate_permission(qa_home, path, receipt):
