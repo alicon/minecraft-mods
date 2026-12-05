@@ -160,7 +160,7 @@ let id = 0;
 let lastPlayer;
 let companion;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery(playerAction, baritoneClient('Codex Expedition Survival'),
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'),
     (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })))
   : null;
 let recoveringWalk = false;
