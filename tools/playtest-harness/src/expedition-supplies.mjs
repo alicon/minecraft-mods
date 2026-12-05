@@ -9,7 +9,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, hold, ironDepartureSupplies, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -1984,10 +1984,31 @@ async function playExpedition(start, stage, continued, takeover) {
           await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
             : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
         }
+        const ironPolicy = { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
+          makeExpeditionSword: huntBlazes && !full };
+        const departureStock = await action('get_inventory');
+        if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length
+            && !ironOreAlreadyEarned(departureStock, ironPolicy)) {
+          const before = ironDepartureSupplies(departureStock, ironPolicy);
+          let after = before;
+          let newGround = 0;
+          let foodChange = 0;
+          if (!before.ready) {
+            const tiles = new Set(groundedScoutingTrail(await recentActions()).map(String));
+            const owner = await action('observe');
+            await narrate('Objective', 'Stock the wood and fuel for the iron kit before descending.');
+            await restockWood(before.planksToStock);
+            after = ironDepartureSupplies(await action('get_inventory'), ironPolicy);
+            const afterTiles = new Set(groundedScoutingTrail(await recentActions()).map(String));
+            newGround = [...afterTiles].filter(tile => !tiles.has(tile)).length;
+            foodChange = (await action('observe')).food - owner.food;
+          }
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_departure_supplies',
+            before, after, newGround, foodChange }));
+          assert.ok(after.ready, 'Could not collect a reachable log for more planks');
+        }
         // An optional sword upgrade must not make a ready portal kit retrace camp.
-        await earnIronKit(action, craft, checkpoint.camp,
-          { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
-            makeExpeditionSword: huntBlazes && !full });
+        await earnIronKit(action, craft, checkpoint.camp, ironPolicy);
         await saveIronPickaxe();
         await saveFilledBucket();
       }

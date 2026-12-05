@@ -4941,6 +4941,33 @@ function ironKitPlan(inventory, policy) {
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
+export function ironDepartureSupplies(inventory, policy = {}) {
+  const { recipes, requiredOre } = ironKitPlan(inventory, policy);
+  const reservePickaxe = inventory.slots.filter(stack => [STONE_PICKAXE, IRON_PICKAXE].includes(stack.id)
+    && durability(stack) > PICKAXE_EXIT_RESERVE).length < 2 && requiredOre > 0;
+  const sticks = ironKitSticks(recipes) + 2 * Number(reservePickaxe);
+  const stickPlanks = Math.ceil(Math.max(0, sticks - count(inventory, 'minecraft:stick')) / 4) * 2;
+  const shieldPlanks = recipes.some(([item]) => item === SHIELD) ? 6 : 0;
+  const tablePlanks = (recipes.length || reservePickaxe) && !count(inventory, 'minecraft:crafting_table') ? 4 : 0;
+  const recipePlanks = stickPlanks + shieldPlanks + tablePlanks;
+  const bundles = inventory.slots.filter(stack => stack.id.endsWith('_planks'));
+  const planks = bundles.reduce((total, stack) => total + stack.count, 0);
+  const fuelPlanks = planksForIron(requiredOre);
+  const canMakeCharcoal = requiredOre <= 8 && inventory.slots.some(stack => stack.id.endsWith('_log') && stack.count);
+  const carriedFuel = requiredOre ? carriedIronFuel(inventory, requiredOre, recipePlanks) : 'none-needed';
+  const fuel = carriedFuel ?? (canMakeCharcoal && planks >= recipePlanks + 1 ? 'charcoal-from-log' : null);
+  const samePlanks = Math.max(0, ...bundles.map(stack => stack.count));
+  const planksToStock = fuel ? recipePlanks
+    : Math.max(recipePlanks + fuelPlanks, planks + Math.max(0, fuelPlanks - samePlanks));
+  return { planks, recipePlanks, planksToStock, fuel, ready: planks >= recipePlanks && fuel !== null,
+    requiredOre, reservePickaxe };
+}
+
+function ironKitSticks(recipes) {
+  return recipes.reduce((total, [item]) => total + (
+    item === IRON_PICKAXE ? 2 : Number(item === IRON_SWORD || item === STONE_SWORD)), 0);
+}
+
 async function placeIronFurnace(action, toward, avoidColumns) {
   const visited = [];
   const rejected = new Set();
@@ -5002,9 +5029,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   { packFieldWorkbench, restockIronWood, furnaceToward = workbench } = {}) {
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
-  const sticks = recipes.reduce((total, [item]) => total + (
-    item === IRON_PICKAXE ? 2 : Number(item === IRON_SWORD || item === STONE_SWORD)), 0);
-  const needsSticks = count(inventory, 'minecraft:stick') < sticks;
+  const needsSticks = count(inventory, 'minecraft:stick') < ironKitSticks(recipes);
   const shieldPlanks = hasShieldRecipe ? 6 : 0;
   const stickPlanks = needsSticks ? 2 : 0;
   const { wood } = quarryCraftingSupplies(inventory);
