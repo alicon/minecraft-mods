@@ -31,7 +31,11 @@ export function recordTry(report, attempt) {
       await new Promise(resolve => setTimeout(resolve, FRAME_MS));
     }
   };
-  const running = tick();
+  // Frames can land after a try's recording stopped; sweep earlier tries' leftovers before starting.
+  const swept = readdir(frames).then(names => Promise.all(names
+    .filter(name => name.startsWith('50-dojo-try-') && !name.startsWith(prefix))
+    .map(name => rm(join(frames, name), { force: true })))).catch(() => {});
+  const running = swept.then(tick);
   return {
     async stop() {
       stopped = true;
