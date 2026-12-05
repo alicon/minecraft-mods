@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Skill dojo (#301) session runner and summary.
+
+  dojo.py run --state DIR [--mode anneal|fixed] [--tries 120] [--sessions 1] [--port 47301] [--params JSON]
+  dojo.py summary --state DIR
+
+A session is one client launch of the `dojo` stage. In anneal mode the optimizer state lives in
+DIR/state.json, so later sessions (on any host that can read it) continue the same search.
+Every try is appended to DIR/results.jsonl.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
+DEFAULT_JAR = QA_HOME / 'mac-runtime' / 'mc-agent-mcp-combat-response-dev.jar'
+BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
+
+
+def belt(score):
+    return [name for name, floor in BELTS if (score or 0) >= floor][-1]
+
+
+def run(args):
+    state_dir = Path(args.state).resolve()
+    state_dir.mkdir(parents=True, exist_ok=True)
+    reports = state_dir / 'reports'
+    reports.mkdir(exist_ok=True)
+    inbox = Path(tempfile.mkdtemp(prefix='dojo-inbox-'))
+    env = {
+        **os.environ,
+        'MUSHROOM_EXPEDITION_STAGE': 'dojo',
+        'MUSHROOM_EXPEDITION_BRIDGE_PORT': str(args.port),
+        'MUSHROOM_EXPEDITION_REPORT_ROOT': str(reports),
+        # Keep dojo sessions away from the live repair inbox.
+        'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(inbox),
+        'MUSHROOM_EXPEDITION_CLIENT_FPS': str(args.fps),
+        'MUSHROOM_DOJO_DRILL': args.drill,
+        'MUSHROOM_DOJO_MODE': args.mode,
+        'MUSHROOM_DOJO_TRIES': str(args.tries),
+        'MUSHROOM_DOJO_STATE': str(state_dir / 'state.json'),
+        'MUSHROOM_DOJO_BATCH': str(args.batch),
+    }
+    if args.params:
+        env['MUSHROOM_DOJO_PARAMS'] = args.params
+    if args.label:
+        env['MUSHROOM_DOJO_LABEL'] = args.label
+    failures = 0
+    for session in range(args.sessions):
+        # A fresh world seed per session keeps terrain variety high; arenas are keyed within it.
+        seed = args.seed + session if args.seed else int.from_bytes(os.urandom(3), 'big')
+        env['MUSHROOM_EXPEDITION_SEED'] = str(seed)
+        env['MUSHROOM_DOJO_SEED'] = str(seed)
+        print(f'dojo session {session + 1}/{args.sessions} seed={seed} mode={args.mode}', flush=True)
+        before = set(reports.iterdir())
+        code = subprocess.call(['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(args.jar)], cwd=ROOT, env=env)
+        for report in sorted(set(reports.iterdir()) - before):
+            results = report / 'dojo-results.jsonl'
+            if results.exists():
+                with open(state_dir / 'results.jsonl', 'a') as out:
+                    for line in results.read_text().splitlines():
+                        row = json.loads(line)
+                        row.update(session_seed=seed, report=report.name)
+                        out.write(json.dumps(row) + '\n')
+        if code != 0:
+            failures += 1
+            print(f'dojo session exited {code}', file=sys.stderr, flush=True)
+            if failures >= 3:
+                break
+        summary(argparse.Namespace(state=str(state_dir)))
+    shutil.rmtree(inbox, ignore_errors=True)
+    return 1 if failures else 0
+
+
+def summary(args):
+    state_dir = Path(args.state)
+    rows = []
+    results = state_dir / 'results.jsonl'
+    if results.exists():
+        rows = [json.loads(line) for line in results.read_text().splitlines() if line.strip()]
+    out = {'tries': len(rows)}
+    if rows:
+        reached = sum(row['reached'] for row in rows)
+        out['reached'] = f'{reached}/{len(rows)}'
+        out['mean_score'] = round(sum(row['score'] for row in rows) / len(rows), 1)
+        out['mean_facing_error'] = round(sum(row['facingError'] for row in rows) / len(rows), 1)
+        out['biomes'] = len({row.get('biome') for row in rows})
+    state_path = state_dir / 'state.json'
+    if state_path.exists():
+        state = json.loads(state_path.read_text())
+        best = state['best']
+        out.update(rounds=state['round'], best_score=best['score'], belt=belt(best['score']),
+                   best_params=best['params'],
+                   chains=[{'name': c['name'], 'T': round(c['temperature'], 2), 'rounds': c['rounds'],
+                            'accepted': c['accepted'], 'improvements': c['improvements'],
+                            'incumbent_score': c['incumbentScore']} for c in state['chains']])
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    r = sub.add_parser('run')
+    r.add_argument('--state', required=True)
+    r.add_argument('--drill', default='walk')
+    r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')
+    r.add_argument('--tries', type=int, default=120)
+    r.add_argument('--batch', type=int, default=4)
+    r.add_argument('--sessions', type=int, default=1)
+    r.add_argument('--port', type=int, default=47301)
+    r.add_argument('--fps', type=int, default=60)
+    r.add_argument('--seed', type=int, default=0)
+    r.add_argument('--params')
+    r.add_argument('--label')
+    r.add_argument('--jar', type=Path, default=DEFAULT_JAR)
+    s = sub.add_parser('summary')
+    s.add_argument('--state', required=True)
+    args = parser.parse_args()
+    return run(args) if args.command == 'run' else summary(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

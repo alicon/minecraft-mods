@@ -1,0 +1,192 @@
+// Skill dojo (#301) controller.
+//
+// fixed mode: runs one parameter set on consecutive arenas (a measurement).
+// anneal mode: runs paired rounds for the simulated-annealing chains in dojo-anneal.mjs and keeps
+// their state in MUSHROOM_DOJO_STATE, so a later client launch continues the same search.
+//
+// Env: MUSHROOM_EXPEDITION_STATUS (absolute), MUSHROOM_DOJO_DRILL (walk), MUSHROOM_DOJO_TRIES,
+// MUSHROOM_DOJO_MODE (fixed | anneal), MUSHROOM_DOJO_PARAMS (JSON overrides, fixed mode),
+// MUSHROOM_DOJO_LABEL, MUSHROOM_DOJO_STATE (absolute JSON path, anneal mode), MUSHROOM_DOJO_BATCH.
+import assert from 'node:assert/strict';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
+import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
+import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
+import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
+
+const DRILLS = {
+  walk: { production: PRODUCTION_WALK, space: WALK_SPACE, run: walkTry },
+  log: { production: PRODUCTION_LOG, space: LOG_SPACE, run: logTry },
+  survive: { production: PRODUCTION_SURVIVE, space: SURVIVE_SPACE, run: surviveTry },
+};
+
+const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
+assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
+const report = dirname(statusFile);
+const drill = process.env.MUSHROOM_DOJO_DRILL ?? 'walk';
+assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
+const { production, space, run: runDrill } = DRILLS[drill];
+const tries = Number(process.env.MUSHROOM_DOJO_TRIES ?? 30);
+const mode = process.env.MUSHROOM_DOJO_MODE ?? 'fixed';
+assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
+const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : 'production');
+const statePath = process.env.MUSHROOM_DOJO_STATE;
+assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
+
+const configFile = new URL('../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json', import.meta.url);
+const config = JSON.parse(await readFile(configFile, 'utf8'));
+assert.equal(config.bindAddress, '127.0.0.1');
+const url = `http://127.0.0.1:${config.port}/mcp`;
+let session;
+let id = 0;
+
+async function rpc(method, args) {
+  const headers = { Authorization: `Bearer ${config.authToken}`, 'Content-Type': 'application/json' };
+  if (session) headers['Mcp-Session-Id'] = session;
+  const response = await fetch(url, {
+    method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params: args }),
+  });
+  assert.ok(response.ok, `Local controller returned HTTP ${response.status}`);
+  session = response.headers.get('Mcp-Session-Id') ?? session;
+  const data = await response.json();
+  assert.ok(!data.error, data.error?.message);
+  return data.result;
+}
+
+async function action(name, args = {}) {
+  const result = await rpc('tools/call', { name, arguments: args });
+  return result.structuredContent ?? result.content;
+}
+
+async function readIfPresent(path) {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function writeAtomic(path, text) {
+  await writeFile(`${path}.tmp`, text);
+  await rename(`${path}.tmp`, path);
+}
+
+async function say(text) {
+  // Narration for the watcher: the controller's own chat line when the bridge offers it.
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'dojo_say', text }));
+}
+
+const results = join(report, 'dojo-results.jsonl');
+let attempt = 0;
+
+/** Runs one try on arena `key`. Returns the scored outcome, or null when the client skipped the site. */
+async function runTry(key, params, arm, level = 1) {
+  attempt++;
+  if (attempt > tries) return undefined;
+  await writeAtomic(join(report, `dojo-request-${attempt}`), `${key} ${level}`);
+  const arenaPath = join(report, `dojo-arena-${attempt}.json`);
+  const donePath = join(report, `dojo-done-${attempt}`);
+  let arenaText;
+  for (;;) {
+    arenaText = await readIfPresent(arenaPath);
+    if (arenaText) break;
+    if (await readIfPresent(donePath)) return null;
+    if ((await readFile(statusFile, 'utf8')).trim() === 'failed') throw new Error('The dojo client failed');
+    await sleep(100);
+  }
+  const arena = JSON.parse(arenaText);
+  const started = Date.now();
+  const outcome = await runDrill(action, arena, params);
+  const row = {
+    at: new Date().toISOString(), drill, mode, label, arm, try: attempt, arena: arena.arena ?? key,
+    level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog, wallMs: Date.now() - started, params, ...outcome,
+  };
+  await appendFile(results, `${JSON.stringify(row)}\n`);
+  console.log(JSON.stringify({ action: 'dojo_try', ...row }));
+  await writeFile(donePath, 'done');
+  return outcome;
+}
+
+async function fixed() {
+  const params = { ...production, ...JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') };
+  for (let key = 1; attempt < tries; key++) {
+    if ((await runTry(key, params, 'fixed')) === undefined) break;
+  }
+}
+
+async function anneal() {
+  const saved = await readIfPresent(statePath);
+  const state = saved ? JSON.parse(saved)
+    : newState({ drill, production, batch: Number(process.env.MUSHROOM_DOJO_BATCH ?? 4) });
+  while (attempt + state.batch * 2 <= tries) {
+    const plan = planRound(state, space);
+    const chain = state.chains[plan.chain];
+    await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
+    const incumbentScores = [];
+    const candidateScores = [];
+    for (const key of plan.arenas) {
+      const base = await runTry(key, plan.incumbent, 'incumbent', state.level ?? 1);
+      const challenger = await runTry(key, plan.candidate, 'candidate', state.level ?? 1);
+      // Skipped sites drop out of the pair on both sides.
+      if (base && challenger) {
+        incumbentScores.push(base.score);
+        candidateScores.push(challenger.score);
+      }
+    }
+    if (incumbentScores.length === 0) {
+      state.nextArena += plan.arenas.length;
+      continue;
+    }
+    const verdict = finishRound(state, plan, incumbentScores, candidateScores);
+    await writeAtomic(statePath, JSON.stringify(state, null, 2));
+    const best = state.best.score === null ? 'best pending' : `best ${state.best.score.toFixed(1)} over ${state.best.samples}`;
+    await say(`${verdict.accepted ? (verdict.delta > 0 ? 'Better move kept' : 'Accepted (exploring)') : 'Rejected'}`
+      + ` Δ=${verdict.delta.toFixed(1)} · ${chain.name} T→${verdict.temperature.toFixed(2)} · ${best} · ${verdict.belt} belt`
+      + (verdict.leveled ? ` · LEVEL UP → ${state.level}` : ''));
+  }
+}
+
+// Confirm: the annealed best against production on fresh paired arenas, for the promotion case.
+async function confirm() {
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  const champion = state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
+  assert.ok(champion, 'The anneal state has no best with enough samples to confirm');
+  const level = Number(process.env.MUSHROOM_DOJO_LEVEL ?? state.best.level ?? 1);
+  const base = [];
+  const challenger = [];
+  // Fresh arena keys well past anything the search has seen.
+  for (let key = 1_000_000 + state.nextArena; attempt + 2 <= tries; key++) {
+    const a = await runTry(key, production, 'production', level);
+    const b = await runTry(key, champion, 'champion', level);
+    if (a && b) {
+      base.push(a.score);
+      challenger.push(b.score);
+    }
+  }
+  const summary = { at: new Date().toISOString(), drill, level, production, champion, ...pairedSummary(base, challenger) };
+  state.confirmations ??= [];
+  state.confirmations.push(summary);
+  await writeAtomic(statePath, JSON.stringify(state, null, 2));
+  await say(`CONFIRM ${drill} L${level}: champion ${summary.candidateMean.toFixed(1)} vs production ${summary.baseMean.toFixed(1)}`
+    + ` · Δ=${summary.meanDiff.toFixed(1)} [${summary.ci95.map(v => v.toFixed(1)).join(', ')}] p=${summary.p.toExponential(1)} n=${summary.n}`);
+}
+
+function diff(from, to) {
+  return Object.fromEntries(Object.entries(to).filter(([key, value]) => from[key] !== value));
+}
+
+await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mushroom-dojo', version: '1' } });
+try {
+  if (mode === 'anneal') await anneal();
+  else if (mode === 'confirm') await confirm();
+  else await fixed();
+  await writeAtomic(statusFile, 'finished');
+} catch (error) {
+  console.error(error);
+  await writeAtomic(statusFile, 'failed');
+  process.exitCode = 1;
+}

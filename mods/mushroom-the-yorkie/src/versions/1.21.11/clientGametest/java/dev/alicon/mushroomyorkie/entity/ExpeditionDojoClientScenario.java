@@ -1,0 +1,250 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Random;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+/**
+ * Skill dojo (#301): many short, randomized drill tries inside one client launch.
+ *
+ * <p>For each try the server picks a fresh spot on natural terrain, places a gold marker and moves the
+ * player to the start, then writes {@code dojo-arena-N.json}. The controller runs the try and answers
+ * with {@code dojo-done-N}. Natural terrain keeps biome variety high without building arenas.
+ */
+final class ExpeditionDojoClientScenario {
+	private static final int TRY_TIMEOUT_TICKS = 2_400;
+	private static final int SITE_ATTEMPTS = 40;
+
+	private ExpeditionDojoClientScenario() {
+	}
+
+	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		String drill = env("MUSHROOM_DOJO_DRILL", "walk");
+		if (!List.of("walk", "log", "survive").contains(drill)) throw new AssertionError("Unknown dojo drill " + drill);
+		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", "30"));
+		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
+		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", "301"));
+		int radius = Integer.parseInt(env("MUSHROOM_DOJO_RADIUS", "1500"));
+		Path dir = status.getParent();
+		server.runOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
+			level.setDayTime("survive".equals(drill) ? 14_000 : 1_000);
+		});
+		BlockPos center = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
+		Files.writeString(status, "ready");
+		for (int n = 1; n <= tries; n++) {
+			// The controller may name the terrain key so two strategies can run on the same arena.
+			int key = n;
+			Path request = dir.resolve("dojo-request-" + n);
+			for (int waited = 0; !Files.exists(request) && waited < 100; waited += 5) {
+				if ("finished".equals(Files.readString(status).trim())) {
+					System.out.printf("Dojo %s finished after %d tries%n", drill, n - 1);
+					return;
+				}
+				context.waitTicks(5);
+			}
+			int level = 1;
+			if (Files.exists(request)) {
+				// "key" or "key level": the arena seed and the drill difficulty.
+				String[] parts = Files.readString(request).trim().split("\\s+");
+				key = Integer.parseInt(parts[0]);
+				if (parts.length > 1) level = Math.max(1, Integer.parseInt(parts[1]));
+			}
+			respawnIfDead(context);
+			var random = new Random(seed * 1_000_003L + key);
+			int attempt = n;
+			int arenaKey = key;
+			int drillLevel = level;
+			String arena = server.computeOnServer(minecraft -> switch (drill) {
+				case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
+				case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
+				default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
+			});
+			if (arena == null) {
+				System.out.printf("Dojo try %d skipped: no dry site found%n", n);
+				Files.writeString(dir.resolve("dojo-done-" + n), "skipped");
+				continue;
+			}
+			context.waitTicks(10);
+			Path pending = dir.resolve("dojo-arena-" + n + ".json.tmp");
+			Files.writeString(pending, arena);
+			Files.move(pending, dir.resolve("dojo-arena-" + n + ".json"), StandardCopyOption.ATOMIC_MOVE);
+			Path done = dir.resolve("dojo-done-" + n);
+			int waited = 0;
+			while (!Files.exists(done)) {
+				String state = Files.readString(status).trim();
+				if ("failed".equals(state)) throw new AssertionError("The dojo controller failed on try " + n);
+				if (waited >= TRY_TIMEOUT_TICKS) throw new AssertionError("The dojo controller did not finish try " + n);
+				context.waitTicks(5);
+				waited += 5;
+			}
+			if (n % 10 == 1) context.takeScreenshot("dojo-" + drill + "-" + n);
+		}
+		for (int waited = 0; !"finished".equals(Files.readString(status).trim()); waited += 5) {
+			if (waited >= 400) throw new AssertionError("The dojo controller did not close the session");
+			context.waitTicks(5);
+		}
+		System.out.printf("Dojo %s finished %d tries%n", drill, tries);
+	}
+
+	/** Level 1 is a 20-block walk with up to 12 blocks of climb; each level adds distance and relief. */
+	private static String placeWalkArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
+			int difficulty, int baseDistance, int radius, BlockPos spawn) {
+		int distance = baseDistance + 14 * (difficulty - 1);
+		int maxRise = 12 + 8 * (difficulty - 1);
+		var level = minecraft.overworld();
+		var owner = minecraft.getPlayerList().getPlayer(ownerId);
+		for (int site = 0; site < SITE_ATTEMPTS; site++) {
+			int x = spawn.getX() + random.nextInt(-radius, radius + 1);
+			int z = spawn.getZ() + random.nextInt(-radius, radius + 1);
+			double angle = random.nextDouble() * Math.PI * 2;
+			int tx = x + (int) Math.round(Math.cos(angle) * distance);
+			int tz = z + (int) Math.round(Math.sin(angle) * distance);
+			BlockPos start = dryFeet(level, x, z);
+			BlockPos target = dryFeet(level, tx, tz);
+			if (start == null || target == null || Math.abs(start.getY() - target.getY()) > maxRise) continue;
+			// Higher levels insist on some relief so the walk is not a flat stroll.
+			if (difficulty > 1 && Math.abs(start.getY() - target.getY()) < Math.min(maxRise / 3, 8)) continue;
+			level.setBlockAndUpdate(target.below(), Blocks.GOLD_BLOCK.defaultBlockState());
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+			owner.setHealth(owner.getMaxHealth());
+			owner.getFoodData().setFoodLevel(20);
+			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"walk\",\"start\":[%d,%d,%d],\"target\":[%d,%d,%d],"
+					+ "\"distance\":%d,\"rise\":%d,\"level\":%d,\"biome\":\"%s\"}").formatted(attempt, arenaKey,
+					start.getX(), start.getY(), start.getZ(), target.getX(), target.getY(), target.getZ(),
+					distance, target.getY() - start.getY(), difficulty, biome);
+		}
+		return null;
+	}
+
+	/** Level 1 starts anywhere; higher levels start farther from the nearest tree. */
+	private static String placeLogArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
+			int difficulty, int radius, BlockPos spawn) {
+		double minNearest = difficulty <= 1 ? 0 : 8 * (difficulty - 1);
+		var level = minecraft.overworld();
+		var owner = minecraft.getPlayerList().getPlayer(ownerId);
+		for (int site = 0; site < SITE_ATTEMPTS; site++) {
+			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
+					spawn.getZ() + random.nextInt(-radius, radius + 1));
+			if (start == null) continue;
+			double nearest = nearestLog(minecraft.overworld(), start);
+			if (minNearest > 0 && nearest >= 0 && nearest < minNearest) continue;
+			owner.getInventory().clearContent();
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+			owner.setHealth(owner.getMaxHealth());
+			owner.getFoodData().setFoodLevel(20);
+			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"log\",\"start\":[%d,%d,%d],\"nearestLog\":%s,\"level\":%d,\"biome\":\"%s\"}")
+					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(), Math.round(nearest * 10) / 10.0, difficulty, biome);
+		}
+		return null;
+	}
+
+	private static void respawnIfDead(ClientGameTestContext context) {
+		if (!context.computeOnClient(client -> client.screen instanceof DeathScreen)) return;
+		context.waitTicks(21);
+		context.clickScreenButton("deathScreen.respawn");
+		context.waitFor(client -> client.player != null && client.player.isAlive() && !(client.screen instanceof DeathScreen));
+	}
+
+	private static final List<EntityType<? extends Monster>> NIGHT_MOBS =
+			List.of(EntityType.ZOMBIE, EntityType.SKELETON, EntityType.SPIDER, EntityType.CREEPER);
+
+	/**
+	 * Night on natural terrain with hostile mobs 9-14 blocks out, a stone sword and a little food.
+	 * Level 1: one or two mobs, 14 health, 14 food. Each level adds a mob and takes away 2 health.
+	 */
+	private static String placeSurviveArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
+			int difficulty, int radius, BlockPos spawn) {
+		var level = minecraft.overworld();
+		var owner = minecraft.getPlayerList().getPlayer(ownerId);
+		for (int site = 0; site < SITE_ATTEMPTS; site++) {
+			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
+					spawn.getZ() + random.nextInt(-radius, radius + 1));
+			if (start == null) continue;
+			for (var old : level.getEntitiesOfClass(Monster.class, new AABB(start).inflate(64))) old.discard();
+			int count = Math.min(5, 1 + random.nextInt(2) + (difficulty - 1));
+			List<String> placed = new ArrayList<>();
+			List<Mob> mobs = new ArrayList<>();
+			for (int i = 0; i < count; i++) {
+				double angle = random.nextDouble() * Math.PI * 2;
+				int d = 9 + random.nextInt(6);
+				BlockPos at = dryFeet(level, start.getX() + (int) Math.round(Math.cos(angle) * d),
+						start.getZ() + (int) Math.round(Math.sin(angle) * d));
+				if (at == null) continue;
+				var type = NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
+				Mob mob = Objects.requireNonNull(type.create(level, EntitySpawnReason.TRIGGERED));
+				if (type == EntityType.SKELETON) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+				mob.setPos(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+				mob.setPersistenceRequired();
+				mobs.add(mob);
+				placed.add(EntityType.getKey(type).toString());
+			}
+			if (placed.isEmpty()) continue;
+			owner.getInventory().clearContent();
+			owner.getInventory().add(new ItemStack(Items.STONE_SWORD));
+			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+			owner.setHealth(Math.max(6, 14 - 2 * (difficulty - 1)));
+			owner.getFoodData().setFoodLevel(14);
+			for (var mob : mobs) level.addFreshEntity(mob);
+			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"level\":%d,\"biome\":\"%s\"}")
+					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(),
+							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), difficulty, biome);
+		}
+		return null;
+	}
+
+	/** Nearest log within 24 blocks (analysis and level gating only; the controller must find it itself), or -1. */
+	private static double nearestLog(net.minecraft.server.level.ServerLevel level, BlockPos start) {
+		double nearest = -1;
+		for (var pos : BlockPos.betweenClosed(start.offset(-24, -8, -24), start.offset(24, 16, 24))) {
+			if (!level.getBlockState(pos).is(BlockTags.LOGS)) continue;
+			double d = Math.sqrt(pos.distSqr(start));
+			if (nearest < 0 || d < nearest) nearest = d;
+		}
+		return nearest;
+	}
+
+	/** The air block above dry, solid, non-leaf ground, or null for water, lava and canopy. */
+	private static BlockPos dryFeet(net.minecraft.server.level.ServerLevel level, int x, int z) {
+		level.getChunk(x >> 4, z >> 4);
+		var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, new BlockPos(x, 0, z));
+		var ground = level.getBlockState(feet.below());
+		if (!ground.getFluidState().isEmpty() || ground.is(BlockTags.LEAVES) || !ground.isSolid()) return null;
+		if (!level.getBlockState(feet).isAir() || !level.getBlockState(feet.above()).isAir()) return null;
+		return feet;
+	}
+
+	private static String env(String name, String fallback) {
+		String value = System.getenv(name);
+		return value == null || value.isBlank() ? fallback : value;
+	}
+}
