@@ -87,8 +87,8 @@ a chance to come close for feeding.
 The first Survival adoption gives the player a Field Guide. Craft a
 replacement with a book and string. Hold it and use the normal Use/Interact
 binding to read it. Crouch and use it to cue the closest owned Mushroom within
-16 blocks. The book opens to the next exercise for that dog. The final page
-records the locations where he earned his paws.
+16 blocks. The book opens to the next exercise for that dog. The Leave it memories page
+records the locations where he earned those paws.
 
 Call him while he is chasing a squirrel in sight. Wait for him to turn back
 and come within two blocks, then use a Yorkie Treat on him. Try again with a
@@ -99,6 +99,16 @@ him. Earned paws belong to the dog and survive rejoining and dimension travel.
 If he misses a cue, try again in the open with him awake and off the lead.
 A borrowed lead stays with its handler. An unfinished cue expires or clears
 when you leave the world, so you can start the exercise again on another day.
+
+## Dive training
+
+Swim side by side with Mushroom. When he surfaces and the game prompts you,
+give him a Yorkie Treat, then rest together on shore before the next lesson.
+The Dive Training page shows his progress. After three rewarded swims he can
+follow you underwater, hold twice as much air, and look for a nearby air pocket
+when his breath runs low. Three more rewarded lessons with both of you
+submerged earn master diver, which lets Mushroom breathe underwater.
+Earned lessons stay with the dog across saves.
 
 ## Water and vehicle recovery
 

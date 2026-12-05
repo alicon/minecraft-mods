@@ -244,6 +244,16 @@ public final class FetchPersistenceGameTests {
 		LeaveItTrainingScenarios.train(helper, dog -> roundTrip(helper, dog));
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 220)
+	public void diveTrainingEarnsAndSavesPaws(GameTestHelper helper) {
+		DiveTrainingScenarios.earnAndSave(helper, dog -> roundTrip(helper, dog));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 220)
+	public void diveTrainingAirPocketAndMastery(GameTestHelper helper) {
+		DiveTrainingScenarios.airPocketAndMastery(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);
