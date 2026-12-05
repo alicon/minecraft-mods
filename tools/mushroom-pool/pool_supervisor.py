@@ -498,8 +498,10 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
-    # Each benchmark worker has its own source directory per slot.
-    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+    # A slot can keep separate standard and assisted source trees under its worker directory.
+    bench_active = sum(root.name.startswith("mushroom-bench-") or
+                       (root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-"))
+                       for root in live_java_roots)
 
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))

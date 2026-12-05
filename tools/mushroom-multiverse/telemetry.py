@@ -318,7 +318,10 @@ def mac_benchmark_reports(roots, sampled):
     reports, quests, unresolved = {}, {}, set()
     bench = (QA_HOME / "bench").resolve()
     for root in roots:
-        if not root.name.startswith("mushroom-bench-") or (root / ".mushroom-private-benchmark").is_file():
+        benchmark = root.name.startswith("mushroom-bench-") or (
+            root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-")
+        )
+        if not benchmark or (root / ".mushroom-private-benchmark").is_file():
             continue
         launch = read_json(root / "benchmark-view.json")
         if not isinstance(launch, dict) or not isinstance(launch.get("report_root"), str):
