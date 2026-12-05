@@ -39,6 +39,8 @@ around doing nothing is itself worth calling out, sarcastically): walking into t
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
 
+Vary your jokes; never reuse the wording of a recent line.
+
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
  "line": "one short funny line in the bot's own first-person voice about what's happening (max 20 words)",
@@ -132,6 +134,8 @@ def main():
     parser.add_argument('--frames', type=int, default=4)
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
     parser.add_argument('--once', action='store_true', help='one look, then exit')
+    parser.add_argument('--min-gap', type=float, default=30, help='seconds between spoken lines')
+    parser.add_argument('--reminder', type=float, default=90, help='speak again about the same trouble after this long')
     args = parser.parse_args()
     key = api_key()
     report = args.report or latest_report()
@@ -142,6 +146,8 @@ def main():
     capture = live_views.LiveCapture(timeout=2.5)
     last_look = 0.0
     seen_bumps = set()
+    spoke_at = -1e9
+    spoke_kinds = frozenset()
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -171,7 +177,12 @@ def main():
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
             line = ' '.join(str(verdict.get('line', '')).split())[:160]
-            if line:
+            kinds = frozenset(str(n.get('kind', '')) for n in verdict.get('noticed', []) if n.get('stuck'))
+            # Look often, speak rarely: only something new, or a reminder when the same trouble drags on.
+            since = time.monotonic() - spoke_at
+            fresh = kinds and not (kinds & spoke_kinds)
+            if line and (fresh and since >= args.min_gap or since >= args.reminder):
+                spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
                 # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
                 stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
                 with open(report / 'playtest.log', 'a') as log:
