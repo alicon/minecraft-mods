@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { keepIfBest, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, MIN_SAMPLES, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { DEFAULT_SCHEDULES, MIN_SAMPLES, applyHotStart, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -197,6 +197,7 @@ async function anneal() {
   const sameChains = previous?.chains?.map(chain => chain.name).join() === schedules.map(chain => chain.name).join();
   const state = previous?.optimizer === 'portfolio' && previous.batch === batch && sameChains
     ? previous : newState({ drill, production, batch, seed: arenaSeed, optimizer: 'portfolio', schedules });
+  applyHotStart(state);
   if (reheatFromTransfer(state, process.env.MUSHROOM_DOJO_TRANSFER_REJECT)) await say('Reheated after transfer rejection');
   state.history ??= [];
   assert.ok(tries >= 4, 'The session must allow at least two matched pairs');

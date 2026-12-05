@@ -181,3 +181,44 @@ test('portfolio schedules split the budget, change mechanisms when hot, and rehe
   assert.equal(reheatFromTransfer(state, 'reject-sha'), false);
   assert.equal(state.best, elite);
 });
+
+test('every portfolio starts hot, tolerates early losses, and cools only after a clear paired win', () => {
+  const { applyHotStart, finishRound, newState, planRound } = anneal;
+  const opts = { drill: 'walk', production: { route: 'direct', spacing: 5 }, optimizer: 'portfolio' };
+  const space = {
+    route: { type: 'enum', values: ['direct', 'detour'], structural: true },
+    spacing: { type: 'int', min: 0, max: 10 },
+  };
+  const state = newState(opts);
+  for (let index = 0; index < state.chains.length; index++) {
+    const plan = planRound(state, space);
+    assert.equal(state.chains[plan.chain].temperature, 1);
+    assert.equal(plan.mutation, 'structural');
+    state.chains[plan.chain].rounds++;
+  }
+
+  const plan = { ...planRound(state, space), chain: 0 };
+  const chain = state.chains[0];
+  for (const scores of [[61, 61, 61, 61], [60, 60, 60, 100], [80, 80]]) {
+    const verdict = finishRound(state, plan, scores.map(() => 60), scores);
+    assert.equal(verdict.accepted, true);
+    assert.equal(verdict.clearWin, false);
+    assert.equal(chain.temperature, 1);
+  }
+  const clear = finishRound(state, plan, [60, 60, 60, 60], [66, 66, 66, 66]);
+  assert.equal(clear.clearWin, true);
+  assert.equal(chain.temperature, chain.cooling);
+  applyHotStart(state);
+  assert.equal(chain.temperature, chain.cooling);
+  const saved = { chains: [{ start: 0.72, temperature: 0.4, stale: 2 }] };
+  applyHotStart(saved);
+  assert.deepEqual(saved.chains[0], { start: 1, temperature: 1, stale: 0 });
+
+  let accepted = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const hot = newState({ ...opts, seed });
+    const verdict = finishRound(hot, planRound(hot, space), [65, 65, 65, 65], [45, 45, 45, 45]);
+    accepted += Number(verdict.accepted);
+  }
+  assert.ok(accepted >= 120 && accepted <= 165, `accepted ${accepted}/200 twenty-point losses`);
+});

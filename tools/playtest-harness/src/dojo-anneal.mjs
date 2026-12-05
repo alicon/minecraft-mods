@@ -43,7 +43,7 @@ export function propose(params, space, temperature, random, singleKnob = false) 
       return others[Math.floor(random() * others.length)];
     }
     const span = dim.max - dim.min;
-    const step = gaussian(random) * span * (0.05 + 0.45 * temperature);
+    const step = gaussian(random) * span * (0.05 + 0.85 * temperature ** 2);
     const value = Math.min(dim.max, Math.max(dim.min, params[key] + step));
     return dim.type === 'int' ? Math.round(value) : Math.round(value * 100) / 100;
   };
@@ -74,15 +74,27 @@ export function accept(delta, temperature, random, scale = 8) {
 
 export const DEFAULT_SCHEDULES = [
   { name: 'fast-cool', start: 1.0, cooling: 0.7, reheat: 1.6, patience: 3, batchScale: 2 / 3 },
-  { name: 'slow-cool', start: 0.72, cooling: 0.9, reheat: 1.3, patience: 5, batchScale: 1 },
-  { name: 'high-reheat', start: 0.88, cooling: 0.8, reheat: 2.5, patience: 2, batchScale: 1 / 2 },
+  { name: 'slow-cool', start: 1.0, cooling: 0.9, reheat: 1.3, patience: 5, batchScale: 1 },
+  { name: 'high-reheat', start: 1.0, cooling: 0.8, reheat: 2.5, patience: 2, batchScale: 1 / 2 },
 ];
 
 export const MIN_SAMPLES = 12;
+const CLEAR_WIN_POINTS = 4;
+const CLEAR_WIN_PAIRS = 3;
+
+export function applyHotStart(state) {
+  if (state.hotStart) return;
+  for (const chain of state.chains) {
+    chain.start = 1;
+    chain.temperature = 1;
+    chain.stale = 0;
+  }
+  state.hotStart = true;
+}
 
 export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, seed = 301, batch = 6, optimizer }) {
   return {
-    drill, seed, batch, ...(optimizer ? { optimizer, elites: {} } : {}), round: 0, nextArena: 1, level: 1, stats: {},
+    drill, seed, batch, ...(optimizer ? { optimizer, elites: {}, hotStart: schedules.every(schedule => schedule.start === 1) } : {}), round: 0, nextArena: 1, level: 1, stats: {},
     production: { params: production },
     best: { params: production, score: null, samples: 0, chain: 'production' },
     chains: schedules.map(schedule => ({
@@ -120,8 +132,9 @@ export function planRound(state, space, availablePairs = Infinity) {
   const chain = state.chains[index];
   const structural = Object.keys(space).filter(key => space[key].structural);
   const numeric = Object.keys(space).filter(key => !space[key].structural);
-  const hot = structural.length > 0 && (!numeric.length
-    || (chain.temperature >= 0.35 && random() < chain.temperature ** 2));
+  const structuralChance = Math.min(0.9, 1.1 * chain.temperature ** 2);
+  const hot = structural.length > 0 && (!numeric.length || (chain.temperature >= 0.35
+    && ((chain.rounds === 0 && chain.temperature === 1) || random() < structuralChance)));
   const keys = hot ? structural : numeric;
   const mutationSpace = state.optimizer === 'portfolio' && keys.length
     ? Object.fromEntries(keys.map(key => [key, space[key]])) : space;
@@ -144,9 +157,15 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   const candidate = mean(candidateScores);
   const delta = candidate - incumbent;
   const evidence = state.singleKnob ? pairedSummary(incumbentScores, candidateScores) : null;
+  const portfolio = state.optimizer === 'portfolio';
+  const lossScale = portfolio ? 8 + 48 * chain.temperature ** 2 : 8;
   const accepted = state.singleKnob
     ? evidence.n === state.batch && evidence.ci95?.[0] > 0
-    : accept(delta, chain.temperature, random);
+    : accept(delta, chain.temperature, random, lossScale);
+  const clearWin = accepted && (portfolio
+    ? delta >= CLEAR_WIN_POINTS && incumbentScores.length >= CLEAR_WIN_PAIRS
+      && pairedSummary(incumbentScores, candidateScores).ci95?.[0] > 0
+    : delta > 0);
   const before = chain.temperature;
   chain.rounds++;
   if (state.optimizer === 'portfolio') {
@@ -162,6 +181,9 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   if (delta > 0 && accepted) {
     chain.improvements++;
     chain.gain += delta;
+  }
+  if (clearWin) {
+    chain.clearWins = (chain.clearWins ?? 0) + 1;
     chain.stale = 0;
     chain.temperature = Math.max(0.02, chain.temperature * chain.cooling);
   } else if (++chain.stale >= chain.patience) {
@@ -201,13 +223,13 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   }
   state.history.push({
     round: plan.round, chain: chain.name, temperatureBefore: Math.round(before * 1000) / 1000,
-    temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted,
+    temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted, clearWin,
     arenas: plan.arenas, level: state.level, mutation: plan.mutation, candidateParams: plan.candidate, ...(evidence ? { evidence } : {}),
   });
   state.round++;
   state.nextArena += plan.arenas.length;
   const leveled = maybeLevelUp(state);
-  return { delta, accepted, temperature: chain.temperature, belt: belt(state.best.score ?? 0), leveled };
+  return { delta, accepted, clearWin, temperature: chain.temperature, belt: belt(state.best.score ?? 0), leveled };
 }
 
 /** A transfer verdict reheats the portfolio once without discarding its elites. */
