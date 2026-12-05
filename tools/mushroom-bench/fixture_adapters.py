@@ -53,14 +53,15 @@ def adapted_tree(repo, revision, patch):
 
 
 def assisted_comparison(repo, host, base, candidate, selected, definitions):
-    exact_base, approved_revision, patch_digest = LEGACY_ADAPTERS[host]
+    adapter_host = 'mac' if host == 'linux' else host
+    exact_base, approved_revision, patch_digest = LEGACY_ADAPTERS[adapter_host]
     names = sorted(ASSISTED_SEGMENTS.intersection(selected))
     if base != exact_base or not names:
         return None
     if any(definitions[name]['start']['origin'] != 'assisted' for name in names):
         raise ValueError('The legacy adapter is authorized only for frozen assisted starts')
 
-    patch = Path(__file__).resolve().parent / 'fixture-adapters' / f'{host}.patch'
+    patch = Path(__file__).resolve().parent / 'fixture-adapters' / f'{adapter_host}.patch'
     if sha256(patch) != patch_digest:
         raise ValueError(f'The {host} fixture adapter differs from the approved patch')
     if (git(repo, 'rev-parse', f'{approved_revision}^') != base

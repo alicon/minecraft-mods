@@ -111,6 +111,16 @@ class GateTests(unittest.TestCase):
                     self.assertEqual([paths[0].stem for _, paths, _ in recorded[2:]], ['run-1', 'run-2'])
                     self.assertNotIn('first_look', receipt)
 
+    def test_linux_gate_keeps_display_and_capacity_conditions_matched(self):
+        before, after = attempt(0, host='linux'), attempt(5, host='linux')
+        for arm in (before, after):
+            for row in arm['segments']['S4-blaze']['runs']:
+                row.update(display='nvidia', fps_cap=60, heap_mib=1792)
+        self.assertEqual(self.evaluate(before, after, ('S4-blaze',))['verdict'], 'PASS')
+        after['segments']['S4-blaze']['runs'][0]['display'] = 'xvfb'
+        with self.assertRaisesRegex(ValueError, 'display conditions differ'):
+            self.evaluate(before, after, ('S4-blaze',))
+
     def test_held_out_gate_rejects_visible_only_improvement(self):
         visible = cohort(2, 8)
         held_out = cohort(2, 2, offset=101)

@@ -66,7 +66,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
-    if base['hosts'] not in (['mac'], ['windows']):
+    if base['hosts'] not in (['mac'], ['windows'], ['linux']):
         raise ValueError('A benchmark gate requires evidence from one Java host')
     host = base['hosts'][0]
     if base.get('chat_debug', False) != candidate.get('chat_debug', False):
@@ -92,6 +92,13 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
         rosters[name] = roster
+        if host == 'linux':
+            def runtime_conditions(runs):
+                return {row['fixture']: (row.get('display'), row.get('fps_cap'), row.get('heap_mib')) for row in runs}
+
+            conditions = runtime_conditions(before)
+            if any(None in fields for fields in conditions.values()) or conditions != runtime_conditions(after):
+                raise ValueError(f'Linux benchmark display conditions differ for {name}')
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
                'regression_p': None, 'improvement_p': None}

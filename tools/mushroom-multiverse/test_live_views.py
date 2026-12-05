@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from live_views import LiveCapture, list_views
+from live_views import LiveCapture, fleet_hosts, list_views
 import server
 
 
@@ -27,6 +27,21 @@ class LiveViewsTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.qa = self.root / "qa"
         self.temp = self.root / "tmp"
+
+    def test_fleet_hosts_project_linux_usage_and_intentional_windows_offline(self):
+        pool = self.qa / 'dads-beast'
+        pool.mkdir(parents=True)
+        (pool / 'pool-state.json').write_text(json.dumps({
+            'bench_slots': {'linux': 4, 'windows': 0},
+            'linux': {'status': 'online', 'bench_active_count': 2, 'starting_count': 1,
+                      'available_bytes': 26 * 1024**3, 'transport': 'operator-local'},
+            'windows': {'status': 'offline', 'reason': 'booted on demand'},
+        }))
+        linux, windows = fleet_hosts(self.qa)
+        self.assertEqual(linux, {'platform': 'linux', 'label': "Dad's Beast · Linux Java", 'status': 'online',
+                                 'slots': 4, 'active': 2, 'starting': 1, 'available_gib': 26.0})
+        self.assertEqual(windows['status'], 'offline')
+        self.assertEqual(windows['reason'], 'booted on demand')
 
     def report(self, name, stage="expedition", status="ready", age=0):
         if stage == "assisted":
