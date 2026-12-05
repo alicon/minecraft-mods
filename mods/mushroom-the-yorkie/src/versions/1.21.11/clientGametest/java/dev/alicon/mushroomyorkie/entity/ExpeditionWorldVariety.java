@@ -53,6 +53,7 @@ final class ExpeditionWorldVariety {
 				level.addFreshEntity(spider);
 			}
 			case "river-crossing" -> river(level, feet);
+			case "ravine" -> ravine(owner, level, feet);
 			case "mountain-climb" -> nearMountain(owner, level, feet);
 			default -> throw new IllegalArgumentException("Unknown creative world start " + preset);
 		}
@@ -114,4 +115,19 @@ final class ExpeditionWorldVariety {
 			level.setBlockAndUpdate(block, material.defaultBlockState());
 		}
 	}
+	private static void ravine(ServerPlayer owner, ServerLevel level, BlockPos feet) {
+		for (var block : BlockPos.betweenClosed(feet.offset(-8, -8, -18), feet.offset(8, 3, 18))) {
+			int x = Math.abs(block.getX() - feet.getX());
+			int z = block.getZ() - feet.getZ();
+			int depth = block.getY() - feet.getY();
+			int surface = x <= 2 ? -7 : Math.min(-1, -7 + 2 * (x - 2));
+			// Leave gentler and steeper routes along the same ravine.
+			if (x > 2 && z >= 7) surface = Math.min(-1, -7 + x - 2);
+			var material = depth > surface ? Blocks.AIR
+					: depth >= surface - 2 ? Blocks.DIRT : Blocks.STONE;
+			level.setBlockAndUpdate(block, material.defaultBlockState());
+		}
+		owner.teleportTo(feet.getX() + 0.5, feet.getY() - 6, feet.getZ() + 0.5);
+	}
+
 }

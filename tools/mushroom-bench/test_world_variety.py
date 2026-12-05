@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from world_variety import WATER_GROUPS, fresh_seed, gate_roster, record_world, seed_profiles
+from world_variety import TERRAIN_GROUPS, WATER_GROUPS, fresh_seed, gate_roster, record_world, seed_profiles
 
 
 class WorldVarietyTests(unittest.TestCase):
@@ -34,6 +34,14 @@ class WorldVarietyTests(unittest.TestCase):
             self.assertEqual(identity['focus'], 'water-traversal')
             with self.assertRaisesRegex(ValueError, 'cannot change focus'):
                 gate_roster(root, definitions, [name], 'linux', 'base', 'candidate', manifest=manifest)
+
+    def test_terrain_focus_matches_all_three_geographies_in_its_first_look(self):
+        name = 'S1-stone'
+        definitions = {name: {'id': name, 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+        roster, _ = gate_roster(Path('/unused'), definitions, [name], 'mac', 'base', 'candidate',
+                                focus='terrain-traversal')
+        self.assertEqual([seed_profiles()[case[1]]['group'] for case in roster[name][:6]],
+                         list(TERRAIN_GROUPS) * 2)
 
     def test_archive_metadata_is_read_only_during_gate_roster_pinning(self):
         with TemporaryDirectory() as scratch:

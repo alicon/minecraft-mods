@@ -15,6 +15,8 @@ from results import read_log
 
 POOL = Path(__file__).with_name('world-seeds.json')
 WATER_GROUPS = ('river-crossing', 'ocean-island', 'near-mushroom-fields', 'archipelago')
+TERRAIN_GROUPS = ('peaks', 'ravine-country', 'stony-peaks')
+FOCUS_GROUPS = {'water-traversal': WATER_GROUPS, 'terrain-traversal': TERRAIN_GROUPS}
 BIOME_ID = re.compile(r'[a-z0-9_.-]+:[a-z0-9_/.-]+\Z')
 
 
@@ -70,12 +72,13 @@ def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manif
         for group in order:
             rng.shuffle(buckets[group])
         chosen = []
-        if focus == 'water-traversal' and name == 'S1-stone':
-            if any(len(buckets.get(group, ())) < 2 for group in WATER_GROUPS):
-                raise ValueError('Water traversal requires two screened starts per water group')
+        if focus in FOCUS_GROUPS and name == 'S1-stone':
+            focused = FOCUS_GROUPS[focus]
+            if any(len(buckets.get(group, ())) < 2 for group in focused):
+                raise ValueError(f'{focus} requires two screened starts per focused group')
             # Put each kind in the first look, then repeat specialties before filling the cohort.
-            chosen = [buckets[group].pop() for _ in range(2) for group in WATER_GROUPS]
-            order = [group for group in order if group not in WATER_GROUPS]
+            chosen = [buckets[group].pop() for _ in range(2) for group in focused]
+            order = [group for group in order if group not in focused]
         starts = [seed_case(seed) for seed in chosen]
         starts.extend(seed_case(buckets[group].pop()) for group in order[:K-len(starts)])
         if len(starts) < K:
