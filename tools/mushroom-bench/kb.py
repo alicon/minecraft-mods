@@ -93,7 +93,7 @@ def record_gate_result(qa_home, path, receipt):
     host = receipt.get('host')
     if (receipt.get('version') != 1 or receipt.get('verdict') not in ('PASS', 'REJECT')
             or not REVISION.fullmatch(candidate) or not REVISION.fullmatch(base)
-            or host not in ('mac', 'windows')):
+            or host not in ('mac', 'windows', 'linux')):
         raise ValueError('The receipt must be a Java benchmark decision for exact revisions')
     if path.resolve() != qa_home / 'bench' / 'gates' / f'{candidate}.json':
         raise ValueError('The gate file path must match the candidate revision')

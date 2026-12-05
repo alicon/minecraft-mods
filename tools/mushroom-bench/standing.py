@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
+import subprocess
 import tempfile
 from threading import Event
 import time
@@ -25,11 +26,15 @@ from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import choose_trial, java_inputs, record_java_result
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
+from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
 from results import summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+
+
+HOSTS = ('mac', 'windows', 'linux')
 
 
 @dataclass(frozen=True)
@@ -117,9 +122,9 @@ class Backlog:
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
         self.guard_digest = sha256(GUARDS) if reduce_guards else None
-        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures',
+        self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
                                      host=host, reduce_regression_guards=reduce_guards)
-                        for host in ('mac', 'windows')}
+                        for host in HOSTS}
         self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
         if self.creative and not self.rosters['mac']:
             raise ValueError('Creative scout dispatch needs a Mac standing roster')
@@ -162,6 +167,9 @@ class Backlog:
         if host == 'windows':
             return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
+        if host == 'linux':
+            return launch_linux_trial(self.pool, digest, self.bridge_digest, trial.revision, root,
+                                      segment, trial.case, slot, trial.rate, self.native_stop)
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
             unpack(archive, digest, source, trial.revision)
@@ -170,6 +178,8 @@ class Backlog:
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
+        if host == 'linux':
+            return recover_linux_trial(self.pool, root, self.native_stop) if (root / 'linux-job.json').is_file() else None
         launch = root / 'launch.json'
         if not launch.is_file():
             return None
@@ -194,6 +204,7 @@ class Backlog:
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
+            **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
             **({'scenario': trial.creative} if trial.creative else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })
@@ -317,7 +328,7 @@ class Backlog:
                     run_id, trial, lease = jobs.pop(future)
                     try:
                         result, error = future.result(), None
-                    except (OSError, RuntimeError, ValueError) as failure:
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as failure:
                         result, error = None, f'{type(failure).__name__}: {failure}'
                     finally:
                         if lease is not None:
@@ -410,8 +421,8 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for future in [executor.submit(backlog.run_host, host) for host in ('mac', 'windows')]:
+        with ThreadPoolExecutor(max_workers=len(HOSTS)) as executor:
+            for future in [executor.submit(backlog.run_host, host) for host in HOSTS]:
                 future.result()
 
 

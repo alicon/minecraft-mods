@@ -51,9 +51,15 @@ def object_schema(properties):
 
 STRING = {'type': 'string'}
 DIAGNOSIS_SCHEMA = object_schema({'diagnosis': STRING, 'navigation_gap': {'type': 'boolean'}})
-REVIEW_SCHEMA = object_schema({**dict.fromkeys(HEADINGS, STRING), 'bets': {
-    'type': 'array', 'maxItems': 3, 'items': object_schema(dict.fromkeys(BET_FIELDS, STRING)),
-}})
+
+
+def review_schema():
+    segments = [item['id'] for item in read_json(SEGMENTS)]
+    fields = dict.fromkeys(BET_FIELDS, STRING)
+    fields['segment'] = {'type': 'string', 'enum': segments}
+    return object_schema({**dict.fromkeys(HEADINGS, STRING), 'bets': {
+        'type': 'array', 'maxItems': 3, 'items': object_schema(fields),
+    }})
 
 
 def git(repo, *arguments, check=True):
@@ -266,7 +272,8 @@ def review_request(qa_home, repo, config, source=None):
             raise ValueError('The capability diagnosis has no supported structured conclusion')
         bets = ('Propose at most three structural bets. Each bet names a frozen segment, an exact category key if '
                 'applicable, an expected difference, a falsifiable experiment, and distinct measured success and '
-                'refutation rules. Use normal survival actions and keep the original Mushroom with the owner. '
+                'refutation rules. Put only the frozen segment ID in segment and the fixture details in experiment. '
+                'Use normal survival actions and keep the original Mushroom with the owner. '
                 'Prefer bets that preserve watchability. Use precise evidence references and preserve uncertainty. '
                 'A zero product may mask useful segment movement. Separate gated cohorts from historical counts.')
         review = run_read_only(root, 'review', common + (
@@ -276,7 +283,7 @@ def review_request(qa_home, repo, config, source=None):
             'Compare concrete primitives with the reference. Prioritize the best evidenced hypotheses to revisit. '
             'Identify repeated ineffective patches from the measured fixes. Use live observer kinds that recur across '
             'distinct runs and revisions to identify structural bets. Explain how you would rebuild it. ' + bets),
-            REVIEW_SCHEMA, config)
+            review_schema(), config)
         validate_review(review, packet)
         receipt = {'request_id': request_id, 'provider': 'codex-ephemeral-read-only', 'timeout_seconds': config['timeout_seconds'],
                    'source_revision': packet['source_revision'], 'evidence_sha256': sha256(packet_path.read_bytes()).hexdigest(),

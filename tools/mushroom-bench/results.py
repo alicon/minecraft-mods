@@ -44,6 +44,12 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
+def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
+    # A faster test can still advance at vanilla cadence when the client
+    # and integrated server synchronize.
+    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
+
+
 def violation_events(report, *, subject=None):
     events = []
     for line in read_log(report, 'mushroom-violations.jsonl').splitlines():

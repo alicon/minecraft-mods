@@ -13,7 +13,7 @@ from results import read_log
 
 
 REPO = Path(__file__).resolve().parents[2]
-JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java'}
+JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java', 'linux': 'Linux · Java'}
 HARNESS_PATHS = ('tools/playtest-harness', 'scripts/run-mushroom-java-survival.sh',
                  'gradle/fabric-mod.gradle', 'mods/mushroom-the-yorkie/src/gametest')
 
@@ -44,6 +44,8 @@ def java_inputs(trial, segment, host, bridge_digest):
     identity, seed, archive = trial.case
     environment = {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1', 'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
+    if host == 'linux':
+        environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
                'tick_rate': trial.rate, 'max_ticks': segment.get('max_ticks'), 'environment': environment}
     if archive is not None:

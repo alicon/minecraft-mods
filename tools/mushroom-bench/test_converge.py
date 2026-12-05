@@ -8,7 +8,7 @@ from converge import DEFAULT_TIMEOUT, HEADINGS, knowledge_evidence, review_reque
 from convergence_filing import publish_review
 from fixtures import now, read_json, write_json
 from kb import KNOWLEDGE_DATABASE, brief, set_hypothesis, writer
-from plateau import LAST_REVIEW, REQUEST
+from plateau import LAST_REVIEW, REQUEST, SEGMENTS
 
 
 REQUEST_ID = '720dbfc5-a2cd-460d-9a4b-a182e68aebba'
@@ -107,6 +107,9 @@ class ConvergeTests(unittest.TestCase):
         self.assertEqual(receipt['timeout_seconds'], DEFAULT_TIMEOUT)
         self.assertEqual(run.call_args_list[0].args[1], 'capability-diagnosis')
         self.assertEqual(run.call_args_list[1].args[1], 'review')
+        schema = run.call_args_list[1].args[3]
+        self.assertEqual(schema['properties']['bets']['items']['properties']['segment']['enum'],
+                         [item['id'] for item in read_json(SEGMENTS)])
         self.assertNotIn('A known proposal', (self.root / 'capability-evidence.json').read_text())
         self.assertIn('A known proposal', (self.root / 'knowledge-brief.md').read_text())
 
