@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import re
 from threading import Lock
 import time
 from uuid import uuid4
+
+from audit import SAMPLE_TTL
 
 
 RUN = re.compile(r"expedition-survival\.[A-Za-z0-9]{6,32}\Z")
@@ -62,32 +65,32 @@ class LiveView:
 
 
 def _fresh_report(report, now, allow_assisted, benchmark=False):
-    if report.is_symlink() or not report.is_dir() or not RUN.fullmatch(report.name):
+    if not RUN.fullmatch(report.name):
         return None
-    if benchmark and (report.parent / ".mushroom-private-benchmark").is_file():
-        return None
+    marker = 'actions.jsonl'
     try:
-        if (report / "status").read_text().strip() != "ready":
-            return None
-        setup = dict(line.split("=", 1) for line in (report / "campaign-launch").read_text().splitlines())
-        stage = setup.get("stage")
-        frame_available = True
-        if benchmark and (report / "debug-view.json").is_file():
-            stage, marker, ttl = "benchmark", "actions.jsonl", 180
-            frame_available = ((report / "live-view-enabled").is_file()
-                               or (report / "restored-checkpoint.json").is_file())
-        elif stage == "assisted" and allow_assisted:
-            marker, ttl = "assisted-runner-heartbeat", 35
-        elif stage == "expedition":
-            marker, ttl = "actions.jsonl", 180
-        else:
-            return None
+        if allow_assisted and (report / 'assisted-runner-heartbeat').is_file():
+            marker = 'assisted-runner-heartbeat'
         activity = (report / marker).stat().st_mtime
-        if now - ttl <= activity <= now + 5:
-            return LiveView(report, stage, activity, frame_available=frame_available)
+        ttl = 35 if marker == 'assisted-runner-heartbeat' else 180
+        if not now - ttl <= activity <= now + 5 or report.is_symlink():
+            return None
+        if benchmark and (report.parent / '.mushroom-private-benchmark').is_file():
+            return None
+        if (report / 'status').read_text().strip() != 'ready':
+            return None
+        setup = dict(line.split("=", 1) for line in (report / 'campaign-launch').read_text().splitlines())
+        stage = setup.get('stage')
+        frame_available = True
+        if benchmark and (report / 'debug-view.json').is_file():
+            stage = 'benchmark'
+            frame_available = ((report / 'live-view-enabled').is_file()
+                               or (report / 'restored-checkpoint.json').is_file())
+        elif not (stage == 'expedition' or stage == 'assisted' and marker == 'assisted-runner-heartbeat'):
+            return None
+        return LiveView(report, stage, activity, frame_available=frame_available)
     except (OSError, ValueError):
         return None
-    return None
 
 
 def _remote_benchmark(projection, now, run_pattern, host):
@@ -139,25 +142,70 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 
 
-def fleet_hosts(qa_home):
-    """Expose the pool's observed lane state without any transport credentials."""
+def _pool_document(qa_home, name):
     try:
-        pool = json.loads((qa_home / 'dads-beast/pool-state.json').read_text(encoding='utf-8'))
-        slots = pool.get('bench_slots', {})
-        hosts = []
-        linux = pool.get('linux')
-        if isinstance(linux, dict):
-            available = linux.get('available_bytes')
-            hosts.append({'platform': 'linux', 'label': "Dad's Beast · Linux Java",
-                          'status': linux.get('status', 'unknown'), 'slots': slots.get('linux', 0),
-                          'active': linux.get('bench_active_count'), 'starting': linux.get('starting_count'),
-                          'available_gib': round(available / 1024**3, 1) if isinstance(available, int) else None})
-        if pool.get('windows', {}).get('reason') == 'booted on demand':
-            hosts.append({'platform': 'windows', 'label': "Dad's Beast · Windows",
-                          'status': 'offline', 'reason': 'booted on demand', 'slots': 0})
-        return hosts
-    except (OSError, ValueError, AttributeError):
-        return []
+        data = json.loads((qa_home / 'dads-beast' / name).read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def windows_on_demand(qa_home, pool=None, *, config=None):
+    if config is None:
+        config = _pool_document(qa_home, 'pool-config.json')
+    mode = config.get('dads_beast_os')
+    if mode == 'linux' or mode == 'windows':
+        return mode == 'linux'
+    if pool is None:
+        pool = _pool_document(qa_home, 'pool-state.json')
+    return (pool.get('windows') or {}).get('reason') == 'booted on demand'
+
+
+def fleet_hosts(qa_home, now=None):
+    """Combine configured lanes with current, credential-free pool observations."""
+    pool = _pool_document(qa_home, 'pool-state.json')
+    config = _pool_document(qa_home, 'pool-config.json')
+    slots = {**(pool.get('bench_slots') or {}), **(config.get('bench_slots') or {})}
+    now = time.time() if now is None else now
+    try:
+        stamp = datetime.fromisoformat(pool.get('at_utc', '').replace('Z', '+00:00')).timestamp()
+        fresh = 0 <= now - stamp <= SAMPLE_TTL
+    except (AttributeError, ValueError, OverflowError):
+        fresh = False
+    hosts = []
+    linux = pool.get('linux') or {}
+    if linux or config.get('linux_benchmark') or slots.get('linux'):
+        available = linux.get('available_bytes') if fresh else None
+        hosts.append({'platform': 'linux', 'label': "Dad's Beast · Linux Java",
+                      'status': linux.get('status', 'unknown') if fresh else 'stale',
+                      'slots': slots.get('linux', 0),
+                      'active': linux.get('bench_active_count') if fresh else None,
+                      'starting': linux.get('starting_count') if fresh else None,
+                      'available_gib': round(available / 1024**3, 1) if isinstance(available, int) else None})
+    if windows_on_demand(qa_home, pool, config=config):
+        hosts.append({'platform': 'windows', 'label': "Dad's Beast · Windows",
+                      'status': 'offline', 'reason': 'booted on demand', 'slots': 0})
+    return hosts
+
+
+class LiveViewIndex:
+    """Share a short discovery snapshot across the listing and frame requests."""
+
+    def __init__(self, ttl=3):
+        self._lock = Lock()
+        self._ttl = ttl
+        self._expires = 0
+        self._key = None
+        self._views = ()
+
+    def get(self, home, discover):
+        key = home, discover
+        with self._lock:
+            if key != self._key or time.monotonic() >= self._expires:
+                self._views = tuple(discover(home))
+                self._key = key
+                self._expires = time.monotonic() + self._ttl
+            return self._views
 
 
 def capture_native_frame(report, timeout):

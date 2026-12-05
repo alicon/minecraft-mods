@@ -18,7 +18,7 @@ from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, ex
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from live_views import LINUX_RUN as LINUX_LIVE_RUN
-from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_hosts, list_views
+from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_hosts, list_views
 import dojo
 import pokes
 from poke_delivery import run_delivery
@@ -38,6 +38,7 @@ STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
 
 LIVE_CAPTURE = LiveCapture()
+LIVE_VIEW_INDEX = LiveViewIndex()
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -176,14 +177,14 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":"Route unavailable"},404)
             return
         if route == "api/live-views":
-            self.json({"views": [view.summary() for view in list_views(QA_HOME)], "hosts": fleet_hosts(QA_HOME)})
+            self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME)})
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")
             view = None
             if route.endswith("/frame") and any(pattern.fullmatch(run)
                                                for pattern in (LIVE_RUN, WINDOWS_LIVE_RUN, LINUX_LIVE_RUN)):
-                view = next((view for view in list_views(QA_HOME) if view.run == run), None)
+                view = next((view for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views) if view.run == run), None)
             if view is None:
                 self.json({"error": "Live run unavailable."}, 404)
                 return

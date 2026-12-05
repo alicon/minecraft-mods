@@ -75,6 +75,26 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(status['status'], 'deferred')
         self.assertEqual(status['reason'], 'Windows desktop disconnected.')
 
+    def test_linux_boot_skips_the_windows_probe_and_dispatches_the_local_case(self):
+        retail = dict(id='retail-lead-rejoin', kind='retail-pair', scenario='Retail Bedrock')
+        local = dict(id='local', kind='local', scenario='Local Switch')
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            runtime = home / 'switch-supervisor'
+            runtime.mkdir()
+            config = home / 'dads-beast/pool-config.json'
+            config.parent.mkdir()
+            config.write_text('{"dads_beast_os":"linux"}')
+            result = dict(run='test-local', status='passed', reason='Verified test', scenario=local['scenario'])
+            with patch('lane_supervisor.windows_desktop_blocker') as probe, \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext), \
+                    patch('lane_supervisor.run_case', return_value=result) as run:
+                tick(dict(scenarios=[retail, local], evidence=directory), runtime)
+            status = json.loads((runtime / 'status.json').read_text())
+        probe.assert_not_called()
+        self.assertEqual(run.call_args.args[1], local)
+        self.assertEqual(status['windows_retail'], 'Windows is offline (booted on demand).')
+
     def test_disconnected_windows_preserves_queued_retail_job_and_runs_the_local_case(self):
         source = Path(__file__).resolve().parents[2] / 'mushroom-multiverse'
         with tempfile.TemporaryDirectory() as directory, patch.object(sys, 'path', [str(source), *sys.path]):

@@ -851,6 +851,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind}
+    if args.host == 'linux':
+        metadata['platform'] = 'linux'
     if baritone_jar and selected:
         metadata['baritone_sha256'] = {'base': base_digest, 'candidate': baritone_sha256}
         metadata['walk_driver'] = {'base': 'baritone' if base_jar else 'rules', 'candidate': 'baritone'}
