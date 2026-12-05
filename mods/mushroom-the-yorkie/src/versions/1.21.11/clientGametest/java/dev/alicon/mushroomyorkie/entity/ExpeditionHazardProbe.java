@@ -12,6 +12,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -62,10 +65,58 @@ final class ExpeditionHazardProbe {
 			context.waitFor(client -> client.player.isOnFire());
 			context.waitFor(client -> client.player.isInWater() && !client.player.isOnFire());
 			System.out.println("Native hazard reflex | stepped out of fire into water");
+			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_AMYGDALA_PROBE"))) {
+				probePressure(context, server, ownerId, origin.east(21));
+			}
 			Files.writeString(status, "finished");
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
+	}
+
+	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			BlockPos center) {
+		var weakThreat = prepareThreat(server, ownerId, center, 3);
+		context.waitTicks(10);
+		server.runOnServer(mc -> mc.getPlayerList().getPlayer(ownerId).setHealth(5));
+		context.waitFor(client -> client.player.getHealth() <= 5 && client.player.getX() < center.getX(), 40);
+		System.out.println("Native combat pressure reflex | fled a close threat at low health");
+		server.runOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			owner.level().getEntity(weakThreat).discard();
+			owner.setHealth(20);
+		});
+		context.waitTicks(65);
+		BlockPos next = center.east(7);
+		var threat = prepareThreat(server, ownerId, next, 4);
+		context.waitTicks(5);
+		server.runOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			var enemy = owner.level().getEntity(threat);
+			enemy.setPos(next.getX() + 2.5, next.getY(), next.getZ() + 0.5);
+			owner.setHealth(16);
+		});
+		context.waitFor(client -> client.level.getEntity(threat) instanceof LivingEntity enemy
+				&& enemy.getHealth() < enemy.getMaxHealth(), 40);
+		System.out.println("Native combat pressure reflex | fought a reachable threat while healthy");
+	}
+
+	private static UUID prepareThreat(TestServerContext server, UUID ownerId, BlockPos center, int distance) {
+		return server.computeOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			basin(owner, center, Blocks.AIR, 1);
+			for (int x = 3; x <= distance; x++) {
+				owner.level().setBlockAndUpdate(center.east(x).below(), Blocks.STONE.defaultBlockState());
+			}
+			owner.clearFire();
+			owner.getFoodData().setFoodLevel(16);
+			teleport(owner, center);
+			var threat = Objects.requireNonNull(EntityType.ZOMBIE.create(owner.level(), EntitySpawnReason.TRIGGERED));
+			threat.setNoAi(true);
+			threat.setPos(center.getX() + distance + 0.5, center.getY(), center.getZ() + 0.5);
+			owner.level().addFreshEntity(threat);
+			return threat.getUUID();
+		});
 	}
 
 	private static void startHazard(TestServerContext server, UUID ownerId, BlockPos target, Block hazard) {
