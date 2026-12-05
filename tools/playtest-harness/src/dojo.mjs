@@ -103,7 +103,8 @@ async function runTry(key, params, arm, level = 1) {
   const outcome = await runDrill(action, arena, params);
   const row = {
     at: new Date().toISOString(), drill, mode, label, arm, try: attempt, arena: arena.arena ?? key,
-    level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog, wallMs: Date.now() - started, params, ...outcome,
+    level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog,
+    fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
