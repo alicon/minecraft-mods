@@ -83,6 +83,7 @@ def frozen_score(qa_home, pin, at):
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
         if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
+                or result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
                 or set(segments) != set(names) or result.get('tick_rate') != 20):
             continue
         scores = {name: tally(segments[name]) for name in names}

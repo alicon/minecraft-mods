@@ -10,7 +10,8 @@ from unittest.mock import patch
 from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
-from gate import compare_gate, gate_conditions, gate_table
+from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
+from heldout import HeldOut
 from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
@@ -48,6 +49,77 @@ def cohort(before, after, *, offset=0, category='route'):
 class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
+
+    def test_large_first_look_changes_can_stop_and_close_returns_need_the_rest(self):
+        def look(before, after, offset=0):
+            arms = cohort(before, after, offset=offset)
+            for arm in arms:
+                row = arm['segments']['S4-blaze']
+                arm['segments']['S4-blaze'] = summarize(row['runs'][:FIRST_LOOK])
+            return arms
+
+        claim = ('S4-blaze',)
+        self.assertEqual(decisive_gate(self.evaluate(*look(0, 5), claim)), 'PASS')
+        self.assertEqual(decisive_gate(self.evaluate(*look(5, 0), claim)), 'REJECT')
+        self.assertIsNone(decisive_gate(self.evaluate(*look(1, 2), claim)))
+        self.assertIsNone(decisive_gate(self.evaluate(*look(0, 5), claim, held_out=look(0, 1, offset=101))))
+
+    def test_native_first_look_skips_or_resumes_the_full_cohort(self):
+        name = 'S4-blaze'
+        definition = next(item for item in read_json(DEFINITIONS) if item['id'] == name)
+        for early_win, private_roster in ((True, True), (True, False), (False, False)):
+            visible = cohort(0, 8)
+            blind = cohort(0, 8, offset=101)
+            base, candidate = [arm['revision'] for arm in visible]
+            options = Namespace(claims=[name], host='mac', tick_rate=20, issue=None, override=None,
+                                change_kind='fix', slot_wait=5, sequential=True)
+            recorded = []
+
+            def measure(args, _home, _definitions, *, held_out=None):
+                source = blind if held_out else visible
+                result = next(arm for arm in source if arm['revision'] == args.revision)
+                rows = list(result['segments'][name]['runs'][:args.k])
+                if args.k == FIRST_LOOK and args.revision == candidate and not early_win:
+                    rows = [row if index == 0 else {**row, 'outcome': 'fail-bot', 'category': 'route'}
+                            for index, row in enumerate(rows)]
+                recorded.append((args.k, args.resume, bool(held_out)))
+                return {**result, 'run_id': f'run-{len(recorded)}', 'segments': {name: summarize(rows)}}
+
+            with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+                home = Path(temp)
+                gate = home / 'bench/gates' / f'{candidate}.json'
+                holdout = None
+                if private_roster:
+                    manifest = home / 'bench/held-out/mac/roster.json'
+                    write_json(manifest, {'version': 1})
+                    rows = blind[0]['segments'][name]['runs']
+                    holdout = HeldOut(manifest.parent, 1, sha256(manifest),
+                                      {name: [(row['fixture'], row['seed'], None) for row in rows]})
+                with patch('bench.production_pin', return_value=base), \
+                        patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                        patch('bench.assisted_comparison', return_value=None), \
+                        patch('bench.configured_holdout', return_value=holdout), \
+                        patch('bench.cached_gate_results', return_value=({'segments': {}}, [])), \
+                        patch('bench.run', side_effect=measure):
+                    self.assertEqual(evaluate_gate(options, home, {name: definition}, candidate, base, gate), 0)
+                receipt = read_json(gate)['hosts']['mac']
+                if private_roster:
+                    self.assertEqual(recorded, [(FIRST_LOOK, [], False)] * 2 + [(FIRST_LOOK, [], True)] * 2)
+                    self.assertEqual(receipt['first_look']['verdict'], 'PASS')
+                else:
+                    self.assertEqual([k for k, _, _ in recorded], [FIRST_LOOK, FIRST_LOOK, 10, 10])
+                    self.assertEqual([paths[0].stem for _, paths, _ in recorded[2:]], ['run-1', 'run-2'])
+                    self.assertNotIn('first_look', receipt)
+
+    def test_linux_gate_keeps_display_and_capacity_conditions_matched(self):
+        before, after = attempt(0, host='linux'), attempt(5, host='linux')
+        for arm in (before, after):
+            for row in arm['segments']['S4-blaze']['runs']:
+                row.update(display='nvidia', fps_cap=60, heap_mib=1792)
+        self.assertEqual(self.evaluate(before, after, ('S4-blaze',))['verdict'], 'PASS')
+        after['segments']['S4-blaze']['runs'][0]['display'] = 'xvfb'
+        with self.assertRaisesRegex(ValueError, 'display conditions differ'):
+            self.evaluate(before, after, ('S4-blaze',))
 
     def test_held_out_gate_rejects_visible_only_improvement(self):
         visible = cohort(2, 8)
@@ -573,7 +645,7 @@ class GateTests(unittest.TestCase):
             data['run_id'] = name
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
                     patch('bench.cached_gate_results', side_effect=cached), \
@@ -593,7 +665,7 @@ class GateTests(unittest.TestCase):
         rerun = {**attempt(0), 'run_id': 'rerun'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             (root / 'playtest.log').write_text('[date] Tick rate | 60\n')
             wrong_rate = attempt(0)
             wrong_rate['segments']['S4-blaze']['runs'][0]['report'] = str(root)

@@ -12,6 +12,9 @@ from results import fisher_exact, read_log, summarize
 
 
 SIGNIFICANCE = 0.10
+FIRST_LOOK = 5
+FIRST_LOOK_SIGNIFICANCE = 0.01
+DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
                    'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
@@ -63,7 +66,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
-    if base['hosts'] not in (['mac'], ['windows']):
+    if base['hosts'] not in (['mac'], ['windows'], ['linux']):
         raise ValueError('A benchmark gate requires evidence from one Java host')
     host = base['hosts'][0]
     if base.get('chat_debug', False) != candidate.get('chat_debug', False):
@@ -89,6 +92,13 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
         rosters[name] = roster
+        if host == 'linux':
+            def runtime_conditions(runs):
+                return {row['fixture']: (row.get('display'), row.get('fps_cap'), row.get('heap_mib')) for row in runs}
+
+            conditions = runtime_conditions(before)
+            if any(None in fields for fields in conditions.values()) or conditions != runtime_conditions(after):
+                raise ValueError(f'Linux benchmark display conditions differ for {name}')
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
                'regression_p': None, 'improvement_p': None}
@@ -212,6 +222,29 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         elif blind['verdict'] != 'PASS':
             decision.update(verdict='REJECT', reason='Held-out gate did not pass')
     return decision
+
+
+def decisive_gate(decision):
+    """Allow a first-look decision only for a large, clearly measured change."""
+    cohorts = (decision, decision['held_out']) if 'held_out' in decision else (decision,)
+    for cohort in cohorts:
+        for row in cohort['segments'].values():
+            if (row['regression_p'] is not None and row['regression_p'] <= FIRST_LOOK_SIGNIFICANCE
+                    and row['base_rate'] - row['candidate_rate'] >= DECISIVE_RATE_CHANGE):
+                return 'REJECT'
+    if decision['verdict'] != 'PASS' or not decision['claims']:
+        return None
+    for cohort in cohorts:
+        if any(value is None or value > FIRST_LOOK_SIGNIFICANCE for value in cohort['claims'].values()):
+            return None
+        segment_gain = any(name in cohort['segments']
+                           and cohort['segments'][name]['candidate_rate'] - cohort['segments'][name]['base_rate']
+                           >= DECISIVE_RATE_CHANGE for name in cohort['claims'])
+        category_gain = any(row['base'] >= 4 and row['candidate'] <= row['base'] * 0.35
+                            for row in cohort['category_counts'].values())
+        if not segment_gain and not category_gain:
+            return None
+    return 'PASS'
 
 
 def cohort_table(decision):

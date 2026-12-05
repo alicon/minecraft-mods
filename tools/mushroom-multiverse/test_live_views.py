@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from live_views import LiveCapture, list_views
+from live_views import LiveCapture, fleet_hosts, list_views
 import server
 
 
@@ -27,6 +27,21 @@ class LiveViewsTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.qa = self.root / "qa"
         self.temp = self.root / "tmp"
+
+    def test_fleet_hosts_project_linux_usage_and_intentional_windows_offline(self):
+        pool = self.qa / 'dads-beast'
+        pool.mkdir(parents=True)
+        (pool / 'pool-state.json').write_text(json.dumps({
+            'bench_slots': {'linux': 4, 'windows': 0},
+            'linux': {'status': 'online', 'bench_active_count': 2, 'starting_count': 1,
+                      'available_bytes': 26 * 1024**3, 'transport': 'operator-local'},
+            'windows': {'status': 'offline', 'reason': 'booted on demand'},
+        }))
+        linux, windows = fleet_hosts(self.qa)
+        self.assertEqual(linux, {'platform': 'linux', 'label': "Dad's Beast · Linux Java", 'status': 'online',
+                                 'slots': 4, 'active': 2, 'starting': 1, 'available_gib': 26.0})
+        self.assertEqual(windows['status'], 'offline')
+        self.assertEqual(windows['reason'], 'booted on demand')
 
     def report(self, name, stage="expedition", status="ready", age=0):
         if stage == "assisted":
@@ -94,6 +109,21 @@ class LiveViewsTest(unittest.TestCase):
         stale = time.time() - 26
         os.utime(projection, (stale, stale))
         self.assertEqual(list_views(self.qa, self.temp), [])
+
+    def test_linux_watched_trial_publishes_its_own_lines_and_accepts_a_frame_request(self):
+        run = 'linux-' + 'a' * 24
+        root = self.qa / 'bench/linux-live' / run
+        root.mkdir(parents=True)
+        lines = ['Objective · Find iron', 'Mushroom last seen · 14 HP']
+        (root / 'linux-debug-view.json').write_text(json.dumps({'run': run, 'lines': lines, 'frame_available': True}))
+        view, = list_views(self.qa, self.temp)
+        self.assertEqual(view.summary(), {'id': run, 'platform': 'Linux · Java', 'title': 'Survival benchmark',
+                                         'frame_available': True, 'debug_lines': lines})
+        capture = LiveCapture()
+        self.assertIsNone(capture.frame(view))
+        self.assertRegex((root / 'linux-live-view-request').read_text(), r'^99-live-multiverse-[a-f0-9]{16}$')
+        (root / 'linux-live-frame.png').write_bytes(FRAME)
+        self.assertEqual(capture.frame(view), FRAME)
 
     def test_mac_frozen_benchmark_shows_lines_when_it_cannot_capture(self):
         report = self.qa / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt/expedition-survival.abcdef"

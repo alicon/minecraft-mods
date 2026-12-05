@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
+import subprocess
 import tempfile
 from threading import Event
 import time
@@ -23,13 +24,17 @@ from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import choose_trial, java_inputs, record_java_result
+from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
+from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
 from results import summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+
+
+HOSTS = ('mac', 'windows', 'linux')
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,7 @@ class Trial:
     name: str
     case: tuple
     creative: str = ''
+    heartbeat_only: bool = False
 
 
 def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
@@ -54,7 +60,8 @@ def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=F
             if not starts:
                 raise ValueError(f'{name} has no native fixtures')
             cadence = guards[name]['standing_cadence'] if name in guards else 1
-            groups.append(([Trial(label, revision, rate, name, case) for case in starts], cadence))
+            groups.append(([Trial(label, revision, rate, name, case,
+                                  heartbeat_only=group.get('heartbeat_only', False)) for case in starts], cadence))
     queued = []
     for cycle in range(lcm(*(cadence for _, cadence in groups))):
         cycle_groups = (group[cycle % cadence::cadence] for group, cadence in groups)
@@ -86,6 +93,8 @@ def creative_eligibility(qa, plan):
                           (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
             key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
             inputs[name] = key
+            if needs_rig_review(db, key):
+                continue
             score = history(db, key)
             if not score['settled'] and (not new_inputs_only or not score['n']):
                 available.append(name)
@@ -117,9 +126,11 @@ class Backlog:
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
         self.guard_digest = sha256(GUARDS) if reduce_guards else None
-        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures',
+        self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
                                      host=host, reduce_regression_guards=reduce_guards)
-                        for host in ('mac', 'windows')}
+                        for host in HOSTS}
+        if not self.information_value and any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
+            raise ValueError('Heartbeat-only groups require information-value scheduling')
         self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
         if self.creative and not self.rosters['mac']:
             raise ValueError('Creative scout dispatch needs a Mac standing roster')
@@ -162,6 +173,9 @@ class Backlog:
         if host == 'windows':
             return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
+        if host == 'linux':
+            return launch_linux_trial(self.pool, digest, self.bridge_digest, trial.revision, root,
+                                      segment, trial.case, slot, trial.rate, self.native_stop)
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
             unpack(archive, digest, source, trial.revision)
@@ -170,6 +184,8 @@ class Backlog:
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
+        if host == 'linux':
+            return recover_linux_trial(self.pool, root, self.native_stop) if (root / 'linux-job.json').is_file() else None
         launch = root / 'launch.json'
         if not launch.is_file():
             return None
@@ -187,12 +203,14 @@ class Backlog:
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
+        chat_debug = chat_debug_value(self.definition(trial)) != '0'
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': False, 'hud_debug': False,
+            'chat_debug': chat_debug, 'hud_debug': False,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
+            **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
             **({'scenario': trial.creative} if trial.creative else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })
@@ -316,7 +334,7 @@ class Backlog:
                     run_id, trial, lease = jobs.pop(future)
                     try:
                         result, error = future.result(), None
-                    except (OSError, RuntimeError, ValueError) as failure:
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as failure:
                         result, error = None, f'{type(failure).__name__}: {failure}'
                     finally:
                         if lease is not None:
@@ -409,8 +427,8 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for future in [executor.submit(backlog.run_host, host) for host in ('mac', 'windows')]:
+        with ThreadPoolExecutor(max_workers=len(HOSTS)) as executor:
+            for future in [executor.submit(backlog.run_host, host) for host in HOSTS]:
                 future.result()
 
 

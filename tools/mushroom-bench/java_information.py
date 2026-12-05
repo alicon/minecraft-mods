@@ -13,7 +13,7 @@ from results import read_log
 
 
 REPO = Path(__file__).resolve().parents[2]
-JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java'}
+JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java', 'linux': 'Linux · Java'}
 HARNESS_PATHS = ('tools/playtest-harness', 'scripts/run-mushroom-java-survival.sh',
                  'gradle/fabric-mod.gradle', 'mods/mushroom-the-yorkie/src/gametest')
 
@@ -39,11 +39,18 @@ def java_build(revision, bridge_digest):
     return mod, canonical_digest([*harness, bridge_digest]), match[1]
 
 
+def chat_debug_value(segment):
+    return segment.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1')
+
+
 def java_inputs(trial, segment, host, bridge_digest):
     mod, harness, version = java_build(trial.revision, bridge_digest)
     identity, seed, archive = trial.case
-    environment = {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0', 'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+    environment = {'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
+    environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
+    if host == 'linux':
+        environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
                'tick_rate': trial.rate, 'max_ticks': segment.get('max_ticks'), 'environment': environment}
     if archive is not None:
@@ -52,6 +59,15 @@ def java_inputs(trial, segment, host, bridge_digest):
     return {'mod_build': mod, 'harness': harness, 'minecraft': version,
             'scenario': trial.creative or trial.name, 'fixture': canonical_digest(fixture),
             'platform': host, 'lane': JAVA_LANES[host]}
+
+
+def needs_rig_review(db, key):
+    """Allow one routine retry without counting setup failures as gameplay."""
+    recent = db.execute(
+        """SELECT outcome FROM qa_sample WHERE fingerprint=? AND finished IS NOT NULL
+           ORDER BY started DESC, run_id DESC LIMIT 2""", (key,)
+    ).fetchall()
+    return recent == [(None,), (None,)]
 
 
 def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
@@ -64,8 +80,11 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
         if key in active or key in recent:
             continue
         recent.add(key)
+        if needs_rig_review(db, key):
+            continue
         score = history(db, key)
-        if not score['settled'] and (not new_inputs_only or not score['n']):
+        if (not getattr(trial, 'heartbeat_only', False)
+                and not score['settled'] and (not new_inputs_only or not score['n'])):
             return trial, position, inputs, 'routine'
         if due and score['settled'] and not score['known_failure']:
             last = db.execute('SELECT max(started) FROM qa_sample WHERE fingerprint=?', (key,)).fetchone()[0]

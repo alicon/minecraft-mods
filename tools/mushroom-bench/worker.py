@@ -12,11 +12,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
-from fixtures import prepare_restore, read_json, sha256, write_json
+from fixtures import prepare_restore, read_json, sha256, unpack, write_json
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -24,6 +23,7 @@ DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from linux_benchmark import LinuxBenchmark, launch_budget  # noqa: E402
 from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
@@ -85,11 +85,19 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
         raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
     while True:
         live_windows = None
+        live_linux, linux_settings = None, None
         sampled_slots = 0
         if host == 'windows':
             sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
             if sampled_slots:
                 live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
+        elif host == 'linux':
+            settings = read_json(pool / 'pool-config.json')
+            sampled_slots = benchmark_slots(settings, 'linux')
+            if sampled_slots:
+                linux_settings = settings.get('linux_benchmark')
+                with suppress(OSError, ValueError, subprocess.SubprocessError):
+                    live_linux = LinuxBenchmark(linux_settings).worker('capacity')
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             if defer_to_gate:
                 yield_to_gate(pool, host)
@@ -145,7 +153,15 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 except BlockingIOError:
                     occupied += 1
                     handle.close()
-            if host == 'windows':
+            if host == 'linux':
+                budget = 0
+                if (acknowledged and live_linux is not None and sampled_slots == reserved
+                        and linux_settings == config.get('linux_benchmark')):
+                    budget = min(wanted, launch_budget(live_linux, reserved, occupied, linux_settings))
+                for _, handle in claimed[budget:]:
+                    handle.close()
+                claimed = claimed[:budget]
+            elif host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
                 if acknowledged and 'bench_active_slots' in current:
@@ -184,23 +200,6 @@ def snapshot(revision, target):
         return archive, digest
 
 
-def unpack(archive, digest, source, revision):
-    if sha256(archive) != digest:
-        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
-    with zipfile.ZipFile(archive) as repo:
-        # Git-created ZIPs contain only files from the selected commit.
-        for name in repo.namelist():
-            path = Path(name)
-            if path.is_absolute() or '..' in path.parts:
-                raise ValueError(f'Unsafe archive member: {name}')
-        repo.extractall(source)
-    wrapper = source / 'gradlew'
-    wrapper.chmod(0o755)
-    launcher = source / 'scripts/run-mushroom-java-survival.sh'
-    if f"expedition_archive_revision='{revision}'" not in launcher.read_text(encoding='utf-8'):
-        raise ValueError(f'Worker launcher has no archive receipt for {revision}')
-
-
 def environment(runtime, revision, root, segment, seed, port, restore, tick_rate):
     java = runtime / 'jdk21/Contents/Home'
     env = {
@@ -222,7 +221,9 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_TICK_RATE': str(tick_rate),
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
-        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1',
+        'MUSHROOM_EXPEDITION_SEGMENT': segment.get('id', segment['stage']),
+        'MUSHROOM_EXPEDITION_LANE': 'Mac',
         'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
@@ -283,13 +284,6 @@ def close_trial(process, root, reason):
     return None
 
 
-def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
-    # A faster requested rate can still advance at vanilla cadence when the
-    # client and integrated server synchronize. Keep the same backstop for
-    # those trials so phase deadlines do not bias a fidelity comparison.
-    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
-
-
 @contextmanager
 def legacy_debug_view(runtime, source, root, timeout, *, enabled):
     """Project logs outside snapshots that predate the native launcher hook."""
@@ -333,6 +327,9 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
             (root / '.mushroom-private-benchmark').touch()
+        else:
+            write_json(source / 'benchmark-view.json',
+                       {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
