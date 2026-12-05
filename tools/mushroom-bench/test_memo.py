@@ -74,6 +74,17 @@ class MemoTests(unittest.TestCase):
         next_week, _ = owner_memo(self.qa, at=AT + timedelta(days=7))
         self.assertIn('S0 ▲ 6/9 (4/9)', next_week.read_text())
 
+    def test_linux_attempt_with_same_pin_does_not_replace_mac_memo_scores(self):
+        root = self.qa / 'bench/results'
+        old = read_json(root / f'{PIN}.json')
+        newer = AT + timedelta(minutes=1)
+        write_json(root / PIN / 'linux-measurement.json', {
+            **old, 'platform': 'linux', 'hosts': ['linux'], 'finished_at': newer.isoformat(),
+            'segments': {name: {'k': 10, 'pass': 10, 'fail-harness': 0} for name in NAMES},
+        })
+        memo, _ = owner_memo(self.qa, at=newer)
+        self.assertIn('S0 4/9', memo.read_text())
+
     def test_replayed_plateau_review_creates_one_stall_memo_with_its_bets(self):
         with writer(self.database) as db:
             request = check(self.qa, db, as_of=AT)['pending']
