@@ -36,7 +36,7 @@ def prepare_linux(qa_home, repo, base, candidate):
     adapter = assisted_comparison(repo, 'linux', base, candidate, definitions, definitions)
     revisions = [candidate]
     for side, revision in (('base', base), ('candidate', candidate)):
-        revisions.extend(runtime_groups(repo, revision, definitions, adapter, side))
+        revisions.extend(runtime_groups(repo, revision, definitions, adapter, side, chat=True))
     prepare_linux_revisions(qa_home, base, revisions)
 
 

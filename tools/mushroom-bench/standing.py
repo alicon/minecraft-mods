@@ -155,7 +155,7 @@ class Backlog:
             if (not re.fullmatch(r'[a-f0-9]{40}', revision)
                     or git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision):
                 raise ValueError(f'Unknown exact commit {revision}')
-            native_revision = display_runtime(REPO, revision)
+            native_revision = display_runtime(REPO, revision, chat=True)
             self.native_revisions[revision] = native_revision
             self.archives[revision] = snapshot(native_revision, self.bench / 'snapshots')
         self.draining = Event()
