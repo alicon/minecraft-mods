@@ -38,6 +38,7 @@ from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, 
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
+from world_variety import gate_roster, record_world
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
@@ -107,7 +108,8 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
-                  'resource_roster', 'held_out_roster', 'baritone_sha256', 'walk_driver', 'native_revision', 'hud_fps_sampled')
+                  'resource_roster', 'held_out_roster', 'baritone_sha256', 'walk_driver', 'native_revision', 'hud_fps_sampled',
+                  'world_pool')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
@@ -333,7 +335,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
-    native_revision = display_runtime(REPO, revision) if requested_hud is True and not hud_supported(revision) else revision
+    native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -405,6 +407,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         roster = {name: resource_cases for name in selected}
     elif held_out:
         roster = {name: held_out.roster[name][:getattr(args, 'k', K)] for name in selected}
+    elif getattr(args, 'world_roster', None):
+        roster = {name: args.world_roster[name][:args.k] for name in selected}
     else:
         roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
                   for name, segment in selected.items()}
@@ -452,6 +456,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         output.update(baritone_sha256=baritone_sha256, walk_driver='baritone')
     if replay:
         output['scope'] = 'category-replay'
+    if getattr(args, 'world_pool', None) and not held_out:
+        output['world_pool'] = args.world_pool
+        output['scope'] = 'rotating-gate'
     if adapter:
         output['fixture_adapter'] = adapter
     if native_revision != revision:
@@ -563,6 +570,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
                 result = record_hud_condition(result, hud_debug)
+                result = record_world(result, case[1])
                 if track_gate:
                     try:
                         with samples(qa_home, write=True) as db:
@@ -724,7 +732,7 @@ def production_pin(qa_home, host):
 
 
 def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None,
-                        bridge_sha256=None, hud_debug=None):
+                        bridge_sha256=None, hud_debug=None, world_roster=None):
     if hud_debug is None:
         hud_debug = hud_supported(revision)
     root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
@@ -767,7 +775,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
             if name not in rosters:
-                fixture_cases = (held_out.roster[name] if held_out
+                fixture_cases = (held_out.roster[name] if held_out else world_roster[name] if world_roster
                                  else cases(qa_home / 'bench/fixtures', definitions[name], K))
                 fingerprint = sorted((key, seed, definitions[name]['start']['origin'],
                                       read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
@@ -907,6 +915,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         message = 'The installed held-out roster did not validate'
         publish({**metadata, 'verdict': 'REJECT', 'reason': message})
         raise ValueError(message) from error
+    visible_roster, world_pool = (None, None)
+    if selected and getattr(args, 'rotating_worlds', False):
+        manifest = qa_home / 'bench/selection/world-rosters' / args.host / f'{base}-{candidate}.json'
+        visible_roster, world_pool = gate_roster(qa_home / 'bench/fixtures', definitions, selected, args.host,
+                                                base, candidate, manifest=manifest)
+        metadata['world_pool'] = world_pool
     private_attempts = {base: [], candidate: []}
     preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
     if holdout:
@@ -942,7 +956,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not holdout and not arm_jar,
                                          chat_debug=getattr(args, 'chat_debug', args.host == 'linux'), hud_debug=gate_hud,
-                                         gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K)
+                                         gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
+                                         world_roster=visible_roster, world_pool=world_pool)
             if held_out:
                 result = run(options, qa_home, definitions, held_out=held_out)
                 private_attempts[revision].append(result['run_id'])
@@ -960,6 +975,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             combined = {'segments': {}}
             for runtime, scope in runtime_groups(revision, selected).items():
                 options = {'hud_debug': gate_hud}
+                if visible_roster:
+                    options['world_roster'] = visible_roster
                 if holdout:
                     options.update(held_out=held_out, private_view=True)
                 digest = baritone_sha256 if revision == candidate else base_digest
@@ -1002,8 +1019,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                     if all(name in cached['segments'] for cached in full):
                         result['segments'][name] = segment
                     else:
-                        cases_for_segment = (held_out.roster[name] if held_out else
-                                             cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
+                        cases_for_segment = (held_out.roster[name] if held_out else visible_roster[name] if visible_roster
+                                             else cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
                         wanted = {case[0] for case in cases_for_segment[:FIRST_LOOK]}
                         result['segments'][name] = summarize([row for row in segment['runs'] if row['fixture'] in wanted])
                     result['conditions_by_segment'][name] = full[arm]['conditions_by_segment'][name]
@@ -1180,7 +1197,7 @@ def parse_args():
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
     gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
-    gate.set_defaults(hud_debug=True)
+    gate.set_defaults(hud_debug=True, rotating_worlds=True)
     gate.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')

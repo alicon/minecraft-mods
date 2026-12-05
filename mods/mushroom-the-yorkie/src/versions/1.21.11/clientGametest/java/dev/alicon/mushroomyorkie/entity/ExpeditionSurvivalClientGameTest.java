@@ -155,6 +155,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						|| minecraft.getWorldData().isAllowCommands()) {
 					throw new AssertionError("Expected a Normal Survival player with commands disabled");
 				}
+				ExpeditionWorldVariety.prepare(owner);
 				System.out.printf("Expedition Survival ready: seed=%s world=%s owner=%s%n",
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
