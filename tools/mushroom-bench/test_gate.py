@@ -10,7 +10,7 @@ from unittest.mock import patch
 from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
-from gate import compare_gate, gate_conditions, gate_table
+from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
 from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
@@ -48,6 +48,57 @@ def cohort(before, after, *, offset=0, category='route'):
 class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
+
+    def test_large_first_look_changes_can_stop_and_close_returns_need_the_rest(self):
+        def look(before, after, offset=0):
+            arms = cohort(before, after, offset=offset)
+            for arm in arms:
+                row = arm['segments']['S4-blaze']
+                arm['segments']['S4-blaze'] = summarize(row['runs'][:FIRST_LOOK])
+            return arms
+
+        claim = ('S4-blaze',)
+        self.assertEqual(decisive_gate(self.evaluate(*look(0, 5), claim)), 'PASS')
+        self.assertEqual(decisive_gate(self.evaluate(*look(5, 0), claim)), 'REJECT')
+        self.assertIsNone(decisive_gate(self.evaluate(*look(1, 2), claim)))
+        self.assertIsNone(decisive_gate(self.evaluate(*look(0, 5), claim, held_out=look(0, 1, offset=101))))
+
+    def test_native_first_look_skips_or_resumes_the_full_cohort(self):
+        name = 'S4-blaze'
+        definition = next(item for item in read_json(DEFINITIONS) if item['id'] == name)
+        for early_win in (True, False):
+            visible = cohort(0, 8)
+            base, candidate = [arm['revision'] for arm in visible]
+            options = Namespace(claims=[name], host='mac', tick_rate=20, issue=None, override=None,
+                                change_kind='fix', slot_wait=5, sequential=True)
+            recorded = []
+
+            def measure(args, _home, _definitions):
+                result = next(arm for arm in visible if arm['revision'] == args.revision)
+                rows = list(result['segments'][name]['runs'][:args.k])
+                if args.k == FIRST_LOOK and args.revision == candidate and not early_win:
+                    rows = [row if index == 0 else {**row, 'outcome': 'fail-bot', 'category': 'route'}
+                            for index, row in enumerate(rows)]
+                recorded.append((args.k, args.resume))
+                return {**result, 'run_id': f'run-{len(recorded)}', 'segments': {name: summarize(rows)}}
+
+            with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+                home = Path(temp)
+                gate = home / 'bench/gates' / f'{candidate}.json'
+                with patch('bench.production_pin', return_value=base), \
+                        patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                        patch('bench.assisted_comparison', return_value=None), \
+                        patch('bench.cached_gate_results', return_value=({'segments': {}}, [])), \
+                        patch('bench.run', side_effect=measure):
+                    self.assertEqual(evaluate_gate(options, home, {name: definition}, candidate, base, gate), 0)
+                receipt = read_json(gate)['hosts']['mac']
+                if early_win:
+                    self.assertEqual(recorded, [(FIRST_LOOK, []), (FIRST_LOOK, [])])
+                    self.assertEqual(receipt['first_look']['verdict'], 'PASS')
+                else:
+                    self.assertEqual([k for k, _ in recorded], [FIRST_LOOK, FIRST_LOOK, 10, 10])
+                    self.assertEqual([paths[0].stem for _, paths in recorded[2:]], ['run-1', 'run-2'])
+                    self.assertNotIn('first_look', receipt)
 
     def test_held_out_gate_rejects_visible_only_improvement(self):
         visible = cohort(2, 8)

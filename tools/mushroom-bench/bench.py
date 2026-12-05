@@ -22,7 +22,8 @@ from threading import Event, Lock
 
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import compare_gate, gate_conditions, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
+from gate import (FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
+                  tick_rate_mismatches, trial_roster)
 from heldout import configured_holdout
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
@@ -94,7 +95,8 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
 def import_trials(paths, expected, roster, definitions):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
-    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256', 'resource_roster')
+    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
+                  'resource_roster', 'held_out_roster')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
@@ -246,8 +248,11 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
+    private_resume = held_out and getattr(args, 'gate_priority', False) and all(
+        path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
     if held_out and (resource or replay_case or args.baseline or args.host == 'mixed' or hud_debug
-                     or resume_standing or args.resume or args.reattach or getattr(args, 'reattach_mac', ())):
+                     or resume_standing or args.resume and not private_resume or args.reattach
+                     or getattr(args, 'reattach_mac', ())):
         raise ValueError('Held-out gate runs require an isolated native host and its frozen roster')
     if resource and (args.baseline or replay_case is not None or args.host != 'mac' or args.tick_rate != 20
                      or resume_standing or args.reattach or getattr(args, 'reattach_mac', ())
@@ -306,7 +311,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
         roster = {name: resource_cases for name in selected}
     elif held_out:
-        roster = {name: held_out.roster[name] for name in selected}
+        roster = {name: held_out.roster[name][:getattr(args, 'k', K)] for name in selected}
     else:
         roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
                   for name, segment in selected.items()}
@@ -544,7 +549,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
-    if replay or resource or held_out:
+    if replay or resource or held_out or getattr(args, 'gate_preview', False):
         return output
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
@@ -720,6 +725,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         publish({**metadata, 'verdict': 'REJECT', 'reason': message})
         raise ValueError(message) from error
     private_attempts = {base: [], candidate: []}
+    preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
     if holdout:
         metadata['held_out_roster'] = holdout.identity
     adapter = assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
@@ -736,20 +742,25 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             groups[runtime].append(name)
         return groups
 
-    def measure(revision, names, *, resume_standing=True, held_out=None):
+    def measure(revision, names, *, resume_standing=True, held_out=None, k=K, resume_preview=True):
         combined = {'segments': {}}
+        evidence = held_out.evidence if held_out else qa_home / 'bench'
+        prior = preview_receipts[bool(held_out)]
         for runtime, scope in runtime_groups(revision, names).items():
             scopes = None if scope == list(definitions) else scope
-            options = argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
-                                         baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
+            resume = list(prior[runtime]) if k == K and resume_preview else []
+            options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
+                                         baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
                                          reattach=[], reattach_mac=[], resume_standing=resume_standing and not holdout,
-                                         gate_priority=True, gate_private_view=bool(holdout))
+                                         gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K)
             if held_out:
                 result = run(options, qa_home, definitions, held_out=held_out)
                 private_attempts[revision].append(result['run_id'])
             else:
                 result = run(options, qa_home, definitions)
                 attempts[revision].append(result['run_id'])
+            if k < K:
+                prior[runtime].append(evidence / 'results' / runtime / f'{result["run_id"]}.json')
             combined = merge_gate_results(combined, result)
         return combined
 
@@ -779,8 +790,41 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                        if results[i]['segments'][name]['invalid']
                        or verdict['segments'][name].get('tick_rate_mismatches', {}).get(side)]
             if invalid:
-                result = measure(revision, invalid, resume_standing=False, held_out=held_out)
+                result = measure(revision, invalid, resume_standing=False, held_out=held_out, resume_preview=False)
                 results[i] = merge_gate_results(results[i], result)
+
+    def first_look(results, comparison):
+        def preview(full, held_out=None):
+            samples = []
+            for arm, revision in enumerate((base, candidate)):
+                result = {'segments': {}, 'conditions_by_segment': {}}
+                for name, segment in full[arm]['segments'].items():
+                    cases_for_segment = (held_out.roster[name] if held_out else
+                                         cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
+                    wanted = {case[0] for case in cases_for_segment[:FIRST_LOOK]}
+                    result['segments'][name] = summarize([row for row in segment['runs'] if row['fixture'] in wanted])
+                    result['conditions_by_segment'][name] = full[arm]['conditions_by_segment'][name]
+                if result['segments']:
+                    result.update(next(iter(result['conditions_by_segment'].values())))
+                missing = [name for name in selected if name not in result['segments']]
+                if missing:
+                    result = merge_gate_results(result, measure(revision, missing, held_out=held_out, k=FIRST_LOOK))
+                samples.append(result)
+            return samples
+
+        visible = preview(results)
+        decision = comparison(*visible)
+        verdict = decisive_gate(decision)
+        if verdict == 'PASS' and holdout:
+            blind = preview(collect_cohort(holdout), holdout)
+            decision = comparison(*visible, held_out=blind)
+            verdict = decisive_gate(decision)
+        if verdict is None:
+            return None
+        if verdict == 'REJECT':
+            decision.update(verdict='REJECT', reason='Decisive regression at the first paired look')
+        decision['first_look'] = {'trials_per_segment': FIRST_LOOK, 'verdict': verdict}
+        return decision
 
     if args.override is not None:
         reason = args.override.strip()
@@ -808,25 +852,30 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         else:
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
                                  category_evidence=category_evidence)
-            finish_cohort(results)
-            decision = comparison(*results)
-            if decision['invalid_segments']:
-                retry_invalid(results, decision)
-                decision = comparison(*results)
-            if holdout:
-                try:
+            try:
+                decision = (first_look(results, comparison) if getattr(args, 'sequential', False) and args.claims
+                            and any(set(result['segments']) != set(selected) for result in results) else None)
+                if decision is None:
+                    finish_cohort(results)
+                    decision = comparison(*results)
+                    if decision['invalid_segments']:
+                        retry_invalid(results, decision)
+                        decision = comparison(*results)
+                if holdout and 'first_look' not in decision:
                     blind = collect_cohort(holdout)
                     finish_cohort(blind, holdout)
                     decision = comparison(*results, held_out=blind)
                     if decision['held_out']['invalid_segments']:
                         retry_invalid(blind, decision['held_out'], holdout)
                         decision = comparison(*results, held_out=blind)
-                except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                    message = 'Held-out evaluation incomplete. See the private host evidence.'
-                    publish({**metadata, 'verdict': 'REJECT', 'reason': message})
-                    write_json(holdout.evidence / 'last-error.json',
-                               {'candidate': candidate, 'at': now(), 'error': str(error)})
-                    return 1
+            except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                if not holdout:
+                    raise
+                message = 'Evaluation incomplete. See the private host evidence.'
+                publish({**metadata, 'verdict': 'REJECT', 'reason': message})
+                write_json(holdout.evidence / 'last-error.json', {'candidate': candidate, 'at': now(), 'error': str(error)})
+                return 1
+            if holdout:
                 metadata['held_out_attempts'] = private_attempts
                 if sha256(holdout.root / 'roster.json') != holdout.sha256:
                     raise ValueError('The held-out roster changed during the evaluation')
@@ -907,6 +956,8 @@ def parse_args():
     gate.add_argument('--host', choices=('mac', 'windows'), default='mac')
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
+    gate.add_argument('--sequential', action=argparse.BooleanOptionalAction, default=True,
+                      help='allow a decisive matched first look before completing the full cohort')
     return parser.parse_args()
 
 
