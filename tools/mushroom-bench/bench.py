@@ -27,7 +27,7 @@ from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import (BARITONE_OVERLAY, FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
+from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
@@ -969,7 +969,9 @@ def run_gate(args, qa_home, definitions):
 
 def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     for claim in args.claims:
-        if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()):
+        if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()) \
+                and not (claim.startswith('metric:') and claim.split(':')[1] in METRICS
+                         and claim.count(':') <= 2 and (claim.count(':') == 1 or claim.split(':')[2] in definitions)):
             raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')

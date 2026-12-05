@@ -9,6 +9,7 @@ import re
 from urllib.request import Request, urlopen
 
 from idle_score import CAP as IDLE_PENALTY_CAP
+from postmortem import review as postmortem_review
 from results import fisher_exact, read_log, summarize
 from postmortem_metrics import matched_rates
 
@@ -19,6 +20,12 @@ FIRST_LOOK_SIGNIFICANCE = 0.025
 IDLE_STALL = 'idle-stall'
 BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
 DECISIVE_RATE_CHANGE = 0.60
+# Continuous paired claims, judged on the same trials as the pass/fail table. Stage completion stays the
+# no-regression guard; a declared improvement can instead be shown as less time spent idle, looping or
+# arriving without acting (postmortem.py), which ten trials per side can actually resolve.
+METRIC_PREFIX = 'metric:'
+METRICS = {'dumb-share'}
+PERMUTATION_SAMPLES = 20000
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
                    'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view', 'baritone_overlay')
@@ -43,7 +50,7 @@ def post_gate_comment(issue, body):
 
 
 def trial_roster(runs):
-    return sorted((item['fixture'], item['seed'], item['origin'], item['fixture_sha256']) for item in runs)
+    return sorted(roster_key(item) for item in runs)
 
 
 def eligible(runs):
@@ -64,6 +71,68 @@ def tick_rate_mismatches(runs, expected):
 
 def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
+
+
+def parse_metric(claim, segments):
+    """'metric:dumb-share' or 'metric:dumb-share:S0-adopt' -> (metric, segment names)."""
+    name, _, segment = claim[len(METRIC_PREFIX):].partition(':')
+    if name not in METRICS or (segment and segment not in segments):
+        raise ValueError(f'Unknown benchmark claim: {claim}')
+    return name, [segment] if segment else list(segments)
+
+
+def dumb_share(trial, cache):
+    report = trial.get('report')
+    if not report:
+        return None
+    if report not in cache:
+        try:
+            summary = postmortem_review(Path(report))
+        except OSError:
+            summary = None
+        cache[report] = (summary['dumb_seconds'] / summary['span_seconds']
+                         if summary and summary['span_seconds'] > 0 else None)
+    return cache[report]
+
+
+def paired_differences(base, candidate, names, measure):
+    """Candidate minus base per matched fixture, skipping trials either side could not measure."""
+    differences = []
+    for name in names:
+        after = {roster_key(trial): trial for trial in candidate['segments'][name]['runs']}
+        for trial in base['segments'][name]['runs']:
+            other = after.get(roster_key(trial))
+            if not other or 'fail-harness' in (trial['outcome'], other['outcome']):
+                continue
+            a, b = measure(trial), measure(other)
+            if a is not None and b is not None:
+                differences.append(b - a)
+    return differences
+
+
+def roster_key(item):
+    return (item['fixture'], item['seed'], item['origin'], item['fixture_sha256'])
+
+
+def sign_flip_p(differences, alternative='less'):
+    """One-sided paired permutation p for the mean difference (exact up to 16 pairs, seeded beyond)."""
+    if not differences:
+        return None
+    observed = sum(differences) / len(differences)
+    extreme = (lambda mean: mean <= observed + 1e-12) if alternative == 'less' else \
+        (lambda mean: mean >= observed - 1e-12)
+    n = len(differences)
+    if n <= 16:
+        hits = 0
+        for mask in range(1 << n):
+            mean = sum(-d if mask >> i & 1 else d for i, d in enumerate(differences)) / n
+            hits += extreme(mean)
+        return hits / (1 << n)
+    import random
+    rng = random.Random(0x5eed)
+    hits = sum(extreme(sum(d if rng.random() < 0.5 else -d for d in differences) / n)
+               for _ in range(PERMUTATION_SAMPLES))
+    return (hits + 1) / (PERMUTATION_SAMPLES + 1)
 
 
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
@@ -163,10 +232,20 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
 
     measured = {}
     category_counts = {}
+    metric_effects = {}
     missed = []
+    cache = {}
     for claim in dict.fromkeys(claims):
         count_decreased = True
-        if claim.startswith('category:') and claim[9:]:
+        if claim.startswith(METRIC_PREFIX):
+            _, names = parse_metric(claim, segments)
+            names = [name for name in names if name not in invalid]
+            differences = paired_differences(base, candidate, names, lambda trial: dumb_share(trial, cache))
+            p_value = sign_flip_p(differences, 'less')
+            mean = sum(differences) / len(differences) if differences else None
+            metric_effects[claim] = {'pairs': len(differences), 'mean_difference': mean}
+            count_decreased = mean is not None and mean < 0
+        elif claim.startswith('category:') and claim[9:]:
             key = claim[9:]
             a, b = (counts[key] for counts in categories)
             category_counts[claim] = {'base': a, 'candidate': b}
@@ -194,7 +273,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         verdict, reason = 'PASS', 'Declared improvement measured'
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
             'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
-            'category_trial_totals': dict(zip(('base', 'candidate'), totals)),
+            'category_trial_totals': dict(zip(('base', 'candidate'), totals)), 'metric_effects': metric_effects,
             'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
             'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
 
