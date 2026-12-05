@@ -172,7 +172,7 @@ def knowledge_evidence(database):
             'rate_scope': 'Rates describe imported runs within each revision, source and TPS. Gate receipts own paired conclusions.'}
 
 
-def settings(qa_home, config_path):
+def settings(qa_home, config_path=None):
     path = config_path or qa_home / 'knowledge/convergence-config.json'
     data = read_json(path) if path.is_file() else {}
     seconds = data.get('timeout_seconds', DEFAULT_TIMEOUT)
