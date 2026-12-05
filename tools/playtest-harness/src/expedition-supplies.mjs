@@ -3,6 +3,7 @@ import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
+import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
@@ -996,7 +997,9 @@ async function playExpedition(start, stage, continued, takeover) {
   const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
-  const designHome = fleetReview ? await expeditionHomeDesignRequests(dirname(statusFile), action) : null;
+  const designHome = await expeditionHomeDesignRequests(dirname(statusFile), action);
+  await replaceFile(join(dirname(statusFile), 'home-architect-condition.json'),
+    JSON.stringify({ enabled: Boolean(designHome), policy: policyMode }));
   const handoffMarker = join(dirname(statusFile), 'campaign-stall-handoff.json');
   let lastHandoff;
   let nextHandoffCheck = 0;
@@ -1028,12 +1031,29 @@ async function playExpedition(start, stage, continued, takeover) {
     }
     return fleetReview.reviewAtBoundary(action, player, checkpoint);
   };
-  const reviewFleetJob = async () => {
-    if (!fleetReview) return;
-    if (await reviewFleetBoundary(await action('observe'))) return;
-    if (designHome && await fleetReview.portalCoach.isEnabled()) {
-      await designHome(await action('observe'), checkpoint.camp);
+  let nextHouseCheck = 0;
+  const tryHouse = async gather => {
+    if (!designHome || !checkpoint.camp?.table || (checkpoint.camp.door && !checkpoint.camp.home)
+        || Date.now() < nextHouseCheck) return;
+    nextHouseCheck = Date.now() + 45_000;
+    try {
+      const house = await buildStarterHouse(action, craft, checkpoint.camp,
+        dirname(statusFile), { narrate, gather });
+      if (house) {
+        checkpoint.camp = house;
+        if (saveProgress) await writeCheckpoint(checkpoint);
+      }
+    } catch (error) {
+      if (error instanceof ExpeditionOwnerDeath || error instanceof ExpeditionCompanionDeath || error instanceof ObserverStop) throw error;
+      await narrate('Design', `House work deferred: ${error.message.slice(0, 150)}`);
     }
+  };
+  const reviewFleetJob = async () => {
+    if (!fleetReview && !designHome) return;
+    const pose = await action('observe');
+    if (fleetReview && await reviewFleetBoundary(pose)) return;
+    if (designHome && checkpoint.camp?.door) await designHome(await action('observe'), checkpoint.camp);
+    if (['iron', 'nether', 'stronghold', 'end'].includes(checkpoint.phase)) await tryHouse(false);
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
@@ -1464,6 +1484,7 @@ async function playExpedition(start, stage, continued, takeover) {
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
     await earnStoneKit(action, craft, checkpoint.camp, policy);
+    await tryHouse(true);
     checkpoint.phase = 'iron';
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }

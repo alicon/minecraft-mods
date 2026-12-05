@@ -88,10 +88,11 @@ export async function useShelterDoor(action, door) {
   return false;
 }
 
-export async function enterShelter(action, site, { beforeClosing } = {}) {
+export async function enterShelter(action, site, { beforeClosing, requireClosed = false } = {}) {
   if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
   if (beforeClosing && !await beforeClosing()) return false;
   if (await useShelterDoor(action, site.door)) return true;
+  if (requireClosed) return false;
   // A villager can block Use after the player has already crossed the door.
   // Keep the verified bed when the owner is standing safely inside the room.
   const inside = await action('observe');

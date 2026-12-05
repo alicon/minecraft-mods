@@ -727,6 +727,15 @@ Press T to review the campaign ID and recent messages. The relay reads the
 same run reports as the harness and sends a short update at most every six
 seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
 
+Java Survival policies can use the same architect at camp. After the stone
+kit, a flat campsite can become a starter house around its original bed.
+The architect chooses from surveyed entrances and available palettes. The
+controller verifies the exposed floor, walls, roof, bed, door traversal, and
+interior light source in `house-build.json`. Existing shelters keep the
+architect’s decoration path. `home-architect-condition.json` records the
+native policy setting, and the candidate benchmark receipt identifies the
+feature. Set `MUSHROOM_EXPEDITION_HOME_DESIGN=0` to disable it for a diagnostic.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the

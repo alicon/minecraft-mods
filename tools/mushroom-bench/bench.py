@@ -339,6 +339,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
+    home_architect = bool(git('ls-tree', '-r', '--name-only', native_revision,
+                              '--', 'tools/playtest-harness/src/expedition-house.mjs'))
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
@@ -439,6 +441,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        **({'home_architect': True} if home_architect else {}),
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
