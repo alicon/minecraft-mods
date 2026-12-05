@@ -82,4 +82,24 @@ public final class ExpeditionBaritoneClientGameTest implements FabricClientGameT
 			throw new AssertionError("Could not use the pinned Baritone client API", failure);
 		}
 	}
+
+	static boolean freeLook() {
+		return (Boolean) freeLookSetting(null);
+	}
+
+	static void setFreeLook(boolean value) {
+		freeLookSetting(value);
+	}
+
+	private static Object freeLookSetting(Boolean value) {
+		try {
+			Object settings = Class.forName("baritone.api.BaritoneAPI").getMethod("getSettings").invoke(null);
+			Object freeLook = settings.getClass().getField("freeLook").get(settings);
+			var current = freeLook.getClass().getField("value");
+			if (value != null) current.set(freeLook, value);
+			return current.get(freeLook);
+		} catch (ReflectiveOperationException failure) {
+			throw new AssertionError("Could not access the pinned Baritone freeLook setting", failure);
+		}
+	}
 }

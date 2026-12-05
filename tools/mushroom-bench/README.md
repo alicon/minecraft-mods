@@ -196,6 +196,7 @@ claims about End entry or S5 eyes also trigger the guard. The gate
 receipt records its decision. Automatic post-promotion baselines refresh
 the active stages and mark S6 as a guard in the scoreboard. Explicit full
 baselines and diagnostic commands retain access to the original S6 starts.
+Use `gate --full-suite` for a declared all-stage transfer comparison.
 
 ## Freeze archived starts
 

@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.Block;
 /** A single client-thread lease over Baritone's goal and input overrides in a disposable world. */
 public final class BridgeBaritonePath implements Runnable {
 	private static final int PICKUP_GRACE_TICKS = 12;
+	private static final boolean PATH_FREE_LOOK = "silent".equals(System.getenv("MUSHROOM_EXPEDITION_BARITONE_HEADING_PROBE"));
 	private final Minecraft client = Minecraft.getInstance();
 	private Job active;
 	private SettingsSnapshot settings;
@@ -199,6 +200,7 @@ public final class BridgeBaritonePath implements Runnable {
 		response.addProperty("state", state);
 		response.addProperty("reason", reason);
 		response.addProperty("ticks", ticks);
+		response.addProperty("freeLook", BaritoneAPI.getSettings().freeLook.value);
 		var input = BaritoneAPI.getProvider().getPrimaryBaritone().getInputOverrideHandler();
 		response.addProperty("inputsHeld", Arrays.stream(Input.values()).anyMatch(input::isInputForcedDown));
 		var position = new JsonObject();
@@ -217,17 +219,19 @@ public final class BridgeBaritonePath implements Runnable {
 	private record Job(IBaritone baritone, LocalPlayer player, BridgePathRequest request, Work work) {}
 
 	private record SettingsSnapshot(boolean allowBreak, List<Block> allowBreakAnyway, boolean allowPlace,
-			boolean allowSprint, boolean chatDebug, boolean smoothLook, int smoothLookTicks, Consumer<Component> logger) {
+			boolean allowSprint, boolean chatDebug, boolean freeLook, boolean smoothLook, int smoothLookTicks,
+			Consumer<Component> logger) {
 		static SettingsSnapshot apply(BridgePathRequest request) {
 			Settings config = BaritoneAPI.getSettings();
 			var prior = new SettingsSnapshot(config.allowBreak.value, config.allowBreakAnyway.value,
-					config.allowPlace.value, config.allowSprint.value, config.chatDebug.value,
+					config.allowPlace.value, config.allowSprint.value, config.chatDebug.value, config.freeLook.value,
 					config.smoothLook.value, config.smoothLookTicks.value, config.logger.value);
 			config.allowBreak.value = request.allowBreak();
 			config.allowBreakAnyway.value = List.of();
 			config.allowPlace.value = request.allowPlace();
 			config.allowSprint.value = true;
 			config.chatDebug.value = false;
+			config.freeLook.value = PATH_FREE_LOOK;
 			config.smoothLook.value = true;
 			config.smoothLookTicks.value = 6;
 			config.logger.value = message -> PlaytestBridge.LOGGER.info("Expedition pathfinder: {}", message.getString());
@@ -241,6 +245,7 @@ public final class BridgeBaritonePath implements Runnable {
 			config.allowPlace.value = allowPlace;
 			config.allowSprint.value = allowSprint;
 			config.chatDebug.value = chatDebug;
+			config.freeLook.value = freeLook;
 			config.smoothLook.value = smoothLook;
 			config.smoothLookTicks.value = smoothLookTicks;
 			config.logger.value = logger;
