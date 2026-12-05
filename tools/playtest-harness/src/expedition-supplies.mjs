@@ -271,6 +271,10 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.idleCompanion = () => companion;
+action.reportIdleWork = (activity, work, gameTime) => {
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'idle_work', activity, ...work, gameTime }));
+};
 action.reportStationary = (activity, gameTime) => {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'stationary_activity',
     activity, gameTime, ok: true }));

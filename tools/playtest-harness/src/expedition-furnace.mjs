@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 
 const INGOT = 'minecraft:iron_ingot';
 const RAW_IRON = 'minecraft:raw_iron';
@@ -16,7 +17,41 @@ async function putInSlot(action, stack, slot, amount) {
   await action('click_slot', { slot: stack.slot, action: 'left' });
 }
 
-export async function cookExpeditionMutton(action) {
+/** Menus get a new ID on reopen. Validate the same block and our outstanding batch. */
+async function scheduleFurnace(action, menu, pos, { input, output, amount, canContinue, activity }) {
+  if (!pos || process.env.MUSHROOM_EXPEDITION_IDLE_WORK === '0') return menu;
+  let pose = await action('observe');
+  if (!safeIdleWork(pose && { ...pose, screen: undefined }) || canContinue && !await canContinue()) return menu;
+  const anchor = [pose.position.x, pose.position.y, pose.position.z];
+  const due = pose.gameTime + 200 * amount;
+  const wallDeadline = performance.now() + amount * 16_000;
+  const tried = new Set();
+  await action('stop', { closeScreen: true });
+  for (;;) {
+    pose = await action('observe');
+    if (!safeIdleWork(pose) || canContinue && !await canContinue()
+        || pose.gameTime >= due - 12 || performance.now() >= wallDeadline) break;
+    const work = await doIdleWork(action, pose, { anchor, due, tried });
+    if (work) action.reportIdleWork?.(activity, work, pose.gameTime);
+    else await setTimeout(450);
+  }
+  if (!pose?.inWorld || pose.dead || pose.onFire || pose.inWater
+      || pose.threats?.some(threat => threat.distance <= 6) || canContinue && !await canContinue()) return null;
+  const distance = Math.hypot(pose.position.x - pos[0] - 0.5,
+    pose.position.y + 1.62 - pos[1] - 0.5, pose.position.z - pos[2] - 0.5);
+  if (distance > 4) {
+    const step = await action('go_to', { pos: anchor.map(Math.floor), stopDistance: 0.6, maxTicks: 25 });
+    if (!step?.arrived) return null;
+  }
+  const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+  if (!observed?.cells?.some(block => block.b === 'minecraft:furnace') || observed.stats?.unloadedChunks) return null;
+  await action('interact_block', { pos });
+  const reopened = await action('get_container');
+  return reopened?.type === 'minecraft:furnace' && reopened.slots.some(stack =>
+    stack.section !== 'player' && (stack.id === input || stack.id === output)) ? reopened : null;
+}
+
+export async function cookExpeditionMutton(action, pos) {
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
   const meat = menu.slots.find(stack => stack.section === 'player' && stack.id === 'minecraft:mutton' && stack.count >= 3);
@@ -24,9 +59,13 @@ export async function cookExpeditionMutton(action) {
   if (!meat || !fuel || menu.slots.some(stack => stack.section !== 'player')) return;
   await putInSlot(action, meat, 0, 2);
   await putInSlot(action, fuel, 1, 2);
+  const batch = await scheduleFurnace(action, menu, pos, {
+    input: meat.id, output: 'minecraft:cooked_mutton', amount: 2, activity: 'cooking',
+  });
+  if (!batch) return;
   for (let poll = 0; poll < 36; poll++) {
     const current = await action('get_container');
-    if (current?.containerId !== menu.containerId) break;
+    if (current?.containerId !== batch.containerId) return;
     if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton' && stack.count >= 2)) break;
     action.reportStationary?.('cooking');
     await setTimeout(650);
@@ -36,7 +75,7 @@ export async function cookExpeditionMutton(action) {
   await action('transfer_items', { to: 'player', item: fuel.id });
 }
 
-export async function cookExpeditionFood(action, meat, count) {
+export async function cookExpeditionFood(action, meat, count, pos) {
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
   const raw = menu.slots.find(stack => stack.section === 'player' && stack.id === meat);
@@ -47,9 +86,11 @@ export async function cookExpeditionFood(action, meat, count) {
   const cooked = meat.replace('minecraft:', 'minecraft:cooked_');
   await putInSlot(action, raw, 0, count);
   await putInSlot(action, fuel, 1, Math.ceil(count / 1.5));
+  const batch = await scheduleFurnace(action, menu, pos, { input: meat, output: cooked, amount: count, activity: 'cooking' });
+  assert.ok(batch, 'Could not recover the ration furnace after waiting');
   for (let poll = 0; poll < count * 36; poll++) {
     const current = await action('get_container');
-    assert.equal(current?.containerId, menu.containerId, 'The ration furnace closed while cooking');
+    assert.equal(current?.containerId, batch.containerId, 'The ration furnace closed while cooking');
     if (current.slots.some(item => item.section === 'result' && item.id === cooked && item.count >= count)) {
       assert.ok((await action('transfer_items', { to: 'player', item: cooked }))?.moved >= count);
       await action('transfer_items', { to: 'player', item: fuel.id });
@@ -61,7 +102,7 @@ export async function cookExpeditionFood(action, meat, count) {
   throw new Error('The native furnace did not finish the ration batch');
 }
 
-export async function makeExpeditionCharcoal(action, { canContinue } = {}) {
+export async function makeExpeditionCharcoal(action, { canContinue, pos } = {}) {
   const furnace = await action('get_container');
   if (canContinue && (furnace?.type !== 'minecraft:furnace'
       || furnace.slots.some(slot => slot.section !== 'player'))) return false;
@@ -72,10 +113,15 @@ export async function makeExpeditionCharcoal(action, { canContinue } = {}) {
   assert.ok(log && fuel, 'Need a log and planks to make charcoal');
   await putInSlot(action, log, 0, 1);
   await putInSlot(action, fuel, 1, 1);
+  const batch = await scheduleFurnace(action, furnace, pos, {
+    input: log.id, output: CHARCOAL, amount: 1, canContinue, activity: 'charcoal',
+  });
+  if (!batch && canContinue) return false;
+  assert.ok(batch, 'Could not recover the charcoal furnace after waiting');
   for (let poll = 0; poll < 36; poll++) {
     const current = await action('get_container');
-    if (canContinue && (current?.containerId !== furnace.containerId || !await canContinue())) return false;
-    assert.equal(current?.containerId, furnace.containerId, 'Furnace closed before making charcoal');
+    if (canContinue && (current?.containerId !== batch.containerId || !await canContinue())) return false;
+    assert.equal(current?.containerId, batch.containerId, 'Furnace closed before making charcoal');
     if (current.slots.some(stack => stack.section === 'result' && stack.id === CHARCOAL)) {
       const moved = await action('transfer_items', { to: 'player', item: CHARCOAL, count: 1 });
       assert.ok(moved?.moved >= 1, 'The player did not collect the earned charcoal');
@@ -88,7 +134,7 @@ export async function makeExpeditionCharcoal(action, { canContinue } = {}) {
   throw new Error('The native furnace did not finish making charcoal');
 }
 
-export async function smeltExpeditionIron(action, needed, fuel = COAL) {
+export async function smeltExpeditionIron(action, needed, fuel = COAL, pos) {
   const furnace = await action('get_container');
   assert.equal(furnace?.type, 'minecraft:furnace', 'The native furnace menu must be open');
   assert.ok(furnace.slots.every(slot => slot.section === 'player'), 'Expected the expedition furnace to be empty');
@@ -109,11 +155,15 @@ export async function smeltExpeditionIron(action, needed, fuel = COAL) {
     assert.ok(addedFuel?.moved >= fuelCount, 'Fuel did not move into the furnace slot');
   }
 
+  const batch = await scheduleFurnace(action, furnace, pos, {
+    input: RAW_IRON, output: INGOT, amount: needed, activity: 'smelting',
+  });
+  assert.ok(batch, 'Could not recover the iron furnace after waiting');
   // The bridge follows the actual game clock. Allow slower ticks without
   // skipping time or simulating a result in the controller.
   for (let poll = 0; poll < needed * 35; poll++) {
     const current = await action('get_container');
-    assert.equal(current?.containerId, furnace.containerId, 'The furnace closed before smelting completed');
+    assert.equal(current?.containerId, batch.containerId, 'The furnace closed before smelting completed');
     if (current.slots.some(stack => stack.section === 'result' && stack.id === INGOT && stack.count >= needed)) {
       await action('transfer_items', { to: 'player', item: INGOT, count: needed });
       const inventory = await action('get_inventory');

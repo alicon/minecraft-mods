@@ -123,7 +123,9 @@ def idle_stretches(rows):
     last = None
     for row in rows:
         position = position_of(row)
-        active = row['action'] in ACTIVE
+        observation = observation_of(row)
+        sleeping = observation.get('sleeping') is True or observation.get('screen') == 'InBedChatScreen'
+        active = row['action'] in ACTIVE or sleeping
         moved = position is not None and origin is not None and math.dist(position, origin) > IDLE_RADIUS
         if active or moved:
             if anchor and last and last['t'] - anchor['t'] >= IDLE_SECONDS:
@@ -225,9 +227,14 @@ def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
     rows = read_rows(actions)
-    hits = [f for f in idle_stretches(rows) + cycles(rows) + list(hollow_arrivals(rows))
+    idle = idle_stretches(rows)
+    hits = [f for f in idle + cycles(rows) + list(hollow_arrivals(rows))
             if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS]
+    jobs = [row for row in rows if row['action'] == 'idle_work']
+    gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)
     return {'run': actions.parent.name, 'actions': len(rows),
+            'idle_seconds': round(sum(f['seconds'] for f in idle), 1),
+            'idle_work_jobs': len(jobs), 'idle_work_items': gathered,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
             'findings': dedupe(hits)}

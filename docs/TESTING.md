@@ -727,6 +727,12 @@ Press T to review the campaign ID and recent messages. The relay reads the
 same run reports as the harness and sends a short update at most every six
 seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
 
+In a safe Overworld window, furnace jobs queue the ingredients, close the
+menu, and use bounded nearby work until the expected completion tick. The
+controller reopens the same block and verifies the output before collecting.
+`actions.jsonl` records `idle_work` events and confirmed pickups. Set
+`MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired diagnostic using the menu wait.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the

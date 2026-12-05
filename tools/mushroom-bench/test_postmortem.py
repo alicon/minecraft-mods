@@ -46,6 +46,19 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(kinds(report), ['idle'])
         self.assertEqual(report['findings'][0]['seconds'], 38.0)
 
+    def test_sleeping_is_exempt_and_only_confirmed_idle_work_items_count(self):
+        rows = [observe(t, 5) for t in range(0, 30, 2)]
+        for row in rows:
+            row['observation']['screen'] = 'InBedChatScreen'
+        rows.extend([
+            {'at': at(31), 'action': 'idle_work', 'job': 'gather', 'gathered': 2},
+            {'at': at(32), 'action': 'idle_work', 'job': 'gather-wood', 'broken': True},
+        ])
+        report = run(rows)
+        self.assertEqual(report['idle_seconds'], 0)
+        self.assertEqual(report['idle_work_jobs'], 2)
+        self.assertEqual(report['idle_work_items'], 2)
+
     def test_a_short_pause_and_steady_walking_are_not_findings(self):
         pause = [observe(t, 5.0) for t in range(0, 12, 2)]
         walk = [row for t in range(12, 60, 2) for row in (go_to(t, (t, 64, 0), float(t)), observe(t + 1, float(t)))]

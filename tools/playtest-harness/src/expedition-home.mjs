@@ -1469,7 +1469,7 @@ async function cookAtCamp(action, craft) {
   const furnace = await placeBeside(action, FURNACE);
   try {
     if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-      await cookExpeditionMutton(action);
+      await cookExpeditionMutton(action, furnace);
     }
   } finally {
     await action('stop', { closeScreen: true });
@@ -3421,7 +3421,7 @@ export async function lightOverworldShelter(action, craft) {
       let smelted = false;
       try {
         if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
+          smelted = await makeExpeditionCharcoal(action, { pos: furnace, canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
         }
       } finally {
         await action('stop', { closeScreen: true });
@@ -5063,8 +5063,8 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   let furnace;
   if (ore) {
     furnace = await openIronFurnace(action, furnaceToward);
-    if (needsCharcoal) await makeExpeditionCharcoal(action);
-    await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);
+    if (needsCharcoal) await makeExpeditionCharcoal(action, { pos: furnace });
+    await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL, furnace);
     await action('stop', { closeScreen: true });
     if (packFurnace && hasShieldRecipe) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after smelting the first iron');
