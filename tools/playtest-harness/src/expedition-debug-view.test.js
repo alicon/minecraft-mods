@@ -51,3 +51,19 @@ test('publishes the same live view from frozen Mac and Windows reports', async t
     assert.equal(await readFile(join(report, 'playtest.log'), 'utf8'), log);
   }));
 });
+
+test('projects a stage goal, decision reason, player vitals and anonymous run label', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const time = '[2026-12-04T01:20:00Z] ';
+  const view = project([
+    time + 'Objective | Gather logs.',
+    time + 'Progress | Collected three of five logs.',
+    time + 'Decision | Retreat because health is low.',
+  ], [JSON.stringify({ observation: { health: 6, maxHealth: 20, food: 7, gameTime: 1100 } })], [],
+  {}, { stage: 'S1-stone', lane: 'Mac', driver: 'Rules', label: 'anon-123' });
+  assert.match(view.lines[0], /S1-stone.*three of five logs/);
+  assert.match(view.lines[1], /Retreat because health is low/);
+  assert.deepEqual(view.context.player, { health: 6, maxHealth: 20, food: 7 });
+  assert.equal(view.context.label, 'anon-123');
+  assert.equal(view.context.seed, undefined);
+});

@@ -173,10 +173,16 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
 done
 expedition_controller=0
 expedition_debug_view=
+expedition_chat=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
+  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
+    "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
+      > "$expedition_report/chat-debug.log" 2>&1 &
+    expedition_chat=$!
+  fi
   if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ] || [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
     || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
@@ -195,10 +201,12 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
-if [ -n "$expedition_debug_view" ]; then
-  kill "$expedition_debug_view" 2>/dev/null || true
-  wait "$expedition_debug_view" 2>/dev/null || true
-fi
+for child in "$expedition_debug_view" "$expedition_chat"; do
+  if [ -n "$child" ]; then
+    kill "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+done
 trap - INT TERM
 
 expedition_screens=mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots

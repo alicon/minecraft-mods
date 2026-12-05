@@ -197,7 +197,7 @@ class Backlog:
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
-        chat_debug = host == 'linux' and chat_debug_value(self.definition(trial), host) != '0'
+        chat_debug = chat_debug_value(self.definition(trial)) != '0'
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
             'chat_debug': chat_debug, 'hud_debug': False,

@@ -85,6 +85,7 @@ if ($assisted) {
 $client = $null
 $controller = $null
 $debugView = $null
+$chat = $null
 $owner = "windows-$PID"
 $ownerFile = Join-Path $run 'controller-owner'
 $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
@@ -113,6 +114,16 @@ try {
             $null = $debugView.Handle
         } catch {
             Write-Warning "Could not start the expedition debug view. See $run"
+        }
+        if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -ne '0') {
+            try {
+                $chat = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-chat-debug.mjs', ('"{0}"' -f $run) `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'chat-debug.log') `
+                    -RedirectStandardError (Join-Path $run 'chat-debug-stderr.log')
+            } catch {
+                Write-Warning "Could not start expedition chat. See $run"
+            }
         }
         $env:OPENROUTER_API_KEY = $key
         try {
@@ -147,7 +158,7 @@ try {
     if ($null -eq $clientExit) { $clientExit = 1 }
     Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
 } finally {
-    foreach ($child in @($debugView, $controller, $client)) {
+    foreach ($child in @($debugView, $chat, $controller, $client)) {
         if ($child -and !$child.HasExited) {
             & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
         }
