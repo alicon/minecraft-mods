@@ -45,7 +45,7 @@ test('real movement clears the trigger and a sustained native stuck report can r
   assert.equal(blockedTravel({ ...stuck, reason: 'took damage' }, [2, 64, 0], [5, 66, 0]), false);
 });
 
-test('survival recovery equips the shovel, cuts the observed face and settles on the lower stair', async () => {
+test('survival recovery equips the shovel, cuts the observed face and settles on the new stair', async () => {
   const { recoverTerrainStep } = await import('./expedition-home.mjs');
   let cells = [block(0, 63, 0), block(1, 64, 0, 'dirt'), block(1, 65, 0, 'grass_block'), block(2, 65, 0)];
   const shovel = { id: 'minecraft:wooden_shovel', count: 1, slot: 3, maxDamage: 59, damage: 0 };
