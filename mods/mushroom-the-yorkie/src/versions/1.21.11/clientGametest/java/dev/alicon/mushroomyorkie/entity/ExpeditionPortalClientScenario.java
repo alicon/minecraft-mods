@@ -42,7 +42,8 @@ final class ExpeditionPortalClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status, boolean blazeHunt,
-			boolean distantFortress) throws IOException {
+			boolean distantFortress, AtomicReference<UUID> watchedDog) throws IOException {
+		boolean prebuilt = !blazeHunt && "prebuilt".equals(System.getenv("MUSHROOM_EXPEDITION_PORTAL_LADDER"));
 		int fortressOffset = distantFortress ? DISTANT_FORTRESS_OFFSET : 0;
 		var fixture = server.computeOnServer(minecraft -> {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
@@ -52,8 +53,13 @@ final class ExpeditionPortalClientScenario {
 			var destination = new BlockPos(Math.floorDiv(origin.getX(), 8), origin.getY(), Math.floorDiv(origin.getZ(), 8));
 			preparePortal(home, origin, false);
 			preparePortal(nether, destination, true);
+			var ignition = prebuilt ? Items.FLINT_AND_STEEL : Items.IRON_INGOT;
 			UUID neutralPiglin = null;
-			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_INGOT));
+			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ignition));
+			if (prebuilt) {
+				home.setBlockAndUpdate(origin.west().above(2), Blocks.OBSIDIAN.defaultBlockState());
+				owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 2));
+			}
 			if (blazeHunt) {
 				if (distantFortress) {
 					prepareFortressAccess(nether, destination);
@@ -76,21 +82,31 @@ final class ExpeditionPortalClientScenario {
 			}
 			var landing = origin.south(3);
 			var chestPos = landing.east(2);
-			home.setBlockAndUpdate(chestPos, Blocks.CHEST.defaultBlockState());
-			var chest = (ChestBlockEntity) Objects.requireNonNull(home.getBlockEntity(chestPos));
-			chest.setItem(0, new ItemStack(Items.OBSIDIAN));
-			chest.setItem(1, new ItemStack(Items.FLINT));
-			chest.setItem(2, new ItemStack(Items.COBBLESTONE));
+			if (!prebuilt) {
+				home.setBlockAndUpdate(chestPos, Blocks.CHEST.defaultBlockState());
+				var chest = (ChestBlockEntity) Objects.requireNonNull(home.getBlockEntity(chestPos));
+				chest.setItem(0, new ItemStack(Items.OBSIDIAN));
+				chest.setItem(1, new ItemStack(Items.FLINT));
+				chest.setItem(2, new ItemStack(Items.COBBLESTONE));
+			}
 			owner.teleportTo(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5);
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(home, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
+			if (prebuilt) {
+				dog.setHarness(true);
+				dog.setItemSlot(EquipmentSlot.BODY, new ItemStack(ModItems.PADDED_VEST));
+			}
 			dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
 			home.addFreshEntity(dog);
 			return new Fixture(origin, landing, chestPos, destination.south(fortressOffset + 13), dog.getUUID(), dog.getId(), neutralPiglin);
 		});
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.landing())
-				&& client.player.getMainHandItem().is(Items.IRON_INGOT)
+				&& client.player.getMainHandItem().is(prebuilt ? Items.FLINT_AND_STEEL : Items.IRON_INGOT)
 				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
+		if (prebuilt) {
+			verifyPrebuiltStart(server, ownerId, fixture);
+			watchedDog.set(fixture.dogId());
+		}
 		var companionDeath = new AtomicReference<String>();
 		var unprovokedAttack = new AtomicReference<String>();
 		var sawNeutralPiglin = new AtomicBoolean();
@@ -124,9 +140,9 @@ final class ExpeditionPortalClientScenario {
 			togetherInNether |= server.computeOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				return owner.level().dimension().equals(Level.NETHER)
-						&& validDog(owner, owner.level().getEntity(fixture.dogId()));
+						&& validDog(owner, owner.level().getEntity(fixture.dogId()), prebuilt);
 			});
-			if (!blazeHunt && togetherInNether && !enclosedReturn) {
+			if (!blazeHunt && !prebuilt && togetherInNether && !enclosedReturn) {
 				server.runOnServer(minecraft -> {
 					var home = minecraft.overworld();
 					for (var wall : BlockPos.betweenClosed(fixture.origin().offset(-1, 0, 1), fixture.origin().offset(2, 2, 1))) {
@@ -162,18 +178,21 @@ final class ExpeditionPortalClientScenario {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					var home = minecraft.overworld();
-					var chest = (ChestBlockEntity) home.getBlockEntity(fixture.chest());
+					boolean usedIgniter = owner.getInventory().contains(stack -> stack.is(Items.FLINT_AND_STEEL) && stack.isDamaged());
+					boolean earnedSupplies = prebuilt ? owner.getStats().getValue(Stats.ITEM_USED.get(Items.FLINT_AND_STEEL)) > 0
+							: home.getBlockEntity(fixture.chest()) instanceof ChestBlockEntity chest
+									&& chest.getItem(0).isEmpty() && chest.getItem(1).isEmpty()
+									&& chest.getItem(2).is(Items.COBBLESTONE);
 					if (!owner.level().dimension().equals(Level.OVERWORLD)
-							|| !validDog(owner, home.getEntity(fixture.dogId()))
+							|| !validDog(owner, home.getEntity(fixture.dogId()), prebuilt)
 							|| !home.getBlockState(fixture.origin().west().above(2)).is(Blocks.OBSIDIAN)
 							|| !home.getBlockState(fixture.origin()).is(Blocks.NETHER_PORTAL)
-							|| !owner.getInventory().contains(stack -> stack.is(Items.FLINT_AND_STEEL) && stack.isDamaged())
-							|| chest == null || !chest.getItem(0).isEmpty() || !chest.getItem(1).isEmpty()
-							|| !chest.getItem(2).is(Items.COBBLESTONE)) {
-						throw new AssertionError("Expected the repaired, lit frame and the same living dog and owner back home");
+							|| !usedIgniter || !earnedSupplies) {
+						throw new AssertionError(prebuilt ? "Expected the player-lit prebuilt frame and the same equipped living dog back home"
+								: "Expected the repaired, lit frame and the same living dog and owner back home");
 					}
 						var dog = (MushroomYorkieEntity) home.getEntity(fixture.dogId());
-						if (!blazeHunt && (dog.isInWall() || dog.getHealth() != dog.getMaxHealth())) {
+						if (!blazeHunt && (dog.isInWall() || (!prebuilt && dog.getHealth() != dog.getMaxHealth()))) {
 							throw new AssertionError("The portal return put Mushroom inside geometry at " + dog.position());
 						}
 						if (blazeHunt) {
@@ -190,6 +209,9 @@ final class ExpeditionPortalClientScenario {
 						}
 				});
 				context.takeScreenshot("expedition-survival-nether-return");
+				if (prebuilt) {
+					System.out.printf("Expedition ladder prebuilt portal round trip passed: dog=%s owner=%s%n", fixture.dogId(), ownerId);
+				}
 				System.out.printf("Expedition Nether round trip passed: dog=%s owner=%s%n", fixture.dogId(), ownerId);
 				return;
 			}
@@ -242,8 +264,40 @@ final class ExpeditionPortalClientScenario {
 		}
 	}
 
-	private static boolean validDog(ServerPlayer owner, Entity animal) {
-		return animal instanceof MushroomYorkieEntity dog && dog.isAlive() && dog.belongsTo(owner);
+	private static void verifyPrebuiltStart(TestServerContext server, UUID ownerId, Fixture fixture) {
+		server.runOnServer(minecraft -> {
+			var home = minecraft.overworld();
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			for (int x = -1; x <= 2; x++) {
+				for (int y = -1; y <= 3; y++) {
+					var block = home.getBlockState(fixture.origin().offset(x, y, 0));
+					boolean border = x < 0 || x > 1 || y < 0 || y > 2;
+					if (border ? !block.is(Blocks.OBSIDIAN) : !block.isAir()) {
+						throw new AssertionError("The assisted ladder fixture must start with a complete unlit frame");
+					}
+				}
+			}
+			for (int step = 1; step <= 3; step++) {
+				var pos = fixture.origin().south(step);
+				if (!home.getBlockState(pos.below()).is(Blocks.COBBLESTONE) || !home.getBlockState(pos).isAir()
+						|| !home.getBlockState(pos.above()).isAir()) {
+					throw new AssertionError("The prebuilt portal opening must have a clear, dry approach");
+				}
+			}
+			var igniter = owner.getMainHandItem();
+			if (!owner.level().dimension().equals(Level.OVERWORLD) || !igniter.is(Items.FLINT_AND_STEEL) || igniter.isDamaged()
+					|| !(home.getEntity(fixture.dogId()) instanceof MushroomYorkieEntity dog)
+					|| !validDog(owner, dog, true) || dog.isOrderedToSit()) {
+				throw new AssertionError("The prebuilt portal ladder requires a fresh igniter and the original equipped dog in the Overworld");
+			}
+			System.out.printf("Expedition ladder prebuilt portal ready: seed=%s dog=%s owner=%s%n",
+					home.getSeed(), fixture.dogId(), ownerId);
+		});
+	}
+
+	private static boolean validDog(ServerPlayer owner, Entity animal, boolean equipmentRequired) {
+		return animal instanceof MushroomYorkieEntity dog && dog.isAlive() && dog.belongsTo(owner)
+				&& (!equipmentRequired || dog.hasExpeditionVest());
 	}
 
 	static void assertStableArrivalFooting(ServerLevel level, MushroomYorkieEntity dog, BlockPos owner) {
@@ -263,11 +317,26 @@ final class ExpeditionPortalClientScenario {
 		}
 	}
 
+	private static final BlockPos PORTAL_PAD_MIN = new BlockPos(-3, -1, -5);
+	private static final BlockPos PORTAL_CLEARANCE_MAX = new BlockPos(4, 4, 5);
+
+	static boolean hasDryPortalClearance(ServerLevel level, BlockPos opening) {
+		// Neighbor fluids can flow back into the cleared space while the world reopens.
+		var minimum = opening.offset(PORTAL_PAD_MIN).offset(-1, 0, -1);
+		var maximum = opening.offset(PORTAL_CLEARANCE_MAX).offset(1, 1, 1);
+		for (var pos : BlockPos.betweenClosed(minimum, maximum)) {
+			if (!level.getFluidState(pos).isEmpty()) return false;
+		}
+		return true;
+	}
+
 	static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
-		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, -1, -5), opening.offset(4, -1, 5))) {
+		var floor = opening.offset(PORTAL_PAD_MIN);
+		var top = opening.offset(PORTAL_CLEARANCE_MAX);
+		for (BlockPos pos : BlockPos.betweenClosed(floor, top.atY(floor.getY()))) {
 			level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
 		}
-		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, 0, -5), opening.offset(4, 4, 5))) {
+		for (BlockPos pos : BlockPos.betweenClosed(floor.above(), top)) {
 			level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 		}
 		for (int x = -1; x <= 2; x++) {

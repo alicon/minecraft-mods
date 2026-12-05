@@ -1,8 +1,11 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
+import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
+import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
+import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
@@ -18,7 +21,7 @@ import {
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
-  usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
@@ -49,7 +52,13 @@ import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
+import { collectCreativeKit } from './expedition-creative-kit.mjs';
+import { runDeepDive } from './expedition-deep-dive.mjs';
+import { runForestFire } from './expedition-forest-fire.mjs';
+import { runCaveExpedition } from './expedition-cave.mjs';
+import { runStripMining } from './expedition-strip-mining.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
+import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -88,6 +97,7 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
+const idleHands = createIdleController(action, { report: dirname(statusFile) });
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
 const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
 const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
@@ -142,6 +152,9 @@ if ((process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption') === 'expedition' || si
 
 const url = `http://127.0.0.1:${config.port}/mcp`;
 let session;
+// The live watcher can take the wheel at any time with its own bridge session.
+await shareBridge(dirname(statusFile), config.port, config.authToken);
+const yieldToWatcher = watcherWheel(dirname(statusFile));
 let id = 0;
 let lastPlayer;
 let companion;
@@ -232,6 +245,50 @@ function confirmReplacement(uuid) {
     });
 }
 
+const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0';
+let nextLightingCheck = 0;
+let lastPassageTorch;
+
+async function lightAtWaypoint() {
+  if (!passageLighting || performance.now() < nextLightingCheck) return;
+  nextLightingCheck = performance.now() + 1500;
+  const sampleFile = join(dirname(statusFile), 'passage-light.json');
+  const raw = await readFile(sampleFile, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!raw) return;
+  const sample = JSON.parse(raw);
+  if (!sample.under_cover) return;
+  const spaced = lastPassageTorch?.dimension === sample.dimension
+    && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) >= 9;
+  if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
+
+  const player = await playerAction('observe');
+  if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
+      || ['x', 'y', 'z'].some(axis => Math.floor(player.position[axis]) !== sample[axis])) return;
+  const stock = await playerAction('get_inventory');
+  if (!hasShelterLightingSupplies(stock)) return;
+  try {
+    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8, smelt: false });
+    if (spot) {
+      const [x, y, z] = spot;
+      lastPassageTorch = { dimension: sample.dimension, x, y, z };
+      await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
+    }
+  } finally {
+    if (Number.isInteger(player.selectedSlot)) {
+      const held = await playerAction('select_slot', { slot: player.selectedSlot });
+      if (stock.mainHand?.id && held?.mainHand?.id !== stock.mainHand.id) {
+        await hold(playerAction, stock.mainHand.id, { allowConsumed: true });
+      }
+    }
+    if (Number.isFinite(player.yaw) && Number.isFinite(player.pitch)) {
+      await playerAction('look', { yaw: player.yaw, pitch: player.pitch });
+    }
+  }
+}
+
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
@@ -243,6 +300,7 @@ async function action(name, args = {}) {
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
+  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
 }
 
@@ -271,6 +329,20 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.idleCompanion = () => companion;
+action.idleObserve = idleHands.observe;
+action.idleRestart = idleHands.restart;
+action.idlePulse = idleHands.pulse;
+action.withIdleRead = (activity, operation, start) => waitForIdleReply(action, operation, {
+  activity, start, stop: playerAction,
+});
+action.reportIdleWork = async (activity, work, gameTime) => {
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'idle_work', activity, ...work, gameTime }));
+  const line = work.job === 'gather-wood' && work.broken ? 'Used the wait to cut some nearby wood.'
+    : work.gathered > 0 ? 'Picked up some useful supplies while waiting.'
+      : work.job === 'scout' && work.arrived ? 'Checked the ground beside us while waiting.' : null;
+  if (line) await narrate('Decision', line, 15_000);
+};
 action.reportStationary = (activity, gameTime) => {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'stationary_activity',
     activity, gameTime, ok: true }));
@@ -294,7 +366,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(playerAction, player, companion);
+  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
@@ -302,7 +374,22 @@ async function checkCompanion(player) {
   return companionEmergency;
 }
 
-async function playerAction(name, args = {}) {
+const smoothCamera = process.env.MUSHROOM_EXPEDITION_SMOOTH_LOOK === '1';
+const aimActions = new Set(['look', 'attack_entity', 'break_block', 'interact_block']);
+
+function emergencyPlayerAction(name, args = {}) {
+  return sendPlayerAction(name, smoothCamera && aimActions.has(name) ? { ...args, fastAim: true } : args);
+}
+
+const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
+  direct: emergencyPlayerAction,
+  immediate: name => aimActions.has(name) && (companionEmergency || lastPlayer?.onFire
+    || lastPlayer?.threats?.some(({ type, distance }) => type !== 'minecraft:enderman'
+      && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
+}) : sendPlayerAction;
+
+async function sendPlayerAction(name, args = {}) {
+  await yieldToWatcher();
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
@@ -326,7 +413,10 @@ async function playerAction(name, args = {}) {
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
-  if (!result.isError) playerLoop.observe(name, observation);
+  if (!result.isError) {
+    playerLoop.observe(name, observation);
+    idleHands.observe(name, observation);
+  }
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
@@ -424,11 +514,33 @@ try {
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
-  if (!resume) await enableRestoredReflexes(dirname(statusFile), playerAction);
+  if (!resume) {
+    await enableRestoredReflexes(dirname(statusFile), playerAction);
+    const kit = await collectCreativeKit(playerAction, dirname(statusFile));
+    if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
+  }
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
+  else if (stage === 'deep-dive') {
+    const report = dirname(statusFile);
+    await runDeepDive(playerAction, report, narrate, marker => replaceFile(join(report, marker), 'ready'));
+  } else if (stage === 'forest-fire') {
+    const report = dirname(statusFile);
+    await runForestFire(playerAction, report, narrate, marker => replaceFile(join(report, marker), 'ready'));
+  } else if (stage === 'cave-expedition') {
+    const report = dirname(statusFile);
+    const fixture = JSON.parse(await readFile(join(report, 'cave-expedition-fixture.json'), 'utf8'));
+    await runCaveExpedition(playerAction, fixture, narrate,
+      label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
+      result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'strip-mining') {
+    const report = dirname(statusFile);
+    const fixture = JSON.parse(await readFile(join(report, 'strip-mining-fixture.json'), 'utf8'));
+    await runStripMining(playerAction, fixture, narrate,
+      label => replaceFile(join(report, 'strip-mining-screenshot'), `${label}-${randomUUID()}`));
+  }
   else if (stage === 'scouted-trail') {
     const route = JSON.parse(await readFile(join(dirname(statusFile), 'scouted-trail-fixture.json'), 'utf8'));
     companion = route.dog;
@@ -535,14 +647,21 @@ try {
     assert.equal(frame.missing.length, 0);
     assert.ok(!frame.lit);
     await stageNetherPortal(action, companion, frame.landing);
-    await hold(action, lighter);
-    const [x, y, z] = frame.opening;
-    await action('interact_block', { pos: [x, y - 1, z], face: 'up' });
-    await setTimeout(500);
-    const result = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
-    assert.equal(result.cells[0]?.b, 'minecraft:nether_portal');
-    await action('go_to', { pos: frame.opening, stopDistance: 0.3, maxTicks: 80 });
-    await withCompanion(action, NETHER, companion);
+    if (process.env.MUSHROOM_EXPEDITION_CAST_ROUND_TRIP === '1') {
+      await netherRoundTrip(action, companion, hold, async () => ({ frame, lighter }), OVERWORLD, async () => {
+        await reportStatus('cast-nether-arrived');
+        await awaitNativeProof('native-cast-nether-arrived', companion, 'The server did not verify Mushroom in the Nether');
+      });
+    } else {
+      await hold(action, lighter);
+      const [x, y, z] = frame.opening;
+      await action('interact_block', { pos: [x, y - 1, z], face: 'up' });
+      await setTimeout(500);
+      const result = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
+      assert.equal(result.cells[0]?.b, 'minecraft:nether_portal');
+      await action('go_to', { pos: frame.opening, stopDistance: 0.3, maxTicks: 80 });
+      await withCompanion(action, NETHER, companion);
+    }
   } else if (stage === 'portal-cast') {
     await castFixturePortal(action, dirname(statusFile), reportStatus, (name, evidence) => {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));
@@ -996,7 +1115,9 @@ async function playExpedition(start, stage, continued, takeover) {
   const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
-  const designHome = fleetReview ? await expeditionHomeDesignRequests(dirname(statusFile), action) : null;
+  const designHome = await expeditionHomeDesignRequests(dirname(statusFile), action);
+  await replaceFile(join(dirname(statusFile), 'home-architect-condition.json'),
+    JSON.stringify({ enabled: Boolean(designHome), policy: policyMode }));
   const handoffMarker = join(dirname(statusFile), 'campaign-stall-handoff.json');
   let lastHandoff;
   let nextHandoffCheck = 0;
@@ -1028,12 +1149,31 @@ async function playExpedition(start, stage, continued, takeover) {
     }
     return fleetReview.reviewAtBoundary(action, player, checkpoint);
   };
-  const reviewFleetJob = async () => {
-    if (!fleetReview) return;
-    if (await reviewFleetBoundary(await action('observe'))) return;
-    if (designHome && await fleetReview.portalCoach.isEnabled()) {
-      await designHome(await action('observe'), checkpoint.camp);
+  let nextHouseCheck = 0;
+  const tryHouse = async gather => {
+    if (!designHome || !checkpoint.camp?.table || (checkpoint.camp.door && !checkpoint.camp.home)
+        || Date.now() < nextHouseCheck) return;
+    nextHouseCheck = Date.now() + 45_000;
+    try {
+      const house = await buildStarterHouse(action, craft, checkpoint.camp,
+        dirname(statusFile), { narrate, gather });
+      if (house) {
+        checkpoint.camp = house;
+        if (saveProgress) await writeCheckpoint(checkpoint);
+      }
+    } catch (error) {
+      if (error instanceof ExpeditionOwnerDeath || error instanceof ExpeditionCompanionDeath || error instanceof ObserverStop) throw error;
+      await narrate('Design', `House work deferred: ${error.message.slice(0, 150)}`);
     }
+  };
+  const reviewFleetJob = async () => {
+    const idlePose = await action('observe');
+    await action.idlePulse('between-objectives', idlePose, { leash: 3, due: idlePose?.gameTime + 22 });
+    if (!fleetReview && !designHome) return;
+    const pose = await action('observe');
+    if (fleetReview && await reviewFleetBoundary(pose)) return;
+    if (designHome && checkpoint.camp?.door) await designHome(await action('observe'), checkpoint.camp);
+    if (['iron', 'nether', 'stronghold', 'end'].includes(checkpoint.phase)) await tryHouse(false);
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
@@ -1464,6 +1604,7 @@ async function playExpedition(start, stage, continued, takeover) {
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
     await earnStoneKit(action, craft, checkpoint.camp, policy);
+    await tryHouse(true);
     checkpoint.phase = 'iron';
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
@@ -2462,15 +2603,16 @@ async function waitForCoaching(context) {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'awaiting_coaching', ...context }));
   await narrate('Decision', 'The quarry exit is still blocked. Waiting for a different route in coach.txt.');
   await reportStatus('awaiting-coaching');
-  for (let second = 0; second < 180; second++) {
-    await setTimeout(1000);
-    const next = await readFile(coachingFile, 'utf8').catch(() => '');
-    if (next.trim() && next !== prior) {
-      await reportStatus('ready');
-      return true;
+  const resumed = await action.withIdleRead('coaching', async () => {
+    for (let second = 0; second < 180; second++) {
+      await setTimeout(1000);
+      const next = await readFile(coachingFile, 'utf8').catch(() => '');
+      if (next.trim() && next !== prior) return true;
     }
-  }
-  return false;
+    return false;
+  }, lastPlayer);
+  if (resumed) await reportStatus('ready');
+  return resumed;
 }
 
 async function collectStarterLogs(start, toward, chooseTimberRoute) {

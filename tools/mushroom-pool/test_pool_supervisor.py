@@ -217,6 +217,15 @@ class PoolSupervisorTest(unittest.TestCase):
                                       fleet_snapshot="c" * 64, fleet_default=True)
             spawn_win.assert_any_call(windows_revision[:8], "rules", 29201, "-2")
 
+    def test_mac_campaign_forwards_the_promoted_walking_profile(self):
+        profile = {"driver": "baritone", "baritone_sha256": "a" * 64, "bridge_sha256": "b" * 64}
+        settings = {"fleet_campaign_rollout": {"mac": {"enabled": True, "revision": "abcdef12",
+                                                       "walking_profile": profile}}}
+        with patch.object(pool, "spawn_mac_client") as spawn:
+            rollout, _ = pool.fleet_campaign_defaults(settings, "abcdef12", "a" * 8)
+            pool.spawn_pool_campaign("mac", "abcdef12", 29500, "-1", rollout)
+            spawn.assert_called_once_with("abcdef12", "fleet-hybrid", 29500, "-1", walking_profile=profile)
+
     def test_windows_fleet_canary_dispatches_a_pinned_snapshot_once(self):
         ledger = {}
         request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123"}

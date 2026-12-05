@@ -8,14 +8,28 @@ from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 
+from idle_score import CAP as IDLE_PENALTY_CAP
+from postmortem import review as postmortem_review
 from results import fisher_exact, read_log, summarize
+from postmortem_metrics import matched_rates
 
 
 SIGNIFICANCE = 0.10
+FIRST_LOOK = 5
+FIRST_LOOK_SIGNIFICANCE = 0.025
+IDLE_STALL = 'idle-stall'
+BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
+DECISIVE_RATE_CHANGE = 0.60
+# Continuous paired claims, judged on the same trials as the pass/fail table. Stage completion stays the
+# no-regression guard; a declared improvement can instead be shown as less time spent idle, looping or
+# arriving without acting (postmortem.py), which ten trials per side can actually resolve.
+METRIC_PREFIX = 'metric:'
+METRICS = {'dumb-share'}
+PERMUTATION_SAMPLES = 20000
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
-                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
-DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True}
+                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view', 'baritone_overlay')
+DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True, 'baritone_overlay': BARITONE_OVERLAY}
 
 
 def gate_conditions(result):
@@ -36,7 +50,7 @@ def post_gate_comment(issue, body):
 
 
 def trial_roster(runs):
-    return sorted((item['fixture'], item['seed'], item['origin'], item['fixture_sha256']) for item in runs)
+    return sorted(roster_key(item) for item in runs)
 
 
 def eligible(runs):
@@ -59,11 +73,75 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
 
 
-def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False):
+def parse_metric(claim, segments):
+    """'metric:dumb-share' or 'metric:dumb-share:S0-adopt' -> (metric, segment names)."""
+    name, _, segment = claim[len(METRIC_PREFIX):].partition(':')
+    if name not in METRICS or (segment and segment not in segments):
+        raise ValueError(f'Unknown benchmark claim: {claim}')
+    return name, [segment] if segment else list(segments)
+
+
+def dumb_share(trial, cache):
+    report = trial.get('report')
+    if not report:
+        return None
+    if report not in cache:
+        try:
+            summary = postmortem_review(Path(report))
+        except OSError:
+            summary = None
+        cache[report] = (summary['dumb_seconds'] / summary['span_seconds']
+                         if summary and summary['span_seconds'] > 0 else None)
+    return cache[report]
+
+
+def paired_differences(base, candidate, names, measure):
+    """Candidate minus base per matched fixture, skipping trials either side could not measure."""
+    differences = []
+    for name in names:
+        after = {roster_key(trial): trial for trial in candidate['segments'][name]['runs']}
+        for trial in base['segments'][name]['runs']:
+            other = after.get(roster_key(trial))
+            if not other or 'fail-harness' in (trial['outcome'], other['outcome']):
+                continue
+            a, b = measure(trial), measure(other)
+            if a is not None and b is not None:
+                differences.append(b - a)
+    return differences
+
+
+def roster_key(item):
+    return (item['fixture'], item['seed'], item['origin'], item['fixture_sha256'])
+
+
+def sign_flip_p(differences, alternative='less'):
+    """One-sided paired permutation p for the mean difference (exact up to 16 pairs, seeded beyond)."""
+    if not differences:
+        return None
+    observed = sum(differences) / len(differences)
+    extreme = (lambda mean: mean <= observed + 1e-12) if alternative == 'less' else \
+        (lambda mean: mean >= observed - 1e-12)
+    n = len(differences)
+    if n <= 16:
+        hits = 0
+        for mask in range(1 << n):
+            mean = sum(-d if mask >> i & 1 else d for i, d in enumerate(differences)) / n
+            hits += extreme(mean)
+        return hits / (1 << n)
+    import random
+    rng = random.Random(0x5eed)
+    hits = sum(extreme(sum(d if rng.random() < 0.5 else -d for d in differences) / n)
+               for _ in range(PERMUTATION_SAMPLES))
+    return (hits + 1) / (PERMUTATION_SAMPLES + 1)
+
+
+def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
+    if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
+        raise ValueError('Promotion requires evidence without observer intervention')
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
-    if base['hosts'] not in (['mac'], ['windows']):
+    if base['hosts'] not in (['mac'], ['windows'], ['linux']):
         raise ValueError('A benchmark gate requires evidence from one Java host')
     host = base['hosts'][0]
     if base.get('chat_debug', False) != candidate.get('chat_debug', False):
@@ -72,25 +150,40 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         raise ValueError('Benchmark evidence differs in hud_debug')
     if base.get('live_view', True) != candidate.get('live_view', True):
         raise ValueError('Benchmark evidence differs in live_view')
+    if gate_conditions(base)['baritone_overlay'] != gate_conditions(candidate)['baritone_overlay']:
+        raise ValueError('Benchmark evidence differs in baritone_overlay')
 
     rows = {}
     rosters = {}
     invalid = []
     regressions = []
+    stall_regressions = []
     categories = (Counter(), Counter())
     totals = [0, 0]
     measures_categories = any(claim.startswith('category:') for claim in claims)
+    measures_idle = f'category:{IDLE_STALL}' in claims
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
+        if any(run.get('observer_handoff', False) for side in (before, after) for run in side):
+            raise ValueError('Promotion requires evidence without observer intervention')
         if any(run.get('host') != host for side in (before, after) for run in side):
             raise ValueError(f'Benchmark evidence includes another host for {name}')
         roster = trial_roster(before)
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
         rosters[name] = roster
+        if host == 'linux':
+            def runtime_conditions(runs):
+                return {row['fixture']: (row.get('display'), row.get('fps_cap'), row.get('heap_mib')) for row in runs}
+
+            conditions = runtime_conditions(before)
+            if any(None in fields for fields in conditions.values()) or conditions != runtime_conditions(after):
+                raise ValueError(f'Linux benchmark display conditions differ for {name}')
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
+               'base_play_score': a['play_score'], 'candidate_play_score': b['play_score'],
+               'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
         mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
@@ -102,6 +195,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 or a['pass_rate'] is None or b['pass_rate'] is None):
             invalid.append(name)
             continue
+        if measures_idle and (a['play_score'] is None or b['play_score'] is None):
+            row['idle_trace_missing'] = True
+            invalid.append(name)
+            continue
         a_runs, b_runs = eligible(before), eligible(after)
         row.update(
             base_counts={'passes': a['pass'], 'trials': len(a_runs)},
@@ -111,19 +208,44 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         )
         if row['regression_p'] < SIGNIFICANCE:
             regressions.append(name)
+        if re.match(r'^S[0-8]-', name) and (
+                require_postmortem or base.get('postmortem_sampled') or candidate.get('postmortem_sampled')):
+            natural = [[trial for trial in runs if trial.get('origin') != 'assisted'] for runs in (a_runs, b_runs)]
+            if any(natural):
+                rate = matched_rates(*natural)
+                row['dumb_seconds_per_hour'] = rate
+                if not rate['complete']:
+                    invalid.append(name)
+                elif rate['regression_p'] < 0.10:
+                    stall_regressions.append(name)
+                    if name not in regressions:
+                        regressions.append(name)
         if measures_categories:
             for side, runs in enumerate((a_runs, b_runs)):
                 totals[side] += len(runs)
                 for trial in runs:
                     keys = category_evidence(name, trial) if category_evidence else (trial.get('category'),)
-                    categories[side].update(set(filter(None, keys)))
+                    observed = set(filter(None, keys))
+                    if measures_idle and trial['idle_penalty'] >= IDLE_PENALTY_CAP:
+                        observed.add(IDLE_STALL)
+                    categories[side].update(observed)
 
     measured = {}
     category_counts = {}
+    metric_effects = {}
     missed = []
+    cache = {}
     for claim in dict.fromkeys(claims):
         count_decreased = True
-        if claim.startswith('category:') and claim[9:]:
+        if claim.startswith(METRIC_PREFIX):
+            _, names = parse_metric(claim, segments)
+            names = [name for name in names if name not in invalid]
+            differences = paired_differences(base, candidate, names, lambda trial: dumb_share(trial, cache))
+            p_value = sign_flip_p(differences, 'less')
+            mean = sum(differences) / len(differences) if differences else None
+            metric_effects[claim] = {'pairs': len(differences), 'mean_difference': mean}
+            count_decreased = mean is not None and mean < 0
+        elif claim.startswith('category:') and claim[9:]:
             key = claim[9:]
             a, b = (counts[key] for counts in categories)
             category_counts[claim] = {'base': a, 'candidate': b}
@@ -139,6 +261,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
 
     if invalid:
         verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
+    elif stall_regressions:
+        verdict, reason = 'REJECT', 'Dumb-seconds per logged hour increased on matched natural starts'
     elif regressions:
         verdict, reason = 'REJECT', 'Measured regression'
     elif missed and change_kind == 'fix':
@@ -149,7 +273,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         verdict, reason = 'PASS', 'Declared improvement measured'
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
             'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
-            'category_trial_totals': dict(zip(('base', 'candidate'), totals)),
+            'category_trial_totals': dict(zip(('base', 'candidate'), totals)), 'metric_effects': metric_effects,
             'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
             'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
 
@@ -190,14 +314,16 @@ def measured_gains(decision):
 
 
 def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None,
-                 held_out=None):
+                 held_out=None, require_postmortem=False):
     """Apply promotion rules to matched visible and, when supplied, held-out evidence."""
-    decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence)
+    decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence,
+                              require_postmortem=require_postmortem)
     if held_out is None:
         return decision
     held_out_base, held_out_candidate = held_out
     validate_held_out((base, candidate), (held_out_base, held_out_candidate), segments)
-    blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence, private=True)
+    blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence,
+                           private=True, require_postmortem=require_postmortem)
     decision['held_out'] = blind
     if decision['invalid_segments'] or blind['invalid_segments']:
         decision['overfit_suspect'] = []
@@ -214,6 +340,29 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
     return decision
 
 
+def decisive_gate(decision):
+    """Allow a first-look decision only for a large, clearly measured change."""
+    cohorts = (decision, decision['held_out']) if 'held_out' in decision else (decision,)
+    for cohort in cohorts:
+        for row in cohort['segments'].values():
+            if (row['regression_p'] is not None and row['regression_p'] <= FIRST_LOOK_SIGNIFICANCE
+                    and row['base_rate'] - row['candidate_rate'] >= DECISIVE_RATE_CHANGE):
+                return 'REJECT'
+    if decision['verdict'] != 'PASS' or not decision['claims']:
+        return None
+    for cohort in cohorts:
+        if any(value is None or value > FIRST_LOOK_SIGNIFICANCE for value in cohort['claims'].values()):
+            return None
+        segment_gain = any(name in cohort['segments']
+                           and cohort['segments'][name]['candidate_rate'] - cohort['segments'][name]['base_rate']
+                           >= DECISIVE_RATE_CHANGE for name in cohort['claims'])
+        category_gain = any(row['base'] >= 4 and row['candidate'] <= row['base'] * 0.35
+                            for row in cohort['category_counts'].values())
+        if not segment_gain and not category_gain:
+            return None
+    return 'PASS'
+
+
 def cohort_table(decision):
     def display(number):
         return '—' if number is None else f'{number:.4f}'
@@ -225,6 +374,14 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        if rate := segment.get('dumb_seconds_per_hour'):
+            if rate['complete']:
+                rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '
+                            f'across {rate["pairs"]} matched starts (one-sided p={display(rate.get("regression_p"))}).')
+            else:
+                rows.append(f'\n{name} has postmortems for {rate["pairs"]}/{rate["expected"]} matched starts.')
+        if segment.get('idle_trace_missing'):
+            rows.append(f'\n{name} has missing native idle observations.')
         if mismatches := segment.get('tick_rate_mismatches'):
             a, b = (value if isinstance(value, int) else len(value)
                     for value in (mismatches['base'], mismatches['candidate']))

@@ -197,10 +197,18 @@ the portal. Record this test separately from the staged-frame crossing.
 
 ### Java dragon QA
 
-The dragon lane runs Java benchmarks on Mac and Windows. Benchmarks and
+The dragon lane runs Java benchmarks on Mac and bare-metal Linux. Windows
+Java is available on demand for Windows-specific tests. Benchmarks and
 structural experiments claim the reserved slots first. Remaining capacity
 runs fresh Rules campaigns from the explicit production pins, preserving
 their reports for failure discovery. The release gate owns pin changes.
+
+Linux scores use a separate platform baseline. Run it with
+`bench.py run --host linux --revision <production-SHA> --baseline`.
+To read it alongside a Linux candidate result from the same suite, use
+`bench.py report baseline-linux-<production-SHA> linux-<candidate-SHA>`.
+In the knowledge store, `kb.py categories --source bench-linux` reports
+Linux benchmark failures.
 
 The fast loop records evidence automatically. Sol picks the next structural
 bet or eligible failure category from the knowledge brief and verifies it
@@ -702,6 +710,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-interaction-aim.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -713,11 +722,51 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
-The Java Survival launchers show Rules decisions, adviser summaries,
-and watchdog outcomes in Minecraft chat by default for disposable campaigns.
-Press T to review the campaign ID and recent messages. The relay reads the
-same run reports as the harness and sends a short update at most every six
-seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+Java QA chat is on by default for staged starts, benchmarks, both gate arms,
+Dojo drills and creative scenarios. Press T to review the avatar's quips,
+Mushroom's reactions and occasional Rules, adviser and watchdog updates.
+Ordinary narration runs about every 42 seconds, with a faster cooldown for
+reactions and achievements. The same narration appears in Multiverse, and
+the Dojo uses it to caption replays. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0`
+for a quiet local run. Standalone launchers can opt into generated quips by
+setting `MUSHROOM_EXPEDITION_NARRATOR_MODEL` to an OpenRouter model and
+providing `OPENROUTER_API_KEY` in the environment. Only a compact gameplay cue
+is sent to the model, and curated lines are available whenever it is offline.
+
+The Java launcher enables the camera candidate in this source revision.
+Absolute controller looks use intermediate angles up to 35° apart. The last
+bridge patch eases targeted looks and turns before mining, attacking, or
+interacting with a block. The controller requests `fastAim` when defending
+Mushroom, on fire, or facing an immediate threat. Set
+`MUSHROOM_EXPEDITION_SMOOTH_LOOK=0` for a paired control with the same bridge JAR.
+
+Idle hands observes native movement and productive actions. After roughly four
+safe game seconds of stillness, the controller can offer a short job during
+a wait or at an objective boundary. Fresh watcher and noticer findings inform
+job choice. Waiting for a read-only adviser can yield a stationary look, with
+native input stopped when the reply arrives. Bedtime and companion waits
+have shorter movement limits. Sleeping, danger, and nighttime leave control
+with the current task.
+
+Furnace batches use the same controller with a native finish tick and a
+small leash. The runner closes the menu while it works, reopens the same
+furnace, and verifies the output. `actions.jsonl` records idle jobs and
+confirmed pickups. Set `MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired control.
+
+Production Java results record a play score out of 100 beside the native pass
+rate. A completed objective earns 100 before the idle deduction. After three
+seconds of stillness, each additional native second costs one point, up to
+30 per trial. Sleep and productive actions break the idle stretch. Older
+results without usable native observations leave the adjusted score unmeasured.
+
+Java Survival policies can use the same architect at camp. After the stone
+kit, a flat campsite can become a starter house around its original bed.
+The architect chooses from surveyed entrances and available palettes. The
+controller verifies the exposed floor, walls, roof, bed, door traversal, and
+interior light source in `house-build.json`. Existing shelters keep the
+architect’s decoration path. `home-architect-condition.json` records the
+native policy setting, and the candidate benchmark receipt identifies the
+feature. Set `MUSHROOM_EXPEDITION_HOME_DESIGN=0` to disable it for a diagnostic.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
@@ -1004,6 +1053,14 @@ construction, crafts the lighter, casts and lights the portal, and crosses
 with him. The verifier checks all ten obsidian blocks, the active portal,
 the original living dog, one water bucket, and wear on the stone pickaxe from
 clearing the cobblestone mold.
+
+Set `MUSHROOM_EXPEDITION_CAST_ROUND_TRIP=1` with the open-bank stage to
+calibrate that casting rung. The fresh fixture supplies the staged lava
+bank and the original dog wearing his harness and vest. The native server
+confirms the ten cast blocks and the equipped dog in the Nether before
+Rules begins the return. Check for `Native cast portal round trip passed`
+and `Native cast portal round trip reopened` to verify the same owner,
+equipped dog, one water bucket, and lit frame after returning and reopening.
 
 For a fresh full Survival run, `MUSHROOM_EXPEDITION_STAGE=expedition` with
 `MUSHROOM_EXPEDITION_PORTAL_FIRST=1` gives the pair a bounded chance to fix and
@@ -1965,3 +2022,62 @@ Cops and Robbers:
 - [ ] Robber capture, jail release, and gold recovery messages are understandable.
 - [ ] Fire truck and fire response behavior do not spam logs or chat.
 - [ ] No errors attributed to `cops_robbers` appear in the latest log.
+
+### Parkour in the skill dojo
+
+Run generated courses through `tools/mushroom-dojo/dojo.py run --mode fixed --drill parkour`.
+Use `--state` for the evidence directory and `--seed` plus `--level` to replay a course.
+A session generates a new layout for each try. Put `--dog` in a separate session to measure
+Mushroom's native follows, falls, teleports, and reunion. The player and companion versions are assisted.
+
+The native course awards progress only after landing at the next obstacle in order. Falling
+returns the player alive to the last gold checkpoint. Scoring combines obstacles cleared,
+completion time, and falls. The HUD and Multiverse show the same live progress.
+
+Run comparative parkour sessions with the production and candidate commits, using the same
+platform, seed, level, number of tries, input bridge, frame cap, and HUD settings. Pass their separate
+`results.jsonl` files to the existing Java gate through
+`--parkour-evidence BASE_JSONL CANDIDATE_JSONL`. The gate requires a positive paired result
+on at least 12 distinct course fingerprints before running the full natural S0–S8 guard suite and checking the declared improvement.
+Use the existing Dojo annealing mode to explore shared agility parameters before confirming
+changes with the exact committed profiles. Applying these inputs to natural Survival is a
+separate candidate with its own transfer gate.
+
+
+### Training curriculum and natural transfer
+
+The Dojo catalogue lists the 30 movement, gathering, crafting, combat, survival,
+and companion drills. The existing Dojo runner accepts the catalogue IDs through
+`--drill`. Fixed sessions replay a course from the revision, seed, arena key, and
+level. The new lessons measure server-side outcomes through the same Survival
+inputs that the bot uses. Rehearsal starts are assisted.
+
+Curriculum progress requires at least 12 distinct, fixed production courses at a
+level and at least 90% completion. Progress and belts are tracked per skill and
+lane. The existing hourly factory scheduler can offer one bounded practice batch
+per idle lane. It uses recent scored natural failures to select the skill and
+lets queued gates claim capacity first. Settled failures at a level guide the
+next bet instead of consuming repeated practice on the same revision.
+
+Once the production pin includes the curriculum, the factory selects the most
+relevant practice drill and a related guard where available. It runs exact-SHA
+matched preflights and forwards their receipts to the existing gate as
+`--dojo-evidence BASE_JSONL CANDIDATE_JSONL`. Multiple uses add guard drills.
+The gate requires a Dojo gain, rejects measured guard-drill regressions, and
+still requires a declared improvement and the full natural S0–S8 guard suite
+before promotion. The Multiverse Dojo chart shows every skill, and the memo
+highlights the current focus and its belts.
+
+### Skills-first capacity
+
+When the Mac and Linux pool config sets `bench_work_mix` to 60% Dojo, 25%
+exams, and 15% exploration, admissions use the same host leases and disk and
+memory checks. With eight Mac leases and eleven Linux leases that rounds to
+5/2/1 and 6/3/2. A role can borrow an idle seat with no waiting owner. A loan
+is reconsidered after the admitted trial. Running trials finish normally.
+
+Each practice wave fills the Dojo seats in curriculum order. Core movement
+comes first, then gathering and crafting, combat, and survival habits. The
+phase changes after each skill has native baseline coverage. Higher levels
+still require mastery, and deterministic failures feed candidate work. A
+matched Dojo gain makes a candidate eligible for the separate full S0–S8 exam.

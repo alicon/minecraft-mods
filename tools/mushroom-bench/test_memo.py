@@ -8,6 +8,7 @@ from fixtures import read_json, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 from memo import owner_memo, publish_due_memos
 from plateau import SEGMENTS, check, finish_review, utc
+from thermostat import cycle
 
 
 PIN = 'a' * 40
@@ -73,6 +74,37 @@ class MemoTests(unittest.TestCase):
         self.assertEqual(first.read_text(), text)
         next_week, _ = owner_memo(self.qa, at=AT + timedelta(days=7))
         self.assertIn('S0 ▲ 6/9 (4/9)', next_week.read_text())
+
+    def test_linux_attempt_with_same_pin_does_not_replace_mac_memo_scores(self):
+        root = self.qa / 'bench/results'
+        old = read_json(root / f'{PIN}.json')
+        newer = AT + timedelta(minutes=1)
+        write_json(root / PIN / 'linux-measurement.json', {
+            **old, 'platform': 'linux', 'hosts': ['linux'], 'finished_at': newer.isoformat(),
+            'segments': {name: {'k': 10, 'pass': 10, 'fail-harness': 0} for name in NAMES},
+        })
+        memo, _ = owner_memo(self.qa, at=newer)
+        self.assertIn('S0 4/9', memo.read_text())
+
+    def test_post_promotion_baseline_marks_the_guard_without_losing_other_scores(self):
+        root = self.qa / 'bench/results'
+        path = root / f'{PIN}.json'
+        row = read_json(path)
+        row['segments'].pop('S6-end-entry')
+        row['omitted_regression_guards'] = ['S6-end-entry']
+        write_json(path, row)
+        memo, _ = owner_memo(self.qa, at=AT)
+        report = memo.read_text()
+        self.assertIn('S0 4/9', report)
+        self.assertIn('S6 regression guard', report)
+        self.assertIn('Active-stage product', report)
+
+    def test_memo_displays_thermostat_focus_with_the_single_drill_id(self):
+        with writer(self.database) as db:
+            snapshot = cycle(db, AT, qa_home=self.qa)
+        self.assertEqual(snapshot['dojo_focus'], 'walk')
+        memo, _ = owner_memo(self.qa, at=AT)
+        self.assertIn('**Dojo focus** walk unmeasured', memo.read_text())
 
     def test_replayed_plateau_review_creates_one_stall_memo_with_its_bets(self):
         with writer(self.database) as db:

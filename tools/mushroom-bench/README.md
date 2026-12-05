@@ -72,6 +72,29 @@ The public gate receipt records aggregate scores and the roster digest.
 New promotions require the matching digest and a passing held-out result.
 The standing visible roster and test fixtures keep their existing cadence.
 
+### Difficulty ladder measurements
+
+`ladders.json` defines each rung, its frozen parent and the native witness
+that qualifies a pass. A sealed roster at `bench/ladders/HOST/v1/roster.json`
+contains `version`, `host`, `core_sha256` (from `segments.json`),
+`definitions_sha256` (from `ladders.json`) and a `rungs` object. Each included
+rung has exactly ten ordered starts. Staged starts contain `seed`. Archived
+starts also contain `sha256_of_tar` and `restore_sha256`, with the existing
+fixture layout under `v1/fixtures/RUNG`.
+Set `calibration_revision` to an exact commit SHA when a rung is first measured
+on a fixture build. The memo labels those scores with their calibration source.
+Gate comparisons still look up only the exact revisions being compared.
+
+Run a qualified rung with `bench.py run --host linux --revision SHA
+--ladder-version 1 --segments RUNG`. The exact revision needs the rung’s
+native verifier. The Mac, Linux and Windows lanes use their existing admission
+checks at 20 TPS. HUD and chat are enabled, and the evidence stays out of the
+live feed. The gate and weekly memo read a rung after all ten trials have a
+scorable native receipt. Ladder measurements are supplemental to the frozen
+headline and promotion decision.
+Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
+trial by passing its attempt JSON to `--resume`.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation
@@ -129,6 +152,13 @@ Archived scores go to `wtf` as calibration records with frame and prompt
 hashes. Live capture, routing and the 20-good/20-bad calibration are separate
 acceptance checks.
 
+Disposable Mac runs can use `bench.py run --observer-thread THREAD_UUID`.
+A Mac standing plan accepts the same implementer UUID in
+`mac_observer_thread`. The observer starts when the launcher has a native
+viewport and the controller has opened its safe-stop inbox. It checks the
+current calibration and follows the verified launcher PID. Receipts record
+the opt-in so the promotion gate keeps its original run conditions.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
@@ -137,6 +167,13 @@ entry has `label`, `revision` (the full commit SHA), `tick_rate` and `segments`.
 The dispatcher interleaves the fixed seeds across entries and starts the next
 trial as soon as the host can admit it. The existing pool locks, memory
 reserves and Windows scheduled-task checks still apply.
+
+A Mac standing plan may include `"mac_creative": {"revision": "EXACT_SHA",
+"seed": 14721}`. When the scenario scout publishes a supported Mac Java
+selection, the dispatcher uses one available slot for that cycle after any
+queued gate. The creative receipts go under `bench/creative` and the native
+outcome goes into the knowledge store by finding kind. The frozen benchmark
+roster and gate receipts exclude these trials.
 
 ```sh
 python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
@@ -163,12 +200,32 @@ after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
 
-Set `reduce_regression_guards` to `true` at the top of a new standing plan
-to schedule qualified guards less frequently. At 20 TPS on Mac, End entry
-runs each frozen start once per three full rotations of the ordinary
-segments. Both reference cohorts passed 10 of 10 trials. The qualification
-applies to the exact S6 definition and platform. Promotion gates still
-measure the full matched roster and label the guard in the verdict table.
+End entry (S6) passed both reference cohorts 10/10. Standing plans with
+information-value scheduling can use S6 for a spot check at most once
+per week per Java lane. Recent tracked gate samples also reset that
+clock. Eligible creative and unsettled trials have priority.
+
+The Java dispatcher ranks each fixture from its scored history. It uses
+the mean of a Beta(1,1) prior updated with pass and fail evidence weighted
+by `exp(-relevant changed lines / 100)`. Priority is `p(1-p)` plus up to
+0.20 for churn and 0.015 for a week of logarithmic staleness, with a 0.13
+floor. Dedicated source paths affect their own stages. Shared or unknown
+runtime paths count across stages. Unscored attempts and other platforms
+contribute no gameplay evidence.
+
+At the floor, repeated passes become weekly spot checks. Repeated failures
+wait for a relevant change or a gate claim. Gates keep related changes and
+all explicit claims in their paired scope, rank stages and public starts by
+weight, and record their omitted stages and pinned fixture order. Weekly
+memo scores summarize the fixture evidence by stage and platform.
+
+Promotion gates include matched S6 trials when the exact candidate
+changes the End-entry fixture, stronghold or eye route, portal handling,
+or related code in shared sources. Changes to the S6 definition and
+claims about End entry or S5 eyes also trigger the guard. The gate
+receipt records its decision. Automatic post-promotion baselines refresh
+the active stages and mark S6 as a guard in the scoreboard. Explicit full
+baselines and diagnostic commands retain access to the original S6 starts.
 
 ## Freeze archived starts
 

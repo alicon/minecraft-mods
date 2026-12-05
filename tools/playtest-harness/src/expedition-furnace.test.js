@@ -101,3 +101,65 @@ test('three raw iron can smelt directly on two carried planks', async () => {
     { slot: 10, action: 'left' },
   ]);
 });
+
+test('a daylight batch uses its native deadline outside the menu and collects from the same furnace', async () => {
+  const { smeltExpeditionIron } = await import('./expedition-furnace.mjs');
+  const coal = 'minecraft:coal';
+  const input = 'minecraft:raw_iron';
+  const output = 'minecraft:iron_ingot';
+  const position = [1, 64, 0];
+  const work = [];
+  const actions = [];
+  let tick = 0;
+  let reopened = false;
+  let taken = false;
+  const action = async (name, args) => {
+    actions.push([name, args, tick]);
+    if (name === 'get_container') return { type: 'minecraft:furnace',
+      containerId: reopened ? 42 : 3, slots: reopened ? [{ section: 'result', id: output, count: 1 }] : [] };
+    if (name === 'observe') {
+      tick += 90;
+      return { inWorld: true, gameTime: tick, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, timeOfDay: 300, threats: [], position: { x: 0.5, y: 64, z: 0.5 } };
+    }
+    if (name === 'get_inventory') return { slots: taken ? [{ id: output, count: 1 }] : [] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? [{ b: 'minecraft:furnace' }] : [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'transfer_items') {
+      if (args.to === 'player') taken = true;
+      return { moved: args.count };
+    }
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, position);
+      reopened = true;
+    }
+    return {};
+  };
+  action.reportIdleWork = (activity, event) => work.push([activity, event.job]);
+  await smeltExpeditionIron(action, 1, coal, position);
+  assert.deepEqual(work, [['smelting', 'survey']]);
+  assert.ok(actions.some(([name, args]) => name === 'stop' && args.closeScreen));
+  const interaction = actions.find(([name]) => name === 'interact_block');
+  assert.ok(interaction[2] >= actions.find(([name]) => name === 'stop')[2] + 188);
+  assert.ok(actions.some(([name, args]) => name === 'transfer_items' && args.item === input));
+  assert.ok(taken);
+});
+
+test('the idle work menu respects the dog, the clock, and the main task deadline', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const work = [];
+  const action = async name => {
+    work.push(name);
+    return { entities: [] };
+  };
+  action.idleCompanion = () => 'original-dog';
+  const pose = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 18,
+    position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 300, gameTime: 150, threats: [] };
+  const context = { anchor: [0.5, 64, 0.5], due: 200, tried: new Set() };
+  assert.equal(await doIdleWork(action, pose, context), undefined);
+  assert.deepEqual(work, ['get_entities']);
+  work.length = 0;
+  assert.equal(await doIdleWork(action, { ...pose, timeOfDay: 13_000 }, context), undefined);
+  assert.equal(await doIdleWork(action, { ...pose, gameTime: 195 }, context), undefined);
+  assert.deepEqual(work, []);
+});

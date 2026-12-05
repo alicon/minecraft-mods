@@ -107,6 +107,18 @@ def state_card(report, until):
              f'Health {player.get("health", "?")} · Hunger {player.get("food", "?")}',
              f'Time {player.get("timeOfDay", "?")} · Dimension {player.get("dimension", "?")}',
              f'Nearby threats {threats}', f'Mushroom last seen {companion}', f'Objective {objective}', f'Decisions {decisions}']
+    thought = report / 'thought-view.json'
+    try:
+        if not thought.is_symlink() and (until is None or thought.stat().st_mtime <= until.timestamp()):
+            with thought.open('rb') as stream:
+                encoded = stream.read(2049)
+            observed = json.loads(encoded) if len(encoded) <= 2048 else None
+            if isinstance(observed, dict):
+                fields = ('lane', 'stage', 'driver', 'label', 'objective', 'progress', 'decision',
+                          'acted', 'discarded', 'player', 'mushroom', 'advice', 'thinking', 'seedLabel')
+                lines.append('Thought HUD ' + json.dumps({key: observed[key] for key in fields if key in observed}))
+    except (OSError, ValueError):
+        pass
     return player.get('gameTime'), '\n'.join(lines)
 
 

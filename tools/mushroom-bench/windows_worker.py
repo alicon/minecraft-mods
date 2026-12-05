@@ -12,8 +12,9 @@ import tarfile
 import tempfile
 import time
 
+from java_information import hud_debug_value
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof, violation_counts
+from results import classify, native_scenario_score, record_creative_kit, record_native_proof, violation_counts
 from worker import DEBUG_VIEW, REPO, ssh_base_cmd, wall_timeout_seconds
 from windows_ssh import incomplete_powershell_payload, powershell_stdin
 
@@ -232,9 +233,10 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
     dog = None
     fixture_digest = None
     request = {
-        'revision': revision, 'stage': segment['stage'], 'fixture': fixture_id,
+        'revision': revision, 'stage': segment['stage'], 'segment': segment['id'], 'fixture': fixture_id,
         'seed': str(seed), 'slot': slot, 'port': 28130 + slot, 'tick_rate': tick_rate,
-        'environment': segment.get('environment', {}), 'snapshot_sha256': digest,
+        'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment), **segment.get('environment', {})},
+        'snapshot_sha256': digest,
         'bridge_sha256': bridge_digest,
         'wall_timeout_seconds': wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=720),
     }
@@ -286,7 +288,7 @@ def publish_debug_view(path, receipt, raw, capture_available):
         return
     with suppress(OSError, ValueError):
         lines = json.loads(raw)
-        if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+        if isinstance(lines, list) and len(lines) <= 5 and all(isinstance(line, str) for line in lines):
             write_json(path, {'run': report.rsplit('\\', 1)[-1], 'lines': lines,
                               'frame_available': capture_available is True})
 
@@ -332,7 +334,10 @@ def collect_windows_trial(root, segment, case, request, stop):
     timed_out = False
     debug_path = root / 'windows-debug-view.json'
     previous_frame = None
-    live_view = segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'
+    environment = request.get('environment', {})
+    live_view = environment.get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'
+    thought_view = (environment.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1'
+                    and (live_view or environment.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1'))
     try:
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
@@ -358,8 +363,8 @@ def collect_windows_trial(root, segment, case, request, stop):
                 ready = True
             if observed['result']:
                 break
-            if ready and live_view and observed.get('debug_view'):
-                publish_debug_view(debug_path, receipt, observed['debug_view'], observed.get('capture_available'))
+            if ready and thought_view and observed.get('debug_view'):
+                publish_debug_view(debug_path, receipt, observed['debug_view'], live_view and observed.get('capture_available'))
             if frame_request and observed.get('frame') and publish_frame(root, observed['frame']):
                 previous_frame = frame_request
             inactive = observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit
@@ -401,11 +406,13 @@ def write_setup_error(report, error):
 def trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready):
     timed_out = timed_out and ready
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
+        **native_scenario_score(report, segment.get('stage')),
         'mushroom_violations': violation_counts(report),
         'player_violations': violation_counts(report, subject='player'),
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
         'timed_out': timed_out,
         'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,
     }
+    return record_creative_kit(result, report, segment.get('stage'), segment.get('environment', {}))

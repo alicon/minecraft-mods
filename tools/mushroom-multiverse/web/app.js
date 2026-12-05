@@ -1,6 +1,7 @@
 import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
 import { createIncidentQueue } from "./incident-queue.js";
 import { createLiveViews } from "./live-views.js";
+import { createDojo } from "./dojo.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -10,7 +11,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], dojo:["Skill dojo",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
   scenarios:["Scenarios",""], agents:["Agents",""]
@@ -18,7 +19,7 @@ const views = {
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
 const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
-let stats, swimlanes, incidentQueue, liveViews;
+let stats, swimlanes, incidentQueue, liveViews, dojoView;
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -651,6 +652,8 @@ async function render() {
   clearTimeout(laneTimer);
   liveViews?.dispose();
   liveViews=null;
+  dojoView?.dispose();
+  dojoView=null;
   incidentQueue?.dispose();
   incidentQueue=null;
   for (const a of tabs.querySelectorAll("[data-view]")) {
@@ -690,6 +693,11 @@ async function render() {
     if (state.view==="incidents"&&!state.q) {
       incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
       content.replaceChildren(incidentQueue.element);
+      return;
+    }
+    if (state.view==="dojo"&&!state.q) {
+      dojoView=createDojo({el,api});
+      content.replaceChildren(dojoView.element);
       return;
     }
     if (state.view==="live"&&!state.q) {
@@ -962,7 +970,7 @@ function restoreHash() {
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
   const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
-  Object.assign(state,{view:job?"jobs":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  Object.assign(state,{view:job?"jobs":hash.startsWith("dojo-")?"dojo":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }

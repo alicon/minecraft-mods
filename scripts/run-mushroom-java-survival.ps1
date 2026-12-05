@@ -12,6 +12,7 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
 
 if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoption' }
+if (!$env:MUSHROOM_EXPEDITION_SMOOTH_LOOK) { $env:MUSHROOM_EXPEDITION_SMOOTH_LOOK = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SPAWN_RADIUS) { $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0' }
 $assisted = $env:MUSHROOM_EXPEDITION_STAGE -eq 'assisted'
@@ -81,10 +82,12 @@ if ($assisted) {
         "mode=$campaignMode", "stage=$env:MUSHROOM_EXPEDITION_STAGE", "reason=$env:MUSHROOM_EXPEDITION_RECOVERY_REASON", "drill=$drill"
     )
 }
+[IO.File]::AppendAllText((Join-Path $run 'campaign-launch'), "chat_debug=$(if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -eq '0') { '0' } else { '1' })`r`n")
 
 $client = $null
 $controller = $null
 $debugView = $null
+$chat = $null
 $owner = "windows-$PID"
 $ownerFile = Join-Path $run 'controller-owner'
 $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
@@ -114,9 +117,26 @@ try {
         } catch {
             Write-Warning "Could not start the expedition debug view. See $run"
         }
+        if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -ne '0') {
+            if ($env:MUSHROOM_EXPEDITION_NARRATOR_MODEL) { $env:OPENROUTER_API_KEY = $key }
+            try {
+                $chat = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-chat-debug.mjs', ('"{0}"' -f $run) `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'chat-debug.log') `
+                    -RedirectStandardError (Join-Path $run 'chat-debug-stderr.log')
+            } catch {
+                Write-Warning "Could not start expedition chat. See $run"
+            } finally {
+                Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
+            }
+        }
         $env:OPENROUTER_API_KEY = $key
         try {
-            if ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
+            if ($env:MUSHROOM_EXPEDITION_STAGE -eq 'dojo') {
+                $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/dojo.mjs' `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log')
+            } elseif ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
                 $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-live-controller.mjs' `
                     -WorkingDirectory $root -NoNewWindow -PassThru
             } else {
@@ -147,7 +167,7 @@ try {
     if ($null -eq $clientExit) { $clientExit = 1 }
     Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
 } finally {
-    foreach ($child in @($debugView, $controller, $client)) {
+    foreach ($child in @($debugView, $chat, $controller, $client)) {
         if ($child -and !$child.HasExited) {
             & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
         }

@@ -69,7 +69,9 @@ def discard_mac_fixture_copy(root, result, log_path):
 def scored_mac_copies(qa_home):
     """Yield archived Mac input copies in order of their native launch time."""
     copies = {}
-    for lane in (qa_home / 'bench', qa_home / 'knowledge' / 'replays'):
+    bench = qa_home / 'bench'
+    ladders = (bench / 'ladders/mac').glob('v[0-9]*')
+    for lane in (bench, qa_home / 'knowledge/replays', *ladders):
         runs = (lane / 'runs').resolve()
         for receipt in (lane / 'results').glob('*/*.json'):
             with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):

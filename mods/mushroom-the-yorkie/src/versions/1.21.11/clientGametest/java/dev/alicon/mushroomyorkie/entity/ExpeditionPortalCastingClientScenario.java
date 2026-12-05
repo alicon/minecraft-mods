@@ -3,19 +3,26 @@ package dev.alicon.mushroomyorkie.entity;
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -35,7 +42,7 @@ final class ExpeditionPortalCastingClientScenario {
 
 	static void run(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_OPEN_BANK"))) {
-			runOpenBank(ctx, server, ownerId, status);
+			runOpenBank(ctx, server, ownerId, status, false, dog -> {});
 			return;
 		}
 		var base = server.computeOnServer(minecraft -> {
@@ -133,10 +140,58 @@ final class ExpeditionPortalCastingClientScenario {
 		System.out.println("Native ten-block single-bucket frame and paired Nether crossing passed");
 	}
 
-	private static void runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status)
-			throws IOException {
+	static boolean runRoundTripIfRequested(String stage, ClientGameTestContext context, TestWorldBuilder builder,
+			Path status, AtomicReference<UUID> originalDog) {
+		if (!"portal-cast".equals(stage) || !"1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_ROUND_TRIP"))) return false;
+		try {
+			runRoundTrip(context, builder, status, originalDog);
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+		return true;
+	}
+
+	private static void runRoundTrip(ClientGameTestContext ctx, TestWorldBuilder builder, Path status,
+			AtomicReference<UUID> originalDog) throws IOException {
+		if (!"1".equals(System.getenv("MUSHROOM_EXPEDITION_OPEN_BANK"))) {
+			throw new AssertionError("The cast round trip requires the open-bank fixture");
+		}
+		TestWorldSave save;
+		UUID ownerId;
+		OpenBankStart start;
+		try (var world = builder.create()) {
+			world.getClientWorld().waitForChunksRender();
+			save = world.getWorldSave();
+			ownerId = ctx.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, originalDog::get, status.getParent());
+			server.runOnServer(minecraft -> {
+				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+				if (owner.isCreative() || owner.isSpectator() || !owner.getInventory().isEmpty()
+						|| minecraft.getWorldData().getDifficulty() != Difficulty.NORMAL
+						|| minecraft.getWorldData().isAllowCommands()) {
+					throw new AssertionError("Expected an empty Normal Survival player with commands disabled");
+				}
+				System.out.printf("Expedition Survival ready: seed=%s world=%s owner=%s%n",
+						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
+			});
+			ExpeditionTickRate.apply(server, status);
+			start = runOpenBank(ctx, server, ownerId, status, true, originalDog::set);
+		}
+		try (var reopened = save.open()) {
+			reopened.getClientWorld().waitForChunksRender();
+			verifyOpenBankArrival(reopened.getServer(), ownerId, start, Level.OVERWORLD, true);
+			System.out.printf("Native cast portal round trip reopened: dog=%s owner=%s%n", start.dogId(), ownerId);
+		}
+	}
+
+	private static OpenBankStart runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId,
+			Path status, boolean roundTrip, Consumer<UUID> watchCompanion) throws IOException {
 		boolean matStay = "1".equals(System.getenv("MUSHROOM_EXPEDITION_MAT_STAY"));
 		boolean cleanup = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_CLEANUP"));
+		if (roundTrip && (matStay || cleanup)) {
+			throw new AssertionError("Select a fresh open-bank cast for the round trip");
+		}
 		var station = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
@@ -175,12 +230,17 @@ final class ExpeditionPortalCastingClientScenario {
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
+			if (roundTrip) {
+				dog.setHarness(true);
+				dog.setItemSlot(EquipmentSlot.BODY, new ItemStack(ModItems.PADDED_VEST));
+			}
 			dog.setPos(start.getX() + 1.5, start.getY(), start.getZ() + 0.5);
 			level.addFreshEntity(dog);
-			return Map.entry(origin, dog.getUUID());
+			return new OpenBankStart(origin, dog.getUUID());
 		});
-		var origin = station.getKey();
-		var dogId = station.getValue();
+		var origin = station.origin();
+		var dogId = station.dogId();
+		watchCompanion.accept(dogId);
 		var start = cleanup ? origin.offset(1, 0, 7) : origin;
 		ctx.waitFor(client -> client.player.blockPosition().equals(start));
 		Files.writeString(status.resolveSibling("casting-companion"), dogId.toString());
@@ -191,12 +251,31 @@ final class ExpeditionPortalCastingClientScenario {
 		Files.writeString(status, "ready");
 		if (matStay) {
 			verifyMatStay(ctx, server, ownerId, status, origin, dogId);
-			return;
+			return station;
 		}
-		await(ctx, status, "finished", 24_000);
+		if (roundTrip) {
+			await(ctx, status, "cast-nether-arrived", 24_000);
+			verifyOpenBankArrival(server, ownerId, station, Level.NETHER, true);
+			Files.writeString(status.resolveSibling("native-cast-nether-arrived"), dogId.toString());
+		}
+		await(ctx, status, "finished", roundTrip ? 4_000 : 24_000);
+		verifyOpenBankArrival(server, ownerId, station, roundTrip ? Level.OVERWORLD : Level.NETHER, roundTrip);
+		if (roundTrip) {
+			System.out.printf("Native cast portal round trip passed: dog=%s owner=%s%n", dogId, ownerId);
+		} else {
+			System.out.println("NATIVE_DRY_BANK_PORTAL_PASS");
+			System.out.println("NATIVE_STONE_PICKAXE_PORTAL_PASS");
+		}
+		ctx.takeScreenshot("expedition-survival-dry-bank-cast");
+		return station;
+	}
+
+	private static void verifyOpenBankArrival(TestServerContext server, UUID ownerId, OpenBankStart station,
+			ResourceKey<Level> dimension, boolean equipped) {
 		server.runOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			var origin = station.origin();
 			int obsidian = 0;
 			int portal = 0;
 			for (var tile : BlockPos.betweenClosed(origin.offset(-14, 0, -14), origin.offset(14, 5, 14))) {
@@ -207,17 +286,18 @@ final class ExpeditionPortalCastingClientScenario {
 			boolean usedStonePickaxe = inventory.contains(stack -> stack.is(Items.STONE_PICKAXE) && stack.getDamageValue() > 0);
 			if (obsidian != FRAME.size() || portal != 6 || inventory.countItem(Items.WATER_BUCKET) != 1
 					|| !usedStonePickaxe || inventory.countItem(Items.IRON_PICKAXE) != 0
-					|| owner.getHealth() < 14 || owner.isCreative() || !owner.level().dimension().equals(Level.NETHER)
-					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
-					|| dog.getHealth() < 9 || !dog.belongsTo(owner)) {
-				throw new AssertionError("Expected the cast portal, conserved water bucket, and original dog in the Nether. "
-						+ "Obsidian blocks: " + obsidian + ", portal blocks: " + portal);
+					|| owner.getHealth() < 14 || owner.isCreative() || !owner.level().dimension().equals(dimension)
+					|| !(owner.level().getEntity(station.dogId()) instanceof MushroomYorkieEntity dog)
+					|| dog.getHealth() < 9 || !dog.belongsTo(owner)
+					|| (equipped && (!dog.hasHarness() || !dog.hasExpeditionVest() || dog.isOrderedToSit()
+							|| dog.distanceToSqr(owner) > 36))) {
+				throw new AssertionError("Expected the cast portal, conserved water bucket, and original dog in "
+						+ dimension.identifier() + ". Obsidian blocks: " + obsidian + ", portal blocks: " + portal);
 			}
-			System.out.println("NATIVE_DRY_BANK_PORTAL_PASS");
-			System.out.println("NATIVE_STONE_PICKAXE_PORTAL_PASS");
 		});
-		ctx.takeScreenshot("expedition-survival-dry-bank-cast");
 	}
+
+	private record OpenBankStart(BlockPos origin, UUID dogId) {}
 
 	private static void verifyMatStay(ClientGameTestContext ctx, TestServerContext server, UUID ownerId,
 			Path status, BlockPos origin, UUID dogId) throws IOException {

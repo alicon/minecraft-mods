@@ -514,3 +514,28 @@ dialog::backdrop { background:#060806c9; }
 .poke-context { margin:0; }
 .poke-card img { display:block; max-width:min(100%,22rem); border-radius:8px; }
 .poke-card { margin-block:.65rem; }
+
+/* Skill dojo (#301) */
+.dojo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; }
+.dojo-card { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: .8rem 1rem; }
+.dojo-card header { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.dojo-card h3 { margin: 0; font-size: 1.05rem; }
+.dojo-belt { width: 2.2rem; height: .7rem; border-radius: 3px; border: 1px solid #888; display: inline-block; }
+.dojo-chains, .dojo-tries { list-style: none; padding: 0; margin: .4rem 0; }
+.dojo-tries li { font-size: .9rem; }
+.dojo-score { display: inline-block; min-width: 2.6rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.dojo-confirm { font-weight: 600; }
+.dojo-clip-figure { margin: .5rem 0; }
+.dojo-clip { width: 100%; max-width: 480px; border-radius: 8px; display: block; image-rendering: auto; }
+
+.dojo-live-grid:not(:empty), .dojo-reel:not(:empty) { margin: .75rem 0 1.3rem; }
+.dojo-live { border-left: .35rem solid var(--dojo-belt-color, #eee); }
+.dojo-live footer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .88rem; }
+.dojo-online { width: .65rem; height: .65rem; border-radius: 50%; background: #43ad70; }
+.dojo-live-progress { font-variant-numeric: tabular-nums; font-weight: 700; }
+.dojo-record { display: inline-block; margin-bottom: .6rem; padding: .3rem .6rem; color: #40260b; background: #f8c464; border-radius: 5px; }
+.dojo-racer { display: grid; grid-template-columns: minmax(5rem, 1fr) 3.5rem 5.8rem; gap: .35rem; align-items: center; font-size: .88rem; margin: .25rem 0; }
+.dojo-racer .muted { grid-column: 1 / -1; }
+.dojo-racer meter { width: 100%; accent-color: #e5744d; }
+.dojo-reel > h3 { grid-column: 1 / -1; }
+.dojo-clip-figure figcaption { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; padding-block: .35rem; }

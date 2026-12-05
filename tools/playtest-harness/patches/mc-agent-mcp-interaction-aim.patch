@@ -1,0 +1,453 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/McAgentClient.java b/src/client/java/com/mcagent/mcp/client/McAgentClient.java
+index f7cfc4354f56fd0a3e64906bbaa779b797fba48f..159cc4c2dcc85217060213a2869cb4112f6348a9 100644
+--- a/src/client/java/com/mcagent/mcp/client/McAgentClient.java
++++ b/src/client/java/com/mcagent/mcp/client/McAgentClient.java
+@@ -137,2 +137,2 @@ public class McAgentClient implements ClientModInitializer {
+-		registry.register(PlaceBlockTool.interact(bridge));
+-		registry.register(AttackTool.attack(bridge));
++		registry.register(PlaceBlockTool.interact(bridge, control));
++		registry.register(AttackTool.attack(bridge, control));
+diff --git a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+index 47e4c2ff8e268bcc470cdd1f339eb89bdb01e010..a74f7525f9bc667808a2bfd521b21f285e34ad84 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
++++ b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+@@ -11,0 +12 @@ import net.minecraft.core.Direction;
++import net.minecraft.util.Mth;
+@@ -17,0 +19,2 @@ import java.util.concurrent.CompletableFuture;
++import java.util.function.Function;
++import java.util.function.Supplier;
+@@ -142,0 +146,4 @@ public final class AgentControl {
++		if (turn != null && turn.isAimingAction()) {
++			cancelTurn("interrupted: " + reason);
++			any = true;
++		}
+@@ -176 +183 @@ public final class AgentControl {
+-	public CompletableFuture<JsonObject> startBreak(Minecraft mc, BlockPos pos, Direction face, int maxTicks) {
++	public CompletableFuture<JsonObject> startBreak(Minecraft mc, BlockPos pos, Direction face, int maxTicks, boolean fastAim) {
+@@ -179 +186,2 @@ public final class AgentControl {
+-		breakTask = new BreakTask(pos, face, maxTicks, BlockScanner.idOf(mc.level.getBlockState(pos)));
++		breakTask = new BreakTask(pos, face, maxTicks, BlockScanner.idOf(mc.level.getBlockState(pos)),
++				TurnTask.SMOOTH && !fastAim);
+@@ -208 +216,13 @@ public final class AgentControl {
+-	public CompletableFuture<JsonObject> startTurn(LocalPlayer player, float yaw, float pitch) {
++	public static boolean smoothAimEnabled() {
++		return TurnTask.SMOOTH;
++	}
++
++	public CompletableFuture<JsonObject> startAim(LocalPlayer player, Function<LocalPlayer, Vec3> target,
++			Supplier<JsonObject> action) {
++		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
++		cancelTurn("replaced by a new aim");
++		turn = new TurnTask(player, target, action);
++		return turn.done;
++	}
++
++	public CompletableFuture<JsonObject> startTurn(LocalPlayer player, float yaw, float pitch, boolean fastAim) {
+@@ -210,0 +231,5 @@ public final class AgentControl {
++		if (fastAim) {
++			float nearestYaw = player.getYRot() + Mth.wrapDegrees(yaw - player.getYRot());
++			TurnTask.setAngles(player, nearestYaw, pitch);
++			return CompletableFuture.completedFuture(TurnTask.view(player));
++		}
+@@ -271 +296 @@ public final class AgentControl {
+-		if (breakTask != null) {
++		if (breakTask != null && (!TurnTask.SMOOTH || !aiming)) {
+@@ -368 +393,2 @@ public final class AgentControl {
+-		if (t.ticks++ >= t.maxTicks) {
++		int activeTicks = t.smoothAim ? t.ticks : t.ticks++;
++		if (activeTicks >= t.maxTicks) {
+@@ -376 +402,11 @@ public final class AgentControl {
+-		lookAt(p, Vec3.atCenterOf(t.pos));
++		Vec3 target = Vec3.atCenterOf(t.pos);
++		if (t.smoothAim) {
++			if (!TurnTask.stepToward(p, target)) {
++				if (++t.aimTicks >= TurnTask.MAX_AIM_TICKS) cancelBreak(mc, "view never settled");
++				return;
++			}
++			t.aimTicks = 0;
++			t.ticks++;
++		} else {
++			lookAt(p, target);
++		}
+@@ -401,0 +438 @@ public final class AgentControl {
++		final boolean smoothAim;
+@@ -403,0 +441 @@ public final class AgentControl {
++		int aimTicks;
+@@ -406 +444 @@ public final class AgentControl {
+-		BreakTask(BlockPos pos, Direction face, int maxTicks, String blockId) {
++		BreakTask(BlockPos pos, Direction face, int maxTicks, String blockId, boolean smoothAim) {
+@@ -410,0 +449 @@ public final class AgentControl {
++			this.smoothAim = smoothAim;
+diff --git a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+index 6172abae353196e0f4d0f448705459a580dc0744..2669861a3d1e804581edef7211571db36faa4e8a 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
++++ b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+@@ -3,0 +4 @@ import com.google.gson.JsonObject;
++import com.mcagent.mcp.tools.McpTool.ToolException;
+@@ -5,0 +7,2 @@ import net.minecraft.util.Mth;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
+@@ -7,0 +11,2 @@ import java.util.concurrent.CompletableFuture;
++import java.util.function.Function;
++import java.util.function.Supplier;
+@@ -9 +14 @@ import java.util.concurrent.CompletableFuture;
+-/** Completes a turn in 1–6 client ticks, using the shortest yaw arc. */
++/** A client-tick turn, optionally followed by an interaction on the same tick. */
+@@ -10,0 +16,4 @@ final class TurnTask {
++	static final boolean SMOOTH = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SMOOTH_LOOK"));
++	private static final float STEP = 30;
++	static final int MAX_AIM_TICKS = 12;
++
+@@ -11,0 +21,2 @@ final class TurnTask {
++	private final LocalPlayer owner;
++	private final Level world;
+@@ -16,0 +28,2 @@ final class TurnTask {
++	private Function<LocalPlayer, Vec3> target;
++	private Supplier<JsonObject> click;
+@@ -19,0 +33,2 @@ final class TurnTask {
++		owner = player;
++		world = player.level();
+@@ -24 +39,13 @@ final class TurnTask {
+-		duration = Math.max(1, (int) Math.ceil(Math.max(Math.abs(yawDelta), Math.abs(pitchDelta)) / 30));
++		float distance = Math.max(Math.abs(yawDelta), Math.abs(pitchDelta));
++		// Smoothstep's peak speed is 1.5 times its average. Keep small corrections immediate.
++		duration = Math.max(1, (int) Math.ceil(distance / (SMOOTH && distance > STEP ? STEP / 1.5F : STEP)));
++	}
++
++	TurnTask(LocalPlayer player, Function<LocalPlayer, Vec3> target, Supplier<JsonObject> click) {
++		this(player, player.getYRot(), player.getXRot());
++		this.target = target;
++		this.click = click;
++	}
++
++	boolean isAimingAction() {
++		return click != null;
+@@ -27,0 +55,17 @@ final class TurnTask {
++		if (done.isDone()) return true;
++		if (player != owner || player.level() != world) {
++			done.completeExceptionally(new ToolException("player changed while aiming"));
++			return true;
++		}
++		if (isAimingAction()) {
++			try {
++				if (stepToward(player, target.apply(player))) {
++					done.complete(click.get());
++				} else if (++elapsed >= MAX_AIM_TICKS) {
++					done.completeExceptionally(new ToolException("target moved before the view settled"));
++				}
++			} catch (RuntimeException error) {
++				done.completeExceptionally(error);
++			}
++			return done.isDone();
++		}
+@@ -29,3 +73,2 @@ final class TurnTask {
+-		player.setYRot(yaw + yawDelta * progress);
+-		player.setYHeadRot(player.getYRot());
+-		player.setXRot(pitch + pitchDelta * progress);
++		if (SMOOTH) progress = progress * progress * (3 - 2 * progress);
++		setAngles(player, yaw + yawDelta * progress, pitch + pitchDelta * progress);
+@@ -32,0 +76,23 @@ final class TurnTask {
++		done.complete(view(player));
++		return true;
++	}
++
++	/** Turn toward the current position of a target by at most one client-tick step. */
++	static boolean stepToward(LocalPlayer player, Vec3 target) {
++		Vec3 offset = target.subtract(player.getEyePosition());
++		float yaw = (float) Math.toDegrees(Math.atan2(-offset.x, offset.z));
++		float pitch = (float) -Math.toDegrees(Math.atan2(offset.y, Math.hypot(offset.x, offset.z)));
++		float dy = Mth.wrapDegrees(yaw - player.getYRot());
++		float dp = pitch - player.getXRot();
++		float fraction = STEP / Math.max(STEP, Math.max(Math.abs(dy), Math.abs(dp)));
++		setAngles(player, player.getYRot() + dy * fraction, player.getXRot() + dp * fraction);
++		return fraction == 1;
++	}
++
++	static void setAngles(LocalPlayer player, float yaw, float pitch) {
++		player.setYRot(yaw);
++		player.setYHeadRot(player.getYRot());
++		player.setXRot(pitch);
++	}
++
++	static JsonObject view(LocalPlayer player) {
+@@ -36,2 +102 @@ final class TurnTask {
+-		done.complete(view);
+-		return true;
++		return view;
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java b/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java
+index 6daaca309c49a096aac3032000dd94c51ffb8216..09804d2ab2aa947ded117327b527ba609e57824f 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java
+@@ -18,0 +19,2 @@ import net.minecraft.world.phys.EntityHitResult;
++import java.util.concurrent.CompletableFuture;
++
+@@ -21,0 +24 @@ public final class AttackTool implements McpTool {
++	private final AgentControl control;
+@@ -24 +27 @@ public final class AttackTool implements McpTool {
+-	private AttackTool(GameBridge bridge, boolean interact) {
++	private AttackTool(GameBridge bridge, AgentControl control, boolean interact) {
+@@ -25,0 +29 @@ public final class AttackTool implements McpTool {
++		this.control = control;
+@@ -29,2 +33,2 @@ public final class AttackTool implements McpTool {
+-	public static AttackTool attack(GameBridge bridge) {
+-		return new AttackTool(bridge, false);
++	public static AttackTool attack(GameBridge bridge, AgentControl control) {
++		return new AttackTool(bridge, control, false);
+@@ -34 +38 @@ public final class AttackTool implements McpTool {
+-		return new AttackTool(bridge, true);
++		return new AttackTool(bridge, null, true);
+@@ -60,0 +65 @@ public final class AttackTool implements McpTool {
++		else s.bool("fastAim", "Attack without delaying for a smooth turn in an emergency.");
+@@ -71 +76,2 @@ public final class AttackTool implements McpTool {
+-		return bridge.callOnGameThread(() -> {
++		boolean fastAim = Args.getBool(args, "fastAim", false);
++		CompletableFuture<JsonObject> done = bridge.callOnGameThread(() -> {
+@@ -74,12 +80,7 @@ public final class AttackTool implements McpTool {
+-			Entity target = mc.level.getEntity(id);
+-			if (!interact && mc.hitResult instanceof EntityHitResult hit
+-					&& hit.getEntity() instanceof EnderDragonPart part && part.getId() == id) {
+-				target = part;
+-			} else if (target instanceof EnderDragonPart) {
+-				throw new ToolException("aim the crosshair at the dragon part before attacking");
+-			}
+-			if (target == null || !target.isAlive()) throw new ToolException("no living entity with id " + id);
+-			if (target == p) throw new ToolException("cannot target yourself");
+-			if (!p.isWithinEntityInteractionRange(target, 0.0)) {
+-				throw new ToolException("entity is out of reach (distance "
+-						+ Json.round2(Math.sqrt(p.distanceToSqr(target))) + "); move closer");
++			Entity target = target(mc, p, id);
++			if (!interact && AgentControl.smoothAimEnabled() && !fastAim && !(target instanceof EnderDragonPart)) {
++				return control.startAim(p, player -> {
++					if (mc.level.getEntity(id) != target) throw new ToolException("target changed while aiming");
++					validateTarget(player, target, id);
++					return target.getBoundingBox().getCenter();
++				}, () -> applyAction(mc, p, target, hand));
+@@ -87,0 +89,8 @@ public final class AttackTool implements McpTool {
++			return CompletableFuture.completedFuture(applyAction(mc, p, target, hand));
++		});
++		try {
++			return GameBridge.await(done, 3000);
++		} finally {
++			done.cancel(false);
++		}
++	}
+@@ -89,16 +98,36 @@ public final class AttackTool implements McpTool {
+-			JsonObject o = new JsonObject();
+-			if (interact) {
+-				InteractionResult r = mc.gameMode.interact(p, target, hand);
+-				if (r instanceof InteractionResult.Success) p.swing(hand);
+-				o.addProperty("success", r.consumesAction());
+-				o.addProperty("result", r.getClass().getSimpleName());
+-			} else {
+-				o.addProperty("attackStrength", Json.round2(p.getAttackStrengthScale(0.5F)));
+-				mc.gameMode.attack(p, target);
+-				p.swing(InteractionHand.MAIN_HAND);
+-				if (target instanceof LivingEntity le) {
+-					o.addProperty("targetHealth", le.getHealth());
+-				} else if (target instanceof EnderDragonPart part) {
+-					o.addProperty("targetHealth", part.parentMob.getHealth());
+-				}
+-				o.addProperty("targetAlive", target.isAlive());
++	private Entity target(Minecraft mc, LocalPlayer player, int id) {
++		Entity target = mc.level.getEntity(id);
++		if (!interact && mc.hitResult instanceof EntityHitResult hit
++				&& hit.getEntity() instanceof EnderDragonPart part && part.getId() == id) {
++			target = part;
++		} else if (target instanceof EnderDragonPart) {
++			throw new ToolException("aim the crosshair at the dragon part before attacking");
++		}
++		validateTarget(player, target, id);
++		return target;
++	}
++
++	private static void validateTarget(LocalPlayer player, Entity target, int id) {
++		if (target == null || !target.isAlive()) throw new ToolException("no living entity with id " + id);
++		if (target == player) throw new ToolException("cannot target yourself");
++		if (!player.isWithinEntityInteractionRange(target, 0.0)) {
++			throw new ToolException("entity is out of reach (distance "
++					+ Json.round2(Math.sqrt(player.distanceToSqr(target))) + "); move closer");
++		}
++	}
++
++	private JsonObject applyAction(Minecraft mc, LocalPlayer p, Entity target, InteractionHand hand) {
++		JsonObject o = new JsonObject();
++		if (interact) {
++			InteractionResult r = mc.gameMode.interact(p, target, hand);
++			if (r instanceof InteractionResult.Success) p.swing(hand);
++			o.addProperty("success", r.consumesAction());
++			o.addProperty("result", r.getClass().getSimpleName());
++		} else {
++			o.addProperty("attackStrength", Json.round2(p.getAttackStrengthScale(0.5F)));
++			mc.gameMode.attack(p, target);
++			p.swing(InteractionHand.MAIN_HAND);
++			if (target instanceof LivingEntity le) {
++				o.addProperty("targetHealth", le.getHealth());
++			} else if (target instanceof EnderDragonPart part) {
++				o.addProperty("targetHealth", part.parentMob.getHealth());
+@@ -106,2 +135,3 @@ public final class AttackTool implements McpTool {
+-			return o;
+-		});
++			o.addProperty("targetAlive", target.isAlive());
++		}
++		return o;
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/BreakBlockTool.java b/src/client/java/com/mcagent/mcp/client/tools/BreakBlockTool.java
+index ad47039409f8f1c716bbc8659b9b88e0cbed425b..40dad9f74bc13af6ae550c37248e2cc2e3757c27 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/BreakBlockTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/BreakBlockTool.java
+@@ -49,0 +50 @@ public final class BreakBlockTool implements McpTool {
++				.bool("fastAim", "Start the swing immediately in an emergency.")
+@@ -58,0 +60 @@ public final class BreakBlockTool implements McpTool {
++		boolean fastAim = Args.getBool(args, "fastAim", false);
+@@ -69 +71 @@ public final class BreakBlockTool implements McpTool {
+-			return control.startBreak(mc, pos, AgentControl.faceToward(p, pos), maxTicks);
++			return control.startBreak(mc, pos, AgentControl.faceToward(p, pos), maxTicks, fastAim);
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/LookTool.java b/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
+index 5aef310b94b44c2b833c14aff7919fdab93b26c7..a83480ac190d89662def91864a04d6297c776d26 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
+@@ -50,0 +51 @@ public final class LookTool implements McpTool {
++				.bool("fastAim", "Apply the turn immediately for urgent input or externally eased steps.")
+@@ -62,0 +64 @@ public final class LookTool implements McpTool {
++		boolean fastAim = Args.getBool(args, "fastAim", false);
+@@ -80 +82 @@ public final class LookTool implements McpTool {
+-						hasPitch ? Mth.clamp((float) pitch, -90.0F, 90.0F) : p.getXRot());
++						hasPitch ? Mth.clamp((float) pitch, -90.0F, 90.0F) : p.getXRot(), fastAim);
+@@ -84 +86 @@ public final class LookTool implements McpTool {
+-					(float) -Math.toDegrees(Math.atan2(offset.y, Math.hypot(offset.x, offset.z))));
++					(float) -Math.toDegrees(Math.atan2(offset.y, Math.hypot(offset.x, offset.z))), fastAim);
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/PlaceBlockTool.java b/src/client/java/com/mcagent/mcp/client/tools/PlaceBlockTool.java
+index 1ae81460a4f09fb39ee5ac38bb40d341ac081b40..0b7951db0116903b2e7ec2d1c52c2d1aa91a163d 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/PlaceBlockTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/PlaceBlockTool.java
+@@ -50,2 +50,2 @@ public final class PlaceBlockTool implements McpTool {
+-	public static PlaceBlockTool interact(GameBridge bridge) {
+-		return new PlaceBlockTool(bridge, null, true);
++	public static PlaceBlockTool interact(GameBridge bridge, AgentControl control) {
++		return new PlaceBlockTool(bridge, control, true);
+@@ -82 +82,2 @@ public final class PlaceBlockTool implements McpTool {
+-			s.enumeration("face", "Clicked face (default: toward the player).",
++			s.bool("fastAim", "Interact immediately in an emergency.")
++				.enumeration("face", "Clicked face (default: toward the player).",
+@@ -95,0 +97 @@ public final class PlaceBlockTool implements McpTool {
++		boolean fastAim = interact && Args.getBool(args, "fastAim", false);
+@@ -150,24 +152,12 @@ public final class PlaceBlockTool implements McpTool {
+-			AgentControl.lookAt(p, hit.getLocation());
+-			InteractionResult result = mc.gameMode.useItemOn(p, hand, hit);
+-			if (result instanceof InteractionResult.Success) {
+-				p.swing(hand);
+-			}
+-			JsonObject o = new JsonObject();
+-			if (interact) {
+-				o.addProperty("success", result.consumesAction());
+-			} else {
+-				// Trust the world, not the click result: the server may still reject the block.
+-				boolean placed = !level.getBlockState(pos).canBeReplaced();
+-				o.addProperty("success", placed);
+-				o.addProperty("placed", placed);
+-				if (!placed) {
+-					o.addProperty("reason", p.getItemInHand(hand).getItem() instanceof BlockItem
+-							? "the game refused the placement" : "the held item is not a block (" + Json.item(p.getItemInHand(hand)).get("id").getAsString() + ")");
+-				}
+-			}
+-			o.addProperty("result", result.getClass().getSimpleName());
+-			o.add("clicked", Json.pos(hit.getBlockPos()));
+-			o.addProperty("face", hit.getDirection().getName());
+-			o.addProperty("blockAtPos", BlockScanner.idOf(level.getBlockState(pos)));
+-			if (mc.screen != null) {
+-				o.addProperty("screenOpened", mc.screen.getClass().getSimpleName());
++			if (interact && AgentControl.smoothAimEnabled() && !fastAim) {
++				BlockHitResult selected = hit;
++				var block = level.getBlockState(pos).getBlock();
++				return control.startAim(p, player -> {
++					if (level.getBlockState(pos).getBlock() != block) {
++						throw new ToolException("target block changed while aiming");
++					}
++					if (!player.isWithinBlockInteractionRange(pos, 0.0)) {
++						throw new ToolException("block went out of reach while aiming");
++					}
++					return selected.getLocation();
++				}, () -> useBlock(mc, p, hand, selected, pos));
+@@ -175 +165,2 @@ public final class PlaceBlockTool implements McpTool {
+-			return o;
++			AgentControl.lookAt(p, hit.getLocation());
++			return useBlock(mc, p, hand, hit, pos);
+@@ -178,2 +169,6 @@ public final class PlaceBlockTool implements McpTool {
+-		if (started instanceof java.util.concurrent.CompletableFuture<?> f) {
+-			out = (JsonObject) GameBridge.await(f, 5000);
++		if (started instanceof java.util.concurrent.CompletableFuture<?> future) {
++			try {
++				out = (JsonObject) GameBridge.await(future, 5000);
++			} finally {
++				if (interact) future.cancel(false);
++			}
+@@ -184,18 +179 @@ public final class PlaceBlockTool implements McpTool {
+-			// Containers open when the server answers, a tick or two later: wait briefly so the
+-			// agent can call get_container right away.
+-			for (int i = 0; i < SCREEN_WAIT_POLLS; i++) {
+-				String screen = bridge.callOnGameThread(() -> {
+-					var s = Minecraft.getInstance().screen;
+-					return s == null ? null : s.getClass().getSimpleName();
+-				});
+-				if (screen != null) {
+-					out.addProperty("screenOpened", screen);
+-					break;
+-				}
+-				try {
+-					Thread.sleep(50);
+-				} catch (InterruptedException e) {
+-					Thread.currentThread().interrupt();
+-					break;
+-				}
+-			}
++			waitForScreen(out);
+@@ -205,0 +184,50 @@ public final class PlaceBlockTool implements McpTool {
++	private JsonObject useBlock(Minecraft mc, LocalPlayer p, InteractionHand hand, BlockHitResult hit, BlockPos pos) {
++		ClientLevel level = mc.level;
++		InteractionResult result = mc.gameMode.useItemOn(p, hand, hit);
++		if (result instanceof InteractionResult.Success) {
++			p.swing(hand);
++		}
++		JsonObject o = new JsonObject();
++		if (interact) {
++			o.addProperty("success", result.consumesAction());
++		} else {
++			// Trust the world, not the click result: the server may still reject the block.
++			boolean placed = !level.getBlockState(pos).canBeReplaced();
++			o.addProperty("success", placed);
++			o.addProperty("placed", placed);
++			if (!placed) {
++				o.addProperty("reason", p.getItemInHand(hand).getItem() instanceof BlockItem
++						? "the game refused the placement" : "the held item is not a block (" + Json.item(p.getItemInHand(hand)).get("id").getAsString() + ")");
++			}
++		}
++		o.addProperty("result", result.getClass().getSimpleName());
++		o.add("clicked", Json.pos(hit.getBlockPos()));
++		o.addProperty("face", hit.getDirection().getName());
++		o.addProperty("blockAtPos", BlockScanner.idOf(level.getBlockState(pos)));
++		if (mc.screen != null) {
++			o.addProperty("screenOpened", mc.screen.getClass().getSimpleName());
++		}
++		return o;
++	}
++
++	private void waitForScreen(JsonObject out) {
++		// Containers open when the server answers, a tick or two later: wait briefly so the
++		// agent can call get_container right away.
++		for (int i = 0; i < SCREEN_WAIT_POLLS; i++) {
++			String screen = bridge.callOnGameThread(() -> {
++				var s = Minecraft.getInstance().screen;
++				return s == null ? null : s.getClass().getSimpleName();
++			});
++			if (screen != null) {
++				out.addProperty("screenOpened", screen);
++				break;
++			}
++			try {
++				Thread.sleep(50);
++			} catch (InterruptedException e) {
++				Thread.currentThread().interrupt();
++				break;
++			}
++		}
++	}
++

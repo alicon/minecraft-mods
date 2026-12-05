@@ -61,10 +61,13 @@ export async function createFleetCampaign(report, narrate, {
   const stockedCamps = new Set();
   const inspectedShelters = new Set();
   let nextShelterSurvey = 0;
+  const consider = (action, player, data, available) => action.withIdleRead
+    ? action.withIdleRead('planner', () => coach.consider(data, available), player)
+    : coach.consider(data, available);
   async function reviewShelter(action, player, craft) {
     const reportScope = { tick: player.gameTime, scope: 'sealed-shelter', dimension: player.dimension };
     if (!await coach.isEnabled()) {
-      if (coach.ready) await coach.consider(reportScope);
+      if (coach.ready) await consider(action, player, reportScope);
       return;
     }
     const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
@@ -80,7 +83,7 @@ export async function createFleetCampaign(report, narrate, {
       ...(canLight && { 'light-shelter': 'Place a torch inside the sealed shelter while waiting safely.' }),
       continue: goals.continue,
     };
-    const choice = await coach.consider({ ...reportScope, position, review: canLight ? review : undefined,
+    const choice = await consider(action, player, { ...reportScope, position, review: canLight ? review : undefined,
       clock: player.timeOfDay, health: player.health, food: player.food,
       ...avatar?.context(player.gameTime, false) }, available);
     if (!choice) return;
@@ -101,7 +104,7 @@ export async function createFleetCampaign(report, narrate, {
   async function reviewAtBoundary(action, player, checkpoint) {
     if (!player?.inWorld || player.dead) return;
     if (!await coach.isEnabled()) {
-      if (coach.ready) await coach.consider({ tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
+      if (coach.ready) await consider(action, player, { tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
       return;
     }
     const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
@@ -142,7 +145,7 @@ export async function createFleetCampaign(report, narrate, {
     const before = { ...observation(player, inventory), position: player.position, campBed,
       ...(companion && { companionId: checkpoint.dog, companion }) };
     const wasReady = coach.ready;
-    const choice = await coach.consider({
+    const choice = await consider(action, player, {
       ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
       health: player.health, companionId: checkpoint.dog, timeOfDay: player.timeOfDay, operatorPriority: priority,
       ...avatar?.context(player.gameTime, companion?.distance <= 8 ? companion.id : undefined),
