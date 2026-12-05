@@ -44,3 +44,44 @@ test('real movement clears the trigger and a sustained native stuck report can r
   assert.equal(blockedTravel({ ...stuck, ticks: 15, reason: 'timed out' }, [0, 64, 0], [5, 66, 0]), false);
   assert.equal(blockedTravel({ ...stuck, reason: 'took damage' }, [2, 64, 0], [5, 66, 0]), false);
 });
+
+test('survival recovery equips the shovel, cuts the observed face and settles on the lower stair', async () => {
+  const { recoverTerrainStep } = await import('./expedition-home.mjs');
+  let cells = [block(0, 63, 0), block(1, 64, 0, 'dirt'), block(1, 65, 0, 'grass_block'), block(2, 65, 0)];
+  const shovel = { id: 'minecraft:wooden_shovel', count: 1, slot: 3, maxDamage: 59, damage: 0 };
+  let current = { x: 0.5, y: 64, z: 0.5 };
+  let crosshair, mainHand;
+  const events = [];
+  const actions = [];
+  const action = async (name, args = {}) => {
+    actions.push(name);
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: current, crosshair };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'get_inventory') return { slots: [shovel], mainHand, selectedSlot: mainHand?.slot ?? 0 };
+    if (name === 'look') {
+      crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    if (name === 'select_slot') {
+      assert.equal(args.slot, shovel.slot);
+      mainHand = shovel;
+      return { mainHand };
+    }
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [1, 65, 0]);
+      assert.equal(mainHand.id, shovel.id);
+      cells = cells.filter(cell => cell.x !== 1 || cell.y !== 65);
+      return { broken: true };
+    }
+    if (name === 'move') {
+      assert.ok(args.forward && args.jump);
+      current = { x: 1.5, y: 65, z: 0.5 };
+      return {};
+    }
+    throw new Error(`Unexpected action ${name}`);
+  };
+  const player = await action('observe');
+  assert.ok(await recoverTerrainStep(action, player, [3, 66, 0], { report: event => events.push(event) }));
+  assert.deepEqual(events, ['attempt', 'landed']);
+  assert.ok(actions.indexOf('select_slot') < actions.indexOf('break_block'));
+});

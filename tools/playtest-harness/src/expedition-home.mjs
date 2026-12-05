@@ -516,7 +516,7 @@ export async function recoverTerrainStep(action, player, target, { companion, re
     return safe(current) && String(feet(current)) === String(here);
   };
   rejected?.add(String(plan.landing));
-  report?.('attempt', plan);
+  await report?.('attempt', plan);
   // Use the same ray and tool selection as quarry mining. A visible lower
   // cut can expose the upper one, so recheck the remaining faces once.
   let pending = plan.cut;
@@ -546,8 +546,8 @@ export async function recoverTerrainStep(action, player, target, { companion, re
   await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: y > here[1], ticks: 6 });
   if (!await settleOnDryStep(action, plan.landing, setTimeout, true, player.health)) return false;
   const owner = await action('observe');
-  if (companion && !await waitForForagingCompanion(action, owner, await findDog(), 5,
-      { waitForBank: true, stableBank: true })) {
+  if (companion && !await waitForForagingCompanion(action, owner, await findDog(), 4,
+      { arrivalHeight: 1, waitForBank: true, stableBank: true })) {
     report?.('waiting-for-mushroom', plan);
     // Rejoin Mushroom before handing the previous goal back to a caller.
     await regroupExpeditionCompanion(action, companion, here, [here], { waitForBank: true });

@@ -285,9 +285,14 @@ action.recoverTerrain = async (goal, player) => {
   if (toward) protect.add(String(toward.map(Math.floor)));
   terrainMoving = true;
   try {
-    return await recoverTerrainStep(action, player, toward, { companion, rejected, protect, report(event, plan) {
+    return await recoverTerrainStep(action, player, toward, { companion, rejected, protect, async report(event, plan) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'terrain_traversal', event,
         landing: plan.landing, cut: plan.cut, place: plan.place, dog: companion ?? null }));
+      if (event === 'attempt') {
+        const decision = plan.cut.length ? 'Cut a one-block step through the slope.'
+          : plan.place ? 'Place a step that Mushroom can follow.' : 'Try a supported route around the ledge.';
+        await narrate('Decision', decision, 4_000);
+      }
     } });
   } finally {
     terrainMoving = false;
