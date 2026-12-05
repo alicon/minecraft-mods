@@ -88,6 +88,13 @@ def deployment_files(source):
                   and not path.name.startswith('test_')))
 
 
+def bundle_dojo_curriculum(source, web):
+    curriculum = source / 'tools/mushroom-dojo/curriculum.py'
+    if curriculum.is_file():
+        shutil.copyfile(curriculum, web / 'dojo_curriculum.py')
+        shutil.copyfile(source / 'tools/playtest-harness/src/dojo-curriculum.json', web / 'dojo-curriculum.json')
+
+
 def request_check(port, state, source):
     token = (state / 'lan-token').read_text().strip()
     root = f'http://127.0.0.1:{port}/{token}/'
@@ -101,6 +108,12 @@ def request_check(port, state, source):
         with urlopen(root + 'api/' + endpoint, timeout=12) as reply:
             if not isinstance(json.load(reply), (dict, list)):
                 raise RuntimeError(f'Multiverse returned invalid JSON for {endpoint}.')
+    if (source / 'dojo_curriculum.py').is_file():
+        expected = set(load(source / 'dojo-curriculum.json')['drills'])
+        with urlopen(root + 'api/qa/dojo', timeout=12) as reply:
+            visible = {row['drill'] for row in json.load(reply).get('curriculum', [])}
+        if not expected or visible != expected:
+            raise RuntimeError('The Multiverse Dojo API does not expose its staged curriculum.')
 
 
 def stage_web(source, work, qa_home, log):
@@ -314,6 +327,7 @@ def stage_candidate(candidate, work, qa_home, production):
     candidate['sha256'] = sha(archive)
     if candidate['target'] == 'web':
         web = source / SOURCE
+        bundle_dojo_curriculum(source, web)
         files = sorted(set(deployment_files(web)) | set(production.get('files', {})))
         live = qa_home / 'multiverse'
         candidate.update(files=files, before=fingerprints(live, files), staged_files=fingerprints(web, files))
