@@ -12,7 +12,7 @@ Q="${MUSHROOM_QA_HOME:-$HOME/.local/share/MushroomQA}"
 B=$Q/bench
 SRC=$B/runtime/$REV/source
 MANIFEST=$B/runtime/$REV/runtime.json
-python3 -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))["drills"]'   "$SRC/tools/mushroom-dojo/curriculum.json" "$DRILL"
+python3 -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))["drills"]'   "$SRC/tools/playtest-harness/src/dojo-curriculum.json" "$DRILL"
 mkdir -p "$Q/dojo-work"
 WORK=$(mktemp -d "$Q/dojo-work/$DRILL.XXXXXXXX")
 mkdir -p "$WORK/scripts" "$WORK/tools" "$WORK/run" "$Q/dojo/$DRILL"

@@ -21,8 +21,9 @@ import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
 import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
 import { LESSON_SPACE, PRODUCTION_LESSON, lessonTry } from './dojo-lesson.mjs';
+import { dojoIdentity } from './dojo-identity.mjs';
 
-const curriculum = JSON.parse(await readFile(new URL('../../mushroom-dojo/curriculum.json', import.meta.url)));
+const curriculum = JSON.parse(await readFile(new URL('./dojo-curriculum.json', import.meta.url)));
 const lessons = Object.entries(curriculum.drills).filter(([, entry]) => entry.arena === 'lesson');
 
 const DRILLS = {
@@ -37,12 +38,10 @@ const DRILLS = {
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const report = dirname(statusFile);
-const drill = process.env.MUSHROOM_DOJO_DRILL ?? 'walk';
+const { drill, seed: arenaSeed, tries, level: requestedLevel } = dojoIdentity(process.env);
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
-const arenaSeed = Number(process.env.MUSHROOM_DOJO_SEED ?? process.env.MUSHROOM_EXPEDITION_SEED ?? 301);
-const tries = Number(process.env.MUSHROOM_DOJO_TRIES ?? 30);
 const mode = process.env.MUSHROOM_DOJO_MODE ?? 'fixed';
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
@@ -74,8 +73,13 @@ async function rpc(method, args) {
 const smoothAction = withSmoothLook((name, args) => action(name, args));
 
 async function action(name, args = {}) {
-  const result = await rpc('tools/call', { name, arguments: args });
-  return result.structuredContent ?? result.content;
+  for (let attempt = 0; ; attempt++) {
+    const result = await rpc('tools/call', { name, arguments: args });
+    const observation = result.structuredContent ?? result.content;
+    const delay = observation?.retryAfterMs;
+    if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) return observation;
+    await sleep(delay + 20);
+  }
 }
 
 async function readIfPresent(path) {
@@ -170,7 +174,7 @@ async function runTry(key, params, arm, level = 1) {
 async function fixed() {
   const params = { ...production, ...JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') };
   for (let key = 1; attempt < tries; key++) {
-    if ((await runTry(key, params, 'fixed', Math.min(levelCap, Number(process.env.MUSHROOM_DOJO_LEVEL ?? 1)))) === undefined) break;
+    if ((await runTry(key, params, 'fixed', Math.min(levelCap, requestedLevel))) === undefined) break;
   }
 }
 

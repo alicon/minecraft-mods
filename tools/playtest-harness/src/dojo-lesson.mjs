@@ -226,8 +226,19 @@ export async function lessonTry(action, arena, params, { readState, say }) {
         await say(display);
         displayed = display;
       }
-      const player = await action('observe');
-      if (player?.dead) break;
+      let player = await action('observe');
+      // A refused or transient observation is not the end of a native exercise.
+      for (let retry = 0; retry < 3 && !player?.position && !player?.dead; retry++) {
+        state = await readState();
+        if (state.dead || state.completed) break;
+        await sleep(150);
+        player = await action('observe');
+      }
+      if (state.dead || state.completed) break;
+      if (player?.dead) {
+        state = await readState();
+        break;
+      }
       if (!player?.position) throw new Error('The lesson lost the live player pose');
       await act(action, arena, state, player, params, memory);
       state = await readState();

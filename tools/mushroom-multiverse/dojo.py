@@ -126,7 +126,7 @@ def summary(qa_home):
     drills = [drill_summary(folder) for folder in sorted(root.iterdir()) if folder.is_dir() and not folder.is_symlink()] if root.is_dir() else []
     result = {'drills': drills, 'belts': [name for name, _ in BELTS]}
     module = Path(__file__).resolve().parents[1] / 'mushroom-dojo'
-    if (module / 'curriculum.json').is_file():
+    if (module / 'curriculum.py').is_file():
         if str(module) not in sys.path:
             sys.path.insert(0, str(module))
         from curriculum import DRILLS, board

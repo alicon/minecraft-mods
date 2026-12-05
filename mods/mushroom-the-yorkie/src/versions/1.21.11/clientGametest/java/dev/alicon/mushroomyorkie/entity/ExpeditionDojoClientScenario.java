@@ -44,17 +44,20 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class ExpeditionDojoClientScenario {
 	private static final int TRY_TIMEOUT_TICKS = 2_400;
 	private static final int SITE_ATTEMPTS = 40;
+	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)");
 
 	private ExpeditionDojoClientScenario() {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
-		String drill = env("MUSHROOM_DOJO_DRILL", "walk");
+		var identity = BATCH.matcher(env("MUSHROOM_EXPEDITION_SEGMENT", ""));
+		boolean scopedBatch = identity.matches();
+		String drill = env("MUSHROOM_DOJO_DRILL", scopedBatch ? identity.group(1) : "walk");
 		if (!drill.matches("[a-z][a-z-]{1,23}")) throw new AssertionError("Unknown dojo drill " + drill);
 		boolean nativeLesson = !List.of("walk", "log", "survive", "parkour").contains(drill);
-		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", "30"));
+		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", scopedBatch ? identity.group(3) : "30"));
 		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
-		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", "301"));
+		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", env("MUSHROOM_EXPEDITION_SEED", "301")));
 		int radius = Integer.parseInt(env("MUSHROOM_DOJO_RADIUS", "1500"));
 		Path dir = status.getParent();
 		server.runOnServer(minecraft -> {
@@ -76,7 +79,7 @@ final class ExpeditionDojoClientScenario {
 				}
 				context.waitTicks(5);
 			}
-			int level = 1;
+			int level = scopedBatch ? Integer.parseInt(identity.group(2)) : 1;
 			if (Files.exists(request)) {
 				// "key" or "key level": the arena seed and the drill difficulty.
 				String[] parts = Files.readString(request).trim().split("\\s+");

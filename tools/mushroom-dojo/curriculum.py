@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-CONFIG = json.loads(Path(__file__).with_suffix('.json').read_text())
+CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'playtest-harness/src/dojo-curriculum.json').read_text())
 DRILLS = CONFIG['drills']
 BELTS = CONFIG['belts']
 MINIMUM = CONFIG['mastery']['minimum']
@@ -76,7 +76,8 @@ def board(root, pins=None):
         grade = next(name for name, floor in reversed(BELTS) if grade_score >= floor)
         result.append({'drill': drill, 'platform': platform, 'revision': revision, 'level': level, 'mastered': earned,
                        'belt': grade, 'n': n, 'rate': rate, 'score': score, 'course_count': len(rows),
-                       'last_at': max(str(row.get('at', '')) for row in rows)})
+                       'last_at': max(str(row.get('at', '')) for row in rows),
+                       'baseline_count': len(by_level[1])})
     return result
 
 
