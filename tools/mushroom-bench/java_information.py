@@ -1,14 +1,16 @@
 """Fingerprint the exact native Java inputs shared by the QA schedulers."""
 
+from datetime import datetime
 from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import subprocess
+from types import SimpleNamespace
 
 from fixtures import read_json
-from information_value import fingerprint, finish, heartbeat_ready, history
+from information_value import fingerprint, finish, heartbeat_ready, history, reserve, samples
 from results import read_log
 
 
@@ -74,15 +76,10 @@ def choose_trial(db, candidates, active, host, at):
     return heartbeat[1] if heartbeat is not None else None
 
 
-def record_java_result(db, run_id, receipt_path):
-    result = read_json(receipt_path)
-    if result['run_id'] != run_id:
-        raise ValueError('The admitted Java run and receipt do not match')
-    segment, = result['segments'].values()
-    case, = segment['runs']
+def native_score(revision, case):
     report = Path(case['report'])
     code = case.get('returncode')
-    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {result["revision"]}'
+    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
     reached_world = (report / 'status').is_file()
     outcome, kind = None, None
     if exact and reached_world:
@@ -91,4 +88,44 @@ def record_java_result(db, run_id, receipt_path):
         elif case['outcome'] in ('fail-mushroom', 'fail-bot', 'timeout'):
             outcome = 'fail'
             kind = 'mushroom' if case['outcome'] == 'fail-mushroom' else 'bot'
+    return outcome, kind, report
+
+
+def record_java_result(db, run_id, receipt_path):
+    result = read_json(receipt_path)
+    if result['run_id'] != run_id:
+        raise ValueError('The admitted Java run and receipt do not match')
+    segment, = result['segments'].values()
+    case, = segment['runs']
+    outcome, kind, report = native_score(result['revision'], case)
     finish(db, run_id, outcome, result['finished_at'], report, reason=case['category'], kind=kind)
+
+
+def reserve_gate_sample(home, attempt, segment, case, name, host, ordinal, started, budget):
+    """Account for the exception at admission, before the native outcome is known."""
+    purpose = attempt['run_id']
+    revision = attempt['revision']
+    identity = f'{purpose}-gate-{ordinal}-{host}'
+    if attempt.get('scope') == 'held-out':
+        mod, harness, version = java_build(revision, attempt['bridge_sha256'])
+        inputs = {'mod_build': mod, 'harness': harness, 'minecraft': version, 'scenario': name,
+                  'fixture': canonical_digest(identity), 'platform': host, 'lane': JAVA_LANES[host]}
+    else:
+        trial = SimpleNamespace(revision=revision, creative='', name=name, case=case, rate=attempt['tick_rate'])
+        inputs = java_inputs(trial, segment, host, attempt['bridge_sha256'])
+    at = datetime.fromisoformat(started).timestamp()
+    with samples(home, write=True) as db:
+        if not reserve(db, identity, inputs, 'gate', at, purpose=purpose, budget=budget):
+            raise ValueError('The planned gate sample has no audit reservation')
+    return identity
+
+
+def finish_gate_sample(home, attempt, row, identity, finished):
+    private = attempt.get('scope') == 'held-out'
+    if private:
+        outcome, kind, report, reason = None, None, 'operator-held', None
+    else:
+        outcome, kind, report = native_score(attempt['revision'], row)
+        reason = row['category']
+    with samples(home, write=True) as db:
+        finish(db, identity, outcome, finished, report, reason=reason, kind=kind)

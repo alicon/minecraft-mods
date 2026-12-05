@@ -50,4 +50,6 @@ class InformationValueTests(unittest.TestCase):
                 self.assertTrue(reserve(db, 'changed', {**failures, 'mod_build': 'new'}, 'routine', 11))
                 self.assertTrue(reserve(db, 'soak-1', passes, 'soak', 12, purpose='surface stability', budget=1))
                 self.assertFalse(reserve(db, 'soak-2', passes, 'soak', 13, purpose='surface stability', budget=1))
+                self.assertFalse(reserve(db, 'soak-mac', {**passes, 'lane': 'Mac'}, 'soak', 14,
+                                         purpose='surface stability', budget=1))
                 self.assertEqual(db.execute("SELECT count(*) FROM category WHERE key LIKE '%Dog stuck'").fetchone()[0], 1)

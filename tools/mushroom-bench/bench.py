@@ -15,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 from queue import Empty, Queue
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_conditions, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from heldout import configured_holdout
+from java_information import finish_gate_sample, reserve_gate_sample
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
@@ -43,6 +45,7 @@ PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
     'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
     'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
 ))
+GATE_AUDIT_ERRORS = (OSError, KeyError, ValueError, sqlite3.Error, subprocess.SubprocessError)
 
 
 def git(*args):
@@ -375,6 +378,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 pending.append((name, case, run_id, requires_mac))
 
     stop = Event()
+    count_gate = bool(args.baseline or getattr(args, 'gate_priority', False))
+    gate_audit_pending = Event()
+    planned = sum(map(len, roster.values()))
+    gate_budget = planned * (2 if args.host == 'mixed' else 1)
+    gate_cases = ((name, row[0]) for name, rows in roster.items() for row in rows)
+    gate_ordinals = {key: i for i, key in enumerate(gate_cases)}
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
                   if pending and getattr(args, 'gate_priority', False) else nullcontext())
     gate_request = None
@@ -415,6 +424,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                         # The last waiting trial owns a slot. Standing work can fill any other slots.
                         gate_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
+                launched_at = now() if count_gate else None
+                sample = None
+                if count_gate:
+                    try:
+                        sample = reserve_gate_sample(qa_home, output, selected[name], case, name, host,
+                                                     gate_ordinals[(name, case[0])], launched_at, gate_budget)
+                    except GATE_AUDIT_ERRORS:
+                        # Audit availability cannot grant or withhold gate permission.
+                        gate_audit_pending.set()
                 if host == 'windows':
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
                                                   revision, case_root, selected[name], case, slot,
@@ -422,6 +440,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
+                if launched_at:
+                    result.update(qa_sample=sample, qa_started_at=launched_at, qa_finished_at=now())
                 finish_case(host, name, case, trial_id, case_root, result)
                 if host == 'windows':
                     # A lease admits one Windows startup. The next trial needs
@@ -468,11 +488,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             else:
                 print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
+            if item.get('qa_sample'):
+                try:
+                    finish_gate_sample(qa_home, output, item, item['qa_sample'], item['qa_finished_at'])
+                except GATE_AUDIT_ERRORS:
+                    gate_audit_pending.set()
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()
     print(f'Held-out attempt {run_id}' if held_out else f'Attempt {attempt}', flush=True)
-    planned = sum(map(len, roster.values()))
     if len(collected) < planned:
         prior = signal.signal(signal.SIGTERM, lambda *_: stop.set())
         jobs = {}
@@ -541,6 +565,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         finally:
             signal.signal(signal.SIGTERM, prior)
             drain()
+            if gate_audit_pending.is_set():
+                output['gate_information_pending'] = True
+                checkpoint()
+                print('Gate sampling audit is pending. The native receipt is saved.', file=sys.stderr)
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
