@@ -1,11 +1,14 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -50,9 +53,7 @@ final class ExpeditionWorldVariety {
 				level.addFreshEntity(spider);
 			}
 			case "river-crossing" -> river(level, feet);
-			case "mountain-climb", "desert", "island" -> {
-				// The screened seed provides the terrain. Keep the generated world intact.
-			}
+			case "mountain-climb" -> nearMountain(owner, level, feet);
 			default -> throw new IllegalArgumentException("Unknown creative world start " + preset);
 		}
 	}
@@ -69,6 +70,28 @@ final class ExpeditionWorldVariety {
 			}
 		}
 		throw new IllegalStateException("No dry creative start near the village");
+	}
+
+	private static void nearMountain(ServerPlayer owner, ServerLevel level, BlockPos feet) {
+		var found = level.findClosestBiome3d(ExpeditionWorldVariety::mountain, feet, 1_536, 48, 24);
+		if (found == null) throw new IllegalStateException("No mountain found for the creative start");
+		var peak = found.getFirst();
+		BlockPos landing = null;
+		for (var column : BlockPos.betweenClosed(peak.offset(-14, 0, -14), peak.offset(14, 0, 14))) {
+			var surface = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+			if ((landing == null || surface.getY() < landing.getY()) && mountain(level.getBiome(surface))
+					&& level.getBlockState(surface).isAir() && level.getBlockState(surface.above()).isAir()
+					&& level.getFluidState(surface.below()).isEmpty()) {
+				landing = surface;
+			}
+		}
+		if (landing == null) throw new IllegalStateException("No dry mountain slope for the creative start");
+		owner.teleportTo(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5);
+	}
+
+	private static boolean mountain(Holder<Biome> biome) {
+		return biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.JAGGED_PEAKS)
+				|| biome.is(Biomes.FROZEN_PEAKS) || biome.is(Biomes.SNOWY_SLOPES);
 	}
 
 	private static void shelter(ServerLevel level, BlockPos feet, boolean hole) {

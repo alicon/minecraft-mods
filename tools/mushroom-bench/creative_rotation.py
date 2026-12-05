@@ -50,8 +50,7 @@ class CreativeRotation:
         return scenario, cycle
 
     def stage(self, scenario):
-        stage = self.adapters[scenario].removeprefix('java:')
-        return 'stone' if stage == 'resource-start' else stage
+        return self.adapters[scenario].removeprefix('java:')
 
     def preset(self, scenario):
         return self.variants.get(scenario) if self.stage(scenario) == 'stone' else None

@@ -91,7 +91,7 @@ def creative_eligibility(qa, plan):
     new_inputs_only = plan.get('new_inputs_only', False)
     managed = {name: rotation.stage(name) for name in rotation.adapters if rotation.stage(name) in NATIVE_PROOF}
     if plan.get('information_value') and plan.get('world_variety', True):
-        return {'managed': list(managed), 'eligible': list(managed), 'fingerprints': {}}
+        return {'managed': list(rotation.adapters), 'eligible': list(managed), 'fingerprints': {}}
     available, heartbeat, inputs = [], [], {}
     with samples(qa, write=True) as db:
         due = heartbeat_ready(db, 'Mac · Java', time.time())
@@ -280,7 +280,7 @@ class Backlog:
                 entry = {'creative': scenario, 'cycle': cycle}
                 if variety:
                     preset = self.creative.preset(scenario)
-                    group = {'mountain-climb': 'peaks', 'desert': 'desert', 'island': 'ocean-island'}.get(preset)
+                    group = 'peaks' if preset == 'mountain-climb' else None
                     entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
                 yield self.creative_trial(scenario, entry.get('seed')), entry
             positions = range(state['next'], state['next'] + len(trials))
