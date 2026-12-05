@@ -1,5 +1,5 @@
 import { open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -43,15 +43,26 @@ function records(lines) {
   });
 }
 
-export function project(log, actions, reviews, previous = {}) {
-  let { objective, acted, discarded, dog, companion } = previous;
+export function project(log, actions, reviews, previous = {}, run = {}) {
+  let { objective, acted, discarded, dog, companion, decision, progress, player, mushroom } = previous;
   for (const line of log) {
-    const found = /^\[[^\]]+\] Objective \| (.+)$/.exec(line);
-    if (found) objective = plain(found[1]);
+    const found = /^\[[^\]]+\] (Objective|Decision|Progress) \| (.+)$/.exec(line);
+    if (!found) continue;
+    const [, kind, value] = found;
+    if (kind === 'Objective' && plain(value) !== objective) {
+      objective = plain(value);
+      progress = null;
+    }
+    if (kind === 'Decision') decision = plain(value);
+    if (kind === 'Progress') progress = plain(value);
   }
   for (const row of records(actions)) {
     if (row.action === 'controller_restored_save' && typeof row.dog === 'string') companion = row.dog;
     if (row.ok && playerActions.has(row.action)) acted = row.action.replaceAll('_', ' ');
+    const actor = row.observation?.player ?? row.observation;
+    if (Number.isFinite(actor?.health) && Number.isFinite(actor?.food)) {
+      player = { health: actor.health, maxHealth: Number.isFinite(actor.maxHealth) ? actor.maxHealth : 20, food: actor.food };
+    }
     const sightings = row.observation?.entities;
     if (!Array.isArray(sightings)) continue;
     const nearby = sightings.find(entity => entity?.type === dogType && (!companion || entity.uuid === companion));
@@ -59,6 +70,7 @@ export function project(log, actions, reviews, previous = {}) {
     const blocks = Number.isFinite(nearby.distance) ? Math.round(nearby.distance) : null;
     const distance = blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
     dog = `${Number(nearby.health.toFixed(1))} HP${distance}${nearby.recentlyHurt ? ', recently hurt' : ''}`;
+    mushroom = { health: nearby.health, distance: blocks, recentlyHurt: nearby.recentlyHurt === true };
   }
   for (const row of records(reviews)) {
     if (typeof row.goal !== 'string') continue;
@@ -69,16 +81,31 @@ export function project(log, actions, reviews, previous = {}) {
     if (dropped.has(row.result) || row.evidence?.attempted === false) discarded = `${goal} (${result})`;
     if (row.evidence?.attempted === true) acted = `${goal} (${result})`;
   }
-  const fields = [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
+  const context = { ...run, objective, progress, decision, acted, discarded, player, mushroom };
+  const fields = run.stage ? [
+    [run.stage, [objective, progress].filter(Boolean).join(' · ')],
+    ['Decision', decision || acted || discarded],
+    ['Player and Mushroom', [player && `${player.health}/${player.maxHealth} HP · food ${player.food}/20`, dog].filter(Boolean).join(' · ')],
+    [run.driver, run.label],
+  ] : [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
   const lines = fields.flatMap(([label, value]) => value ? [`${label} · ${value}`] : []);
-  return { objective, acted, discarded, dog, companion, lines };
+  return { objective, acted, discarded, dog, companion, decision, progress, player, mushroom, context, lines };
 }
 
 async function publish(report, deadline = Infinity) {
   let current = {};
   let last = '';
+  let lastContext = '';
+  const run = {
+    stage: process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE,
+    lane: process.env.MUSHROOM_EXPEDITION_LANE ?? ({ darwin: 'Mac', win32: 'Windows', linux: 'Linux' })[process.platform],
+    driver: process.env.MUSHROOM_EXPEDITION_BARITONE_JAR ? 'Baritone movement' : 'Rules',
+    label: basename(report).replace(/^expedition-survival\./, ''),
+  };
   const output = join(report, 'debug-view.json');
   const pending = join(report, `debug-view-${process.pid}.tmp`);
+  const context = join(report, 'thought-view.json');
+  const pendingContext = join(report, `thought-view-${process.pid}.tmp`);
   try {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
@@ -88,7 +115,17 @@ async function publish(report, deadline = Infinity) {
         tail(join(report, 'actions.jsonl'), 65_536),
         tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
       ]);
-      current = project(log, actions, reviews, current);
+      current = project(log, actions, reviews, current, run);
+      const thought = JSON.stringify(current.context);
+      if (thought !== lastContext) {
+        await writeFile(pendingContext, thought, { mode: 0o600 });
+        try {
+          await rename(pendingContext, context);
+          lastContext = thought;
+        } catch (error) {
+          if (!['EACCES', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
+        }
+      }
       const body = JSON.stringify(current.lines);
       if (body !== last) {
         await writeFile(pending, body, { mode: 0o600 });
@@ -102,7 +139,9 @@ async function publish(report, deadline = Infinity) {
       await setTimeout(Math.min(6000, Math.max(0, deadline - Date.now())));
     }
   } finally {
-    await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    for (const path of [pending, pendingContext]) {
+      await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
   }
 }
 
