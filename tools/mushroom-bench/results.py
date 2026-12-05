@@ -7,6 +7,8 @@ from pathlib import Path
 from math import comb, sqrt
 import re
 
+from idle_score import idle_score
+
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
 LAUNCH_PASS = 'Verification | The native game test passed.'
@@ -219,13 +221,28 @@ def fisher_exact(a_pass, a_fail, b_pass, b_fail, alternative='two-sided'):
     return sum(included) / comb(first + second, successes)
 
 
+def record_idle_score(run):
+    if 'idle_penalty' in run:
+        return run
+    measured = idle_score(run['report']) if run.get('report') and run['outcome'] != 'fail-harness' else None
+    if measured is None:
+        run.update(idle_seconds=None, idle_penalty=None, play_score=None)
+    else:
+        run.update(measured, play_score=max(0, 100 * (run['outcome'] == 'pass') - measured['idle_penalty']))
+    return run
+
+
 def summarize(runs, unavailable=None):
     counts = Counter(run['outcome'] for run in runs)
     trials = len(runs) - counts['fail-harness']
     invalid = bool(runs and 5 * counts['fail-harness'] > len(runs))
     invariant_counts = Counter()
     player_counts = Counter()
+    measured = []
     for run in runs:
+        record_idle_score(run)
+        if run['outcome'] != 'fail-harness' and run.get('play_score') is not None:
+            measured.append(run)
         invariant_counts.update(run.get('mushroom_violations', {}))
         player_counts.update(run.get('player_violations', {}))
     summary = {
@@ -241,6 +258,12 @@ def summarize(runs, unavailable=None):
         'runs': runs,
         'invalid': invalid,
     }
+    summary['idle_scored_trials'] = len(measured)
+    summary['mean_idle_penalty'] = (sum(run['idle_penalty'] for run in measured) / len(measured)
+                                    if measured else None)
+    # A partially measured cohort keeps its pass rate but has no comparable adjusted score.
+    summary['play_score'] = (sum(run['play_score'] for run in measured) / trials
+                             if trials and len(measured) == trials else None)
     if unavailable:
         summary['unavailable'] = unavailable
     return summary
@@ -261,8 +284,8 @@ def compare(before, after):
         return f'{value:.4f}' if value is not None else '—'
 
     lines = [
-        '| Segment | A rate | B rate | Difference | Fisher p |',
-        '| --- | ---: | ---: | ---: | ---: |',
+        '| Segment | A rate | B rate | Difference | Fisher p | A play score | B play score |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
     ]
     for name in dict.fromkeys((*before['segments'], *after['segments'])):
         a, b = (result['segments'].get(name, {}) for result in (before, after))
@@ -273,7 +296,9 @@ def compare(before, after):
                               b['pass'], b['k'] - b['fail-harness'] - b['pass']) if valid else None)
         a_display = 'invalid' if a.get('invalid') else fmt(a_rate)
         b_display = 'invalid' if b.get('invalid') else fmt(b_rate)
-        lines.append(f'| {name} | {a_display} | {b_display} | {fmt(diff)} | {fmt(exact)} |')
+        play = [fmt(summarize(row['runs']).get('play_score') if 'runs' in row else row.get('play_score'))
+                for row in (a, b)]
+        lines.append(f'| {name} | {a_display} | {b_display} | {fmt(diff)} | {fmt(exact)} | {play[0]} | {play[1]} |')
     a_head, b_head = (row['headline']['product_of_pass_rates'] for row in (before, after))
     diff = b_head - a_head if a_head is not None and b_head is not None else None
     lines.extend(('', f'Headline A {fmt(a_head)}, B {fmt(b_head)}, difference {fmt(diff)}'))

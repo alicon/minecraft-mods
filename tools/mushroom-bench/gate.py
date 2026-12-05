@@ -104,6 +104,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 raise ValueError(f'Linux benchmark display conditions differ for {name}')
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
+               'base_play_score': a['play_score'], 'candidate_play_score': b['play_score'],
+               'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
         mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])

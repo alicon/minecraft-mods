@@ -740,6 +740,12 @@ small leash. The runner closes the menu while it works, reopens the same
 furnace, and verifies the output. `actions.jsonl` records idle jobs and
 confirmed pickups. Set `MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired control.
 
+Production Java results record a play score out of 100 beside the native pass
+rate. A completed objective earns 100 before the idle deduction. After three
+seconds of stillness, each additional native second costs one point, up to
+30 per trial. Sleep and productive actions break the idle stretch. Older
+results without usable native observations leave the adjusted score unmeasured.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the

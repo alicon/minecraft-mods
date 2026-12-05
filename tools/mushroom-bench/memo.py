@@ -66,6 +66,7 @@ def measured_pin(qa_home, pin, names, at, host='mac'):
             adapter = row.get('fixture_adapter') or {}
             baritone = row.get('baritone_sha256') or {}
             newest = {'segments': {name: scores[name] for name in names}, 'measurement_at': stamp,
+                      'play_scores': {name: row['segments'][name].get(f'{side}_play_score') for name in names},
                       'cohort': [host, row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
                                  baritone.get(side), adapter.get('diff_sha256')],
                       'result': reference(qa_home, path), 'attempts': source}
@@ -100,6 +101,7 @@ def frozen_score(qa_home, pin, at, host='mac'):
         rank = (available, utc(stamp))
         if newest is None or rank > newest[0]:
             newest = rank, {'segments': scores, 'measurement_at': stamp,
+                            'play_scores': {name: segments[name].get('play_score') for name in names},
                             'cohort': [result.get(key) for key in
                                        ('hosts', 'tick_rate', 'suite_sha256', 'bridge_sha256', 'baritone_sha256')],
                             'result': reference(qa_home, path)}
@@ -198,6 +200,9 @@ def score_lines(score, previous):
             difference = Fraction(*pair) - Fraction(*old)
             direction = '▲' if difference > 0 else '▼' if difference < 0 else '='
             count = f'{direction} {count} ({old[0]}/{old[1]})'
+        play_score = score.get('play_scores', {}).get(segment)
+        if play_score is not None:
+            count += f' ({play_score:.0f} pts)'
         tokens.append(f'{segment.split("-", 1)[0]} {count}')
     return [' · '.join(tokens[i:i + 3]) for i in range(0, len(tokens), 3)], before
 
