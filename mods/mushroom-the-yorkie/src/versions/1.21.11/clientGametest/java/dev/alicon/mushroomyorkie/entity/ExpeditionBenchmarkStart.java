@@ -18,6 +18,8 @@ import net.minecraft.world.level.block.Blocks;
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
+	FIND_IRON("find-exposed-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
+	MINE_IRON("mine-three-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
 	PORTAL_LIGHT("light-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
@@ -96,6 +98,15 @@ enum ExpeditionBenchmarkStart {
 			}
 			return;
 		}
+		if (ironVeinRung()) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.STONE_PICKAXE) != 1 || inventory.countItem(Items.RAW_IRON) != 0
+					|| inventory.countItem(Items.WHITE_BED) != 1
+					|| owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.IRON_ORE)) != 0) {
+				throw new AssertionError("The prepared vein rung starts before finding or mining iron");
+			}
+			return;
+		}
 		if (recipe != null) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != 1
@@ -138,6 +149,10 @@ enum ExpeditionBenchmarkStart {
 
 	boolean portalRung() {
 		return this == PORTAL_LIGHT || this == PORTAL_CROSS;
+	}
+
+	boolean ironVeinRung() {
+		return this == FIND_IRON || this == MINE_IRON;
 	}
 
 	int crafted(ServerPlayer owner) {

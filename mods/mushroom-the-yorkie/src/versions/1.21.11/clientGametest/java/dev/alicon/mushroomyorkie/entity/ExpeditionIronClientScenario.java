@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -20,10 +21,47 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
+	}
+
+	static void runPreparedVein(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.ironVeinRung()) {
+			throw new AssertionError("The iron vein rung requires its closed prepared save");
+		}
+		boolean search = start == ExpeditionBenchmarkStart.FIND_IRON;
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 2200; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					var level = owner.level();
+					int mined = owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.IRON_ORE));
+					boolean goal = search ? mined == 0 && owner.pick(4.15, 1.0F, false) instanceof BlockHitResult hit
+							&& hit.getType() == HitResult.Type.BLOCK && level.getBlockState(hit.getBlockPos()).is(Blocks.IRON_ORE)
+							: mined >= 3 && owner.getInventory().countItem(Items.RAW_IRON) == 3;
+					if (!goal || !owner.isAlive() || !(level.getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
+						throw new AssertionError("Expected the vein goal and the same living Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-" + start.id);
+				System.out.println("Expedition native prepared iron vein passed: " + start.id);
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared iron vein rung did not finish");
 	}
 
 	static void runPreparedCraft(ClientGameTestContext context, TestServerContext server, UUID ownerId,

@@ -143,6 +143,9 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		var level = home;
 		var landing = camp.south(2);
+		if (start.ironVeinRung()) {
+			landing = prepareExposedVein(home, camp, start, home.getSeed());
+		}
 		if (start.portalRung()) {
 			var opening = camp.north(3);
 			ExpeditionPortalClientScenario.preparePortal(home, opening, start == ExpeditionBenchmarkStart.PORTAL_CROSS);
@@ -257,6 +260,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start.ironVeinRung()) {
+			inventory.add(new ItemStack(Items.STONE_PICKAXE));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		if (start.portalRung()) {
 			if (start == ExpeditionBenchmarkStart.PORTAL_LIGHT) inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
 			inventory.add(new ItemStack(Items.WHITE_BED));
@@ -293,6 +302,20 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			inventory.add(new ItemStack(Items.WATER_BUCKET));
 			inventory.add(new ItemStack(Items.ARROW, 32));
 		}
+	}
+
+	private static BlockPos prepareExposedVein(ServerLevel level, BlockPos camp, ExpeditionBenchmarkStart start, long seed) {
+		Direction facing = (seed & 1) == 0 ? Direction.EAST : Direction.WEST;
+		var entrance = camp.north(5);
+		for (var pos : BlockPos.betweenClosed(entrance.offset(-5, -1, -2), entrance.offset(5, 3, 2))) {
+			level.setBlockAndUpdate(pos, (pos.getY() < entrance.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+		}
+		var vein = entrance.relative(facing, 4);
+		for (var pos : BlockPos.betweenClosed(vein.north().below(), vein.south().above(2))) {
+			level.setBlockAndUpdate(pos, (pos.getY() == entrance.getY() ? Blocks.IRON_ORE : Blocks.STONE).defaultBlockState());
+		}
+		return entrance.relative(facing.getOpposite(), start == ExpeditionBenchmarkStart.FIND_IRON ? 3 : 0)
+				.relative(facing, start == ExpeditionBenchmarkStart.MINE_IRON ? 1 : 0);
 	}
 
 	private static JsonObject manifest(long seed, ExpeditionBenchmarkStart start, ServerPlayer owner,

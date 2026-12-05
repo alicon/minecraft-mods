@@ -167,9 +167,13 @@
         "iron-home"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-iron-vein",
+      "benchmark_start": "find-exposed-iron",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron vein passed: find-exposed-iron"
     },
     {
       "id": "mine-three-iron",
@@ -181,9 +185,13 @@
         "iron-home"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-iron-vein",
+      "benchmark_start": "mine-three-iron",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron vein passed: mine-three-iron"
     },
     {
       "id": "return-iron-to-camp",

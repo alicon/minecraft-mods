@@ -15,7 +15,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
+  aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -550,6 +550,24 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-iron-vein') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    const iron = new Set(['minecraft:iron_ore']);
+    if (rung === 'find-exposed-iron') {
+      await narrate('Objective', 'Find a reachable, exposed iron vein.');
+      const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
+      const positions = scan?.matches.find(match => iron.has(match.name))?.positions ?? [];
+      const target = positions[0];
+      assert.ok(target && await walk(target, 3), 'Could not approach a nearby iron vein');
+      assert.ok(iron.has((await aimAtBlock(action, { at: target }))?.block), 'No iron ore in the crosshair');
+    } else {
+      await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
+      const mined = new Set();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        assert.ok(await mineVisible(action, campaign.camp.bed, mined, iron, new Set(['minecraft:raw_iron']),
+          new Set(), { guardExposures: true }), 'Could not collect iron from the exposed vein');
+      }
+    }
   } else if (stage === 'prepared-nether-portal') {
     const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();
