@@ -2,13 +2,19 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { shootBlaze } from './expedition-blaze-rods.mjs';
 import { shootFlyingDragon } from './expedition-dragon-fight.mjs';
-import { eatExpeditionMeal, expeditionPlayerMeal } from './expedition-home.mjs';
+import { pillarUp } from './expedition-end-cage.mjs';
+import { placeBridgeStep } from './expedition-end-route.mjs';
+import { breakVisible, durableExpeditionSword, eatExpeditionMeal, expeditionPlayerMeal, hold,
+  swimToDryGround, takeCover, visible } from './expedition-home.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
 
 const HANDLE = /^[0-9a-f]{32}$/;
 const MAX_QUEUE_AGE_MS = 30_000;
 const MAX_QUEUED_PER_SCAN = 12;
 const DRAGON = 'minecraft:ender_dragon';
 const BLAZE = 'minecraft:blaze';
+const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:end_stone', 'minecraft:dirt', 'minecraft:netherrack'];
+const DIRECTIONS = new Map([['north', [0, -1]], ['south', [0, 1]], ['east', [1, 0]], ['west', [-1, 0]]]);
 
 function targetPosition({ x, y, z }) {
   const position = [x, y, z];
@@ -16,6 +22,44 @@ function targetPosition({ x, y, z }) {
     throw new Error('Supply finite x, y and z coordinates inside the world');
   }
   return position.map(Math.floor);
+}
+
+function entityId(id) {
+  if (!Number.isSafeInteger(id) || id < 0) throw new Error('Supply an integer entity_id');
+  return id;
+}
+
+async function placedBlock(action, pos) {
+  const result = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+  if (!result || result.stats?.unloadedChunks) throw new Error('Target block is outside loaded terrain');
+  return result.cells?.[0]?.b;
+}
+
+async function buildingMaterial(action, count) {
+  const stock = await action('get_inventory');
+  const material = BUILDING_BLOCKS.find(item => (stock?.slots ?? [])
+    .reduce((sum, stack) => sum + (stack.id === item ? stack.count : 0), 0) >= count);
+  if (!material || !await hold(action, material)) throw new Error('Need enough solid building blocks');
+  return material;
+}
+
+function footingCondition(pose) {
+  return !pose?.onGround || pose.inWater || pose.onFire || pose.health < 12
+    || pose.threats?.some(threat => threat.distance <= 4);
+}
+
+async function placeWater(action, args) {
+  const pos = targetPosition(args);
+  const player = await action('observe');
+  if (player?.dimension === 'minecraft:the_nether') throw new Error('Water evaporates in the Nether');
+  if (!await hold(action, 'minecraft:water_bucket')) throw new Error('Need a filled water bucket');
+  await action('look', { at: pos });
+  const hit = (await action('observe'))?.crosshair;
+  if (String(hit?.pos) !== String(pos) || !hasDrySupport(hit?.block)) throw new Error('No clear view of support');
+  await action('use_item');
+  const inventory = await action('get_inventory');
+  if (inventory?.mainHand?.id !== 'minecraft:bucket') throw new Error('Water was not placed');
+  return { support: pos, face: hit.face };
 }
 
 export const expeditionSkills = {
@@ -35,7 +79,7 @@ export const expeditionSkills = {
     return { meal };
   },
   async shoot_at(action, { entity_id: id }) {
-    if (!Number.isSafeInteger(id) || id < 0) throw new Error('Supply an integer entity_id');
+    entityId(id);
     const player = await action('observe');
     const view = await action('get_entities', { radius: 96, max: 128 });
     const entity = view?.entities.find(candidate => candidate.id === id);
@@ -49,6 +93,94 @@ export const expeditionSkills = {
       throw new Error('Use ranged aim for a flying dragon or blaze');
     }
     throw new Error('No safe shot or bow draw was interrupted');
+  },
+  async strike(action, { entity_id: id }) {
+    entityId(id);
+    const stock = await action('get_inventory');
+    const sword = stock && durableExpeditionSword(stock);
+    if (sword) await hold(action, sword);
+    if (!await visible(action, id)) throw new Error('Target is outside melee reach or line of sight');
+    const result = await action('attack_entity', { entityId: id });
+    if (!result) throw new Error('No strike was registered');
+    return result;
+  },
+  async flee_to_cover(action, args) {
+    if (Object.hasOwn(args, 'x')) {
+      const cover = await action('cover_retreat', { pos: targetPosition(args), exposureTicks: 1 });
+      if (cover?.state !== 'armed') throw new Error('The requested cover is outside safe retreat range');
+      return cover;
+    }
+    const player = await action('observe');
+    if (!await takeCover(action, player?.threats ?? [], { urgent: true, maxDrop: 1 })) {
+      throw new Error('No reachable shelter nearby');
+    }
+    return { reached: true };
+  },
+  async pillar_up(action, { height }) {
+    if (!Number.isInteger(height) || height < 1 || height > 12) throw new Error('Choose a height from one to twelve blocks');
+    const player = await action('observe');
+    if (footingCondition(player)) throw new Error('Need safe dry footing to pillar up');
+    const top = Math.floor(player.position.y) + height;
+    await buildingMaterial(action, height);
+    const end = await pillarUp(action, player, top, footingCondition);
+    if (!end.onGround || Math.floor(end.position.y) !== top) throw new Error('Pillar was blocked or became unsafe');
+    return { top };
+  },
+  async bridge_across(action, { direction, length }) {
+    if (!DIRECTIONS.has(direction) || !Number.isInteger(length) || length < 1 || length > 16) {
+      throw new Error('Choose a cardinal direction and a length from one to sixteen blocks');
+    }
+    const pose = await action('observe');
+    if (footingCondition(pose)) throw new Error('Need safe dry footing to start a bridge');
+    const [dx, dz] = DIRECTIONS.get(direction);
+    const [x, y, z] = targetPosition(pose.position);
+    const material = await buildingMaterial(action, length);
+    let next;
+    for (let step = 1; step <= length; step++) {
+      if (footingCondition(await action('observe'))) throw new Error('Bridge footing became unsafe');
+      next = [x + step * dx, y, z + step * dz];
+      const support = [next[0], y - 1, next[2]];
+      const block = await placedBlock(action, support);
+      const place = hasDrySupport(block) ? [] : [support];
+      await placeBridgeStep(action, { next, place }, material);
+    }
+    return { arrived: true, pos: next };
+  },
+  async mine_block(action, args) {
+    const pos = targetPosition(args);
+    const result = await breakVisible(action, pos);
+    if (!result?.broken) throw new Error('Block cannot be seen or mined with the available tools');
+    return { broken: true, pos };
+  },
+  async mine_vein(action, args) {
+    const pos = targetPosition(args);
+    const ore = await placedBlock(action, pos);
+    if (!ore?.endsWith('_ore')) throw new Error('The target is not ore');
+    const pending = [pos];
+    const checked = new Set();
+    let mined = 0;
+    while (pending.length && checked.size < 30) {
+      const next = pending.shift();
+      if (checked.has(String(next))) continue;
+      checked.add(String(next));
+      if (await placedBlock(action, next) !== ore || !(await breakVisible(action, next))?.broken) continue;
+      mined++;
+      for (let axis = 0; axis < 3; axis++) for (const direction of [-1, 1]) {
+        const neighbor = [...next];
+        neighbor[axis] += direction;
+        if (!checked.has(String(neighbor))) pending.push(neighbor);
+      }
+    }
+    if (!mined) throw new Error('No reachable ore was mined');
+    return { ore, mined };
+  },
+  place_water: placeWater,
+  waterfall: placeWater,
+  async escape_water(action) {
+    const player = await action('observe');
+    if (!player?.inWater) throw new Error('The player is already out of water');
+    if (!await swimToDryGround(action, player)) throw new Error('No safe route from water to dry ground');
+    return { outOfWater: true };
   },
 };
 

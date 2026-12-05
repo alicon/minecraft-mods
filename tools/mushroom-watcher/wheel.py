@@ -81,8 +81,13 @@ def skill_tool(name, description, properties, required):
 
 SKILL_TOOLS = [
     skill_tool('start_skill', 'Request one Rules skill without pausing the controller.',
-               {'name': {'type': 'string', 'enum': ['go_to', 'eat', 'shoot_at']},
-                'args': {'type': 'object', 'description': 'go_to: x,y,z. eat: {}. shoot_at: entity_id.'}},
+               {'name': {'type': 'string', 'enum': [
+                   'go_to', 'eat', 'shoot_at', 'strike', 'flee_to_cover', 'pillar_up', 'bridge_across',
+                   'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water']},
+                'args': {'type': 'object', 'description': (
+                    'x,y,z for go_to, mine_block, mine_vein, and the support for place_water and waterfall. '
+                    'entity_id for shoot_at or strike. height for pillar_up. direction and length for bridge_across. '
+                    'For flee_to_cover give x,y,z or {} to find cover. {} for eat and escape_water.')}},
                ['name', 'args']),
     skill_tool('skill_status', 'Check a skill handle from this run.', {'handle': {'type': 'string'}}, ['handle']),
     skill_tool('cancel_skill', 'Stop a skill at the next action boundary.',
@@ -127,7 +132,8 @@ class SkillMailbox:
             if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
                 return {'error': 'Supply a skill name and arguments'}
             handle = uuid.uuid4().hex
-            write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000), **args})
+            write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000),
+                                                         'name': args['name'], 'args': args['args']})
             self.handle = handle
             return {'handle': handle, 'name': args['name'], 'state': 'queued'}
         handle = args.get('handle')
