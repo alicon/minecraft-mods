@@ -1,0 +1,27 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { mkdtemp, mkdir, writeFile, readFile, readdir } = require('node:fs/promises');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+
+test('only a better try replaces the kept clip', async () => {
+  const { keepIfBest } = await import('./dojo-clip.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'clip-'));
+  const frames = join(root, 'frames');
+  await mkdir(frames);
+  const shoot = async (prefix, n) => {
+    const names = [];
+    for (let i = 0; i < n; i++) { const name = `${prefix}${i}.png`; await writeFile(join(frames, name), 'png'); names.push(name); }
+    return { directory: frames, names };
+  };
+  let best = await keepIfBest(root, await shoot('a', 4), { score: 70, try: 1 }, null);
+  assert.equal(best, 70);
+  best = await keepIfBest(root, await shoot('b', 4), { score: 60, try: 2 }, best);
+  assert.equal(best, 70);
+  const clip = JSON.parse(await readFile(join(root, 'best-clip', 'clip.json'), 'utf8'));
+  assert.equal(clip.try, 1);
+  assert.equal(clip.frames.length, 4);
+  assert.deepEqual((await readdir(frames)).filter(n => n.startsWith('b')), [], 'worse frames are deleted');
+  best = await keepIfBest(root, await shoot('c', 5), { score: 90, try: 3 }, best);
+  assert.equal(JSON.parse(await readFile(join(root, 'best-clip', 'clip.json'), 'utf8')).try, 3);
+});

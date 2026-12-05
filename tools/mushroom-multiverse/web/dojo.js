@@ -40,6 +40,7 @@ export function createDojo({ el, api }) {
       outcome(row), " · ", (row.biome ?? "").replace("minecraft:", "").replaceAll("_", " "),
       row.arm ? el("span", { class: "muted" }, ` · ${row.arm}`) : ""));
     const confirm = (drill.confirmations ?? [])[0];
+    const clip = drill.clip ? clipPlayer(drill) : "";
     return el("article", { class: "dojo-card" },
       el("header", {},
         el("span", { class: "dojo-belt", style: `background:${beltColor}`, title: `${drill.belt ?? "white"} belt` }),
@@ -52,8 +53,32 @@ export function createDojo({ el, api }) {
         + (confirm.ci95 ? `, 95% ${confirm.ci95.map(v => v.toFixed(1)).join("…")}` : "")
         + (confirm.p != null ? `, p=${Number(confirm.p).toExponential(1)}` : "")
         + `, ${confirm.n}/${confirm.minPairs ?? 20} pairs)`) : "",
+      clip,
       chains.length ? el("ul", { class: "dojo-chains", "aria-label": "Annealing chains" }, ...chains) : "",
       el("ul", { class: "dojo-tries", "aria-label": "Latest tries" }, ...tries));
+  }
+
+  // The best try so far, played as a flipbook of the frames recorded during it.
+  const players = new Set();
+  let shown = "";
+  function clipPlayer(drill) {
+    const { clip } = drill;
+    const src = frame => `/api/qa/dojo/clip-frame?drill=${encodeURIComponent(drill.drill)}&frame=${encodeURIComponent(frame)}`;
+    const image = el("img", { class: "dojo-clip", src: src(clip.frames[0]),
+      alt: `Best try: score ${clip.score}, ${outcome(clip)} in ${(clip.biome ?? "").replace("minecraft:", "")}` });
+    let index = 0;
+    const timer = setInterval(() => {
+      index = (index + 1) % clip.frames.length;
+      image.src = src(clip.frames[index]);
+    }, Math.max(150, clip.frameMs ?? 400));
+    players.add(timer);
+    return el("figure", { class: "dojo-clip-figure" }, image,
+      el("figcaption", { class: "muted" }, `Best try · score ${clip.score} · ${outcome(clip)} · ${clip.frames.length} frames`));
+  }
+
+  function stopPlayers() {
+    for (const timer of players) clearInterval(timer);
+    players.clear();
   }
 
   async function refresh() {
@@ -61,7 +86,13 @@ export function createDojo({ el, api }) {
     try {
       const { drills } = await api("qa/dojo");
       if (closed) return;
-      grid.replaceChildren(...drills.map(card));
+      // Rebuild only on change, so a playing clip isn't restarted every refresh.
+      const signature = JSON.stringify(drills);
+      if (signature !== shown) {
+        shown = signature;
+        stopPlayers();
+        grid.replaceChildren(...drills.map(card));
+      }
       status.textContent = drills.length ? `Updated ${new Date().toLocaleTimeString()}` : "No dojo drills have run yet.";
     } catch (error) {
       status.textContent = `Dojo unavailable: ${error.message ?? error}`;
@@ -70,5 +101,5 @@ export function createDojo({ el, api }) {
   }
 
   refresh();
-  return { element, dispose() { closed = true; clearTimeout(timer); } };
+  return { element, dispose() { closed = true; clearTimeout(timer); stopPlayers(); } };
 }
