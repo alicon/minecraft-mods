@@ -717,7 +717,8 @@ async function render() {
           el("ul",{},lane.rungs.map(rung=>{
             const starts=Number.isInteger(rung.start_count)?` · ${rung.start_count} starts`:"";
             const status=rung.start_count===0?"Waiting for starts":rung.parked?"Parked":"Active";
-            return el("li",{},`${rung.label} · ${rung.wins}/${rung.tries} wins · ${status}${starts}`);
+            const record=rung.tries?`${Math.round(rung.rate*100)}% (${rung.wins}/${rung.tries})`:"Untried";
+            return el("li",{},`${rung.label} · ${record} · ${status}${starts}`);
           }))));
         board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
         board.hidden=false;

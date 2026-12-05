@@ -45,15 +45,13 @@ def rung_progress(outcomes):
             'rate': wins / len(recent) if recent else 0.0}
 
 
-def rung_weights(progress, dispatched, priorities=None):
+def rung_weights(progress, since_maintenance, *, idle_heartbeat=False):
     parked = {name: state for name, state in progress.items() if state['parked']}
-    active = {name: state for name, state in progress.items() if not state['parked']}
-    maintenance = bool(parked) and (not active or (dispatched + 1) % MAINTENANCE_INTERVAL == 0)
-    if maintenance:
+    active = {name: 1 - state['rate'] for name, state in progress.items() if not state['parked']}
+    if parked and (since_maintenance >= MAINTENANCE_INTERVAL - 1 or (not active and idle_heartbeat)):
         return 'rung-maintenance', dict.fromkeys(parked, 1.0)
-    priorities = priorities or {}
-    return 'rung', {name: (1 - state['wins'] / WINDOW) * priorities.get(name, 1.0)
-                    for name, state in active.items()}
+    # A rung with a perfect but short record still needs a chance to reach ten scored tries.
+    return 'rung', active if any(active.values()) else dict.fromkeys(active, 1.0)
 
 
 @dataclass(frozen=True)
@@ -89,20 +87,6 @@ def expedition_milestones():
 def expedition_transitions():
     phases = expedition_milestones()
     return set(zip(phases, phases[1:]))
-
-
-def rung_priorities(definitions):
-    # Later work gets more room, while the rolling outcomes still drive variation.
-    phases = expedition_milestones()[:-1]
-    parents = [row['id'] for row in read_json(CORE)]
-    priorities = {}
-    for name, definition in definitions.items():
-        if edge := definition.get('transition'):
-            fraction = phases.index(edge[0]) / (len(phases) - 1)
-        else:
-            fraction = parents.index(definition['parent']) / (len(parents) - 1)
-        priorities[name] = 0.5 + 1.5 * fraction
-    return priorities
 
 
 def roster_manifest(scope):

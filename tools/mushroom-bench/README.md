@@ -128,8 +128,11 @@ on both publish commands and on `gate`. It uses its own immutable manifests
 without changing the full route roster. Standing
 dispatch resumes natural full expeditions after every prepared rung has
 recorded a native pass. Until that point it dispatches prepared practice.
-Practice weights favor later milestones at equal results. Parked rungs keep
-their maintenance cadence. A rung can occupy up to one third of the configured
+Practice weights eligible active rungs by one minus their win rate over the
+last ten scored attempts. An untried rung starts at full weight. A rung parks
+at eight wins out of ten and unparks below six. Parked rungs get one
+maintenance dispatch per nineteen other rung dispatches when possible, or a
+lane heartbeat when there is no active work. A rung can occupy up to one third of the configured
 seats, rounded up. Dispatch chooses a random eligible start and keeps
 simultaneous starts on the same rung on different seeds.
 

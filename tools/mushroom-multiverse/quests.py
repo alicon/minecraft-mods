@@ -66,7 +66,8 @@ def ladder_progress(qa_home):
                         or not 0 <= wins <= tries <= 10):
                     continue
                 label = row.get("label") or name.replace("-", " ").capitalize()
-                item = {"label": label, "tries": tries, "wins": wins, "parked": parked}
+                item = {"id": name, "label": label, "tries": tries, "wins": wins, "rate": wins / tries if tries else None,
+                        "parked": parked}
                 starts = row.get("start_count")
                 if type(starts) is int and starts >= 0:
                     item["start_count"] = starts

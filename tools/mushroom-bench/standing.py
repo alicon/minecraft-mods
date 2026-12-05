@@ -30,13 +30,13 @@ from gate_runtime import prepare_linux_revisions
 from fixtures import (K, add_practice_fixtures, cases, has_harvested_start, now, practice_cases,
                       read_json, sha256, write_json)
 from history import mac_report
-from information_value import fingerprint, heartbeat_ready, history, reserve, samples
+from information_value import HEARTBEAT_SECONDS, fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
                               record_java_result, world_identity)
 from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
-from ladders import (MAINTENANCE_INTERVAL, from_scratch_ready, load_practice_catalog, load_roster, rung_priorities,
+from ladders import (MAINTENANCE_INTERVAL, from_scratch_ready, load_practice_catalog, load_roster,
                      rung_progress, rung_weights)
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
@@ -165,7 +165,6 @@ class Backlog:
         self.ladders = {}
         self.practice_hosts = set()
         self.practice_successors = {}
-        self.ladder_priorities = {}
         for host in HOSTS:
             if plan.get('ladder_version') is not None and plan.get(host):
                 if plan.get('practice_pools'):
@@ -184,7 +183,6 @@ class Backlog:
                 if any(definition['start']['origin'] != 'assisted' for definition in ladder.definitions.values()):
                     raise ValueError('Standing ladder practice needs prepared starts throughout')
                 self.ladders[host] = ladder
-                self.ladder_priorities[host] = rung_priorities(ladder.definitions)
         for ladder in self.ladders.values():
             self.definitions.update(ladder.definitions)
         self.rosters = {}
@@ -477,17 +475,25 @@ class Backlog:
         with samples(self.qa, write=True) as db:
             counts = {trial.name: [] for trial in trials}
             rows = db.execute(
-                """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished FROM qa_sample
-                   WHERE lane=? AND purpose=? ORDER BY started, run_id""", (JAVA_LANES[host], purpose)).fetchall()
-            for name, outcome, key, finished in rows:
+                """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished, intent, started
+                   FROM qa_sample WHERE lane=? AND purpose=? ORDER BY started, run_id""",
+                (JAVA_LANES[host], purpose)).fetchall()
+            since_maintenance = 0
+            last_maintenance = None
+            for name, outcome, key, finished, intent, started in rows:
+                if intent == 'rung-maintenance':
+                    since_maintenance = 0
+                    last_maintenance = started
+                else:
+                    since_maintenance += 1
                 if name in counts:
                     counts[name].append(outcome)
                 if finished is None:
                     active.add(key)
             progress = {name: rung_progress(outcomes) for name, outcomes in counts.items()}
-            intent, weights = rung_weights(progress, len(rows), self.ladder_priorities[host])
             eligible = defaultdict(list)
             pools = {}
+            has_active_starts = False
             for index in positions:
                 template = trials[index % len(trials)]
                 if rotating:
@@ -495,7 +501,9 @@ class Backlog:
                     pools[template.name] = starts
                 else:
                     starts = [template.case]
-                if template.name not in weights or live_rungs[template.name] >= cap:
+                if starts and not progress[template.name]['parked']:
+                    has_active_starts = True
+                if live_rungs[template.name] >= cap:
                     continue
                 for case in starts:
                     trial = replace(template, case=case) if rotating else template
@@ -507,6 +515,12 @@ class Backlog:
                     key = fingerprint(inputs)
                     if key not in active and not needs_rig_review(db, key):
                         eligible[trial.name].append((trial, index, inputs, key))
+            intent, weights = rung_weights(
+                {name: progress[name] for name in eligible},
+                since_maintenance,
+                idle_heartbeat=not has_active_starts and (
+                    last_maintenance is None or at >= last_maintenance + HEARTBEAT_SECONDS),
+            )
             public = {}
             for name, score in progress.items():
                 definition = ladder.definitions[name]
@@ -532,9 +546,9 @@ class Backlog:
                     return trial, {'index': state['next'], 'seed': seed, 'natural_route': True,
                                    'natural_at_rung': len(rows), 'qa_intent': 'routine',
                                    'input_fingerprint': fingerprint(inputs)}
-            if not eligible:
+            if not weights:
                 return None
-            names = list(eligible)
+            names = list(weights)
             rng = Random(run_id)
             selected = rng.choices(names, weights=[weights[name] for name in names], k=1)[0]
             trial, index, inputs, key = rng.choice(eligible[selected])

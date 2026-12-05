@@ -12,7 +12,7 @@ from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
 from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
                      gate_scoreboard, load_roster, publish_prepared_roster, require_prepared_route, rung_progress,
-                     rung_priorities, rung_specs, rung_weights, validate_route_rungs)
+                     rung_specs, rung_weights, validate_route_rungs)
 from memo import owner_memo
 
 
@@ -120,17 +120,18 @@ class RungSchedulingTests(unittest.TestCase):
         self.assertFalse(rung_progress(after + ['fail'])['parked'])
 
     def test_maintenance_share_and_failure_weights(self):
-        progress = {'stronghold': rung_progress([]), 'end': rung_progress(['pass'] * 4),
+        progress = {'stronghold': rung_progress([]),
+                    'end': rung_progress(['pass', 'fail']),
                     'portal': rung_progress(['pass'] * 10)}
-        self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': 1, 'end': .6}))
+        self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': 1, 'end': .5}))
         self.assertEqual(rung_weights(progress, 19), ('rung-maintenance', {'portal': 1}))
 
-    def test_later_rungs_get_more_dispatch_weight_at_equal_outcomes(self):
-        definitions = {'bed': {'transition': ['starter', 'stone']},
-                       'home': {'transition': ['end-return', 'home']}}
-        progress = {name: rung_progress([]) for name in definitions}
-        self.assertEqual(rung_weights(progress, 0, rung_priorities(definitions)),
-                         ('rung', {'bed': 0.5, 'home': 2.0}))
+    def test_parked_only_uses_a_heartbeat_while_unfinished_perfect_rungs_can_get_evidence(self):
+        parked = {'portal': rung_progress(['pass'] * 10)}
+        self.assertEqual(rung_weights(parked, 0), ('rung', {}))
+        self.assertEqual(rung_weights(parked, 0, idle_heartbeat=True), ('rung-maintenance', {'portal': 1}))
+        perfect = {'end': rung_progress(['pass'] * 4)}
+        self.assertEqual(rung_weights(perfect, 0), ('rung', {'end': 1}))
 
     def test_subskill_alone_cannot_cover_a_milestone(self):
         _, rungs = rung_specs({row['id']: row for row in read_json(CORE)}, 3)

@@ -1,4 +1,5 @@
 import tempfile
+from random import Random
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -25,7 +26,6 @@ class StandingBacklogTests(unittest.TestCase):
             backlog.bridge_digest = 'bridge'
             backlog.definitions = {name: {'stage': 'prepared-smelt', 'start': {'origin': 'assisted'}}}
             backlog.ladders = {'linux': SimpleNamespace(version=3, definitions={name: {'label': 'Smelt iron'}})}
-            backlog.ladder_priorities = {'linux': {}}
             trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None)) for seed in (1, 2)]
             state = {'next': 0, 'live': {}}
             with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
@@ -49,11 +49,11 @@ class StandingBacklogTests(unittest.TestCase):
             names = ('iron', 'portal')
             backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
             backlog.ladders = {'linux': SimpleNamespace(version=2, definitions={name: {'label': name} for name in names})}
-            backlog.ladder_priorities = {'linux': {'iron': 1_000, 'portal': 1}}
             trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None))
                       for name in names for seed in (1, 2, 3)]
             state = {'next': 0, 'live': {'first': {'index': 0}}}
-            with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
+                  patch('standing.Random', side_effect=lambda _: Random(1))):
                 trial, entry = backlog.rung_trial('linux', state, trials, 'second', {}, 6)
                 self.assertEqual(trial.name, 'iron')
                 self.assertNotEqual(trial.case[1], 1)
