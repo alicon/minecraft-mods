@@ -12,10 +12,12 @@ DIR/state.json, so later sessions (on any host that can read it) continue the sa
 Every try is appended to DIR/results.jsonl.
 """
 import argparse
+from contextlib import closing
 from hashlib import sha256
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -32,8 +34,22 @@ def belt(score):
     return [name for name, floor in BELTS if (score or 0) >= floor][-1]
 
 
+def current_focus(qa_home):
+    database = (qa_home / 'knowledge/knowledge.sqlite3').resolve()
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
+            row = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
+        drill = json.loads(row[0]).get('dojo_focus') if row else None
+        if drill in ('walk', 'log', 'survive'):
+            return drill
+    except (sqlite3.Error, TypeError, ValueError):
+        pass
+    return 'walk'
+
+
 def run(args):
-    state_dir = Path(args.state).resolve()
+    args.drill = args.drill or ('walk' if args.state else current_focus(QA_HOME))
+    state_dir = Path(args.state or QA_HOME / 'dojo' / args.drill).resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
     reports = state_dir / 'reports'
     reports.mkdir(exist_ok=True)
@@ -137,8 +153,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
     r = sub.add_parser('run')
-    r.add_argument('--state', required=True)
-    r.add_argument('--drill', choices=('walk', 'log', 'survive', 'parkour'), default='walk')
+    r.add_argument('--state', help='state directory, defaulting to the selected drill under MushroomQA/dojo')
+    r.add_argument('--drill', choices=('walk', 'log', 'survive', 'parkour'), help='drill name, defaulting to the thermostat focus for the standard state directory')
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')
