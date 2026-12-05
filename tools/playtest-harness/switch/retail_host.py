@@ -21,6 +21,7 @@ from realm_smoke import Blocked, contains, has_quit, near, plain
 from retail_fixture import copy_fixture
 
 WINDOWS_QA_LEASE_WAIT = 'Waiting for the previous Windows retail QA worker to release its lease.'
+WINDOWS_BOOT_ON_DEMAND = 'Windows is offline (booted on demand).'
 WINDOWS_CLIENT_STATE = r"""
 $ClientState = 'idle'
 if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) { $ClientState = 'occupied' }
@@ -77,8 +78,18 @@ def check_storage(screen):
         raise Blocked('Minecraft for Windows reported full storage in the disposable retail run.')
 
 
+def windows_boot_on_demand(home):
+    try:
+        config = json.loads((home / 'dads-beast/pool-config.json').read_text(encoding='utf-8'))
+        return config.get('dads_beast_os') == 'linux'
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def windows_desktop_blocker(home):
     """Check the interactive session for the registered Windows QA user without launching a client."""
+    if windows_boot_on_demand(home):
+        return WINDOWS_BOOT_ON_DEMAND
     helper = home / 'dads-beast' / 'windows-qa-ssh.py'
     script = WINDOWS_CLIENT_STATE + r"""
 if ($ClientState -ne 'idle') { $ClientState; return }
@@ -129,6 +140,8 @@ class RetailHost:
         self.unconfirmed_stream_command = False
 
     def ssh_helper(self):
+        if windows_boot_on_demand(self.home):
+            raise HostTransportUnavailable(WINDOWS_BOOT_ON_DEMAND)
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
         command = [sys.executable, str(helper)]
         if self.ssh_socket:

@@ -5,8 +5,10 @@ export function createLiveViews({el, api}) {
   const timestamp = el("time", {class:"muted"});
   const screen = el("div", {class:"live-game-screen"}, el("p", {}, "A game frame will appear here."));
   const debug = el("ul", {class:"live-game-debug", "aria-label":"Controller and Mushroom", hidden:""});
+  const hosts = el("ul", {class:"live-game-debug", "aria-label":"Java benchmark hosts", hidden:""});
   const element = el("section", {class:"live-gameplay"},
     el("div", {class:"heading-row"}, el("h2", {}, "Live gameplay"), timestamp),
+    hosts,
     el("div", {class:"live-game-controls"}, selector, toggle),
     screen, debug, status);
 
@@ -17,6 +19,18 @@ export function createLiveViews({el, api}) {
     const lines = views.find(view => view.id === selected)?.debug_lines ?? [];
     debug.replaceChildren(...lines.map(line => el("li", {}, line)));
     debug.hidden = lines.length === 0;
+  }
+
+  function showHosts(rows) {
+    const labels = rows.map(host => {
+      if (host.status === "offline" && host.reason) return `${host.label} · offline (${host.reason})`;
+      const stats = [`${host.active ?? "—"}/${host.slots} active`];
+      if (host.starting) stats.push(`${host.starting} starting`);
+      if (host.available_gib != null) stats.push(`${host.available_gib} GiB available`);
+      return `${host.label} · ${host.status} · ${stats.join(" · ")}`;
+    });
+    hosts.replaceChildren(...labels.map(label => el("li", {}, label)));
+    hosts.hidden = !labels.length;
   }
 
   function setStatus(message) {
@@ -80,6 +94,7 @@ export function createLiveViews({el, api}) {
       if (closed) return;
       const previous = views.find(view => view.id === selected);
       views = response.views;
+      showHosts(response.hosts ?? []);
       const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
         listVersion = signature;

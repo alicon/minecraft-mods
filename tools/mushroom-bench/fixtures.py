@@ -8,6 +8,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import zipfile
 from datetime import datetime, timezone
 
 
@@ -45,6 +46,21 @@ def sha256(path):
         for chunk in iter(lambda: file.read(1024 * 1024), b''):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def unpack(archive, digest, source, revision):
+    if sha256(archive) != digest:
+        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+    with zipfile.ZipFile(archive) as repo:
+        for name in repo.namelist():
+            path = Path(name)
+            if path.is_absolute() or '..' in path.parts:
+                raise ValueError(f'Unsafe archive member: {name}')
+        repo.extractall(source)
+    (source / 'gradlew').chmod(0o755)
+    launcher = source / 'scripts/run-mushroom-java-survival.sh'
+    if f"expedition_archive_revision='{revision}'" not in launcher.read_text(encoding='utf-8'):
+        raise ValueError(f'Worker launcher has no archive receipt for {revision}')
 
 
 def world_entries(world):
