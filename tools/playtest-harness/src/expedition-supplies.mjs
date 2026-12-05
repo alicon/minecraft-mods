@@ -13,10 +13,11 @@ import {
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
-  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
+  reachQuarryLanding, recoverTerrainStep, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
+import { blockedTravel } from './expedition-terrain.mjs';
 import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
@@ -226,9 +227,28 @@ function confirmReplacement(uuid) {
     });
 }
 
+const terrainAttempts = new Map();
+const recentStalls = new Map();
+let terrainMoving = false;
+
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  const start = name === 'go_to' && lastPlayer?.onGround ? [lastPlayer.position.x, lastPlayer.position.y, lastPlayer.position.z] : undefined;
   const result = await playerAction(name, args);
+  if (name === 'go_to' && !terrainMoving && args.pos && !args.entityId
+      && Array.isArray(args.pos) && blockedTravel(result, start, args.pos)) {
+    const player = await action('observe');
+    if (player?.position) {
+      const key = terrainPosition(player);
+      const prior = recentStalls.get(key);
+      rememberTerrain(recentStalls, key, player.gameTime);
+      const sustained = Number.isFinite(prior) && player.gameTime - prior <= 120;
+      const reachedLimit = Number.isFinite(result.ticks) && result.ticks >= 40;
+      if ((sustained || reachedLimit) && await action.recoverTerrain(args.pos, player)) {
+        return playerAction(name, args);
+      }
+    }
+  }
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
@@ -239,6 +259,40 @@ async function action(name, args = {}) {
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   return result;
 }
+
+function terrainPosition(player) {
+  const { x, y, z } = player.position;
+  return `${player.dimension}:${[x, y, z].map(Math.floor)}`;
+}
+
+function rememberTerrain(history, key, value) {
+  history.delete(key);
+  history.set(key, value);
+  if (history.size > 64) history.delete(history.keys().next().value);
+}
+
+action.recoverTerrain = async (goal, player) => {
+  if (terrainMoving || !player?.position) return false;
+  const key = terrainPosition(player);
+  const rejected = terrainAttempts.get(key) ?? new Set();
+  rememberTerrain(terrainAttempts, key, rejected);
+  if (rejected.size >= 4) return false;
+  const protectedBlocks = [expeditionCheckpoint?.camp?.bed, expeditionCheckpoint?.camp?.table,
+    expeditionCheckpoint?.portalSite].filter(Array.isArray);
+  const protect = new Set(protectedBlocks.flatMap(([x, y, z]) =>
+    [[x, y, z], [x, y - 1, z]].map(String)));
+  const toward = Array.isArray(goal) && goal.length === 3 && goal.every(Number.isFinite) ? goal : undefined;
+  if (toward) protect.add(String(toward.map(Math.floor)));
+  terrainMoving = true;
+  try {
+    return await recoverTerrainStep(action, player, toward, { companion, rejected, protect, report(event, plan) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'terrain_traversal', event,
+        landing: plan.landing, cut: plan.cut, place: plan.place, dog: companion ?? null }));
+    } });
+  } finally {
+    terrainMoving = false;
+  }
+};
 
 async function rememberSurfaceScent(entities) {
   if (!expeditionCheckpoint || !companion || lastPlayer?.dimension !== OVERWORLD

@@ -7,6 +7,7 @@ import {
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
+import { terrainStep, terrainSupplies } from './expedition-terrain.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
 
@@ -19,7 +20,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|calcite|sandstone|red_sandstone|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -434,7 +435,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
         : await action('break_block', { pos: obstruction, maxTicks: 30 });
       if (removed?.broken) return true;
     }
-    if (!pos) return false;
+    if (!pos || repeated) {
+      if (!avoid && !exactTargets && !stayNear && await action.recoverTerrain?.(destination, player)) return true;
+      if (!pos) return false;
+    }
   }
   if (chooseRoute) {
     const exits = new Set(rejectedSteps);
@@ -489,6 +493,68 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const moved = result?.arrived || displacement >= 0.6;
   if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
   return !wrongHeight && moved;
+}
+
+// Called by scouting and direct routes after the ordinary walker stalls.
+export async function recoverTerrainStep(action, player, target, { companion, rejected, protect, report } = {}) {
+  const safe = p => p?.inWorld && p.onGround && !p.dead && !p.inWater && !p.onFire && !p.screen && p.health >= 14
+    && !p.threats?.some(threat => threat.distance <= 10);
+  if (!safe(player)) return false;
+  const findDog = async () => (await action('get_entities', { type: DOG, radius: 12 }))?.entities
+    .find(entity => entity.uuid === companion);
+  const dog = companion ? await findDog() : undefined;
+  if (companion && (!dog || dog.health < 9 || dog.distance > 5 || dog.sitting || dog.sleeping || dog.recentlyHurt)) return false;
+  const here = feet(player);
+  const volume = await action('get_blocks', { center: here, size: [7, 9, 7], format: 'json' });
+  const stock = await action('get_inventory');
+  if (!volume?.cells || volume.stats?.unloadedChunks || !stock?.slots) return false;
+  const plan = terrainStep(volume.cells, here, target,
+    { ...terrainSupplies(stock.slots), rejected, protect, dog: dog?.pos });
+  if (!plan) return false;
+  const onStance = async () => {
+    const current = await action('observe');
+    return safe(current) && String(feet(current)) === String(here);
+  };
+  rejected?.add(String(plan.landing));
+  report?.('attempt', plan);
+  // Use the same ray and tool selection as quarry mining. A visible lower
+  // cut can expose the upper one, so recheck the remaining faces once.
+  let pending = plan.cut;
+  while (pending.length) {
+    const hidden = [];
+    for (const block of pending) {
+      if (!await onStance()) return false;
+      const cut = await breakVisible(action, block);
+      if (!cut) hidden.push(block);
+      else if (!cut.broken) return false;
+    }
+    if (hidden.length === pending.length) return false;
+    pending = hidden;
+  }
+  if (plan.place) {
+    if (!await onStance()) return false;
+    await hold(action, plan.material);
+    if ((await action('place_block', { pos: plan.place }))?.blockAtPos !== plan.material) return false;
+  }
+  if (!await onStance()) return false;
+  const [x, y, z] = plan.landing;
+  const fresh = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+  if (!fresh?.cells || fresh.stats?.unloadedChunks || String(dryWaypoint(fresh.cells, here, [], undefined,
+    undefined, new Set(), undefined, [plan.landing])) !== String(plan.landing)) return false;
+  const dx = x + 0.5 - player.position.x;
+  const dz = z + 0.5 - player.position.z;
+  await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: y > here[1], ticks: 6 });
+  if (!await settleOnDryStep(action, plan.landing, setTimeout, true, player.health)) return false;
+  const owner = await action('observe');
+  if (companion && !await waitForForagingCompanion(action, owner, await findDog(), 5,
+      { waitForBank: true, stableBank: true })) {
+    report?.('waiting-for-mushroom', plan);
+    // Rejoin Mushroom before handing the previous goal back to a caller.
+    await regroupExpeditionCompanion(action, companion, here, [here], { waitForBank: true });
+    return false;
+  }
+  report?.('landed', plan);
+  return true;
 }
 
 async function clearOverlappingFence(action, center, fence) {
