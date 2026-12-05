@@ -27,8 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 import live_views  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-bench'))
-import postmortem  # noqa: E402
+import wheel  # noqa: E402
 
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)')
@@ -48,7 +47,13 @@ actions for context. Vary the wording, and never repeat one of the recent though
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
  "line": "one first-person thought about what's happening, aim for 8 words or fewer",
- "suggestion": "one concrete thing it should do instead, or empty"}"""
+ "suggestion": "one concrete thing it should do instead, or empty",
+ "take_wheel": true|false,
+ "intent": "if take_wheel: what you will do with the controls, in one sentence"}
+
+The scripted autopilot is muscle memory; you are the prefrontal cortex. Set take_wheel when you see something
+you'd do differently: a smarter move, a chance to help Mushroom, something fun, or a way out of a loop.
+You get the player's controls until you give them back. Leave it false while play is going well."""
 
 
 def api_key():
@@ -72,48 +77,6 @@ def latest_report():
         except OSError:
             pass
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
-
-
-NUDGE = 'watcher-stuck.json'
-NUDGE_LOOKS = 2  # stuck on this many looks in a row before telling the controller
-NUDGE_GAP = 180  # seconds between nudges, so a rewind gets a fair chance
-
-
-def log_agrees(report, recent=30, tail_bytes=3_000_000):
-    """The action log also shows a dumb stretch (idle, cycle, repeat arrivals) running into the last `recent` seconds.
-
-    The watcher calls nearly every look stuck; acting on that alone would rewind constantly. A person acts when
-    what they see and the sense of getting nowhere agree, so the post-mortem rules must agree too."""
-    try:
-        with open(report / 'actions.jsonl', 'rb') as handle:
-            handle.seek(max(0, handle.seek(0, 2) - tail_bytes))
-            data = handle.read()
-    except OSError:
-        return False
-    with tempfile.TemporaryDirectory() as folder:
-        tail = Path(folder) / 'actions.jsonl'
-        tail.write_bytes(data.split(b'\n', 1)[-1] if len(data) == tail_bytes else data)
-        rows = postmortem.read_rows(tail)
-    if not rows:
-        return False
-    found = [f for f in postmortem.idle_stretches(rows) + postmortem.cycles(rows) + list(postmortem.hollow_arrivals(rows))
-             if f['kind'] == 'idle' or f['seconds'] >= postmortem.MIN_SECONDS]
-    latest = rows[-1]['t']
-    return any(postmortem.instant(f['end']).timestamp() >= latest - recent for f in found)
-
-
-def nudge(report, verdict):
-    """Tell the controller what it noticed; the controller drops the step and retries from its last save."""
-    path = report / NUDGE
-    if path.exists():
-        return False
-    stuck = next((n for n in verdict.get('noticed', []) if n.get('stuck')), {})
-    temporary = report / f'.{NUDGE}.watcher'
-    temporary.write_text(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kind': stuck.get('kind', ''),
-                                     'evidence': stuck.get('evidence', ''),
-                                     'suggestion': verdict.get('suggestion', '')}))
-    temporary.replace(path)
-    return True
 
 
 def model_frame(png):
@@ -201,11 +164,25 @@ def main():
     spoke_at = -1e9
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
-    stuck_looks, nudged_at = 0, -1e9
+
+    def speak(line, kinds=frozenset()):
+        nonlocal spoke_at, spoke_kinds
+        line = ' '.join(line.split())[:160] if isinstance(line, str) else ''
+        now = time.monotonic()
+        gap = args.reminder if kinds & spoke_kinds else args.min_gap
+        if line and now - spoke_at >= gap and line.casefold() not in {s.casefold() for s in recent_thoughts}:
+            spoke_at, spoke_kinds = now, kinds
+            recent_thoughts.append(line)
+            wheel.append(report / 'watcher-narration.jsonl', {'at': wheel.now(), 'source': 'Avatar', 'line': line})
+
+    def frame():
+        pixels = live_views.capture_native_frame(report, capture.timeout)
+        return model_frame(pixels) if pixels else None
+
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
-        png = live_views.capture_native_frame(report, capture.timeout)
-        if png:
-            frames.append(model_frame(png))
+        picture = frame()
+        if picture:
+            frames.append(picture)
         actions = recent_actions(report)
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every
@@ -228,21 +205,18 @@ def main():
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
-            line = verdict.get('line')
-            line = ' '.join(line.split())[:160] if isinstance(line, str) else ''
             kinds = frozenset(str(n.get('kind', '')) for n in verdict.get('noticed', []) if n.get('stuck'))
-            now = time.monotonic()
-            gap = args.reminder if kinds & spoke_kinds else args.min_gap
-            if line and now - spoke_at >= gap and line.casefold() not in {s.casefold() for s in recent_thoughts}:
-                spoke_at, spoke_kinds = now, kinds
-                recent_thoughts.append(line)
-                with open(report / 'watcher-narration.jsonl', 'a') as log:
-                    log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
-            stuck_looks = stuck_looks + 1 if any(n.get('stuck') for n in verdict.get('noticed', [])) else 0
-            if (stuck_looks >= NUDGE_LOOKS and time.monotonic() - nudged_at >= NUDGE_GAP and log_agrees(report)
-                    and nudge(report, verdict)):
-                nudged_at, stuck_looks = time.monotonic(), 0
-                print('    → nudged the controller', flush=True)
+            speak(verdict.get('line'), kinds)
+            intent = verdict.get('intent')
+            if verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip():
+                intent = ' '.join(intent.split())[:300]
+                print(f'    → taking the wheel: {intent}', flush=True)
+                try:
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak)
+                except (OSError, RuntimeError, ValueError) as error:
+                    outcome = f'watcher drive stopped: {error}'
+                print(f'    ← handed back: {outcome}', flush=True)
+                frames.clear()
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):

@@ -1,0 +1,97 @@
+import json
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import wheel
+
+
+class FakeBridge(BaseHTTPRequestHandler):
+    calls = []
+
+    def do_POST(self):
+        assert self.headers['Authorization'] == 'Bearer secret'
+        message = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if message['method'] == 'tools/list':
+            result = {'tools': [{'name': 'break_block', 'description': 'Break a block',
+                                 'inputSchema': {'type': 'object', 'properties': {'pos': {'type': 'array'}}}}]}
+        elif message['method'] == 'tools/call':
+            FakeBridge.calls.append(message['params'])
+            result = {'structuredContent': {'broken': True}}
+        else:
+            result = {}
+        body = json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Mcp-Session-Id', 'watcher-session')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def controller(report, stop):
+    """Stand-in for expedition-wheel.mjs: grant the wheel, wait for it to be handed back."""
+    while not stop.is_set():
+        request = report / wheel.REQUEST
+        if request.exists():
+            asked = json.loads(request.read_text())
+            (report / wheel.GRANT).write_text(json.dumps({'id': asked['id']}))
+            while request.exists() and not stop.is_set():
+                time.sleep(0.05)
+            (report / wheel.GRANT).unlink(missing_ok=True)
+        time.sleep(0.05)
+
+
+class WheelTests(unittest.TestCase):
+    def test_the_watcher_drives_with_bridge_tools_until_it_hands_back(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBridge)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stop = threading.Event()
+        replies = iter([
+            {'role': 'assistant', 'tool_calls': [
+                {'id': '1', 'function': {'name': 'say', 'arguments': '{"line": "time for a nap hole"}'}},
+                {'id': '2', 'function': {'name': 'break_block', 'arguments': '{"pos": [1, 63, 2]}'}}]},
+            {'role': 'assistant', 'tool_calls': [
+                {'id': '3', 'function': {'name': 'hand_back', 'arguments': '{"reason": "cozy now"}'}},
+                {'id': '4', 'function': {'name': 'break_block', 'arguments': '{"pos": [9, 63, 9]}'}}]},
+        ])
+        seen_tools = []
+        original = wheel.chat
+        wheel.chat = lambda model, key, messages, tools: seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
+        said = []
+        try:
+            with TemporaryDirectory() as folder:
+                report = Path(folder)
+                (report / wheel.BRIDGE).write_text(json.dumps({'port': server.server_address[1], 'token': 'secret'}))
+                threading.Thread(target=controller, args=(report, stop), daemon=True).start()
+                outcome = wheel.drive(report, 'key', 'gpt-5-mini', 'dig a hole and sleep', lambda: None, said.append)
+                rows = [json.loads(line) for line in (report / 'actions.jsonl').read_text().splitlines()]
+                self.assertFalse((report / wheel.REQUEST).exists())
+        finally:
+            wheel.chat = original
+            stop.set()
+            server.shutdown()
+        self.assertEqual(outcome, 'cozy now')
+        self.assertEqual(said, ['time for a nap hole'])
+        self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
+        self.assertEqual(FakeBridge.calls, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
+        self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
+        self.assertTrue(all(row['by'] == 'watcher' for row in rows))
+
+    def test_old_runs_without_a_shared_bridge_are_left_alone(self):
+        with TemporaryDirectory() as folder:
+            self.assertEqual(wheel.drive(Path(folder), 'key', 'm', 'nap', lambda: None, print),
+                             'this run predates the wheel')
+
+    def test_linux_frames_keep_their_native_mime_type(self):
+        self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
+
+
+if __name__ == '__main__':
+    unittest.main()
