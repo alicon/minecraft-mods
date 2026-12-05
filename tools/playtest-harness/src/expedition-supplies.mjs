@@ -313,7 +313,8 @@ function emergencyPlayerAction(name, args = {}) {
 const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
   direct: emergencyPlayerAction,
   immediate: name => aimActions.has(name) && (companionEmergency || lastPlayer?.onFire
-    || lastPlayer?.threats?.some(threat => threat.distance <= 4 && threat.type !== 'minecraft:enderman')),
+    || lastPlayer?.threats?.some(({ type, distance }) => type !== 'minecraft:enderman'
+      && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
 }) : sendPlayerAction;
 
 async function sendPlayerAction(name, args = {}) {
