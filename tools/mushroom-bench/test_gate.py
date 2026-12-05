@@ -57,6 +57,14 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'observer intervention'):
             compare_gate(base, candidate, ('S4-blaze',), ('S4-blaze',))
 
+    def test_watcher_assisted_evidence_cannot_grant_promotion(self):
+        base, candidate = attempt(0), attempt(10)
+        for evidence in (base, candidate['segments']['S4-blaze']['runs'][0]):
+            evidence['watcher_enabled'] = True
+            with self.assertRaisesRegex(ValueError, 'watcher disabled'):
+                compare_gate(base, candidate, ('S4-blaze',), ('S4-blaze',))
+            evidence.pop('watcher_enabled')
+
     def test_natural_postmortem_checks_matching_starts_only(self):
         base, candidate = attempt(10), attempt(10)
         for arm, seconds in ((base, 5), (candidate, 12)):
@@ -718,6 +726,7 @@ class GateTests(unittest.TestCase):
             for trial in runs:
                 report = root / 'reports' / trial['fixture']
                 report.mkdir(parents=True)
+                (report / 'watcher-disabled').touch()
                 (report / 'source-build.txt').write_text(f'Revision {revision}\n')
                 terminal = trial['outcome'] == 'fail-harness'
                 (report / 'status').write_text('failed' if terminal else 'finished')
@@ -738,6 +747,11 @@ class GateTests(unittest.TestCase):
             scored = result['segments']['S4-blaze']
             self.assertEqual(scored['pass_rate'], 0.9)
             self.assertEqual(scored['runs'][-1]['category'], category)
+            (Path(runs[0]['report']) / 'watcher.jsonl').write_text('{"frames":4}\n')
+            with patch('bench.cases', return_value=starts):
+                result, receipts = cached_gate_results(
+                    root, revision, Namespace(host='mac', tick_rate=20, chat_debug=True), definitions, ['S4-blaze'])
+            self.assertEqual((result['segments'], receipts), ({}, []))
 
     def test_cached_segment_reclassifies_the_native_report_and_requires_matching_readiness(self):
         revision, name = 'a' * 40, 'S1-stone'
