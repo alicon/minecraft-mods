@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { withSmoothLook } from './smooth-look.mjs';
 import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
 import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
@@ -55,6 +56,8 @@ async function rpc(method, args) {
   assert.ok(!data.error, data.error?.message);
   return data.result;
 }
+
+const smoothAction = withSmoothLook((name, args) => action(name, args));
 
 async function action(name, args = {}) {
   const result = await rpc('tools/call', { name, arguments: args });
@@ -102,7 +105,8 @@ async function runTry(key, params, arm, level = 1) {
   const started = Date.now();
   let outcome;
   try {
-    outcome = await runDrill(action, arena, params);
+    // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
+    outcome = await runDrill(smoothAction, arena, params);
   } catch (error) {
     // A flaky observation (no position mid-teleport, say) voids this try and so its pair; keep the session.
     await say(`Try ${attempt} on arena ${key} voided: ${error?.message ?? error}`);
