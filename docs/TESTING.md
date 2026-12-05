@@ -759,6 +759,15 @@ seconds of stillness, each additional native second costs one point, up to
 30 per trial. Sleep and productive actions break the idle stretch. Older
 results without usable native observations leave the adjusted score unmeasured.
 
+Java Survival policies can use the same architect at camp. After the stone
+kit, a flat campsite can become a starter house around its original bed.
+The architect chooses from surveyed entrances and available palettes. The
+controller verifies the exposed floor, walls, roof, bed, door traversal, and
+interior light source in `house-build.json`. Existing shelters keep the
+architect’s decoration path. `home-architect-condition.json` records the
+native policy setting, and the candidate benchmark receipt identifies the
+feature. Set `MUSHROOM_EXPEDITION_HOME_DESIGN=0` to disable it for a diagnostic.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the

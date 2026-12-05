@@ -382,6 +382,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
             omitted_guards.update(gate_omissions(receipt))
         omitted_guards = (omitted_guards | {END_ENTRY}) & set(names_to_run)
         names_to_run = [name for name in names_to_run if name not in omitted_guards]
+    home_architect = bool(git('ls-tree', '-r', '--name-only', native_revision,
+                              '--', 'tools/playtest-harness/src/expedition-house.mjs'))
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
@@ -501,6 +503,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         'hud_debug': hud_debug,
         'observer_handoff': bool(observer_thread),
         'postmortem_sampled': True,
+        **({'home_architect': True} if home_architect else {}),
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
