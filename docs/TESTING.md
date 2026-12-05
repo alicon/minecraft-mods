@@ -207,6 +207,8 @@ Linux scores use a separate platform baseline. Run it with
 `bench.py run --host linux --revision <production-SHA> --baseline`.
 To read it alongside a Linux candidate result from the same suite, use
 `bench.py report baseline-linux-<production-SHA> linux-<candidate-SHA>`.
+In the knowledge store, `kb.py categories --source bench-linux` reports
+Linux benchmark failures.
 
 The fast loop records evidence automatically. Sol picks the next structural
 bet or eligible failure category from the knowledge brief and verifies it
