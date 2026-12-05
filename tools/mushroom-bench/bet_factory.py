@@ -124,10 +124,10 @@ def focused_tests(worktree, home):
     if any(path.startswith('tools/playtest-harness/') for path in changed):
         harness = worktree / 'tools/playtest-harness'
         node = str(runtime / 'bin/node')
-        scripts = sorted((harness / 'src').glob('*.js')) + sorted((harness / 'src/scenarios').glob('*.js'))
+        scripts = sorted(path for path in (harness / 'src').rglob('*') if path.suffix in ('.js', '.mjs'))
         for path in scripts:
             command(harness, node, '--check', str(path))
-        tests = sorted((harness / 'src').glob('*.test.js'))
+        tests = [path for path in scripts if path.name.endswith(('.test.js', '.test.mjs'))]
         if not tests:
             raise ValueError('The candidate removed the focused harness test suite')
         command(harness, node, '--test', *map(str, tests), timeout=300)
