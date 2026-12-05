@@ -2,7 +2,7 @@
 const BELT_COLORS = {
   white: "#f4f4f4", yellow: "#f5d90a", orange: "#f08c00", green: "#2f9e44", blue: "#1c7ed6", brown: "#8b5a2b", black: "#111",
 };
-const DRILL_NAMES = { walk: "Walk to the marker", log: "Collect a log", survive: "Survive the night", parkour: "Parkour and agility" };
+const DRILL_NAMES = { walk: "Walk to the marker", log: "Reach a log", survive: "Eat and retreat", parkour: "Parkour and agility" };
 
 function heat(t) {
   if (t >= 0.66) return "🔥🔥🔥";
@@ -23,13 +23,14 @@ function outcome(row) {
 export function createDojo({ el, api }) {
   const status = el("p", { class: "muted", role: "status" }, "Loading the dojo…");
   const grid = el("div", { class: "dojo-grid" });
+  const thermostatLine = el("p", { class: "muted" });
   const belts = el("details", { class: "dojo-curriculum" });
   const chart = el("div", {});
   belts.append(el("summary", {}, "Curriculum belts by skill"), chart);
   const element = el("section", { class: "dojo" },
     el("div", { class: "heading-row" }, el("h2", {}, "Skill dojo"),
       el("span", { class: "muted" }, "Short drills, annealed: hot chains try bold strategies, cold chains polish winners.")),
-    belts, grid, status);
+    thermostatLine, belts, grid, status);
   let closed = false;
   let timer;
 
@@ -52,13 +53,27 @@ export function createDojo({ el, api }) {
     chart.replaceChildren(...sections);
   }
 
+  function chainRows(chains) {
+    return (chains ?? []).map(chain => el("li", {},
+      el("strong", {}, chain.name), ` ${heat(chain.temperature)} T=${chain.temperature.toFixed(2)}`,
+      el("span", { class: "muted" }, ` · ${chain.rounds} rounds · ${chain.improvements} gains`
+        + (chain.accept_rate == null ? "" : ` · ${Math.round(chain.accept_rate * 100)}% accepted`))));
+  }
+
+  function portfolioCard(portfolio) {
+    const best = portfolio.best_score == null ? "best pending"
+      : `best ${portfolio.best_score}` + (portfolio.best_level ? ` at L${portfolio.best_level}` : "");
+    return el("section", {},
+      el("h4", {}, `${portfolio.platform === "mac" ? "Mac" : "Linux"}${portfolio.preview ? " preview" : ""}`),
+      el("p", { class: "muted" }, `${portfolio.belt} belt · level ${portfolio.level} · ${best}`),
+      el("ul", { class: "dojo-chains", "aria-label": "Annealing chains" }, ...chainRows(portfolio.chains)));
+  }
+
   function card(drill) {
     const beltColor = BELT_COLORS[drill.belt ?? "white"];
     const best = drill.best_score == null ? "best pending (needs 12 tries)"
       : `best ${drill.best_score} over ${drill.best_samples} tries`;
-    const chains = (drill.chains ?? []).map(chain => el("li", {},
-      el("strong", {}, chain.name), ` ${heat(chain.temperature)} T=${chain.temperature.toFixed(2)}`,
-      el("span", { class: "muted" }, ` · ${chain.rounds} rounds · ${chain.improvements} wins`)));
+    const chains = chainRows(drill.chains);
     const tries = (drill.recent ?? []).map(row => el("li", {},
       el("span", { class: "dojo-score" }, String(row.score ?? "–")), " ",
       outcome(row), " · ", (row.biome ?? "").replace("minecraft:", "").replaceAll("_", " "),
@@ -78,6 +93,7 @@ export function createDojo({ el, api }) {
         + (confirm.p != null ? `, p=${Number(confirm.p).toExponential(1)}` : "")
         + `, ${confirm.n}/${confirm.minPairs ?? 20} pairs)`) : "",
       clip,
+      ...(drill.portfolios ?? []).map(portfolioCard),
       chains.length ? el("ul", { class: "dojo-chains", "aria-label": "Annealing chains" }, ...chains) : "",
       el("ul", { class: "dojo-tries", "aria-label": "Latest tries" }, ...tries));
   }
@@ -108,8 +124,11 @@ export function createDojo({ el, api }) {
   async function refresh() {
     if (closed) return;
     try {
-      const { drills, curriculum } = await api("qa/dojo");
+      const { drills, curriculum, thermostat } = await api("qa/dojo");
       renderCurriculum(curriculum ?? []);
+      thermostatLine.textContent = thermostat?.temperature == null ? ""
+        : `System thermostat T=${thermostat.temperature.toFixed(2)}`
+          + (thermostat.entropy == null ? "" : ` · exploration ${thermostat.entropy.toFixed(2)}`);
       if (closed) return;
       // Rebuild only on change, so a playing clip isn't restarted every refresh.
       const signature = JSON.stringify(drills);

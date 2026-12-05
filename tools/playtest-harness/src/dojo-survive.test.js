@@ -10,6 +10,7 @@ test('production knobs fit the search space', () => {
   for (const [key, dim] of Object.entries(survive.SURVIVE_SPACE)) {
     const value = survive.PRODUCTION_SURVIVE[key];
     if (dim.type === 'bool') assert.equal(typeof value, 'boolean', key);
+    else if (dim.type === 'enum') assert.ok(dim.values.includes(value), key);
     else assert.ok(value >= dim.min && value <= dim.max, `${key}=${value}`);
   }
 });

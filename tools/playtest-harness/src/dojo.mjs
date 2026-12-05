@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { keepIfBest, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
+import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -42,12 +42,13 @@ assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
 const practiceKnobs = {
-  walk: ['preTurn', 'waypointSpacing', 'sprint'],
+  walk: ['preTurn', 'waypointSpacing', 'sprint', 'unstuck'],
   log: ['logRoute', 'approachTicks'],
-  survive: ['retreatAt', 'warningDistance', 'eatAt', 'eatSafeRadius'],
+  survive: ['retreatAt', 'warningDistance', 'eatAt', 'eatSafeRadius', 'survivalPolicy'],
 };
-const practiceSpace = practiceKnobs[drill]
-  ? Object.fromEntries(practiceKnobs[drill].map(key => [key, space[key]])) : space;
+const practiceSpace = Object.fromEntries((practiceKnobs[drill] ?? Object.keys(space)).map(key =>
+  [key, { ...space[key], structural: space[key].type === 'enum' }]));
+if (drill === 'walk') practiceSpace.unstuck.values = ['none', 'jump', 'detour', 'step_or_dig'];
 const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
@@ -188,26 +189,29 @@ async function anneal() {
   const saved = await readIfPresent(statePath);
   const previous = JSON.parse(saved ?? process.env.MUSHROOM_DOJO_RESUME ?? 'null');
   assert.ok(!previous || previous.drill === drill, 'Tuning state belongs to a different drill');
-  const batch = Number(process.env.MUSHROOM_DOJO_BATCH ?? tunePairs ?? 100);
+  const batch = Number(process.env.MUSHROOM_DOJO_BATCH ?? tunePairs ?? 6);
   assert.ok(Number.isInteger(batch) && batch >= 2, 'The Dojo needs at least two matched pairs');
-  const state = previous?.singleKnob && previous.batch === batch
-    ? previous : newState({ drill, production, batch, seed: arenaSeed, schedules: [DEFAULT_SCHEDULES[0]] });
-  state.singleKnob = true;
+  const state = previous?.optimizer === 'portfolio' && previous.batch === batch
+    ? previous : newState({ drill, production, batch, seed: arenaSeed, optimizer: 'portfolio' });
+  if (reheatFromTransfer(state, process.env.MUSHROOM_DOJO_TRANSFER_REJECT)) await say('Reheated after transfer rejection');
   state.history ??= [];
-  assert.ok(tries >= state.batch * 2, 'The session must allow one complete paired round');
+  assert.ok(tries >= 4, 'The session must allow at least two matched pairs');
   state.maxLevel = levelCap;
   state.level = Math.min(state.round ? state.level : requestedLevel, levelCap);
-  while (attempt + state.batch * 2 <= tries) {
-    const plan = planRound(state, practiceSpace);
+  await writeAtomic(statePath, JSON.stringify(state, null, 2));
+  while (attempt + 4 <= tries) {
+    const plan = planRound(state, practiceSpace, Math.floor((tries - attempt) / 2));
+    const targetPairs = plan.arenas.length;
     const chain = state.chains[plan.chain];
-    await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
+    await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · ${targetPairs} pairs · ${plan.mutation} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
     const roundStarted = Date.now();
     const startKey = plan.arenas[0];
     plan.arenas = [];
     let key = startKey;
-    while (incumbentScores.length < state.batch && attempt + 2 <= tries) {
+    // Bound each look even when an arena voids. Keep time available for the other schedules.
+    while (incumbentScores.length < targetPairs && key < startKey + targetPairs + 2 && attempt + 2 <= tries) {
       const [base, challenger] = await runPair(key, plan.incumbent, 'incumbent', plan.candidate, 'candidate',
         state.level ?? 1, (plan.round + key) % 2 === 0);
       if (base && challenger) {
@@ -217,10 +221,12 @@ async function anneal() {
       }
       key++;
     }
-    if (incumbentScores.length !== state.batch) {
+    if (incumbentScores.length !== targetPairs) {
       state.nextArena = key;
+      chain.voidRounds = (chain.voidRounds ?? 0) + 1;
+      state.round++;
       await writeAtomic(statePath, JSON.stringify(state, null, 2));
-      await say(`Round voided · ${incumbentScores.length}/${state.batch} matched pairs scored`);
+      await say(`Round voided · ${incumbentScores.length}/${targetPairs} matched pairs scored`);
       continue;
     }
     const verdict = finishRound(state, plan, incumbentScores, candidateScores);
@@ -265,6 +271,7 @@ async function confirm() {
     ...pairedSummary(base, challenger) };
   state.confirmations ??= [];
   state.confirmations.push(summary);
+  if (summary.complete && !(summary.ci95?.[0] > 0)) reheatFromTransfer(state, `confirm:${summary.at}`);
   await writeAtomic(statePath, JSON.stringify(state, null, 2));
   const interval = summary.ci95 ? `[${summary.ci95.map(v => v.toFixed(1)).join(', ')}]` : '[n/a]';
   const p = summary.p === null ? 'n/a' : summary.p.toExponential(1);

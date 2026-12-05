@@ -31,8 +31,29 @@ def tuning_path(qa, revision, lane, drill):
     return qa / 'dojo' / drill / 'tuning' / lane / f'{revision}.json'
 
 
+def rejected_transfers(db, lane, revision):
+    """Map a drill to its latest verified transfer rejection for this platform and base."""
+    found = {}
+    rows = db.execute("""SELECT receipt_sha256, receipt FROM gate_generation
+                          WHERE host=? AND base=? AND verdict='REJECT' ORDER BY generation DESC""",
+                      (lane, revision))
+    for digest, path in rows:
+        try:
+            bundle = read_json(Path(path))
+            receipt = bundle['hosts'][lane]
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+        exact = sha256(json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if exact != digest or (receipt.get('base'), receipt.get('host'), receipt.get('verdict')) != (revision, lane, 'REJECT'):
+            continue
+        for drill in (receipt.get('dojo_transfer') or {}):
+            if drill in DRILLS:
+                found.setdefault(drill, digest)
+    return found
+
+
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None,
-                 resume_tuning=False):
+                 resume_tuning=False, transfer_rejects=None):
     from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
@@ -61,7 +82,14 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
             if path.exists():
                 state = read_json(path)
                 compact = {key: value for key, value in state.items() if key not in ('history', 'stats')}
+                # Carry the current level's observations across short sessions. Bound the request size.
+                records = ((key, value) for key, value in (state.get('stats') or {}).items()
+                           if value['level'] == state.get('level'))
+                compact['stats'] = dict(sorted(records, key=lambda row: -row[1]['n'])[:36])
                 segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
+        reject = (transfer_rejects or {}).get(profile['drill'])
+        if tune_pairs and reject:
+            segments[name]['environment']['MUSHROOM_DOJO_TRANSFER_REJECT'] = reject
         roster[name] = [seed_case(seed) for seed in profile['seeds']]
     return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
                          baseline=False, tick_rate=20, slot_wait=3600 if priority else 600,
@@ -164,14 +192,14 @@ def queue_practice(qa, pins, busy, db, as_of):
         # Alternate the broad practice wave with one full knob comparison per foundation.
         # Older production pins can still run their existing curriculum.
         supports_tuning = (
-            subprocess.run(['git', 'grep', '-q', 'tunePairs', revision, '--', 'tools/playtest-harness/src/dojo-identity.mjs'],
+            subprocess.run(['git', 'grep', '-q', 'reheatFromTransfer', revision, '--', 'tools/playtest-harness/src/dojo.mjs'],
                            cwd=ROOT, check=False).returncode == 0
             and all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in FOUNDATIONS)
         )
         tuning = allocation and slots >= len(FOUNDATIONS) and hour % 2 == 1 and supports_tuning
         if tuning:
             sessions = [(drill, known[drill]['level']) for drill in FOUNDATIONS]
-            count = 220
+            count = 44
         if not sessions:
             continue
         if not allocation:
@@ -187,7 +215,7 @@ def queue_practice(qa, pins, busy, db, as_of):
                                    'profiles': profiles_for(sessions, seed), 'preview': False,
                                    'hour': hour, 'seed': seed, 'seats': slots,
                                    'wave_limit': 1 if tuning or not allocation else 4,
-                                   **({'tune_pairs': 100} if tuning else {})})
+                                   **({'tune_pairs': 6, 'transfer_rejects': rejected_transfers(db, lane, revision)} if tuning else {})})
             with (directory / 'job.log').open('ab') as log:
                 subprocess.Popen([sys.executable, '-B', str(Path(__file__)), 'cohort', str(qa), str(directory)],
                                  cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -220,10 +248,12 @@ def import_sessions(qa, directory, plan, profiles, result):
                     result_path.parent.mkdir(parents=True, exist_ok=True)
                     state = read_json(tuning)
                     write_json(result_path, state)
-                    if not plan['preview']:
+                    if state.get('optimizer') == 'portfolio' or not plan['preview']:
                         path = tuning_path(qa, plan['revision'], plan['lane'], drill)
                         path.parent.mkdir(parents=True, exist_ok=True)
-                        write_json(path, state)
+                        write_json(path, {**state, 'platform': plan['lane'], 'source_revision': plan['revision'],
+                                          'updated_at': datetime.now(timezone.utc).isoformat(),
+                                          'preview': plan['preview']})
                     entry.update(tries=len(rows), rounds=state['round'], tuning=str(result_path))
                 else:
                     entry.update(error=f"Tuning session incomplete ({item['outcome']})", scored=len(rows))
@@ -261,7 +291,8 @@ def cohort(qa, directory):
     lane = plan['lane']
     revision = plan['revision']
     preview = plan['preview']
-    with filing_lock(qa / 'dojo' / '.queue' / lane / 'lane.lock', blocking=True):
+    lock = directory / 'cohort.lock' if preview else qa / 'dojo' / '.queue' / lane / 'lane.lock'
+    with filing_lock(lock, blocking=True):
         done = directory / 'imported.json'
         if done.exists() or not preview and production_pin(qa, lane) != revision:
             return
@@ -274,7 +305,8 @@ def cohort(qa, directory):
             if checkpoint.exists():
                 evidence = read_json(checkpoint)
             else:
-                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'), resume_tuning=not preview)
+                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'), resume_tuning=not preview,
+                                      transfer_rejects=plan.get('transfer_rejects'))
                 evidence = import_sessions(qa, directory, plan, profiles, result)
                 write_json(checkpoint, evidence)
             history.extend(evidence)

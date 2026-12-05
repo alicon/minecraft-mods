@@ -9,6 +9,7 @@ export const PRODUCTION_SURVIVE = Object.freeze({
   creeperWarning: 16,
   skeletonWarning: 7,
   retreatAt: 12,
+  survivalPolicy: 'retreat',
   eatAt: 16, // eat when food is at or below this
   eatSafeRadius: 12, // only eat when no threat is this close
   holdSword: false,
@@ -19,6 +20,7 @@ export const SURVIVE_SPACE = Object.freeze({
   warningDistance: { type: 'int', min: 3, max: 16 },
   creeperWarning: { type: 'int', min: 6, max: 24 },
   skeletonWarning: { type: 'int', min: 3, max: 24 },
+  survivalPolicy: { type: 'enum', values: ['retreat', 'eat-in-window', 'defend'] },
   retreatAt: { type: 'int', min: 4, max: 19 },
   eatAt: { type: 'int', min: 6, max: 19 },
   eatSafeRadius: { type: 'int', min: 3, max: 16 },
@@ -36,8 +38,9 @@ export function surviveScore({ survived, health, aliveTicks, durationTicks = TRY
 }
 
 export async function surviveTry(action, arena, params) {
-  await action('set_reflexes', { autoDefend: params.autoDefend, chargeRanged: false, autoEat: false });
-  if (params.holdSword) {
+  const defend = params.survivalPolicy === 'defend';
+  await action('set_reflexes', { autoDefend: params.autoDefend || defend, chargeRanged: false, autoEat: false });
+  if (params.holdSword || defend) {
     const inventory = await action('get_inventory');
     const slot = inventory?.slots?.find(stack => stack.id === 'minecraft:stone_sword')?.slot;
     if (Number.isInteger(slot) && slot < 9) await action('select_slot', { slot });
@@ -55,11 +58,13 @@ export async function surviveTry(action, arena, params) {
   while (player.inWorld && !player.dead && player.gameTime - begin < durationTicks) {
     lowest = Math.min(lowest, player.health);
     const warning = player.health <= params.retreatAt ? Math.max(12, params.warningDistance) : params.warningDistance;
-    if (await retreatFromNearbyMob(action, player, visited, rejected,
-      warning, params.creeperWarning, params.skeletonWarning)) {
+    const eatWindow = player.food <= params.eatAt
+      && !player.threats?.some(threat => threat.distance <= params.eatSafeRadius);
+    const eatFirst = eatWindow && params.survivalPolicy === 'eat-in-window';
+    if (!eatFirst && await retreatFromNearbyMob(action, player, visited, rejected,
+      defend ? Math.min(4, warning) : warning, params.creeperWarning, params.skeletonWarning)) {
       retreats++;
-    } else if (player.food <= params.eatAt
-        && !player.threats?.some(threat => threat.distance <= params.eatSafeRadius)) {
+    } else if (eatWindow) {
       if (await eatExpeditionMeal(action, player, MEAL).catch(() => false)) meals++;
     } else await sleep(150);
     player = await action('observe');

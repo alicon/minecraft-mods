@@ -148,3 +148,36 @@ test('practice changes one knob and only retains a complete matched improvement'
   assert.equal(finishRound(state, { ...plan, round: 2 }, base, Array(100).fill(79)).accepted, true);
   assert.deepEqual(state.best.params, plan.candidate);
 });
+
+
+test('portfolio schedules split the budget, change mechanisms when hot, and reheat once per rejection', () => {
+  const { newState, planRound, finishRound, reheatFromTransfer } = anneal;
+  const state = newState({ drill: 'walk', production: { route: 'direct', spacing: 5 }, optimizer: 'portfolio' });
+  state.maxLevel = 1;
+  const space = {
+    route: { type: 'enum', values: ['direct', 'detour'], structural: true },
+    spacing: { type: 'int', min: 0, max: 10 },
+  };
+  const seen = [];
+  for (let round = 0; round < 3; round++) {
+    const plan = planRound(state, space);
+    if (round === 0) {
+      assert.equal(plan.mutation, 'structural');
+      assert.deepEqual(plan.candidate, { route: 'detour', spacing: 5 });
+    }
+    seen.push([state.chains[plan.chain].name, plan.arenas.length]);
+    finishRound(state, plan, plan.arenas.map(() => 65), plan.arenas.map(() => 74));
+  }
+  assert.deepEqual(seen, [['fast-cool', 4], ['slow-cool', 6], ['high-reheat', 3]]);
+  assert.ok(state.best.samples >= 12);
+  const elite = state.best;
+  for (const chain of state.chains) chain.temperature = 0.1;
+  const cold = planRound(state, space, 2);
+  assert.equal(cold.mutation, 'parameter');
+  assert.equal(cold.candidate.route, cold.incumbent.route);
+  assert.equal(cold.arenas.length, 2);
+  assert.equal(reheatFromTransfer(state, 'reject-sha'), true);
+  assert.ok(state.chains.every(chain => chain.temperature >= chain.start));
+  assert.equal(reheatFromTransfer(state, 'reject-sha'), false);
+  assert.equal(state.best, elite);
+});

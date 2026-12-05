@@ -1,8 +1,10 @@
 """Skill dojo (#301) summary for Multiverse: belts, levels, annealing temperature and recent tries."""
 import json
 import re
+import sqlite3
 import sys
 from collections import deque
+from contextlib import closing
 from pathlib import Path
 
 BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
@@ -38,6 +40,69 @@ def _try_row(row):
         'facingError', 'mobs', 'reason') if row.get(key) is not None}
 
 
+def portfolio_summary(state):
+    best = state.get('best') or {}
+    if best.get('score') is None and state.get('elites'):
+        best = max(state['elites'].values(), key=lambda elite: elite['level'])
+    crowned = best.get('score') is not None and (best.get('samples') or 0) >= MIN_SAMPLES
+    chains = []
+    for chain in state.get('chains', []):
+        rounds = chain['rounds']
+        chains.append({
+            'name': chain['name'], 'temperature': round(chain['temperature'], 3),
+            'rounds': rounds, 'accepted': chain['accepted'], 'improvements': chain['improvements'],
+            'accept_rate': round(chain['accepted'] / rounds, 3) if rounds else None,
+            'pairs': chain.get('pairs'),
+        })
+    return {
+        'level': state.get('level', 1), 'rounds': state.get('round', 0),
+        'best_score': round(best['score'], 1) if crowned else None,
+        'best_samples': best.get('samples') if crowned else None,
+        'best_level': best.get('level') if crowned else None,
+        'belt': belt(best['score']) if crowned else 'white',
+        'best_params': best.get('params') if crowned else None,
+        'chains': chains,
+        'last_rounds': [{key: entry.get(key) for key in ('round', 'chain', 'delta', 'accepted', 'temperatureAfter', 'mutation')}
+                        for entry in state.get('history', [])[-8:]][::-1],
+    }
+
+
+def fleet_portfolios(folder):
+    portfolios = []
+    for lane in ('mac', 'linux'):
+        states = []
+        for path in (folder / 'tuning' / lane).glob('*.json'):
+            if path.is_symlink() or not re.fullmatch(r'[0-9a-f]{40}', path.stem):
+                continue
+            try:
+                state = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if state.get('optimizer') == 'portfolio' and state.get('drill') == folder.name:
+                states.append(state)
+        if states:
+            state = max(states, key=lambda item: item.get('updated_at', ''))
+            portfolios.append({**portfolio_summary(state), 'platform': lane,
+                               'source_revision': state.get('source_revision'), 'preview': state.get('preview'),
+                               'updated_at': state.get('updated_at')})
+    return portfolios
+
+
+def system_thermostat(qa_home):
+    database = (Path(qa_home) / 'knowledge/knowledge.sqlite3').resolve()
+    if not database.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
+            row = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
+        if row:
+            state = json.loads(row[0])
+            return {key: state.get(key) for key in ('temperature', 'entropy', 'measured_at')}
+    except (ValueError, sqlite3.Error):
+        pass
+    return None
+
+
 def drill_summary(folder):
     folder = Path(folder)
     state = None
@@ -58,23 +123,15 @@ def drill_summary(folder):
     if recent:
         summary['biomes'] = len({row.get('biome') for row in recent if row.get('biome')})
         summary['mean_score'] = round(sum(row.get('score', 0) for row in recent) / len(recent), 1)
+    fleets = fleet_portfolios(folder)
+    if fleets:
+        summary['portfolios'] = fleets
     if state:
-        best = state.get('best') or {}
-        crowned = best.get('score') is not None and (best.get('samples') or 0) >= MIN_SAMPLES
-        summary.update(
-            level=state.get('level', 1), rounds=state.get('round', 0),
-            best_score=round(best['score'], 1) if crowned else None,
-            best_samples=best.get('samples') if crowned else None,
-            belt=belt(best['score']) if crowned else 'white',
-            best_params=best.get('params') if crowned else None,
-            chains=[{'name': chain['name'], 'temperature': round(chain['temperature'], 3),
-                     'rounds': chain['rounds'], 'accepted': chain['accepted'],
-                     'improvements': chain['improvements']} for chain in state.get('chains', [])],
-            last_rounds=[{key: entry.get(key) for key in ('round', 'chain', 'delta', 'accepted', 'temperatureAfter')}
-                         for entry in state.get('history', [])[-8:]][::-1],
-            confirmations=[{key: entry.get(key) for key in ('at', 'level', 'n', 'minPairs', 'complete', 'ablation', 'baseMean', 'candidateMean', 'meanDiff', 'ci95', 'p')}
-                           for entry in state.get('confirmations', [])[-3:]][::-1],
-        )
+        summary.update(portfolio_summary(state))
+        summary['confirmations'] = [
+            {key: entry.get(key) for key in ('at', 'level', 'n', 'minPairs', 'complete', 'ablation',
+                                             'baseMean', 'candidateMean', 'meanDiff', 'ci95', 'p')}
+            for entry in state.get('confirmations', [])[-3:]][::-1]
     return summary
 
 
@@ -125,6 +182,9 @@ def summary(qa_home):
     root = Path(qa_home) / 'dojo'
     drills = [drill_summary(folder) for folder in sorted(root.iterdir()) if folder.is_dir() and not folder.is_symlink()] if root.is_dir() else []
     result = {'drills': drills, 'belts': [name for name, _ in BELTS]}
+    thermostat = system_thermostat(qa_home)
+    if thermostat:
+        result['thermostat'] = thermostat
     module = Path(__file__).resolve().parents[1] / 'mushroom-dojo'
     if (module / 'curriculum.py').is_file():
         if str(module) not in sys.path:
