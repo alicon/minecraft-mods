@@ -170,6 +170,14 @@ final class ExpeditionDojoClientScenario {
 			var layout = parkour ? course.layout(attempt, key, level)
 					: server.computeOnServer(minecraft -> lesson.layout(attempt, key));
 			layout.addProperty("drill", drill);
+			if (!layout.has("biome")) {
+				String biome = server.computeOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					return minecraft.overworld().getBiome(owner.blockPosition()).unwrapKey()
+							.map(biome -> biome.identifier().toString()).orElse("unknown");
+				});
+				layout.addProperty("biome", biome);
+			}
 			atomicWrite(dir.resolve("dojo-arena-" + attempt + ".json"), layout.toString());
 			Path done = dir.resolve("dojo-done-" + attempt);
 			for (int tick = 0; !Files.exists(done); tick++) {
