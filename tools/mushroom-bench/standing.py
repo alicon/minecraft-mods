@@ -75,6 +75,7 @@ def creative_eligibility(qa, plan):
     rotation = CreativeRotation(qa, plan['mac_creative'])
     jar = max((qa / 'mac-runtime').glob('mc-agent-mcp-*.jar'), key=lambda path: path.stat().st_mtime_ns)
     bridge = sha256(jar)
+    new_inputs_only = plan.get('new_inputs_only', False)
     managed = {name: adapter.removeprefix('java:') for name, adapter in rotation.adapters.items()
                if adapter.removeprefix('java:') in NATIVE_PROOF}
     available, heartbeat, inputs = [], [], {}
@@ -86,9 +87,9 @@ def creative_eligibility(qa, plan):
             key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
             inputs[name] = key
             score = history(db, key)
-            if not score['settled']:
+            if not score['settled'] and (not new_inputs_only or not score['n']):
                 available.append(name)
-            elif due and not score['known_failure']:
+            elif due and score['settled'] and not score['known_failure']:
                 heartbeat.append(name)
     return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs}
 
@@ -109,6 +110,9 @@ class Backlog:
         self.information_value = plan.get('information_value', False)
         if type(self.information_value) is not bool:
             raise ValueError('information_value must be true or false')
+        self.new_inputs_only = plan.get('new_inputs_only', False)
+        if type(self.new_inputs_only) is not bool or (self.new_inputs_only and not self.information_value):
+            raise ValueError('new_inputs_only requires information-value scheduling')
         reduce_guards = plan.get('reduce_regression_guards', False)
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
@@ -240,7 +244,7 @@ class Backlog:
         active = {entry.get('input_fingerprint') for entry in state['live'].values()}
         at = time.time()
         with samples(self.qa, write=True) as db:
-            target = choose_trial(db, candidates(), active, host, at)
+            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only)
             if target is None:
                 return None
             trial, entry, inputs, intent = target

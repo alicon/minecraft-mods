@@ -45,6 +45,21 @@ class JavaInformationTests(unittest.TestCase):
                 self.assertTrue(reserve(db, 'heartbeat', inputs, 'heartbeat', 10))
                 self.assertIsNone(choose_trial(db, [candidate, new], blocked, 'mac', 11))
 
+    def test_candidate_first_backlog_gives_unseen_inputs_priority_over_previous_samples(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            inputs = {'mod_build': 'mod', 'harness': 'bot', 'minecraft': '1.21.11', 'scenario': 'iron',
+                      'fixture': 'production-world', 'platform': 'mac', 'lane': 'Mac · Java'}
+            previous = ('production-world', {'index': 0}, inputs)
+            new = ('new-world', {'index': 1}, {**inputs, 'fixture': 'new-world'})
+            with samples(home, write=True) as db:
+                self.assertTrue(reserve(db, 'first', inputs, 'routine', 1))
+                finish(db, 'first', 'pass', '2026-12-05T00:00:00Z', '/proof')
+                self.assertEqual(choose_trial(db, [previous, new], set(), 'mac', 10)[0], 'production-world')
+                self.assertEqual(choose_trial(db, [previous, new], set(), 'mac', 10, new_inputs_only=True)[0],
+                                 'new-world')
+                self.assertIsNone(choose_trial(db, [previous], set(), 'mac', 10, new_inputs_only=True))
+
     def test_harness_interruptions_do_not_become_gameplay_outcomes(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
