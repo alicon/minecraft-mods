@@ -216,6 +216,8 @@ def brainstem(report, finished, actions):
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
+            if player.get('dead'):
+                continue  # no reflexes after death
             reflex = amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex

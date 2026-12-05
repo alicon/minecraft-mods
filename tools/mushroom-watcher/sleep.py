@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Sleep: consolidate finished games into long-term lessons, like memory consolidation during sleep.
+
+  sleep.py [--every 1800] [--model gpt-5]
+
+Each cycle it gathers the games that finished since the last sleep. From each it takes the rung, the outcome,
+how he died, the post-mortem's findings, what the fast brain kept noticing, the slow brain's diagnoses and the
+bumps it felt. One slow-brain call turns those, plus the lessons it already has, into a short list of general
+lessons. They're heuristics, not rules, each with the situation it applies to and how often games backed it up.
+The watcher's brains read the relevant lessons in the next game (see recall()).
+
+Lessons live in QA_HOME/brain/lessons.json; games already slept on in QA_HOME/brain/slept.json.
+"""
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
+BRAIN = QA_HOME / 'brain'
+LESSONS = BRAIN / 'lessons.json'
+SLEPT = BRAIN / 'slept.json'
+MAX_LESSONS = 40
+DEATH = re.compile(r'\] Player0 (.+)$')
+
+PROMPT = """You are consolidating a Minecraft player's memories while it sleeps. The player is a bot that practises
+stages ("rungs") of beating the game with Mushroom, its Yorkie companion. Below are the lessons it already holds and
+digests of the games it played since it last slept: the rung, the outcome, how it died, what a post-mortem found
+(idle time, loops), what its fast brain kept noticing, what its slow brain diagnosed, and bumps it felt against
+things it couldn't see.
+
+Update the lessons:
+- Make them general heuristics a player can apply in the moment ("Before swimming up, check for a ceiling; if
+  there is one, swim sideways to open water first"), not rules for one exact spot or seed.
+- Each lesson needs a short "when": the situation it applies to (e.g. "underwater", "near lava", "fighting",
+  "stronghold", "portal building", "any"). Add a rung name only if it truly only applies there.
+- Merge duplicates. Raise "seen" when new games back a lesson up. Lower it or drop the lesson when games contradict
+  it. Keep at most %d, the most useful first.
+- Only learn what the games show. If nothing new, return the lessons unchanged.
+
+Reply with JSON only: {"lessons": [{"when": "...", "lesson": "...", "because": "what in the games shows it",
+"seen": 1}]}""" % MAX_LESSONS
+
+
+def api_key():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import watch  # noqa: E402  (same key lookup as the watcher)
+    return watch.api_key()
+
+
+def load(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name('.' + path.name + '.tmp')
+    temporary.write_text(json.dumps(value, indent=1))
+    temporary.replace(path)
+
+
+def rung_of(report):
+    parts = report.parts
+    return parts[-4] if len(parts) >= 4 else '?'
+
+
+def rows(path):
+    try:
+        with open(path, errors='ignore') as handle:
+            return [json.loads(line) for line in handle if line.strip().startswith('{')]
+    except (OSError, ValueError):
+        return []
+
+
+def digest(report):
+    """A compact summary of one finished game."""
+    out = {'rung': rung_of(report), 'outcome': (report / 'status').read_text().strip()}
+    try:
+        deaths = [m.group(1) for line in (report / 'game.log').read_text(errors='ignore').splitlines()
+                  if 'Server thread' in line for m in [DEATH.search(line)] if m]
+        if deaths:
+            out['died'] = deaths[-3:]
+    except OSError:
+        pass
+    post = load(report / 'postmortem.json', {})
+    if post.get('findings'):
+        out['postmortem'] = [f"{f.get('kind')} {round(f.get('seconds', 0))}s: {f.get('detail')}"
+                             for f in sorted(post['findings'], key=lambda f: -f.get('seconds', 0))[:3]]
+        out['dumb_share'] = round(post.get('dumb_seconds', 0) / max(post.get('span_seconds', 1), 1), 2)
+    looks = rows(report / 'watcher.jsonl')
+    noticed = Counter(n.get('kind') for look in looks for n in look.get('noticed', []) or []
+                      if isinstance(n, dict) and n.get('stuck'))
+    if noticed:
+        out['kept_noticing'] = [kind for kind, _ in noticed.most_common(5)]
+    plans = rows(report / 'avatar-plan.jsonl')
+    if plans:
+        out['slow_brain'] = [p.get('diagnosis', '') for p in plans[-3:]]
+    actions = rows(report / 'actions.jsonl')
+    felt = Counter(r['felt'] for r in actions if r.get('felt'))
+    if felt:
+        out['felt'] = [f'{what} (x{count})' for what, count in felt.most_common(3)]
+    handbacks = [r.get('reason') for r in actions if r.get('action') == 'watcher_hand_back' and r.get('reason')]
+    if handbacks:
+        out['handed_back'] = handbacks[-3:]
+    return out
+
+
+def finished_games(slept):
+    for status in QA_HOME.glob('bench/runs/*/*/*/*/expedition-survival.*/status'):
+        report = status.parent
+        try:
+            state = status.read_text().strip()
+        except OSError:
+            continue
+        if state not in ('ready', 'starting') and str(report) not in slept and (report / 'actions.jsonl').exists():
+            yield report
+
+
+def consolidate(model, key, lessons, digests):
+    body = {'model': model, 'response_format': {'type': 'json_object'}, 'messages': [{'role': 'user', 'content':
+            PROMPT + '\n\nLessons now:\n' + json.dumps(lessons) + '\n\nGames since the last sleep:\n'
+            + json.dumps(digests)[:60000]}]}
+    if model.startswith('gpt-5'):
+        body['reasoning_effort'] = 'medium'
+    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
+                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        reply = json.loads(json.load(response)['choices'][0]['message']['content'])
+    kept = [l for l in reply.get('lessons', []) if isinstance(l, dict) and l.get('lesson')]
+    return kept[:MAX_LESSONS]
+
+
+def sleep_once(model, key, batch=40):
+    slept = set(load(SLEPT, []))
+    games = sorted(finished_games(slept), key=lambda r: (r / 'status').stat().st_mtime)[-batch:]
+    if not games:
+        return 0
+    digests = [digest(report) for report in games]
+    lessons = consolidate(model, key, load(LESSONS, []), digests)
+    save(LESSONS, lessons)
+    save(SLEPT, sorted(slept | {str(report) for report in games}))
+    with open(BRAIN / 'sleep.log', 'a') as log:
+        log.write(json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'games': len(games),
+                              'lessons': len(lessons)}) + '\n')
+    return len(games)
+
+
+WORD = re.compile(r'[a-z]+')
+
+
+def recall(rung='', situation='', limit=6):
+    """The lessons that fit this game: general ones plus any whose situation shares words with the rung or
+    what's happening now. Most-backed first."""
+    lessons = load(LESSONS, [])
+    context = set(WORD.findall(f'{rung} {situation}'.lower().replace('-', ' ')))
+    def fits(lesson):
+        when = set(WORD.findall(str(lesson.get('when', '')).lower()))
+        return 'any' in when or bool(when & context)
+    chosen = sorted((l for l in lessons if fits(l)), key=lambda l: -(l.get('seen') or 0))[:limit]
+    return '\n'.join(f"- ({l.get('when')}) {l.get('lesson')}" for l in chosen)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--every', type=float, default=0, help='sleep again every N seconds (0: once)')
+    parser.add_argument('--model', default='gpt-5')
+    args = parser.parse_args()
+    key = api_key()
+    while True:
+        try:
+            count = sleep_once(args.model, key)
+            print(f"{time.strftime('%H:%M:%S')} slept on {count} games; {len(load(LESSONS, []))} lessons", flush=True)
+        except Exception as error:  # a bad night's sleep shouldn't stop the next one
+            print(f'sleep error: {error}', file=sys.stderr, flush=True)
+        if not args.every:
+            return 0
+        time.sleep(args.every)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
