@@ -20,6 +20,7 @@ from fix_attempts import ARCHITECTURE_LABEL, repeated_patching
 from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, record_gate_generation, writer
+from regression_guards import END_ENTRY
 import thermostat
 
 
@@ -62,17 +63,20 @@ def measured_gates(root, segment_names, as_of):
         records = bundle.get('hosts', {}) if bundle.get('version') == 2 else {bundle.get('host'): bundle}
         for host, record in records.items():
             rows = record.get('segments', {})
+            names = tuple(segment_names)
+            if record.get('end_entry_regression', {}).get('decision') == 'skip':
+                names = tuple(name for name in names if name != END_ENTRY)
             if (host not in ('mac', 'linux', 'windows') or record.get('host') != host
                     or record.get('candidate') != path.stem or record.get('verdict') != 'PASS'
                     or record.get('override') or record.get('invalid_segments')
-                    or set(rows) != set(segment_names) or not record.get('suite_sha256')
+                    or set(rows) != set(names) or not record.get('suite_sha256')
                     or not record.get('bridge_sha256') or not record.get('tick_rate')):
                 continue
             at = utc(record['at'])
-            rates = tuple((name, rows[name].get('candidate_rate')) for name in segment_names)
+            rates = tuple((name, rows[name].get('candidate_rate')) for name in names)
             if at > as_of or any(rate is None or not 0 <= rate <= 1 for _, rate in rates):
                 continue
-            counts = tuple(rows[name].get('candidate_counts') for name in segment_names)
+            counts = tuple(rows[name].get('candidate_counts') for name in names)
             if all(counts):
                 counts = tuple((item['passes'], item['trials']) for item in counts)
                 if any(not 0 <= a <= b or b == 0 or a / b != rate for (a, b), (_, rate) in zip(counts, rates)):
