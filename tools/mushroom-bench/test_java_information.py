@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from fixtures import write_json
 from information_value import fingerprint, finish, reserve, samples
-from java_information import choose_trial, java_inputs, record_java_result
+from java_information import choose_trial, finish_gate_sample, java_inputs, record_java_result, reserve_gate_sample
 from standing import Trial, main
 
 
@@ -62,6 +62,38 @@ class JavaInformationTests(unittest.TestCase):
                                                                  'outcome': 'fail-harness', 'category': 'transport'}]}}})
                 record_java_result(db, 'one', path)
                 self.assertIsNone(db.execute("SELECT outcome FROM qa_sample WHERE run_id='one'").fetchone()[0])
+
+    def test_gate_reserves_declared_samples_and_keeps_private_outcomes_out_of_the_store(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            report = home / 'private-world'
+            report.mkdir()
+            (report / 'source-build.txt').write_text('Revision source\n')
+            (report / 'status').write_text('passed\n')
+            result = {'report': str(report), 'returncode': 0, 'outcome': 'pass', 'category': None}
+            segment = {'stage': 'iron', 'start': {'origin': 'natural'}}
+            case = ('operator-seed-007', 7, None)
+            started = '2026-12-05T01:00:00+00:00'
+            finished = '2026-12-05T01:05:00+00:00'
+            attempt = {'run_id': 'visible', 'revision': 'source', 'bridge_sha256': 'jar', 'tick_rate': 20}
+            private = {**attempt, 'run_id': 'private', 'scope': 'held-out'}
+            with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+                visible_id = reserve_gate_sample(home, attempt, segment, case, 'iron', 'mac', 0, started, 1)
+                with self.assertRaises(ValueError):
+                    reserve_gate_sample(home, attempt, segment, case, 'iron', 'windows', 1, started, 1)
+                private_id = reserve_gate_sample(home, private, segment, case, 'iron', 'mac', 0, started, 1)
+            with samples(home) as db:
+                self.assertEqual(db.execute('SELECT DISTINCT intent, outcome FROM qa_sample').fetchall(),
+                                 [('gate', None)])
+            finish_gate_sample(home, attempt, result, visible_id, finished)
+            finish_gate_sample(home, private, result, private_id, finished)
+            with samples(home) as db:
+                self.assertEqual(db.execute('SELECT outcome, report FROM qa_sample WHERE run_id=?',
+                                            (visible_id,)).fetchone(), ('pass', str(report)))
+                row = db.execute('SELECT inputs, outcome, report FROM qa_sample WHERE run_id=?', (private_id,)).fetchone()
+                self.assertEqual(row[1:], (None, 'operator-held'))
+                self.assertNotIn(case[0], row[0])
+                self.assertNotIn(str(report), row[0])
 
     def test_scout_cli_emits_json_without_starting_the_dispatcher(self):
         with TemporaryDirectory() as directory:

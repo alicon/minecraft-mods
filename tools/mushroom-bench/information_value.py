@@ -93,8 +93,8 @@ def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None):
     if intent in ('soak', 'gate'):
         if not isinstance(purpose, str) or not purpose.strip() or type(budget) is not int or budget < 1:
             raise ValueError('A soak or gate needs a declared purpose and finite run budget')
-        spent = db.execute('SELECT count(*) FROM qa_sample WHERE lane=? AND intent=? AND purpose=?',
-                           (inputs['lane'], intent, purpose)).fetchone()[0]
+        spent = db.execute('SELECT count(*) FROM qa_sample WHERE intent=? AND purpose=?',
+                           (intent, purpose)).fetchone()[0]
         if spent >= budget:
             return False
     key = fingerprint(inputs)
