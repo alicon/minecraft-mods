@@ -167,6 +167,11 @@ def practice_cases(root, segment):
         yield archive.name, seed, archive
 
 
+def has_harvested_start(root, segment, seed):
+    return any(other_seed == seed and read_json(archive / 'fixture.json').get('practice', {}).get('kind') == 'harvested'
+               for _, other_seed, archive in practice_cases(root, segment))
+
+
 def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
     private = home / 'bench/held-out'
     if root.resolve().is_relative_to(private.resolve()):
@@ -193,7 +198,7 @@ def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
         pool.mkdir(parents=True, exist_ok=True)
         if pool.is_symlink() or not pool.resolve().is_relative_to(root.resolve()):
             raise ValueError('Practice pools must use local public fixture directories')
-        if harvested and any(other_seed == seed for _, other_seed, _ in practice_cases(root, segment)):
+        if harvested and has_harvested_start(root, segment, seed):
             continue
         with tempfile.TemporaryDirectory(dir=pool, prefix='.practice-') as temporary:
             pending = Path(temporary) / 'fixture'

@@ -27,7 +27,8 @@ from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
 from display_profile import display_runtime
 from gate_runtime import prepare_linux_revisions
-from fixtures import K, add_practice_fixtures, cases, now, practice_cases, read_json, sha256, write_json
+from fixtures import (K, add_practice_fixtures, cases, has_harvested_start, now, practice_cases,
+                      read_json, sha256, write_json)
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
@@ -261,7 +262,7 @@ class Backlog:
         segment = self.definition(trial, host)
         if successor := self.practice_successor(host, trial):
             pool = self.ladders[host].root / 'practice'
-            if not any(seed == trial.case[1] for _, seed, _ in practice_cases(pool, successor)):
+            if not has_harvested_start(pool, successor, trial.case[1]):
                 segment = {**segment, 'environment': {**segment.get('environment', {}),
                            'MUSHROOM_BENCH_PRACTICE_NEXT_START': successor['benchmark_start']}}
         revision = self.native_revisions[trial.revision]
@@ -488,7 +489,7 @@ class Backlog:
                 template = trials[index % len(trials)]
                 if rotating:
                     starts = list(practice_cases(ladder.root / 'practice', ladder.definitions[template.name]))
-                    pools[template.name] = len(starts)
+                    pools[template.name] = starts
                 else:
                     starts = [template.case]
                 if template.name not in weights or live_rungs[template.name] >= cap:
@@ -508,16 +509,17 @@ class Backlog:
                 definition = ladder.definitions[name]
                 public[name] = {**score, 'label': definition['label']}
                 if rotating:
-                    public[name]['start_count'] = pools[name]
+                    public[name]['start_count'] = len(pools[name])
                 if edge := definition.get('transition'):
                     public[name].update(transition=edge, milestone_pass=definition.get('milestone_pass', False))
             write_json(self.bench / 'ladders' / f'progress-{host}.json',
                        {'version': ladder.version, 'host': host, 'rungs': public, 'updated_at': now()})
             last_natural = state.get('natural_at_rung')
+            route = replace(ladder, starts=pools) if rotating else ladder
             if (ladder.version >= 3 and host in ('mac', 'linux')
                     and (last_natural is None or len(rows) - last_natural >= MAINTENANCE_INTERVAL)
                     and not any(entry.get('natural_route') for entry in state['live'].values())
-                    and from_scratch_ready(self.qa, ladder, self.core)):
+                    and from_scratch_ready(self.qa, route, self.core)):
                 seen, biomes, _ = recent_worlds(db, at)
                 seed = fresh_seed(seen, biomes)
                 trial = self.natural_trial(trials, seed)
