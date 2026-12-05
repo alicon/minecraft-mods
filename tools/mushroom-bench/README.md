@@ -138,6 +138,13 @@ The dispatcher interleaves the fixed seeds across entries and starts the next
 trial as soon as the host can admit it. The existing pool locks, memory
 reserves and Windows scheduled-task checks still apply.
 
+A Mac standing plan may include `"mac_creative": {"revision": "EXACT_SHA",
+"seed": 14721}`. When the scenario scout publishes a supported Mac Java
+selection, the dispatcher uses one available slot for that cycle after any
+queued gate. The creative receipts go under `bench/creative` and the native
+outcome goes into the knowledge store by finding kind. The frozen benchmark
+roster and gate receipts exclude these trials.
+
 ```sh
 python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
 ```
