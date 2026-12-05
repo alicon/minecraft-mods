@@ -10,7 +10,7 @@ import sys
 
 from fixtures import cases, read_json, sha256, unpack
 from kb import KNOWLEDGE_DATABASE, writer
-from pool_supervisor import require_benchmark_pass
+from pool_supervisor import benchmark_host_receipts, require_benchmark_pass
 from worker import admit_workers, launch_trial, snapshot
 
 
@@ -53,7 +53,22 @@ def linux_canary(home, revision, gate):
     raise RuntimeError('The Linux pass needs an exact natural Survival canary from the same bridge')
 
 
+
+def private_roster(home, lane):
+    return home / 'bench' / 'held-out' / lane / 'roster.json'
+
+
+def needs_private_recheck(home, row):
+    roster = private_roster(home, row['lane'])
+    path = home / 'bench' / 'gates' / f'{row["candidate"]}.json'
+    gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
+    return (gate.get('held_out', {}).get('verdict') != 'PASS'
+            or gate.get('held_out_roster', {}).get('sha256') != sha256(roster))
+
+
 def confirmed_pass(home, row):
+    if not private_roster(home, row['lane']).is_file() or needs_private_recheck(home, row):
+        raise ValueError('Autonomous release requires a PASS on the currently installed private roster')
     gate = require_benchmark_pass(home, row['candidate'], host=row['lane'], base=row['base'])
     digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     with writer(home / KNOWLEDGE_DATABASE) as db:

@@ -4,8 +4,8 @@ import unittest
 
 import bet_queue
 from bet_factory import assign
-from bet_selection import confirmed_pass
-from fixtures import write_json
+from bet_selection import confirmed_pass, private_roster
+from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, record_gate_result, writer
 
 
@@ -44,6 +44,15 @@ class BetFactoryTests(unittest.TestCase):
         receipt = {'version': 1, 'candidate': CANDIDATE, 'base': BASE, 'host': 'mac', 'verdict': 'PASS',
                    'at': '2026-12-05T04:00:00+00:00', 'reason': 'Declared improvement measured',
                    'measured_scope': ['S0-adopt']}
+        write_json(path, receipt)
+        with self.assertRaisesRegex(ValueError, 'currently installed private roster'):
+            confirmed_pass(self.home, {'candidate': CANDIDATE, 'lane': 'mac'})
+        roster = private_roster(self.home, 'mac')
+        write_json(roster, {'version': 1})
+        roster.parent.chmod(0o700)
+        roster.chmod(0o600)
+        receipt.update(held_out={'verdict': 'PASS', 'segments': ['S0-adopt']},
+                       held_out_roster={'sha256': sha256(roster)}, overfit_suspect=[], scope=['S0-adopt'])
         record_gate_result(self.home, path, receipt)
         with writer(self.database) as db:
             row, = bet_queue.inventory(db)
@@ -52,7 +61,7 @@ class BetFactoryTests(unittest.TestCase):
         write_json(path, {**receipt, 'reason': 'different result'})
         with self.assertRaisesRegex(ValueError, 'same measured PASS'):
             confirmed_pass(self.home, row)
-        with self.assertRaisesRegex(RuntimeError, 'did not grant PASS'):
+        with self.assertRaisesRegex(ValueError, 'currently installed private roster'):
             confirmed_pass(self.home, {**row, 'lane': 'linux'})
 
     def test_recombined_proposals_reference_existing_retired_lineage(self):
