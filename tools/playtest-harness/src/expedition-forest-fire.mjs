@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { breakVisible, hold } from './expedition-home.mjs';
+
+const FIRE = 'minecraft:fire';
+
+async function blockAt(action, pos) {
+  const volume = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+  return volume?.cells?.[0]?.b;
+}
+
+async function useOnFloor(action, item, target) {
+  const support = [target[0], target[1] - 1, target[2]];
+  await hold(action, item);
+  await action('interact_block', { pos: support, face: 'up' });
+}
+
+export async function runForestFire(action, report, narrate, writeMarker) {
+  const config = JSON.parse(await readFile(join(report, 'forest-fire-fixture.json'), 'utf8'));
+  const { ignitions, pattern, assembly, rescue } = config;
+  const statusPath = join(report, 'forest-fire-live.json');
+  const readLive = async () => {
+    const raw = await readFile(statusPath, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    return raw ? JSON.parse(raw) : null;
+  };
+  let lastGoal;
+  async function show(state) {
+    if (!state) return;
+    const title = state.burning ? 'forest burning' : 'at the fire lookout';
+    const line = `PYRO · ${title} · ${state.dog_state} · HP ${Math.round(state.health * 10) / 10}/${state.max_health}`;
+    if (line === lastGoal) return;
+    lastGoal = line;
+    await narrate('Objective', line);
+  }
+
+  await narrate('Objective', `PYRO · ready the ${pattern} fire sites and watch Mushroom`);
+  for (const ignition of ignitions) {
+    const { target, item } = ignition;
+    const expected = item === 'minecraft:lava_bucket' ? 'minecraft:lava' : FIRE;
+    if (await blockAt(action, target) !== expected) await useOnFloor(action, item, target);
+    for (let attempt = 0; attempt < 9 && await blockAt(action, target) !== expected; attempt++) {
+      await setTimeout(150);
+    }
+    assert.equal(await blockAt(action, target), expected, `The ${pattern} ignition did not become ${expected}`);
+  }
+  // The player holds position during the autonomous measurement. The native
+  // witness records owner motion and releases the rescue phase.
+  await action('stop');
+  let state;
+  for (let attempt = 0; attempt < 360; attempt++) {
+    state = await readLive();
+    await show(state);
+    if (state && (state.phase === 'rescue' || state.phase === 'regroup')) break;
+    await setTimeout(300);
+  }
+  assert.ok(state?.phase === 'rescue' || state?.phase === 'regroup', 'The forest-fire observation did not advance');
+  if (state.phase === 'rescue' && state.health > 0) {
+    await narrate('Decision', 'Mushroom is still in danger. Try the water bucket from the dry lookout.');
+    await writeMarker('forest-fire-rescue');
+    await useOnFloor(action, 'minecraft:water_bucket', rescue);
+    const passage = [rescue[0] - 1, rescue[1] + 1, rescue[2]];
+    if (/_leaves$/.test(await blockAt(action, passage) ?? '')) await breakVisible(action, passage);
+    await setTimeout(650);
+  }
+  if (state.health > 0) {
+    await narrate('Decision', 'Wait on the open west path for Mushroom to regroup.');
+    await action('go_to', { pos: assembly, stopDistance: 0.6, maxTicks: 100 });
+  }
+  await writeMarker('forest-fire-regroup');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    state = await readLive();
+    await show(state);
+    if (state?.phase === 'finished') return;
+    await setTimeout(300);
+  }
+  throw new Error('The forest-fire regroup observation did not finish');
+}

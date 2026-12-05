@@ -9,7 +9,7 @@ import re
 
 from results import (
     BOT_ERROR, LAUNCH_PASS, MUSHROOM_INVARIANT, NATIVE_DEADLINES, NATIVE_ERROR,
-    TRANSPORT, normalize_category, read_log,
+    TRANSPORT, forest_fire_failure, normalize_category, read_log,
 )
 
 
@@ -100,7 +100,7 @@ def mac_report(report):
     if LAUNCH_PASS in terminal:
         outcome, example = 'pass', None
     elif terminal or re.search(r'^BUILD FAILED\b', game, re.M):
-        outcome, example = failure(
+        outcome, example = forest_fire_failure(report) or failure(
             playtest, read_log(report, 'controller.log'), game,
             read_log(report, 'mushroom-invariant-violation'),
             launched=bool(status or any(STAGE.search(line) for line in playtest)),

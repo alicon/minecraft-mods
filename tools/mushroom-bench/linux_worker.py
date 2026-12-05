@@ -12,7 +12,7 @@ import time
 from fixtures import read_json, write_json
 from java_information import hud_debug_value
 from linux_job import fixture_key
-from results import mining_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
+from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
 from worker import LinuxBenchmark
 
 
@@ -133,7 +133,7 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     if (result['outcome'] != 'fail-harness'
             and read_log(local, 'source-build.txt').strip() != f"Revision {request['revision']}"):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
-    collected = {**result, **mining_score(local, request['stage']), 'report': str(local),
+    collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
                  'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
     return record_creative_kit(collected, local, request['stage'], request.get('environment', {}))
 

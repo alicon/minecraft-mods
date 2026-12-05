@@ -25,7 +25,7 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 /** Supplies only disposable creative-suite Survival starts. */
 record ExpeditionCreativeKit(String id, String scenario, long roll, Path report) {
-	private static final Set<String> PICKED_KITS = Set.of("explorer", "deep-miner", "adventurer", "random-loot");
+	private static final Set<String> PICKED_KITS = Set.of("explorer", "deep-miner", "adventurer", "random-loot", "pyro");
 
 	static ExpeditionCreativeKit read(String stage, Path report, boolean restoredOrLive) {
 		String id = System.getenv("MUSHROOM_EXPEDITION_KIT_ID");
@@ -33,7 +33,8 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 		String scenario = System.getenv("MUSHROOM_EXPEDITION_KIT_SCENARIO");
 		if (restoredOrLive || !PICKED_KITS.contains(id) || scenario == null
 				|| !scenario.matches("(?:creative|strip-mining)-[a-z0-9-]{1,55}")
-				|| !Set.of("stone", "cave-expedition", "strip-mining", "path-handoff").contains(stage)) {
+				|| "pyro".equals(id) != "forest-fire".equals(stage)
+				|| !Set.of("stone", "cave-expedition", "strip-mining", "path-handoff", "forest-fire").contains(stage)) {
 			throw new IllegalArgumentException("A starter kit requires a fresh assisted creative scenario");
 		}
 		return new ExpeditionCreativeKit(id, scenario, Long.parseLong(System.getenv("MUSHROOM_EXPEDITION_KIT_ROLL")), report);
@@ -100,7 +101,14 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 				receipt.get("kit_id").getAsString(), receipt.get("delivery").getAsString());
 	}
 
+	static List<ItemStack> pyroGear() {
+		return List.of(new ItemStack(Items.FLINT_AND_STEEL), new ItemStack(Items.LAVA_BUCKET),
+				new ItemStack(Items.FIRE_CHARGE, 8), new ItemStack(Items.WATER_BUCKET),
+				new ItemStack(Items.IRON_AXE), new ItemStack(Items.COOKED_BEEF, 12));
+	}
+
 	private List<ItemStack> loadout(ServerPlayer owner) {
+		if ("pyro".equals(id)) return pyroGear();
 		// Every kit brings enough food, spare footing, and tools to attempt the
 		// selected skill. The specialist gear and loot vary above that floor.
 		var items = new ArrayList<>(List.of(
