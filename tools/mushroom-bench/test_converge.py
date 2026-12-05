@@ -1,5 +1,7 @@
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -55,6 +57,25 @@ class FakeGithub:
 
 
 class ConvergeTests(unittest.TestCase):
+    def test_thermostat_can_load_dojo_inputs_from_worker_entry_point(self):
+        worker_directory = Path(__file__).resolve().parent
+        script = '''
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from converge import check
+from kb import KNOWLEDGE_DATABASE, writer
+home = Path(sys.argv[2])
+with writer(home / KNOWLEDGE_DATABASE) as db:
+    result = check(home, db, as_of=datetime.now(timezone.utc), dry_run=True, autonomous=True)
+assert result['improvement']['dojo_focus'] == 'walk'
+'''
+        with TemporaryDirectory() as directory:
+            worker = subprocess.run([sys.executable, '-I', '-c', script, str(worker_directory), directory],
+                                    capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(worker.returncode, 0, worker.stderr)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
