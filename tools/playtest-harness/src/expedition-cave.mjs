@@ -139,11 +139,14 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       }
       const previous = surveyedPath.at(-2);
       const heading = headingFrom(previous, current);
-      if (survey.roof(current) && step - lastTorchAt >= 8) {
+      const depthShot = lastCaptureY - current[1] >= 30 || current[1] <= targetY;
+      let lit = false;
+      if (survey.roof(current) && (step - lastTorchAt >= 5 || depthShot)) {
         const torch = await lightPassage(action, { reserve: 12, smelt: false,
           placeTorch: (act, here, cells) => placeRightTorch(act, here, cells, heading) });
         if (torch) {
           lastTorchAt = step;
+          lit = true;
           await narrate('Action', `Marked the entry side of the cave at Y=${current[1]}.`);
         }
       }
@@ -159,16 +162,19 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
           await announce(current, hazard);
         }
       }
-      if (lastCaptureY - current[1] >= 30 || current[1] <= targetY) {
+      const options = survey.nextSteps(current).filter(tile => !visited.has(String(tile)))
+        .sort((a, b) => a[1] - b[1] || Number(survey.roof(b)) - Number(survey.roof(a)));
+      if (depthShot && (lit || current[1] <= targetY)) {
+        const [dx, dz] = options.length ? headingFrom(current, options[0]) : heading;
+        await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: 4 });
         await capture('cave-expedition-depth');
         lastCaptureY = current[1];
+        await setTimeout(600);
       }
       if (current[1] <= targetY) {
         turnback = 'depth target';
         break;
       }
-      const options = survey.nextSteps(current).filter(tile => !visited.has(String(tile)))
-        .sort((a, b) => a[1] - b[1] || Number(survey.roof(b)) - Number(survey.roof(a)));
       let next = options[0];
       if (!next) {
         const blockage = survey.gravelFace(current);
