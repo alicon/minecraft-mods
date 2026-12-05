@@ -53,5 +53,21 @@ class ClipTest(unittest.TestCase):
                 self.assertIsNone(dojo.clip_frame(home, drill, frame))
 
 
+    def test_clip_refuses_directory_links_and_partial_png_headers(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home, 'dojo')
+            outside = Path(home, 'elsewhere', 'best-clip')
+            outside.mkdir(parents=True)
+            root.mkdir()
+            (root / 'walk').symlink_to(outside.parent, target_is_directory=True)
+            (outside / 'frame-000.png').write_bytes(b'\x89PNG\r\n\x1a\nrest')
+            self.assertIsNone(dojo.clip_frame(home, 'walk', 'frame-000.png'))
+            self.assertEqual(dojo.summary(home)['drills'], [])
+            content = root / 'log' / 'best-clip'
+            content.mkdir(parents=True)
+            (content / 'frame-000.png').write_bytes(b'\x89PNGnot a PNG')
+            self.assertIsNone(dojo.clip_frame(home, 'log', 'frame-000.png'))
+
+
 if __name__ == '__main__':
     unittest.main()
