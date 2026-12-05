@@ -2,11 +2,11 @@
 
 import re
 
+from creative_recurrence import MAC_JAVA, REPLAY_ADAPTER, fixture_for, generated_case
 from fixtures import read_json
 from kb import SCENARIO_CATALOG
 
 
-PLATFORM = 'Mac · Java'
 NATIVE_PROOF = {
     'feeding': 'Expedition native feeding passed:',
     'portal': 'Expedition Nether round trip passed:',
@@ -19,6 +19,7 @@ NATIVE_PROOF = {
 
 class CreativeRotation:
     def __init__(self, qa, plan):
+        self.qa = qa
         self.selection_path = qa / 'meta-supervisor/creative-scout.json'
         self.revision = plan['revision']
         self.seed = plan['seed']
@@ -29,8 +30,8 @@ class CreativeRotation:
         catalog = read_json(SCENARIO_CATALOG)
         self.version = catalog['version']
         self.adapters = {
-            row['id']: row['lanes'][PLATFORM]['adapter']
-            for row in catalog['cases'] if 'creative' in row and PLATFORM in row['lanes']
+            row['id']: row['lanes'][MAC_JAVA]['adapter']
+            for row in catalog['cases'] if 'creative' in row and MAC_JAVA in row['lanes']
         }
 
     def next_selection(self, previous):
@@ -39,21 +40,33 @@ class CreativeRotation:
         selected = read_json(self.selection_path)
         scenario = selected.get('scenario')
         cycle = selected.get('cycle')
-        adapter = self.adapters.get(scenario)
-        if (selected.get('platform') != PLATFORM or selected.get('catalog_version') != self.version
-                or type(cycle) is not int or cycle <= previous or adapter is None
-                or adapter != selected.get('adapter') or adapter.removeprefix('java:') not in NATIVE_PROOF):
+        if (selected.get('platform') != MAC_JAVA or selected.get('catalog_version') != self.version
+                or type(cycle) is not int or cycle <= previous or not isinstance(scenario, str)):
             return None
-        return scenario, cycle
+        adapter = self.adapters.get(scenario)
+        if adapter == selected.get('adapter') and adapter and adapter.removeprefix('java:') in NATIVE_PROOF:
+            return scenario, cycle
+        if selected.get('adapter') == REPLAY_ADAPTER and generated_case(self.qa, scenario) is not None:
+            return scenario, cycle
+        return None
 
-    def stage(self, scenario):
-        return self.adapters[scenario].removeprefix('java:')
+    def start(self, scenario):
+        if scenario in self.adapters:
+            return self.adapters[scenario].removeprefix('java:'), (f'seed-{self.seed}', self.seed, None)
+        fixture, metadata = fixture_for(self.qa, scenario)
+        return metadata['stage'], ('saved-checkpoint', metadata['seed'], fixture)
 
-    def definition(self, stage):
-        proof = NATIVE_PROOF[stage]
+    def definition(self, stage, scenario):
+        if scenario in self.adapters:
+            origin = 'assisted'
+            markers = [NATIVE_PROOF[stage]]
+        else:
+            _, metadata = fixture_for(self.qa, scenario)
+            origin = metadata['origin']
+            markers = []
         return {
-            'stage': stage, 'start': {'origin': 'assisted'}, 'max_ticks': 12000,
+            'stage': stage, 'start': {'origin': origin}, 'max_ticks': 12000,
             'environment': {'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'},
-            'pass': {'status': 'finished', 'native_markers': [proof],
-                     'log_markers': ['Benchmark native | ' + proof]},
+            'pass': {'status': 'finished', 'native_markers': markers,
+                     'log_markers': ['Benchmark native | ' + proof for proof in markers]},
         }

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from audit import BUG_TEST_TYPES, decode, identity, now, put
+from creative_catalog import include_generated
 from qa_reports import SLUG, field, validate
 
 ASSIGN_FIELDS = ("agent", "platform", "scenario", "seed")
@@ -12,10 +13,12 @@ LANES = BUG_TEST_TYPES - {"Project"} | {"Windows · Bedrock server"}
 CATALOG = Path(__file__).with_name("scenarios.json")
 
 
-def scenario_catalog(platform="", seed=None, scenario=None):
+def scenario_catalog(platform="", seed=None, scenario=None, *, home=None):
     if not isinstance(platform, str) or platform and platform not in LANES:
         raise ValueError("Unknown gameplay platform.")
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    if home is not None:
+        catalog = include_generated(home, catalog)
     if scenario is not None and not any(case["id"] == scenario for case in catalog["cases"]):
         raise ValueError("Unknown scenario.")
     if seed is None:
@@ -51,14 +54,14 @@ def scenario_catalog(platform="", seed=None, scenario=None):
 
 
 
-def assign_scenario(db, data):
+def assign_scenario(db, data, *, home=None):
     validate(data, ASSIGN_FIELDS)
     agent = field(data, "agent", 64, SLUG)
     platform = field(data, "platform", 40)
     scenario = field(data, "scenario", 80, SLUG)
     if data["seed"] is None:
         raise ValueError("An assignment requires a seed.")
-    selection = scenario_catalog(platform, data["seed"], scenario)
+    selection = scenario_catalog(platform, data["seed"], scenario, home=home)
     assignment = identity("qa-assignment-v1", selection["version"], platform, scenario, selection["seed"])
     db.execute("BEGIN IMMEDIATE")
     existing = db.execute("SELECT * FROM records WHERE id=?", (assignment,)).fetchone()

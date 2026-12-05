@@ -218,7 +218,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                                **({'release_queue': release_status(QA_HOME)} if not job_id else {})))
             return
         if route == 'api/qa/scenario-browser':
-            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))
+            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog(home=QA_HOME)),
+                           can_manage=self.server.cloudflare is not None))
             return
         if route in ('api/qa/agent-browser', 'api/qa/live-lanes'):
             with connect() as db:
@@ -258,7 +259,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                     elif route.endswith("assignments"):
                         result = scenario_assignments(db, fields.get("platform"))
                     else:
-                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"), fields.get("scenario"))
+                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"),
+                                                  fields.get("scenario"), home=QA_HOME)
                 except ValueError as error:
                     self.json({"error": str(error)}, 400)
                     return

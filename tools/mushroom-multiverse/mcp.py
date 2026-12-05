@@ -112,7 +112,7 @@ def run_tool(name, args):
     if name == 'get_qa_jobs':
         return mission.inspect_job(QA_HOME, args["id"]) if "id" in args else mission.list_jobs(QA_HOME)
     if name == 'browse_qa_scenarios':
-        return qa_team.scenario_browser(QA_HOME, scenario_catalog())
+        return qa_team.scenario_browser(QA_HOME, scenario_catalog(home=QA_HOME))
     if name == 'browse_qa_agents':
         with connect() as db:
             return qa_team.agent_browser(QA_HOME, control_enabled(), incidents=incident_queue(db)['items'])
@@ -133,7 +133,7 @@ def run_tool(name, args):
             raise ValueError('Runner controls are disabled for this MCP connection.')
         return enqueue(QA_HOME, args, 'operator-mcp')
     if name == "get_qa_scenarios":
-        return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"))
+        return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"), home=QA_HOME)
     with connect() as db:
         if name == "request_qa_budget":
             return approvals.request_budget(db, QA_HOME, args)
@@ -142,7 +142,7 @@ def run_tool(name, args):
         if name == "get_permission":
             return approvals.get(db, args["id"])
         if name == "assign_qa_scenario":
-            return assign_scenario(db, args)
+            return assign_scenario(db, args, home=QA_HOME)
         if name == "get_qa_assignments":
             return scenario_assignments(db, args.get("platform"))
         if name == "report_bug":

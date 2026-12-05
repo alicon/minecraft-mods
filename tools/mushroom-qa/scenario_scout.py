@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from control import APPLICATION_PAUSE, ControlError
+from creative_catalog import include_generated
 from providers import advise
 from qa_team import operator_context, submit_idea
 from supervisor import QA_HOME, read_json, write_json
@@ -131,7 +132,7 @@ def creative_cycle(home, now):
     catalog_path = Path(__file__).with_name('scenarios.json')
     if not catalog_path.is_file():
         catalog_path = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
-    catalog = json.loads(catalog_path.read_text(encoding='utf-8'))
+    catalog = include_generated(home, json.loads(catalog_path.read_text(encoding='utf-8')))
     version = catalog['version']
     cases = [case for case in catalog['cases'] if 'creative' in case and CREATIVE_PLATFORM in case['lanes']]
     if not cases:

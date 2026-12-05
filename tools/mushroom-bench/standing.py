@@ -18,12 +18,14 @@ from threading import Event
 import time
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
+from creative_recurrence import fixture_for, generated_case
 from creative_rotation import CreativeRotation
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
+from replay import SEGMENT as REPLAY_SEGMENT, reproduction
 from results import summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
@@ -115,12 +117,11 @@ class Backlog:
 
     def creative_trial(self, scenario):
         creative = self.creative
-        seed = creative.seed
-        return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
-                     (f'seed-{seed}', seed, None), creative=scenario)
+        stage, start = creative.start(scenario)
+        return Trial('creative-scout', creative.revision, 20, stage, start, creative=scenario)
 
     def definition(self, trial):
-        return self.creative.definition(trial.name) if trial.creative else self.definitions[trial.name]
+        return self.creative.definition(trial.name, trial.creative) if trial.creative else self.definitions[trial.name]
 
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
@@ -181,6 +182,13 @@ class Backlog:
                         raise ValueError('The creative report has a different source revision')
                     if native.outcome == 'pass' and result['outcome'] != 'pass':
                         raise ValueError('The launcher passed without the creative case native witness')
+                    if generated_case(self.qa, receipt['scenario']) is not None:
+                        fixture, metadata = fixture_for(self.qa, receipt['scenario'])
+                        replay = reproduction(fixture, metadata['category'],
+                                              {**receipt, 'segments': {REPLAY_SEGMENT: summary}})
+                        if not replay['native_restore_verified']:
+                            raise ValueError('The creative replay did not verify the original save')
+                        write_json(path.with_name('reproduction.json'), replay)
                     recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report])
                     write_json(path.with_name('knowledge-import.json'), recorded)
                 else:

@@ -80,7 +80,7 @@ def main():
                         '-o', str(executable)], timeout=60, check=True)
         os.replace(executable, home / executable.name)
     multiverse = Path(__file__).resolve().parents[1] / 'mushroom-multiverse'
-    for name in ('control.py', 'mission.py', 'approvals.py', 'qa_team.py', 'scenarios.json'):
+    for name in ('control.py', 'mission.py', 'approvals.py', 'qa_team.py', 'scenarios.json', 'creative_catalog.py'):
         install_file(home / name, (multiverse / name).read_bytes())
     repo = Path(__file__).resolve().parents[2]
     switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
