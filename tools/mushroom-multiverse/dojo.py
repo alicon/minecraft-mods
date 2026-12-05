@@ -33,7 +33,7 @@ def _tail(path, limit):
 
 def _try_row(row):
     return {key: row.get(key) for key in (
-        'at', 'try', 'arm', 'score', 'reached', 'collected', 'survived', 'biome', 'level', 'ticks',
+        'at', 'try', 'arm', 'score', 'reached', 'collected', 'survived', 'completed', 'cleared', 'total', 'falls', 'ticks', 'dogVariant', 'dog_cleared', 'dog_falls', 'dog_regrouped', 'biome', 'level',
         'facingError', 'mobs', 'reason') if row.get(key) is not None}
 
 
@@ -99,7 +99,7 @@ def clip(folder):
     if not isinstance(data, dict) or not isinstance(data.get('frames'), list):
         return None
     frames = [name for name in data.get('frames', []) if isinstance(name, str) and FRAME_NAME.fullmatch(name)]
-    keys = ('at', 'arm', 'try', 'level', 'biome', 'score', 'reached', 'collected', 'survived', 'frameMs')
+    keys = ('at', 'arm', 'try', 'level', 'biome', 'score', 'reached', 'collected', 'survived', 'completed', 'cleared', 'total', 'falls', 'ticks', 'dogVariant', 'dog_cleared', 'dog_falls', 'dog_regrouped', 'frameMs')
     return {**{key: data.get(key) for key in keys}, 'frames': frames} if frames else None
 
 

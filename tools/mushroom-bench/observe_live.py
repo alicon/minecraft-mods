@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,14 @@ import sys
 import time
 from uuid import UUID, uuid4
 
+from fixtures import read_json
 from kb import DEFAULT_QA_HOME, REVISION
+from mac_retention import mac_launcher_alive
 from observer import TASTE, instant, prompt_digest, queue_frame, record_queued_frame, score_frame, state_card
 from observer_control import relay_completed, stop_request
 from observer_triggers import ObserverTriggers
 from route_observer import ALERT_SCORE, calibrated, publish_active
+from results import read_log
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 from live_views import RUN, capture_native_frame  # noqa: E402
@@ -85,20 +89,32 @@ def observe_queued(qa_home, report, queued, implementer):
     return data
 
 
-def watch(qa_home, report, revision, *, probe=False, implementer=None):
+def watch(qa_home, report, revision, *, probe=False, implementer=None, launcher_pid=None):
     taste = TASTE.read_text(encoding='utf-8')
     prompt_hash = prompt_digest(taste)
     attached_at = datetime.now(timezone.utc)
     triggers = ObserverTriggers(attached_at)
     actions, violations = (report / name for name in ('actions.jsonl', 'mushroom-violations.jsonl'))
     action_offset, prior_actions = appended_rows(actions, None)
-    violation_offset = violations.stat().st_size if violations.is_file() else 0
+    if launcher_pid is not None:
+        violation_offset, initial_violations = appended_rows(violations, None)
+    else:
+        violation_offset = violations.stat().st_size if violations.is_file() else 0
+        initial_violations = []
     for row in prior_actions:
         sample(triggers, row)
     archive = qa_home / 'knowledge' / 'observer-frames' / report.name
     pending = {'probe'} if probe else set()
+    for row in initial_violations:
+        pending.update(triggers.violation(row))
     deadline = time.monotonic() + 30 if probe else float('inf')
-    while time.monotonic() < deadline and (report / 'status').read_text().strip() == 'ready':
+    while time.monotonic() < deadline and (launcher_pid is None or mac_launcher_alive(launcher_pid)):
+        status = read_log(report, 'status').strip()
+        if status != 'ready':
+            if status not in {'resuming', 'held'}:
+                break
+            time.sleep(1)
+            continue
         for queued in archive.glob('*.pending-verdict.json'):
             observe_queued(qa_home, report, queued, implementer)
         action_offset, events = appended_rows(actions, action_offset)
@@ -139,6 +155,7 @@ def main():
     parser.add_argument('report', type=Path)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
+    parser.add_argument('--launcher-pid', type=int, help='watch only while this verified Mac benchmark launcher is alive')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--probe', action='store_true', help='collect one immediate shadow frame and exit')
     mode.add_argument('--implementer-thread', type=UUID, help='enable calibrated routing for this disposable client')
@@ -150,6 +167,12 @@ def main():
     source = report / 'source-build.txt'
     if not source.is_file() or f'Revision {args.revision}' not in source.read_text().splitlines():
         parser.error('The run report does not verify the requested source revision')
+    if args.launcher_pid is not None:
+        launch = report.parent / 'launch.json'
+        request = read_json(launch) if launch.is_file() else {}
+        if (args.launcher_pid <= 1 or request.get('pid') != args.launcher_pid
+                or request.get('revision') != args.revision or not mac_launcher_alive(args.launcher_pid)):
+            parser.error('The requested Mac benchmark launcher is unavailable or does not own this report')
     if not ((report / 'live-view-enabled').is_file() or (report / 'restored-checkpoint.json').is_file()):
         parser.error('The native client has not advertised its viewport capture inbox')
     if 'held-out' in report.parts or any((report.parent / marker).is_file() for marker in
@@ -157,8 +180,13 @@ def main():
         parser.error('Private benchmarks do not publish observer frames')
     if args.implementer_thread and not calibrated(args.qa_home):
         parser.error('Live routing requires a current passing calibration and a non-held-out disposable client')
-    watch(args.qa_home, report, args.revision, probe=args.probe,
-          implementer=str(args.implementer_thread) if args.implementer_thread else None)
+    with (report / 'observer-watch.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error('This native report already has a live observer')
+        watch(args.qa_home, report, args.revision, probe=args.probe, launcher_pid=args.launcher_pid,
+              implementer=str(args.implementer_thread) if args.implementer_thread else None)
 
 
 if __name__ == '__main__':

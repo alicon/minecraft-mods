@@ -1,0 +1,9 @@
+{
+  "hopTicks": 12,
+  "jumpAt": 0.27,
+  "jumpPulse": 2,
+  "airPulse": 3,
+  "brakeAt": 0.65,
+  "cruiseTicks": 4,
+  "turnWithTravel": true
+}

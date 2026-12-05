@@ -30,6 +30,8 @@ SCENARIO_CATALOG = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/sc
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 BENCHMARK_SOURCES = ('bench', 'bench-linux')
 
+from postmortem_metrics import SCHEMA as POSTMORTEM_SCHEMA, inspect_trial, store
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
     id TEXT PRIMARY KEY, revision TEXT, segment TEXT, fixture TEXT, source TEXT,
@@ -67,7 +69,7 @@ CREATE TABLE IF NOT EXISTS wtf (
     observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
-""" + bet_queue.SCHEMA + thermostat.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA
+""" + bet_queue.SCHEMA + thermostat.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA + POSTMORTEM_SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -172,6 +174,16 @@ def insert_run(db, run):
               run.category, run.report, run.tick_rate, run.finished_at)).rowcount
     if inserted:
         record_category(db, run)
+    if run.report and run.finished_at and run.outcome != 'fail-harness':
+        report = Path(run.report)
+        if (report / 'postmortem.json').is_file():
+            host = 'linux' if run.source == 'bench-linux' else 'windows' if '.win-' in report.name else 'mac'
+            try:
+                metric = inspect_trial({'report': str(report)})
+                if metric:
+                    store(db, report, run.revision, host, run.segment, run.finished_at, metric)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
     return inserted
 
 
