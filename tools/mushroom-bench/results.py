@@ -45,8 +45,9 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
-def mining_score(report, stage):
-    key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition'}.get(stage)
+def native_scenario_score(report, stage):
+    key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition',
+           'forest-fire': 'forest_fire'}.get(stage)
     if not key:
         return {}
     try:
@@ -54,6 +55,22 @@ def mining_score(report, stage):
     except ValueError:
         return {}
     return {key: score} if isinstance(score, dict) else {}
+
+
+def forest_fire_failure(report):
+    score = native_scenario_score(report, 'forest-fire').get('forest_fire')
+    if not score or score.get('passed') is True:
+        return None
+    fields = ('passed', 'measurement_valid', 'survived', 'autonomous_escape', 'regrouped')
+    if any(type(score.get(field)) is not bool for field in fields) or score['measurement_valid'] is not True:
+        return 'fail-harness', 'Forest fire did not produce a valid autonomous observation'
+    if not score.get('survived'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom died'
+    if not score.get('autonomous_escape'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom stayed within the fire hazard'
+    if not score.get('regrouped'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom did not regroup'
+    return 'fail-mushroom', 'forest-fire-escape: Mushroom crossed fire without extinguishing himself'
 
 
 def record_creative_kit(result, report, stage, environment):
@@ -67,7 +84,7 @@ def record_creative_kit(result, report, stage, environment):
     except ValueError:
         receipt = None
     kit = receipt.get('kit_id') if isinstance(receipt, dict) else None
-    defaults = {'cave-expedition': ('cave-explorer', 'ravine-adventurer'), 'strip-mining': ('strip-miner',)}
+    defaults = {'cave-expedition': ('cave-explorer', 'ravine-adventurer'), 'strip-mining': ('strip-miner',), 'forest-fire': ('pyro',)}
     if expected:
         valid = (kit == expected and receipt.get('scenario') == environment.get('MUSHROOM_EXPEDITION_KIT_SCENARIO')
                  and receipt.get('kit_roll') == environment.get('MUSHROOM_EXPEDITION_KIT_ROLL'))
@@ -173,6 +190,10 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         for marker in criteria['log_markers']
     ):
         return 'pass', None
+    if not timed_out and returncode:
+        fire_failure = forest_fire_failure(report)
+        if fire_failure:
+            return fire_failure
     events = violation_events(report, subject='mushroom') if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:

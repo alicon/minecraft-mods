@@ -3,6 +3,36 @@
   "selection_version": 1,
   "cases": [
     {
+      "id": "creative-forest-fire-front",
+      "suite": "creative",
+      "title": "Pyro · forest fire front",
+      "player_goal": "Start a fire on one side of Mushroom and stay on the lookout while he finds open ground.",
+      "checks": ["Score autonomous escape, fire contact, HP lost, survival, escape time, and regrouping."],
+      "lanes": {"Mac · Java": {"adapter": "java:forest-fire", "variants": ["front"]}},
+      "creative": {"capability": "companion fire avoidance", "failure_kind": "forest-fire-escape", "kits": ["pyro"]},
+      "variations": [{"id": "front", "terrain": "Mixed forest with a fire front and a clear west exit", "equipment": "Pyro kit", "training": "owned"}]
+    },
+    {
+      "id": "creative-forest-fire-ring",
+      "suite": "creative",
+      "title": "Pyro · fires on three sides",
+      "player_goal": "Light several fires around Mushroom and see whether he takes the open exit or finds water.",
+      "checks": ["Observe the dog first. Record player water rescue and regrouping separately from the autonomous result."],
+      "lanes": {"Mac · Java": {"adapter": "java:forest-fire", "variants": ["ring"]}},
+      "creative": {"capability": "companion fire avoidance", "failure_kind": "forest-fire-escape", "kits": ["pyro"]},
+      "variations": [{"id": "ring", "terrain": "Dense mixed forest with three ignition sites and a pond", "equipment": "Pyro kit", "training": "owned"}]
+    },
+    {
+      "id": "creative-forest-fire-creep",
+      "suite": "creative",
+      "title": "Pyro · creeping fire",
+      "player_goal": "Start a contained lava and fire-charge ignition farther out. Watch whether Mushroom reacts when the fire spreads toward him.",
+      "checks": ["Require native fire spread and a real threat before scoring Mushroom's response."],
+      "lanes": {"Mac · Java": {"adapter": "java:forest-fire", "variants": ["creep"]}},
+      "creative": {"capability": "companion fire avoidance", "failure_kind": "forest-fire-escape", "kits": ["pyro"]},
+      "variations": [{"id": "creep", "terrain": "Dense grove with a contained lava hearth and a fuel trail", "equipment": "Pyro kit", "training": "owned"}]
+    },
+    {
       "id": "creative-cave-expedition",
       "suite": "creative",
       "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return", "kits": ["explorer", "deep-miner", "adventurer", "random-loot"]},

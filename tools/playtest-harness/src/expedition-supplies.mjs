@@ -50,6 +50,7 @@ import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { collectCreativeKit } from './expedition-creative-kit.mjs';
+import { runForestFire } from './expedition-forest-fire.mjs';
 import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
@@ -481,7 +482,10 @@ try {
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
-  else if (stage === 'cave-expedition') {
+  else if (stage === 'forest-fire') {
+    const report = dirname(statusFile);
+    await runForestFire(playerAction, report, narrate, marker => replaceFile(join(report, marker), 'ready'));
+  } else if (stage === 'cave-expedition') {
     const report = dirname(statusFile);
     const fixture = JSON.parse(await readFile(join(report, 'cave-expedition-fixture.json'), 'utf8'));
     await runCaveExpedition(playerAction, fixture, narrate,
