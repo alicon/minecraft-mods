@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from fixtures import read_json, write_json
+from java_information import hud_debug_value
 from linux_job import fixture_key
 from results import read_log, violation_counts, wall_timeout_seconds
 from worker import LinuxBenchmark
@@ -73,12 +74,18 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         'revision': revision, 'runtime_sha256': runtime['runtime_sha256'], 'bridge_sha256': bridge_digest,
         'slot': slot, 'display': settings['display'], 'heap_mib': settings.get('heap_mib', 1792),
         'fps_cap': settings.get('fps_cap', 60), 'stage': segment['stage'], 'seed': seed, 'fixture': fixture_id,
+        'segment': segment['id'],
         'max_ticks': segment['max_ticks'], 'pass': segment['pass'], 'tick_rate': tick_rate,
-        'environment': segment.get('environment', {}), 'origin': segment['start']['origin'],
+        'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment), **segment.get('environment', {})},
+        'origin': segment['start']['origin'],
         'fixture_sha256': manifest.get('sha256_of_tar'), 'restore_sha256': manifest.get('restore_sha256'),
     }
-    if watch:
+    public = request['environment'].get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1'
+    if watch and public:
         request['owner_live_view'] = True
+    if public and (request['environment'].get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1'
+                   or request['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'):
+        request['owner_thought_view'] = True
     job_id = 'linux-' + hashlib.sha256(str(root).encode()).hexdigest()[:24]
     unit = f'mushroom-qa-{job_id}.service'
     root.mkdir(parents=True, exist_ok=False)
@@ -97,7 +104,7 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
 def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     unit = f'mushroom-qa-{job_id}.service'
     deadline = time.monotonic() + wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=185)
-    view_root = live_root / job_id if request.get('owner_live_view') is True else None
+    view_root = live_root / job_id if request.get('owner_live_view') is True or request.get('owner_thought_view') is True else None
     last_request = None
     try:
         state = worker.worker('inspect', job_id)

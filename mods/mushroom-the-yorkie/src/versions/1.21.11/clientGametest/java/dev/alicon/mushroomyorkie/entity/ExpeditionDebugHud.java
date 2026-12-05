@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -22,7 +23,12 @@ final class ExpeditionDebugHud {
 
 	static void install(Path report, boolean showOverlay) {
 		var view = new AtomicReference<List<String>>(List.of());
-		var title = new AtomicReference<>("");
+		String lane = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_LANE",
+				System.getProperty("os.name").startsWith("Mac") ? "Mac" : System.getProperty("os.name"));
+		String stage = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_SEGMENT",
+				System.getenv().getOrDefault("MUSHROOM_EXPEDITION_STAGE", "Expedition"));
+		var title = new AtomicReference<>(title(lane, stage, "Starting"));
+		Minecraft.getInstance().getWindow().setTitle(title.get());
 		var reader = Executors.newSingleThreadScheduledExecutor(task -> {
 			var thread = new Thread(task, "mushroom-expedition-debug-view");
 			thread.setDaemon(true);
@@ -36,9 +42,10 @@ final class ExpeditionDebugHud {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mushroom_yorkie", "expedition_debug"), (graphics, ticks) -> {
 			var client = Minecraft.getInstance();
 			var currentTitle = title.get();
-			if (!currentTitle.isBlank() && !currentTitle.equals(layout.title)) {
+			if (!currentTitle.equals(layout.title) || layout.level != client.level) {
 				client.getWindow().setTitle(currentTitle);
 				layout.title = currentTitle;
+				layout.level = client.level;
 			}
 			if (!showOverlay) return;
 			if (client.level == null || client.options.hideGui) return;
@@ -47,8 +54,12 @@ final class ExpeditionDebugHud {
 			if (width != layout.width || !source.equals(layout.source)) {
 				layout.width = width;
 				layout.source = source;
-				layout.lines = source.stream().flatMap(line -> client.font.split(Component.literal(line), width).stream())
-						.limit(7).toList();
+				var lines = new ArrayList<FormattedCharSequence>();
+				for (int index = 0; index < source.size(); index++) {
+					lines.addAll(client.font.split(Component.literal(source.get(index)), width).stream()
+							.limit(index < 2 ? 2 : 1).toList());
+				}
+				layout.lines = List.copyOf(lines);
 			}
 			int y = 8;
 			for (var line : layout.lines) {
@@ -56,12 +67,30 @@ final class ExpeditionDebugHud {
 				y += 12;
 			}
 		});
+		System.out.println("Expedition debug HUD setting: " + (showOverlay ? "on" : "off"));
 		if (showOverlay) System.out.println("Expedition debug HUD enabled");
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_SAMPLE_FPS"))) {
+			var samples = new FrameSamples();
+			ClientTickEvents.END_CLIENT_TICK.register(samples::observe);
+		}
+	}
+
+	private static final class FrameSamples {
+		long nextSample;
+
+		void observe(Minecraft client) {
+			if (client.level == null || client.player == null || client.screen != null) return;
+			long now = System.nanoTime();
+			if (now < nextSample) return;
+			nextSample = now + TimeUnit.SECONDS.toNanos(1);
+			System.out.printf("Expedition frame cadence: tick=%d fps=%d%n", client.level.getGameTime(), client.getFps());
+		}
 	}
 
 	private static final class Layout {
 		int width;
 		String title = "";
+		net.minecraft.client.multiplayer.ClientLevel level;
 		List<String> source = List.of();
 		List<FormattedCharSequence> lines = List.of();
 	}
@@ -75,12 +104,15 @@ final class ExpeditionDebugHud {
 			var object = value.getAsJsonObject();
 			if (!object.has("lane") || !object.has("stage") || !object.has("objective")) return;
 			var goal = object.get("objective").getAsString();
-			if (goal.length() > 88) goal = goal.substring(0, 85) + "…";
-			title.set("Mushroom QA · " + object.get("lane").getAsString() + " · "
-					+ object.get("stage").getAsString() + " · " + goal);
+			title.set(title(object.get("lane").getAsString(), object.get("stage").getAsString(), goal));
 		} catch (IOException | JsonParseException | IllegalStateException | UnsupportedOperationException ignored) {
 			// A report can exist before the controller publishes its first goal.
 		}
+	}
+
+	private static String title(String lane, String stage, String goal) {
+		if (goal.length() > 88) goal = goal.substring(0, 85) + "…";
+		return "Mushroom QA · " + lane + " · " + stage + " · " + goal;
 	}
 
 	private static void read(Path path, AtomicReference<List<String>> view) {

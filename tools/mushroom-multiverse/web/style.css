@@ -514,3 +514,16 @@ dialog::backdrop { background:#060806c9; }
 .poke-context { margin:0; }
 .poke-card img { display:block; max-width:min(100%,22rem); border-radius:8px; }
 .poke-card { margin-block:.65rem; }
+
+/* Skill dojo (#301) */
+.dojo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.dojo-card { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: .8rem 1rem; }
+.dojo-card header { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.dojo-card h3 { margin: 0; font-size: 1.05rem; }
+.dojo-belt { width: 2.2rem; height: .7rem; border-radius: 3px; border: 1px solid #888; display: inline-block; }
+.dojo-chains, .dojo-tries { list-style: none; padding: 0; margin: .4rem 0; }
+.dojo-tries li { font-size: .9rem; }
+.dojo-score { display: inline-block; min-width: 2.6rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.dojo-confirm { font-weight: 600; }
+.dojo-clip-figure { margin: .5rem 0; }
+.dojo-clip { width: 100%; max-width: 480px; border-radius: 8px; display: block; image-rendering: auto; }
