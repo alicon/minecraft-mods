@@ -1,0 +1,37 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from world_variety import fresh_seed, gate_roster, record_world, seed_profiles
+
+
+class WorldVarietyTests(unittest.TestCase):
+    def test_gate_rotation_stays_matched_through_retries(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            definitions = {'S0-adopt': {'id': 'S0-adopt', 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+            names = list(definitions)
+            manifest = root / 'selection.json'
+            first, identity = gate_roster(root, definitions, names, 'linux', 'base', 'candidate-a', manifest=manifest)
+            self.assertEqual((first, identity), gate_roster(root, definitions, names, 'linux', 'base', 'candidate-a',
+                                                             manifest=manifest))
+            second, _ = gate_roster(root, definitions, names, 'linux', 'base', 'candidate-b')
+            self.assertNotEqual(first, second)
+            self.assertEqual(len({seed_profiles()[start[1]]['group'] for start in first[names[0]]}), 10)
+
+    def test_exploration_draws_from_undersampled_and_unseen_biomes(self):
+        worlds = list(seed_profiles().values())
+        preferred = next(row for row in worlds if row['group'] == 'dark-forest')
+        counts = {row['biome']: 5 for row in worlds}
+        counts[preferred['biome']] = 0
+        used = {row['seed'] for row in worlds
+                if row['biome'] == preferred['biome'] and row != preferred}
+        self.assertEqual(fresh_seed(used, counts), preferred['seed'])
+
+    def test_native_spawn_wins_over_seed_prediction(self):
+        with TemporaryDirectory() as scratch:
+            report = Path(scratch)
+            (report / 'game.log').write_text('Expedition start biome: minecraft:dark_forest\n')
+            result = record_world({'report': scratch}, next(iter(seed_profiles())))
+            self.assertEqual(result['spawn_biome'], 'minecraft:dark_forest')
+            self.assertEqual(result['biome_source'], 'native')

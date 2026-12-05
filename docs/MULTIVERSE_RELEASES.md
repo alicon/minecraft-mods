@@ -27,6 +27,8 @@ Both Java gate arms use the same thought HUD setting. The receipt records the se
 
 In-game chat, overlays, HUD feedback, and narration are eligible gameplay bets. A bot or adviser can use those signals as part of the candidate. Match fixtures and shared launch settings across both arms, preserve each revision’s implementation, and judge the candidate on the benchmark scoreboard.
 
+A gate comparison pins one rotating roster for both arms and for retries. Generated and staged starts draw from the public world pool. An archived stage rotates when additional matching saves exist. The frozen production baseline remains the scoreboard’s comparable control. Java receipts record the native start biome when the launcher reports it.
+
 Both gate arms use the Baritone goal and path display policy. Native reports record the actual settings when Baritone is loaded. The gate reuses completed results under matching conditions. It takes a first look at five matched starts per arm, beginning with declared segment claims. A decisive regression can end the gate there. A decisive pass covers every in-scope segment and the existing held-out cohort when installed. Close results continue to the full cohort. The knowledge store records the exact decision and receipt path.
 
     python3 tools/mushroom-bench/bench.py gate --host <mac|windows> --candidate <candidate-sha> --base <production-sha> --issue <issue>
