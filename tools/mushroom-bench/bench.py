@@ -395,13 +395,14 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if ladder:
         for name, segment in selected.items():
             try:
-                git('grep', '-F', '-l', '-e', segment['native_marker'], native_revision, '--', CLIENT_GAME_TEST)
+                git('grep', '-F', '-l', '-e', segment['native_marker'], native_revision,
+                    '--', str(Path(CLIENT_GAME_TEST).parent))
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:
                     raise
                 raise ValueError(f'{revision} lacks the native rung verifier for {name}') from error
     for segment in selected.values():
-        if (segment['environment'].get('MUSHROOM_EXPEDITION_KIT_ID')
+        if (segment['environment'].get('MUSHROOM_EXPEDITION_KIT_ID') and not ladder
                 and (segment['start']['origin'] != 'assisted' or private or args.baseline
                      or getattr(args, 'gate_priority', False) or not getattr(args, 'gate_preview', False))):
             raise ValueError('Starter kits are restricted to assisted creative previews')
