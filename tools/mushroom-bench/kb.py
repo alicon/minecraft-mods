@@ -150,12 +150,19 @@ def insert_run(db, run):
 
 
 def record_creative(database, scenario, paths):
+    from creative_recurrence import MAC_JAVA, REPLAY_ADAPTER, fixture_for, generated_case
+
     catalog = read_json(SCENARIO_CATALOG)
     case = next((row for row in catalog['cases'] if row['id'] == scenario and 'creative' in row), None)
-    lane = case['lanes'].get('Mac · Java') if case else None
+    home = database.resolve().parent.parent
+    case = case or generated_case(home, scenario)
+    lane = case['lanes'].get(MAC_JAVA) if case else None
     if not lane or not lane['adapter'].startswith('java:'):
         raise ValueError(f'{scenario} has no Mac Java creative adapter')
     stage = lane['adapter'].removeprefix('java:')
+    if lane['adapter'] == REPLAY_ADAPTER:
+        _, metadata = fixture_for(home, scenario)
+        stage = metadata['stage']
     scenario_sha = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
     reports = []
     for path in paths:
