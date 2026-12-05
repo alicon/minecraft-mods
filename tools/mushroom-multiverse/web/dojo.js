@@ -2,7 +2,13 @@
 const BELT_COLORS = {
   white: "#f4f4f4", yellow: "#f5d90a", orange: "#f08c00", green: "#2f9e44", blue: "#1c7ed6", brown: "#8b5a2b", black: "#111",
 };
-const DRILL_NAMES = { walk: "Walk to the marker", log: "Collect a log", survive: "Survive the night" };
+const DRILL_NAMES = {
+  walk: "Walk to the marker",
+  log: "Collect a log",
+  "reach-log": "Reach a log",
+  survive: "Eat and retreat",
+  parkour: "Parkour and agility",
+};
 
 function heat(t) {
   if (t >= 0.66) return "🔥🔥🔥";
@@ -14,6 +20,8 @@ function heat(t) {
 function outcome(row) {
   if (row.reached !== undefined) return row.reached ? "reached" : "missed";
   if (row.collected !== undefined) return row.collected ? "got a log" : (row.reason ?? "no log");
+  if (row.cleared !== undefined) return `${row.cleared}/${row.total} obstacles · ${row.falls} falls · ${(row.ticks / 20).toFixed(1)}s`;
+  if (row.completed !== undefined) return row.completed ? "completed" : "still learning";
   if (row.survived !== undefined) return row.survived ? "survived" : "died";
   return "";
 }
@@ -21,26 +29,95 @@ function outcome(row) {
 export function createDojo({ el, api }) {
   const status = el("p", { class: "muted", role: "status" }, "Loading the dojo…");
   const grid = el("div", { class: "dojo-grid" });
+  const liveGrid = el("div", { class: "dojo-grid dojo-live-grid" });
+  const reelGrid = el("div", { class: "dojo-grid dojo-reel" });
+  const thermostatLine = el("p", { class: "muted" });
+  const belts = el("details", { class: "dojo-curriculum" });
+  const chart = el("div", {});
+  belts.append(el("summary", {}, "Curriculum belts by skill"), chart);
   const element = el("section", { class: "dojo" },
     el("div", { class: "heading-row" }, el("h2", {}, "Skill dojo"),
       el("span", { class: "muted" }, "Short drills, annealed: hot chains try bold strategies, cold chains polish winners.")),
-    grid, status);
+    thermostatLine, liveGrid, reelGrid, belts, grid, status);
   let closed = false;
   let timer;
+  let liveRequest;
+  let liveRows = [];
+  let cameraView;
+
+  function renderCurriculum(rows) {
+    const groups = Map.groupBy(rows, row => row.group);
+    const sections = [];
+    for (const [group, skills] of groups) {
+      const list = el("ul", {});
+      for (const skill of skills) {
+        const item = el("li", {}, el("strong", {}, skill.title), " · ");
+        if (!skill.lanes.length) item.append("Unmeasured");
+        for (const lane of skill.lanes) {
+          item.append(el("span", { class: "dojo-belt", style: `background:${BELT_COLORS[lane.belt]}` }),
+            ` ${lane.platform} ${lane.belt} L${lane.level}${lane.mastered ? ` (mastered L${lane.mastered})` : ""} `);
+        }
+        list.append(item);
+      }
+      sections.push(el("section", {}, el("h3", {}, group[0].toUpperCase() + group.slice(1)), list));
+    }
+    chart.replaceChildren(...sections);
+  }
+
+  function chainRows(chains) {
+    const ordered = [...(chains ?? [])].sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.improvements - a.improvements);
+    return ordered.map((chain, index) => el("li", { class: "dojo-racer" },
+      el("strong", {}, `${index + 1}. ${chain.name}`),
+      el("meter", { min: 0, max: 1, value: chain.temperature, "aria-label": `${chain.name} temperature` }),
+      el("span", {}, `${heat(chain.temperature)} T=${chain.temperature.toFixed(2)}`),
+      el("span", { class: "muted" },
+        `${chain.score == null ? "score pending" : chain.score.toFixed(1) + " pts"} · ${chain.improvements} gains`
+        + (chain.accept_rate == null ? "" : ` · ${Math.round(chain.accept_rate * 100)}% accepted`))));
+  }
+
+  function liveCard(view) {
+    const drill = view.dojo;
+    const belt = BELT_COLORS[drill.belt] ?? BELT_COLORS.white;
+    const opened = cameraView === view.id && view.frame_available;
+    const toggle = view.frame_available ? el("button", { type: "button" }, opened ? "Hide camera" : "Show camera") : "";
+    if (toggle) toggle.addEventListener("click", () => {
+      cameraView = opened ? null : view.id;
+      renderLive(liveRows, true);
+    });
+    return el("article", { class: "dojo-card dojo-live", style: `--dojo-belt-color:${belt}` },
+      el("header", {}, el("span", { class: "dojo-online", title: "Live" }),
+        el("h3", {}, view.title), el("span", { class: "muted" }, view.platform)),
+      el("p", { class: "dojo-live-progress" }, drill.progress),
+      el("p", {}, view.thinking || "Awaiting the next try"),
+      drill.banner ? el("strong", { class: "dojo-record" }, drill.banner) : "",
+      opened ? el("img", { class: "dojo-clip", loading: "lazy", alt: `Live ${view.title} on ${view.platform}`,
+        src: `api/live-views/${encodeURIComponent(view.id)}/frame?sample=${Math.floor(Date.now() / 10_000)}` }) : "",
+      el("footer", {}, el("span", { class: "dojo-belt", style: `background:${belt}` }),
+        ` ${drill.belt} belt · ${drill.arena || ''} `,
+        toggle));
+  }
+
+  function portfolioCard(portfolio) {
+    let best = "best pending";
+    if (portfolio.best_score != null) best = `best ${portfolio.best_score}` + (portfolio.best_level ? ` at L${portfolio.best_level}` : "");
+    else if (portfolio.provisional_score != null) best = `best so far ${portfolio.provisional_score.toFixed(1)} (early sample)`;
+    return el("section", {},
+      el("h4", {}, `${portfolio.platform === "mac" ? "Mac" : "Linux"}${portfolio.preview ? " preview" : ""}`),
+      el("p", { class: "muted" }, `${portfolio.belt} belt · level ${portfolio.level} · ${best}`),
+      el("ol", { class: "dojo-chains", "aria-label": "Annealing chain leaderboard" }, ...chainRows(portfolio.chains)));
+  }
 
   function card(drill) {
     const beltColor = BELT_COLORS[drill.belt ?? "white"];
     const best = drill.best_score == null ? "best pending (needs 12 tries)"
       : `best ${drill.best_score} over ${drill.best_samples} tries`;
-    const chains = (drill.chains ?? []).map(chain => el("li", {},
-      el("strong", {}, chain.name), ` ${heat(chain.temperature)} T=${chain.temperature.toFixed(2)}`,
-      el("span", { class: "muted" }, ` · ${chain.rounds} rounds · ${chain.improvements} wins`)));
+    const chains = chainRows(drill.chains);
     const tries = (drill.recent ?? []).map(row => el("li", {},
       el("span", { class: "dojo-score" }, String(row.score ?? "–")), " ",
       outcome(row), " · ", (row.biome ?? "").replace("minecraft:", "").replaceAll("_", " "),
       row.arm ? el("span", { class: "muted" }, ` · ${row.arm}`) : ""));
     const confirm = (drill.confirmations ?? [])[0];
-    const clip = drill.clip ? clipPlayer(drill) : "";
+    const clip = drill.clip ? clipPlayer(drill.clip, drill.drill) : "";
     return el("article", { class: "dojo-card" },
       el("header", {},
         el("span", { class: "dojo-belt", style: `background:${beltColor}`, title: `${drill.belt ?? "white"} belt` }),
@@ -54,44 +131,105 @@ export function createDojo({ el, api }) {
         + (confirm.p != null ? `, p=${Number(confirm.p).toExponential(1)}` : "")
         + `, ${confirm.n}/${confirm.minPairs ?? 20} pairs)`) : "",
       clip,
-      chains.length ? el("ul", { class: "dojo-chains", "aria-label": "Annealing chains" }, ...chains) : "",
+      ...(drill.portfolios ?? []).map(portfolioCard),
+      chains.length ? el("ol", { class: "dojo-chains", "aria-label": "Annealing chain leaderboard" }, ...chains) : "",
       el("ul", { class: "dojo-tries", "aria-label": "Latest tries" }, ...tries));
   }
 
-  // The best try so far, played as a flipbook of the frames recorded during it.
-  const players = new Set();
+  const players = new Map();
+  const progress = new Map();
   let shown = "";
-  function clipPlayer(drill) {
-    const { clip } = drill;
-    const src = frame => `/api/qa/dojo/clip-frame?drill=${encodeURIComponent(drill.drill)}&frame=${encodeURIComponent(frame)}`;
-    const image = el("img", { class: "dojo-clip", src: src(clip.frames[0]),
-      alt: `Best try: score ${clip.score}, ${outcome(clip)} in ${(clip.biome ?? "").replace("minecraft:", "")}` });
-    let index = 0;
-    const timer = setInterval(() => {
-      index = (index + 1) % clip.frames.length;
-      image.src = src(clip.frames[index]);
-    }, Math.max(150, clip.frameMs ?? 400));
-    players.add(timer);
-    return el("figure", { class: "dojo-clip-figure" }, image,
-      el("figcaption", { class: "muted" }, `Best try · score ${clip.score} · ${outcome(clip)} · ${clip.frames.length} frames`));
+  let shownReel = "";
+  let shownLive = "";
+
+  function clipPlayer(clip, drill) {
+    const key = clip.day ? `dojo-${drill}-${clip.day}-${clip.kind}` : `dojo-best-${drill}`;
+    const src = frame => {
+      const query = new URLSearchParams({ drill, frame });
+      if (clip.day) { query.set("day", clip.day); query.set("kind", clip.kind); }
+      return `api/qa/dojo/clip-frame?${query}`;
+    };
+    const caption = { best: "Best of the day", fall: "Fall", creeper: "Creeper blowup", lava: "Lava encounter" }[clip.kind]
+      ?? "Best-ever replay";
+    let index = progress.get(key) ?? 0;
+    const image = el("img", { class: "dojo-clip", src: src(clip.frames[index % clip.frames.length]),
+      loading: "lazy", alt: `${caption}, ${DRILL_NAMES[drill] ?? drill.replaceAll("-", " ")}` });
+    const play = el("button", { type: "button" }, "Play replay");
+    const record = () => {
+      const id = setInterval(() => {
+        index = (index + 1) % clip.frames.length;
+        progress.set(key, index);
+        image.src = src(clip.frames[index]);
+      }, Math.max(400, clip.frameMs ?? 600));
+      players.set(key, id);
+      play.textContent = "Pause replay";
+    };
+    play.addEventListener("click", () => {
+      if (!players.has(key)) return record();
+      clearInterval(players.get(key));
+      players.delete(key);
+      play.textContent = "Play replay";
+    });
+    return el("figure", { class: "dojo-clip-figure", id: key }, image,
+      el("figcaption", {}, el("strong", {}, caption),
+        ` · ${DRILL_NAMES[drill] ?? drill.replaceAll("-", " ")} · ${clip.score ?? "–"} pts`,
+        clip.day ? ` · ${clip.day}` : "", typeof clip.caption === "string" ? el("p", {}, `“${clip.caption}”`) : null, play));
   }
 
-  function stopPlayers() {
-    for (const timer of players) clearInterval(timer);
-    players.clear();
+  function stopPlayers(prefix) {
+    for (const [key, timer] of players) {
+      if (!prefix || key.startsWith(prefix)) {
+        clearInterval(timer);
+        players.delete(key);
+      }
+    }
+  }
+
+  function renderLive(rows, force = false) {
+    liveRows = rows;
+    const signature = JSON.stringify([rows, cameraView, cameraView ? Math.floor(Date.now() / 10_000) : null]);
+    if (!force && signature === shownLive) return;
+    shownLive = signature;
+    liveGrid.replaceChildren(...rows.map(liveCard));
+  }
+
+  function renderReel(rows) {
+    const signature = JSON.stringify(rows);
+    if (signature === shownReel) return;
+    shownReel = signature;
+    for (const [key, timer] of players) if (!key.startsWith("dojo-best-")) {
+      clearInterval(timer);
+      players.delete(key);
+    }
+    reelGrid.replaceChildren(...(rows.length
+      ? [el("h3", {}, "Highlight reel"), ...rows.map(row => clipPlayer(row, row.drill))]
+      : []));
+    if (location.hash.startsWith("#dojo-")) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
 
   async function refresh() {
     if (closed) return;
+    if (!liveRequest) {
+      liveRequest = api("live-views").then(({ views }) => {
+        if (!closed) renderLive((views ?? []).filter(view => view.dojo));
+      }).catch(() => {}).finally(() => { liveRequest = null; });
+    }
     try {
-      const { drills } = await api("qa/dojo");
+      const key = location.hash.startsWith("#dojo-") ? location.hash.slice(1) : "";
+      const { drills, curriculum, thermostat, highlights } =
+        await api(key ? `qa/dojo?highlight=${encodeURIComponent(key)}` : "qa/dojo");
+      renderCurriculum(curriculum ?? []);
+      thermostatLine.textContent = thermostat?.temperature == null ? ""
+        : `System thermostat T=${thermostat.temperature.toFixed(2)}`
+          + (thermostat.entropy == null ? "" : ` · exploration ${thermostat.entropy.toFixed(2)}`);
       if (closed) return;
-      // Rebuild only on change, so a playing clip isn't restarted every refresh.
-      const signature = JSON.stringify(drills);
+      renderReel(highlights ?? []);
+      const archived = drills.map(({ live, ...rest }) => rest);
+      const signature = JSON.stringify(archived);
       if (signature !== shown) {
         shown = signature;
-        stopPlayers();
-        grid.replaceChildren(...drills.map(card));
+        stopPlayers("dojo-best-");
+        grid.replaceChildren(...archived.map(card));
       }
       status.textContent = drills.length ? `Updated ${new Date().toLocaleTimeString()}` : "No dojo drills have run yet.";
     } catch (error) {
@@ -101,5 +239,5 @@ export function createDojo({ el, api }) {
   }
 
   refresh();
-  return { element, dispose() { closed = true; clearTimeout(timer); stopPlayers(); } };
+  return { element, dispose() { closed = true; clearTimeout(timer); stopRemovedPlayers(); } };
 }

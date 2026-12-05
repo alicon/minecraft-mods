@@ -81,6 +81,7 @@ if ($assisted) {
         "mode=$campaignMode", "stage=$env:MUSHROOM_EXPEDITION_STAGE", "reason=$env:MUSHROOM_EXPEDITION_RECOVERY_REASON", "drill=$drill"
     )
 }
+[IO.File]::AppendAllText((Join-Path $run 'campaign-launch'), "chat_debug=$(if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -eq '0') { '0' } else { '1' })`r`n")
 
 $client = $null
 $controller = $null
@@ -116,6 +117,7 @@ try {
             Write-Warning "Could not start the expedition debug view. See $run"
         }
         if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -ne '0') {
+            if ($env:MUSHROOM_EXPEDITION_NARRATOR_MODEL) { $env:OPENROUTER_API_KEY = $key }
             try {
                 $chat = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-chat-debug.mjs', ('"{0}"' -f $run) `
                     -WorkingDirectory $root -NoNewWindow -PassThru `
@@ -123,11 +125,17 @@ try {
                     -RedirectStandardError (Join-Path $run 'chat-debug-stderr.log')
             } catch {
                 Write-Warning "Could not start expedition chat. See $run"
+            } finally {
+                Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
             }
         }
         $env:OPENROUTER_API_KEY = $key
         try {
-            if ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
+            if ($env:MUSHROOM_EXPEDITION_STAGE -eq 'dojo') {
+                $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/dojo.mjs' `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log')
+            } elseif ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
                 $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-live-controller.mjs' `
                     -WorkingDirectory $root -NoNewWindow -PassThru
             } else {

@@ -160,6 +160,9 @@ else
     > "$expedition_report/campaign-launch"
 fi
 
+expedition_chat_debug="${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}"
+printf 'chat_debug=%s\n' "$expedition_chat_debug" >> "$expedition_report/campaign-launch"
+
 expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"
 printf '%s' "$expedition_owner" > "$expedition_owner_file"
@@ -178,7 +181,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
-  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
+  if [ "$expedition_chat_debug" != 0 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
       > "$expedition_report/chat-debug.log" 2>&1 &
     expedition_chat=$!
@@ -221,6 +224,11 @@ fi
 expedition_native_status=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   expedition_native_status=$(cat "$MUSHROOM_EXPEDITION_STATUS")
+fi
+if [ "${MUSHROOM_POSTMORTEM_BENCH:-0}" != 1 ] && [ -s "$expedition_report/actions.jsonl" ] &&
+  [ -f tools/mushroom-bench/postmortem.py ] && command -v python3 >/dev/null 2>&1; then
+  python3 tools/mushroom-bench/postmortem.py "$expedition_report" --write \
+    > "$expedition_report/postmortem.log" 2>&1 || true
 fi
 expedition_controller_failed=0
 if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \

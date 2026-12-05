@@ -1,12 +1,14 @@
 """Owner-only Java live frames through the native playtest screenshot inbox."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from threading import Lock
 import time
 from uuid import uuid4
@@ -44,9 +46,20 @@ class LiveView:
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark", "creative": "Creative scenario"}.get(self.stage, "Survival campaign")
         lines = self.debug_lines()
         decision = next((line.removeprefix("Decision · ") for line in lines if line.startswith("Decision · ")), None)
+        spoken = next((line for line in lines if line.startswith(('Avatar · ', 'Mushroom · '))), None)
+        thinking = spoken or decision
+        dojo = None
+        if lines and (match := re.fullmatch(r"Dojo · ([a-z-]{2,24}) · (.+) · ([a-z]+) belt", lines[0])):
+            drill, title, belt = match.groups()
+            banner = next((line.split(' · ', 1)[0] for line in lines
+                           if line.startswith(('NEW RECORD', 'LEVEL ')) or re.match(r'^[A-Z]+ BELT · ', line)), None)
+            dojo = {'drill': drill, 'belt': belt, 'banner': banner,
+                    'progress': lines[1] if len(lines) > 1 else '', 'arena': lines[3] if len(lines) > 3 else ''}
+            if banner:
+                thinking = f'{banner} · {thinking or "Dojo"}'
         return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
                 "frame_available": self.frame_available, "debug_lines": lines,
-                **({"thinking": decision} if decision else {})}
+                **({"thinking": thinking} if thinking else {}), **({"dojo": dojo} if dojo else {})}
 
     def debug_lines(self):
         if self.remote_run:
@@ -60,7 +73,7 @@ class LiveView:
             if len(data) > 2048:
                 return []
             lines = json.loads(data)
-            if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+            if isinstance(lines, list) and len(lines) <= 5 and all(isinstance(line, str) for line in lines):
                 return lines
         except (OSError, ValueError):
             pass
@@ -86,7 +99,7 @@ def _fresh_report(report, now, allow_assisted, benchmark=False, creative=False):
         stage = setup.get('stage')
         frame_available = True
         if benchmark and (report / 'debug-view.json').is_file():
-            stage = 'creative' if creative else 'benchmark'
+            stage = 'dojo' if stage == 'dojo' else 'creative' if creative else 'benchmark'
             frame_available = (not (report.parent / '.mushroom-text-only').is_file()
                                and ((report / 'live-view-enabled').is_file()
                                     or (report / 'restored-checkpoint.json').is_file()))
@@ -106,7 +119,7 @@ def _remote_benchmark(projection, now, run_pattern, host):
             return None
         data = json.loads(projection.read_text(encoding="utf-8"))
         run, lines = data["run"], data["lines"]
-        if run_pattern.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
+        if run_pattern.fullmatch(run) and isinstance(lines, list) and len(lines) <= 5 and all(
                 isinstance(line, str) for line in lines):
             return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines),
                             data.get("frame_available") is True, host=host)
@@ -166,6 +179,22 @@ def windows_on_demand(qa_home, pool=None, *, config=None):
     if pool is None:
         pool = _pool_document(qa_home, 'pool-state.json')
     return (pool.get('windows') or {}).get('reason') == 'booted on demand'
+
+
+def fleet_health(qa_home):
+    """Only expose aggregate measures. Held-out seeds and report paths stay in the knowledge store."""
+    database = (qa_home / 'knowledge/knowledge.sqlite3').resolve()
+    if not database.is_file():
+        return []
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
+            rows = db.execute("""SELECT host, sum(dumb_seconds), sum(span_seconds), count(*)
+                FROM run_postmortem WHERE julianday(finished_at) >= julianday('now', '-1 hour')
+                    AND (segment GLOB 'S[0-8]-*' OR segment='expedition') GROUP BY host""")
+            return [{'host': host, 'dumb_seconds_per_hour': round(3600 * dumb / span), 'runs': runs}
+                    for host, dumb, span, runs in rows if span]
+    except sqlite3.Error:
+        return []
 
 
 def fleet_hosts(qa_home, now=None):

@@ -20,7 +20,10 @@ from thermostat import CAP
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ('tools/mushroom-bench/', 'tools/mushroom-pool/', 'tools/mushroom-release/',
-             'tools/mushroom-qa/', 'docs/MUSHROOM_QA_TASTE.md', '.github/')
+             'tools/mushroom-qa/', 'tools/mushroom-dojo/', 'tools/playtest-harness/src/dojo',
+             'docs/MUSHROOM_QA_TASTE.md', '.github/')
+DOJO_FIXTURES = frozenset(('ExpeditionDojoClientScenario.java', 'ExpeditionDojoLesson.java',
+                           'ExpeditionParkourCourse.java'))
 
 
 def command(repo, *args, timeout=120, capture=False, env=None):
@@ -92,6 +95,15 @@ def start_workers(home, repo):
             subprocess.Popen([sys.executable, '-B', str(Path(__file__)), str(home), str(repo), str(row['issue'])],
                              cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         started.append(row['issue'])
+    from datetime import datetime, timezone
+    from dojo_jobs import queue_practice
+
+    busy = {row['lane'] for row in rows if row['state'] in ('building', 'gating', 'passed')}
+    try:
+        with writer(home / KNOWLEDGE_DATABASE) as db:
+            queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f'Dojo practice dispatch is pending: {error}', file=sys.stderr)
     return started
 
 
@@ -135,7 +147,7 @@ def focused_tests(worktree, home):
     changed = git(worktree, 'diff', '--cached', '--name-only', '--no-renames').splitlines()
     if not changed:
         raise ValueError('The builder produced no candidate changes')
-    if any(path.startswith(PROTECTED) or Path(path).name in ('AGENTS.md', 'review.py')
+    if any(path.startswith(PROTECTED) or Path(path).name in {'AGENTS.md', 'review.py', *DOJO_FIXTURES}
            or path.endswith(('.plist', '.service')) for path in changed):
         raise ValueError('The candidate changed an approval-gated file or the measurement path')
     git(worktree, 'diff', '--cached', '--check')
@@ -239,6 +251,9 @@ def worker(home, repo, issue):
                                "WHERE issue=? AND state='passed'", (now(), issue))
             if row['lane'] == 'linux':
                 prepare_linux(home, repo, row['base'], candidate)
+            from dojo_jobs import matched_drills
+
+            dojo_proof = matched_drills(home, row, candidate, directory)
             walking = []
             if row.get('profile_path'):
                 artifact = Path(row['profile_path'])
@@ -247,7 +262,7 @@ def worker(home, repo, issue):
                 walking = ['--candidate-baritone-jar', str(artifact)]
             args = [sys.executable, str(ROOT / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
                     'gate', '--host', row['lane'], '--candidate', candidate, '--base', row['base'],
-                    '--slot-wait', '3600', '--issue', str(issue), *declared, *walking]
+                    '--slot-wait', '3600', '--issue', str(issue), *declared, *walking, *dojo_proof]
             env = {**os.environ, 'GH_TOKEN': github_client(home).token}
             subprocess.run(args, cwd=repo, check=False, stdin=subprocess.DEVNULL, env=env)
             state = current(home, issue)

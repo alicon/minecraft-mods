@@ -5,11 +5,12 @@ Read `docs/ENGINEERING.md`, `docs/TESTING.md`, and the relevant mod's documentat
 before changing gameplay or the testing harness. Follow the shared communication
 contract at `/Users/abellicon/.agents/skills/human-communication/references/voice-contract.md`.
 
-## Mushroom QA principles
+## Principles
 
 Treat the user's examples as instances of a general rule. Before building,
-name the rule and the simplest heuristic that enforces it. Apply it across
-the relevant lanes. Prefer one score term or scheduling weight over a new subsystem.
+name the rule and the simplest heuristic that enforces it. Apply that
+heuristic wherever the rule applies in this repository. Prefer one score
+term or weight over a new subsystem.
 
 1. **Spend runs where you learn something.** Fade tests with consistently
    passing or failing outcomes. Bring them back when a relevant change affects
@@ -21,7 +22,7 @@ the relevant lanes. Prefer one score term or scheduling weight over a new subsys
 4. **Notice and react.** When the bot gets stuck or repeats itself, increase
    exploration and try a different approach (#311).
 5. **Fun counts.** Build and test the companion features Noelle would enjoy
-   (#322). Beating the dragon remains a goal.
+   (#322). Beating the dragon remains the Survival campaign goal.
 6. **Stand on giants.** Check existing tools and research before building.
    Start with relevant work such as Baritone, Mineflayer, and the Gemini
    Minecraft paper.

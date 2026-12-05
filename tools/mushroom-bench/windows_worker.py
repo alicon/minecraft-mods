@@ -288,7 +288,7 @@ def publish_debug_view(path, receipt, raw, capture_available):
         return
     with suppress(OSError, ValueError):
         lines = json.loads(raw)
-        if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+        if isinstance(lines, list) and len(lines) <= 5 and all(isinstance(line, str) for line in lines):
             write_json(path, {'run': report.rsplit('\\', 1)[-1], 'lines': lines,
                               'frame_available': capture_available is True})
 

@@ -33,6 +33,7 @@ CYCLE_MIN_REPEATS = 3
 ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
+VERSION = 2
 
 
 def instant(value):
@@ -123,7 +124,11 @@ def idle_stretches(rows):
     last = None
     for row in rows:
         position = position_of(row)
-        active = row['action'] in ACTIVE
+        observation = observation_of(row)
+        player = observation.get('player')
+        actor = player if isinstance(player, dict) else observation
+        sleeping = actor.get('sleeping') is True or actor.get('screen') == 'InBedChatScreen'
+        active = sleeping or row['action'] in ACTIVE
         moved = position is not None and origin is not None and math.dist(position, origin) > IDLE_RADIUS
         if active or moved:
             if anchor and last and last['t'] - anchor['t'] >= IDLE_SECONDS:
@@ -227,7 +232,7 @@ def review(path):
     rows = read_rows(actions)
     hits = [f for f in idle_stretches(rows) + cycles(rows) + list(hollow_arrivals(rows))
             if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS]
-    return {'run': actions.parent.name, 'actions': len(rows),
+    return {'version': VERSION, 'run': actions.parent.name, 'actions': len(rows),
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
             'findings': dedupe(hits)}
