@@ -306,7 +306,7 @@ async function combat(action, arena, player, params, memory) {
       [memory.index++ % 2 ? 'left' : 'right']: true, ticks: params.strafeTicks });
   }
   if (params.useShield && threat.distance <= 9) {
-    await action('look', { atEntity: threat.id });
+    await action('look', { entityId: threat.id });
     if (arena.drill === 'skeleton') {
       await hold(action, 'minecraft:stone_sword');
       await action('use_item', { ticks: 8 });
@@ -314,10 +314,10 @@ async function combat(action, arena, player, params, memory) {
     } else await action('use_item', { ticks: 5 });
   }
   if (arena.drill === 'shield') {
-    await action('look', { atEntity: threat.id });
+    await action('look', { entityId: threat.id });
     await action('use_item', { ticks: 25 });
   } else if (arena.drill === 'skeleton') {
-    await action('look', { atEntity: threat.id });
+    await action('look', { entityId: threat.id });
     await action('use_item', { ticks: Math.max(20, params.attackTicks + 8) });
   } else if (threat.distance <= 3.1) {
     await action('attack_entity', { entityId: threat.id });
