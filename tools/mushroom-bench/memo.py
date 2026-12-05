@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from math import prod
@@ -15,11 +16,14 @@ from uuid import UUID
 
 from bench import benchmark_host_receipts, production_pin
 from convergence_filing import github_client, post_memo
+from display_profile import display_runtime
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
+from information_value import samples
+from java_information import java_build
+from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from plateau import LAST_REVIEW, SEGMENTS, utc
-from regression_guards import END_ENTRY
 
 
 def reference(root, path):
@@ -42,8 +46,11 @@ def measured_pin(qa_home, pin, names, at, host='mac'):
         row = benchmark_host_receipts(path, path.stem).get(host, {})
         stamp = row.get('at')
         side = next((arm for arm in ('candidate', 'base') if row.get(arm) == pin), None)
+        omitted = gate_omissions(row)
+        expected = set(names) - omitted
         if (not side or row.get('verdict') != 'PASS' or row.get('tick_rate') != 20 or not stamp
-                or utc(stamp) > at or row.get('invalid_segments') or set(row.get('segments', {})) != set(names)):
+                or utc(stamp) > at or row.get('invalid_segments') or not expected
+                or set(row.get('segments', {})) != expected):
             continue
         if row.get('world_pool'):
             continue  # Rotating comparisons have their own scoreboard.
@@ -61,12 +68,13 @@ def measured_pin(qa_home, pin, names, at, host='mac'):
                         and value[1] > 0 and segment['k'] >= 10):
                     scores[name] = value
             source.append(reference(qa_home, matches[0]))
-        if set(scores) != set(names):
+        if set(scores) != expected:
             continue
         if newest is None or utc(stamp) > utc(newest['measurement_at']):
             adapter = row.get('fixture_adapter') or {}
             baritone = row.get('baritone_sha256') or {}
-            newest = {'segments': {name: scores[name] for name in names}, 'measurement_at': stamp,
+            newest = {'segments': {name: scores.get(name) for name in names}, 'measurement_at': stamp,
+                      'omitted_regression_guards': sorted(omitted),
                       'cohort': [host, row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
                                  baritone.get(side), adapter.get('diff_sha256')],
                       'result': reference(qa_home, path), 'attempts': source}
@@ -87,7 +95,7 @@ def frozen_score(qa_home, pin, at, host='mac'):
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
         omitted = result.get('omitted_regression_guards', [])
-        if omitted not in ([], [END_ENTRY]):
+        if not isinstance(omitted, list) or not set(omitted) < set(names):
             continue
         expected = set(names) - set(omitted)
         linux = result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
@@ -162,6 +170,25 @@ def knowledge_facts(database, pin, since, until):
     if improvement:
         facts['improvement'] = improvement
     return facts
+
+
+def weekly_java_weights(home, mac_pin, at):
+    names = [row['id'] for row in read_json(SEGMENTS)]
+    result = {}
+    with samples(home) as db:
+        for host in ('mac', 'linux'):
+            evidence = JavaEvidence(db, host, at.timestamp())
+            if not evidence.by_stage:
+                continue
+            try:
+                pin = mac_pin if host == 'mac' else production_pin(home, host)
+                version = java_build(pin, '')[2]
+                runtime = display_runtime(ROOT, pin)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            result[host] = {name: asdict(value) | {'faded': value.faded}
+                            for name, value in evidence.stages(runtime, names, version).items()}
+    return result
 
 
 def promotion(qa_home, pin, since, until):
@@ -267,6 +294,13 @@ def render(qa_home, facts):
     if scheduling := facts.get('scheduling'):
         lines.append(f'Runs spent on settled scenarios {scheduling["settled_runs"]} · '
                      f'{scheduling["declared_exceptions"]} declared · {scheduling["waste"]} unplanned')
+    for host, weights in facts.get('java_weights', {}).items():
+        scores = ' · '.join(f'{name.split("-", 1)[0]} {row["weight"]:.2f}'
+                            + ('↓' if row['faded'] else '↑' if row['churn'] else '')
+                            for name, row in weights.items())
+        lines.append(f'**{host.title()} test weights** {scores}')
+    if facts.get('java_weights'):
+        lines[-1] += ' · ↓ faded, ↑ changed'
     lines += ['', '**Structural bets**']
     if improvement:
         for row in improvement['bets']:
@@ -316,6 +350,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'score': frozen_score(qa_home, pin, at),
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
+                     'java_weights': weekly_java_weights(qa_home, pin, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
             if facts.get('improvement'):
                 try:
