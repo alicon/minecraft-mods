@@ -2,6 +2,19 @@
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
 import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 
+const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
+const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
+
+/** Breaks a soft blocking block and the one above it (head room), so the walk can tunnel straight on. */
+export async function digThrough(action, result) {
+  const match = BLOCKED_AT.exec(String(result?.reason ?? ''));
+  if (!match || !SOFT.test(match[1])) return false;
+  const [x, y, z] = match.slice(2).map(Number);
+  const broken = (await action('break_block', { pos: [x, y, z], maxTicks: 30 }))?.broken;
+  if (broken) await action('break_block', { pos: [x, y + 1, z], maxTicks: 30 }).catch(() => null);
+  return Boolean(broken);
+}
+
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
   preTurn: false, // turn the camera to face the goal before each walking segment
@@ -9,7 +22,7 @@ export const PRODUCTION_WALK = Object.freeze({
   pitch: 4,
   stopDistance: 0.3,
   waypointSpacing: 0, // 0 = walk straight at the marker, otherwise aim at a point this far along the line
-  unstuck: 'none', // none | jump | sidestep | both
+  unstuck: 'none', // none | jump | sidestep | both | dig | detour | dig_or_detour
   stuckSegments: 2,
 });
 
@@ -19,7 +32,7 @@ export const WALK_SPACE = Object.freeze({
   pitch: { type: 'int', min: -10, max: 30 },
   stopDistance: { type: 'float', min: 0.2, max: 1.4 },
   waypointSpacing: { type: 'int', min: 0, max: 16 },
-  unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both'] },
+  unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both', 'dig', 'detour', 'dig_or_detour'] },
   stuckSegments: { type: 'int', min: 1, max: 5 },
 });
 
@@ -69,6 +82,8 @@ export async function walkTry(action, arena, params) {
   let stuck = 0;
   let segments = 0;
   let unstuckUsed = 0;
+  let digs = 0;
+  let detours = 0;
   let lastResult;
   const stuckReasons = {};
   while (pose.gameTime - begin < TRY_TICKS && !arrived(pose, target)) {
@@ -104,6 +119,19 @@ export async function walkTry(action, arena, params) {
       unstuckUsed++;
       const toward = headingTo(after.position, target);
       if (params.unstuck === 'jump' || params.unstuck === 'both') await hopToward(action, after.position, target);
+      let dug = false;
+      if (params.unstuck === 'dig' || params.unstuck === 'dig_or_detour') {
+        dug = await digThrough(action, lastResult);
+        if (dug) digs++;
+      }
+      if (params.unstuck === 'detour' || (params.unstuck === 'dig_or_detour' && !dug)) {
+        // Step four blocks to the side (alternating), then let the next segment head for the target again.
+        const side = (toward + (unstuckUsed % 2 ? 90 : -90)) * Math.PI / 180;
+        const { x, y, z } = after.position;
+        await action('go_to', { pos: [Math.floor(x - Math.sin(side) * 4), Math.floor(y), Math.floor(z + Math.cos(side) * 4)],
+          stopDistance: 1, maxTicks: 60 });
+        detours++;
+      }
       if (params.unstuck === 'sidestep' || (params.unstuck === 'both' && unstuckUsed % 2 === 0)) {
         await action('move', { yaw: toward + (unstuckUsed % 2 ? 70 : -70), forward: true, jump: true, ticks: 14 });
       }
@@ -122,6 +150,8 @@ export async function walkTry(action, arena, params) {
     efficiency: walked > 0 ? Math.min(1, (total - remaining) / walked) : 0,
     segments,
     unstuck: unstuckUsed,
+    digs,
+    detours,
     stuckReasons,
     healthLost: 20 - (pose.health ?? 20),
   };

@@ -102,3 +102,15 @@ test('a hazard stop never triggers a hop, even with unstuck on', async () => {
     assert.ok(!world.state.calls.includes('move'), reason);
   }
 });
+
+test('dig breaks a soft blocking block and its head room, never stone', async () => {
+  const { digThrough } = await import('./dojo-walk.mjs');
+  const calls = [];
+  const action = async (name, args) => { calls.push([name, args]); return { broken: true }; };
+  assert.equal(await digThrough(action, { reason: 'blocked by minecraft:dirt at 4,70,2' }), true);
+  assert.deepEqual(calls.map(c => c[1].pos), [[4, 70, 2], [4, 71, 2]]);
+  calls.length = 0;
+  assert.equal(await digThrough(action, { reason: 'blocked by minecraft:stone at 4,70,2' }), false);
+  assert.equal(await digThrough(action, { reason: 'drop of more than 3 blocks ahead, stopped' }), false);
+  assert.equal(calls.length, 0);
+});
