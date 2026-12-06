@@ -16,7 +16,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
