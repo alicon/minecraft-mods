@@ -159,28 +159,28 @@ test('portal-room search uses the saved Eye fix while the frame is out of view',
   assert.deepEqual(go, []);
 });
 
-test('portal-room search backs off repeat surveys and immediately surveys a new tile', async () => {
+test('portal-room search backs off when the progress window expires and recovery cannot move', async t => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
-  const finished = new Error('captured the third room survey');
+  const finished = new Error('captured the next room survey after failed recovery');
+  const actualNow = performance.now.bind(performance);
   const surveys = [];
-  let position = 0.5;
+  let offset = 0;
+  t.mock.method(performance, 'now', () => actualNow() + offset);
   const action = async (name, args) => {
-    if (name === 'observe') return { position: { x: position, y: 64, z: 0.5 }, inWorld: true, onGround: true,
+    if (name === 'observe') return { position: { x: 16.5, y: 64, z: 0.5 }, inWorld: true, onGround: true,
       dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
     if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
     if (name === 'get_blocks') {
-      surveys.push({ center: args.center, at: performance.now() });
-      if (surveys.length === 2) position = 1.5;
+      if (args.size[0] !== 39) return { cells: [] };
+      surveys.push(actualNow());
+      if (surveys.length === 2) offset = 21_000;
       if (surveys.length === 3) throw finished;
-      // A failed survey used to skip the delay at the end of the loop.
-      return null;
+      return { cells: [...frame, ...dryFloor] };
     }
     assert.fail(name);
   };
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
-  assert.deepEqual(surveys.map(({ center }) => center), [[0, 64, 0], [0, 64, 0], [1, 64, 0]]);
-  assert.ok(surveys[1].at - surveys[0].at >= 950, 'same tile should wait for the resurvey interval');
-  assert.ok(surveys[2].at - surveys[1].at < 900, 'a fresh tile should be surveyed without waiting');
+  assert.ok(surveys[2] - surveys[1] >= 950, 'trapped recovery should wait before surveying again');
 });
 
 test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
@@ -202,7 +202,7 @@ test('stronghold scouting resamples a missing pose before acting on a doorway', 
   const ring = await findStrongholdPortalRoom(action, 'original', label => reports.push(label));
   assert.deepEqual(ring.center, center);
   assert.deepEqual(reports, ['portal_room']);
-  assert.ok(observations >= 7);
+  assert.equal(observations, 7);
 });
 
 test('portal-room completion rechecks the surveyed landing after syncing with Mushroom', async () => {
