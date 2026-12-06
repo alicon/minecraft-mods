@@ -63,7 +63,7 @@ class WheelTests(unittest.TestCase):
         ])
         seen_tools = []
         original = wheel.chat
-        wheel.chat = lambda model, key, messages, tools: seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
+        wheel.chat = lambda model, key, messages, tools, effort='minimal': seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
         said = []
         try:
             with TemporaryDirectory() as folder:
@@ -80,7 +80,8 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(outcome, 'cozy now')
         self.assertEqual(said, ['time for a nap hole'])
         self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
-        self.assertEqual(FakeBridge.calls, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
+        self.assertEqual(FakeBridge.calls, [{'name': 'observe', 'arguments': {}},
+                                            {'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
         self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
         self.assertTrue(all(row['by'] == 'watcher' for row in rows))
 

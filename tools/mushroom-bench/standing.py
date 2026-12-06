@@ -274,7 +274,7 @@ class Backlog:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
             return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
-        pin = self.pins.get('mac', {})
+        pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
         profile = pin.get('walking_profile') or {}
         if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
                 and profile.get('driver') == 'baritone'):

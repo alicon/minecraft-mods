@@ -3,6 +3,25 @@
 
   watch.py [--report DIR] [--every 12] [--frames 4] [--model gpt-5-mini]
 
+Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human brain):
+  basal ganglia      the Rules controller: habits, the autopilot that plays most of the game
+  cerebellum         Baritone and go_to: walking and pathfinding, never thought about
+  brainstem          wheel.brainstem: breathing (swim up when air runs low)
+  amygdala           wheel.amygdala: fight or flight when health falls fast
+  cortisol           cortisol.py: stress from cheap signals (no progress, staring, pacing, spinning, failing,
+                     repeating, hunger) that sets how alert the mind is and when to think slowly
+  anterior cingulate the fast brain, System 1 (gpt-5-mini): notices something is off, comments, may grab the wheel
+  prefrontal cortex  the slow brain, System 2 (gpt-5): plans when stressed AND settled, then drives with the plan
+  hippocampus        hippocampus.py: short-term spatial and visual memory (trail, felt bumps, older frames)
+  efference copy     wheel.efference: expected vs felt movement, so pushing against something unseen is noticed
+  sleep              sleep.py: between games, consolidates finished games into general lessons both brains read
+
+Two brains share the player, like a person's. The fast brain (gpt-5-mini, minimal reasoning) glances at the
+game and may grab the wheel. Cortisol, a cheap stress score from the action log (see cortisol.py), decides how
+often it glances and when the slow brain (MUSHROOM_DEEP_MODEL, default gpt-5) is called in: only when he has been
+doing nothing useful for a while AND is settled, away from danger. The slow brain thinks in a background thread
+while the fast one keeps watching, then drives with its plan. Fight or flight stays with the reflexes.
+
 Every couple of seconds it grabs a frame through the in-game frame inbox. Every --every seconds, or
 right away when the action log shows the bot bumping the same block again, it sends the latest frames
 and recent actions to a fast vision model. Observations go to REPORT/watcher.jsonl. Spoken thoughts
@@ -18,6 +37,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +46,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+import cortisol  # noqa: E402
+import hippocampus  # noqa: E402
+import sleep  # noqa: E402
 import live_views  # noqa: E402
 import wheel  # noqa: E402
 
@@ -122,8 +145,66 @@ def bumping(actions):
     return [spot for spot, count in hits.items() if count >= 3]
 
 
-def ask(model, key, frames, actions, recent_thoughts):
+DEEP_PROMPT = """You are the slow, deliberate part of a Minecraft player's mind. The fast autopilot has been getting
+nowhere, and you've been called in to think it through. Mushroom is the player's Yorkie companion. You get the
+current goal, why the player feels stuck, what it remembers of the last few minutes (where it went, water, air,
+health, and bumps it felt against things it couldn't see), the last couple of minutes of actions (oldest first),
+frames from a minute ago up to now, and any plans you made before that didn't work. Use the memory: how it got
+here usually explains what is wrong.
+
+Work out what's really going wrong and a different approach that gets the goal done. Prefer plans the player can do
+with the items it has. Don't repeat a plan that already failed. Walking is muscle memory: plan destinations, not steps.
+
+Reply with JSON only:
+{"diagnosis": "what is actually going wrong, one sentence",
+ "plan": ["3 to 6 short concrete steps"],
+ "intent": "one sentence: what you'll do with the controls now",
+ "line": "a first-person thought for the HUD, 8 words or fewer"}"""
+
+
+def objective(report):
+    try:
+        lines = (report / 'playtest.log').read_text(errors='ignore').splitlines()[-400:]
+    except OSError:
+        return ''
+    return next((line.split('Objective |', 1)[1].strip() for line in reversed(lines) if 'Objective |' in line), '')
+
+
+def think_deep(model, key, frames, report, why, memory='', older=()):
+    """One slow, careful look at the whole situation. Returns the plan dict."""
+    tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
+    goal = objective(report)
+    context = {'goal': goal, 'why_stuck': why, 'plans_that_did_not_work': tried,
+               'lessons_from_earlier_games': sleep.recall(sleep.rung_of(report), f'{goal} {" ".join(why)}', 10),
+               'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
+    content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + json.dumps(context)[:14000]}]
+    for seconds, (mime, pixels) in older:
+        content.append({'type': 'text', 'text': f'What you saw {seconds} s ago:'})
+        content.append({'type': 'image_url', 'image_url': {
+            'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
+    if older:
+        content.append({'type': 'text', 'text': 'The last few seconds, ending now:'})
+    for mime, pixels in frames:
+        content.append({'type': 'image_url', 'image_url': {
+            'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
+    body = {'model': model, 'messages': [{'role': 'user', 'content': content}], 'response_format': {'type': 'json_object'}}
+    if model.startswith('gpt-5'):
+        body['reasoning_effort'] = 'medium'
+    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
+                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=180) as response:
+        return json.loads(json.load(response)['choices'][0]['message']['content'])
+
+
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons=''):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if lessons:
+        context += '\nLessons you learned from earlier games (heuristics, not rules):\n' + lessons
+    if memory:
+        context += '\nWhat you remember (oldest first; "felt" means you bumped into something you could not see):\n' + memory
+    if stress:
+        context += ('\nStress: %.1f of 1 (%s). The higher it is, the readier you should be to take the wheel '
+                    'and try something different.' % (stress[0], ', '.join(stress[1]) or 'calm'))
     context += '\nRecent actions (oldest first; dojo_try is routine bookkeeping):\n' + json.dumps(actions)[:6000]
     content = [{'type': 'text', 'text': PROMPT + context}]
     for mime, pixels in frames:
@@ -148,6 +229,8 @@ def main():
     parser.add_argument('--every', type=float, default=12)
     parser.add_argument('--frames', type=int, default=4)
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
+    parser.add_argument('--deep-model', default=os.environ.get('MUSHROOM_DEEP_MODEL', 'gpt-5'))
+    parser.add_argument('--deep-cooldown', type=float, default=90, help='seconds between slow-brain calls')
     parser.add_argument('--once', action='store_true', help='one look, then exit')
     parser.add_argument('--min-gap', type=float, default=12, help='seconds between spoken lines')
     parser.add_argument('--reminder', type=float, default=26, help='speak again about the same trouble after this long')
@@ -164,6 +247,8 @@ def main():
     spoke_at = -1e9
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
+    deep = {'thread': None, 'plan': None, 'at': -1e9}
+    memory = hippocampus.Hippocampus()
 
     def speak(line, kinds=frozenset()):
         nonlocal spoke_at, spoke_kinds
@@ -184,13 +269,58 @@ def main():
         if picture:
             frames.append(picture)
         actions = recent_actions(report)
+        rows = cortisol.tail_rows(report / 'actions.jsonl')
+        memory.remember(rows, picture, time.time())
+        stress, why, mode = cortisol.level(rows, time.time())
+        wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
+
+        # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
+        if (stress >= cortisol.DEEP_AT and mode == 'settled' and frames and deep['thread'] is None
+                and time.monotonic() - deep['at'] >= args.deep_cooldown):
+            deep['at'] = time.monotonic()
+            speak('Okay, stop. Let me actually think.', frozenset({'deep'}))
+            snapshot = list(frames)
+            recalled, older = memory.recall(time.time()), memory.filmstrip(time.time())
+
+            def ponder(snapshot=snapshot, why=list(why), recalled=recalled, older=older):
+                try:
+                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why, recalled, older)
+                except Exception as error:  # a failed think just means the fast brain carries on
+                    print(f'deep think error: {error}', file=sys.stderr, flush=True)
+                deep['thread'] = None
+
+            deep['thread'] = threading.Thread(target=ponder, daemon=True)
+            deep['thread'].start()
+        plan, deep['plan'] = deep['plan'], None
+        if plan and isinstance(plan.get('intent'), str) and plan['intent'].strip():
+            if mode == 'danger':
+                print('    (deep plan dropped: in danger)', flush=True)
+            else:
+                plan['at'] = wheel.now()
+                wheel.append(report / 'avatar-plan.jsonl', plan)
+                wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
+                                                        'stress': stress, 'why': why, **plan})
+                speak(plan.get('line'), frozenset({'deep'}))
+                intent = 'Prefrontal · ' + ' '.join(plan['intent'].split())[:280]
+                print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
+                try:
+                    outcome = wheel.drive(report, key, args.deep_model, intent, frame, speak,
+                                          effort='low', plan=plan.get('plan'), memory=memory.recall(time.time()))
+                except (OSError, RuntimeError, ValueError) as error:
+                    outcome = f'watcher drive stopped: {error}'
+                print(f'    ← handed back: {outcome}', flush=True)
+                frames.clear()
+                continue
+
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
-        due = time.monotonic() - last_look >= args.every
+        due = time.monotonic() - last_look >= args.every * (1 - 0.6 * stress)  # stressed: glance more often
         if frames and (due or new_bumps):
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
             try:
-                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts)
+                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
+                                       memory.recall(time.time(), lines=10),
+                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'))
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -202,17 +332,21 @@ def main():
                 time.sleep(2)
                 continue
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
+                   'stress': stress, 'mode': mode,
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
             kinds = frozenset(str(n.get('kind', '')) for n in verdict.get('noticed', []) if n.get('stuck'))
             speak(verdict.get('line'), kinds)
             intent = verdict.get('intent')
-            if verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip():
+            thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
+            if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
+                    and not thinking and mode != 'danger'):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
-                    outcome = wheel.drive(report, key, args.model, intent, frame, speak)
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak,
+                                          memory=memory.recall(time.time(), lines=10))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)

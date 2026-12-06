@@ -51,6 +51,28 @@ BENCHMARK_OBJECTIVES = {
 }
 
 
+def public_rung_starts(rows):
+    if not isinstance(rows, list):
+        return []
+    starts = []
+    for row in rows:
+        if not isinstance(row, dict) or not re.fullmatch(r"seed--?[0-9]+-[a-f0-9]{16}", str(row.get("id"))):
+            continue
+        wins, tries, unscored = (row.get(field) for field in ("wins", "tries", "unscored"))
+        if any(type(value) is not int for value in (wins, tries, unscored)) or not 0 <= wins <= tries or unscored < 0:
+            continue
+        start = {"id": row["id"]}
+        for field in ("kind", "biome", "weather"):
+            if isinstance(row.get(field), str):
+                start[field] = row[field]
+        for field in ("time_of_day", "spare_food"):
+            if type(row.get(field)) is int and row[field] >= 0:
+                start[field] = row[field]
+        start.update(wins=wins, tries=tries, unscored=unscored, rate=wins / tries if tries else None)
+        starts.append(start)
+    return sorted(starts, key=lambda row: (row["rate"] is None, row["rate"] or 0, -row["tries"], row["id"]))
+
+
 def ladder_progress(qa_home):
     lanes = []
     for lane in ("mac", "linux", "windows"):
@@ -71,6 +93,7 @@ def ladder_progress(qa_home):
                 starts = row.get("start_count")
                 if type(starts) is int and starts >= 0:
                     item["start_count"] = starts
+                    item["starts"] = public_rung_starts(row.get("starts"))
                 edge = row.get("transition")
                 if isinstance(edge, list) and len(edge) == 2 and all(isinstance(key, str) and key in INDEX for key in edge):
                     item["transition"] = edge
