@@ -34,6 +34,11 @@ def close_prepared_dojo_transfer(home, row, receipt, directory, digest, github):
     ), marker_namespace='mushroom-dojo-transfer-promotion', issue=301)
     if github.request('GET', '/issues/301')['state'] == 'open':
         github.request('PATCH', '/issues/301', {'state': 'closed', 'state_reason': 'completed'})
+    if row.get('offer_drill') and github.request('GET', '/issues/445')['state'] == 'open':
+        post_memo(github, directory / 'selection-promotion', digest,
+                  f"Automated selection promoted {row['candidate']} on {row['lane']}. See #301.",
+                  marker_namespace='mushroom-dojo-selection-promotion', issue=445)
+        github.request('PATCH', '/issues/445', {'state': 'closed', 'state_reason': 'completed'})
 
 
 def publish_transfer(home, row):

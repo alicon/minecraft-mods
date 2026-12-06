@@ -169,7 +169,7 @@ def matched_drills(qa, row, candidate, directory):
     matches = matching(row.get('category') or row['target'])
     ranked = sorted(matches, key=lambda drill: (grades.get(drill, {}).get('rate') is not None,
                                                grades.get(drill, {}).get('rate') or 0, drill))
-    primary = ranked[0] if ranked else 'survive'
+    primary = row.get('offer_drill') or (ranked[0] if ranked else 'survive')
     group = DRILLS[primary]['group']
     related = [drill for drill in ranked[1:] if DRILLS[drill]['group'] == group]
     selected = [primary, *related[:1]]
@@ -185,6 +185,8 @@ def matched_drills(qa, row, candidate, directory):
         profiles = cached['drills']
     else:
         profiles = {drill: grades.get(drill, {}).get('level', 1) for drill in selected}
+        if row.get('offer_level'):
+            profiles[primary] = row['offer_level']
         write_json(path, {'base': row['base'], 'candidate': candidate, 'host': lane, 'drills': profiles})
     args = []
     for drill, level in profiles.items():
@@ -357,6 +359,45 @@ def import_sessions(qa, directory, plan, profiles, result):
     return evidence
 
 
+
+def confirm_elite(qa, plan, evidence):
+    """Spend one native batch on the highest-scoring new elite from this tuning wave."""
+    lane, revision = plan['lane'], plan['revision']
+    attempted = qa / 'dojo' / '.confirmations' / lane / revision
+    offers = []
+    for drill in sorted({item['drill'] for item in evidence if item.get('tries')}):
+        tuning = read_json(tuning_path(qa, revision, lane, drill))
+        states = tuning.get('members') or {'single': tuning}
+        for member in states.values():
+            for elite in member.get('elites', {}).values():
+                if elite.get('score') is None or elite.get('samples', 0) < MINIMUM:
+                    continue
+                level, knobs = elite['level'], elite['params']
+                encoded = json.dumps([drill, level, knobs], sort_keys=True, separators=(',', ':'))
+                identity = sha256(encoded.encode()).hexdigest()
+                if not (attempted / f'{identity}.json').is_file():
+                    offers.append((elite['score'], identity, drill, level, knobs))
+    if not offers:
+        return None
+    _, identity, drill, level, knobs = max(offers, key=lambda offer: (offer[0], offer[1]))
+    seed = int(identity[:12], 16)
+    name = f'dojo-{drill}-confirm'
+    profile = {'drill': drill, 'level': level, 'champion': knobs, 'watch': False, 'variety': True, 'seeds': [seed]}
+    result = run_sessions(qa, revision, lane, {name: profile}, 48)
+    run, = result['segments'][name]['runs']
+    if run['outcome'] != 'pass':
+        return None
+    native = Path(run['report']) / 'dojo-tuning.json'
+    summary, = read_json(native)['confirmations']
+    if (summary['drill'], summary['level']) != (drill, level):
+        raise ValueError('Dojo confirmation returned a different arena level')
+    attempted.mkdir(parents=True, exist_ok=True)
+    receipt = {'id': identity, 'base': revision, 'lane': lane, 'seed': seed,
+               'summary': summary, 'report': str(native.parent), 'sha256': sha256(native)}
+    write_json(attempted / f'{identity}.json', receipt)
+    return identity
+
+
 def following_wave(qa, lane, revision, plan, index):
     from kb import KNOWLEDGE_DATABASE
 
@@ -413,7 +454,21 @@ def cohort(qa, directory):
                     or production_pin(qa, lane) != revision):
                 break
             profiles = following_wave(qa, lane, revision, plan, index + 1)
-        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history})
+        confirmation = None
+        if plan.get('tune_pairs') and not preview and production_pin(qa, lane) == revision:
+            try:
+                confirmation = confirm_elite(qa, plan, history)
+            except (OSError, ValueError, KeyError) as error:
+                print(f'Dojo elite confirmation is pending: {error}', file=sys.stderr)
+        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history,
+                          **({'confirmation': confirmation} if confirmation else {})})
+    if confirmation:
+        from bet_factory import start_workers
+        from converge import settings
+
+        config = settings(qa)
+        if config['autonomous_selection'] or config['dojo_selection']:
+            start_workers(qa, ROOT, dojo_only=not config['autonomous_selection'])
 
 
 def practice(qa, directory, lane, revision, drill, level, seed):

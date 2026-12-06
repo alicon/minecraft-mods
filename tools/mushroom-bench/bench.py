@@ -400,7 +400,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
-    if not ladder and any(definitions[name]['stage'] == 'expedition' and definitions[name]['start']['kind'] == 'fresh'
+    if not ladder and any(definitions[name].get('stage') == 'expedition' and definitions[name]['start']['kind'] == 'fresh'
                           for name in (args.segments or definitions)):
         core = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         prepared = available_roster(qa_home, args.host, core)
