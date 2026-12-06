@@ -981,6 +981,44 @@ test('a solid corridor wall is opened only if it connects two dry routes to the 
   assert.equal(opened([...floor, cell(0, 64, 2, 'lava')]), null);
 });
 
+test('an operable door takes priority over a nearer cut, while iron doors are left intact', async () => {
+  const { strongholdPassage } = await import('./expedition-end-entry.mjs');
+  const from = [0, 64, 0];
+  const goals = [[0, 64, 3]];
+  const floor = [0, 1, 2, 3].flatMap(z => [0, 1, 2].map(x => cell(x, 63, z, 'stone_bricks')));
+  const barrier = type => [
+    cell(0, 64, 1, 'stone_bricks'), cell(0, 65, 1, 'stone_bricks'),
+    cell(1, 64, 1, 'stone_bricks'), cell(1, 65, 1, 'stone_bricks'),
+    cell(2, 64, 1, type), cell(2, 65, 1, type),
+  ];
+  const passage = type => strongholdPassage([...floor, ...barrier(type)], from, goals, new Set(), new Set());
+  assert.deepEqual(passage('oak_door').open, [2, 64, 1]);
+  assert.deepEqual(passage('iron_door').wall, [0, 64, 1]);
+});
+
+test('survey the loaded neighborhood when local stronghold walking cannot see a portal frame', async () => {
+  const { surveyPortalRoom } = await import('./expedition-end-entry.mjs');
+  const calls = [];
+  const from = [0, 64, 0];
+  const center = [36, 64, 0];
+  const cells = [];
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    for (const offset of [-1, 0, 1]) {
+      cells.push(cell(center[0] + dx * 2 + offset * dz, 64, dz * 2 + offset * dx, 'end_portal_frame'));
+    }
+  }
+  cells.push(cell(center[0] + 3, 63, 0, 'stone_bricks'));
+  const action = async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    return { matches: args.center[0] + args.radius >= center[0]
+      ? [{ name: 'minecraft:end_portal_frame', positions: [[34, 64, 0]] }] : [] };
+  };
+  const ring = await surveyPortalRoom(action, from, { x: 0.5, y: 64, z: 0.5 });
+  assert.deepEqual(ring.center, center);
+  assert.ok(calls.some(call => call.name === 'scan_blocks' && call.args.center[0] > 0));
+});
+
 test('a timber return abandons a two-block shelf loop while Mushroom waits below', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const ground = [cell(-471, 60, 270, 'stone'), cell(-470, 60, 270, 'stone')];

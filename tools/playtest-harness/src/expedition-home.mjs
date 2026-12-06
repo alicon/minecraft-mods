@@ -11,7 +11,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
+import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal } from './walk-progress.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
@@ -408,7 +408,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || DOORWAY_OBSTRUCTION.test(id)
+  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
     && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
@@ -418,15 +418,43 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const destination = targets.reduce((nearest, target) =>
     !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
   if (destination) {
-    const candidates = sides.filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b));
-    for (const [tx, ty, tz] of candidates) {
-      const landing = [tx, ty, tz];
-      const clear = [ty + 1, ty].map(height => [tx, height, tz]).filter(pos => !air(blocks.get(String(pos))));
+    const candidates = sides.filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
+      .filter(([tx, ty, tz]) => hasDrySupport(blocks.get(String([tx, ty - 1, tz])))
+        && !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
+          && cell.y >= ty - 1 && cell.y <= ty + 2 && hazard(cell.b)))
+      .map(landing => ({ landing, clear: [1, 0].map(offset => [landing[0], landing[1] + offset, landing[2]])
+        .filter(pos => !air(blocks.get(String(pos)))) }));
+    for (const { landing, clear } of candidates) {
+      if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
+        const walked = await takeWalkOpening(action, landing);
+        if (walked) return true;
+        rejected.add(dryStepKey(center, landing));
+        return false;
+      }
+    }
+    for (const { landing, clear } of candidates) {
+      if (!clear.length || !clear.every(pos => canOpenPassage(blocks.get(String(pos))))) continue;
+      const key = `door:${center}>${landing}`;
+      if (rejected.has(key)) continue;
+      rejected.add(key);
+      const walk = async () => {
+        const result = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
+        return Boolean(result?.arrived && await settleOnDryStep(action, landing));
+      };
+      if (await walk()) return true;
+      if (await useShelterDoor(action, clear.at(-1))) {
+        const traversed = await walk();
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+          method: 'open', from: center, toward: landing, traversed }));
+        if (traversed) resetWalkProgress(rejected, { terrainChanged: true });
+        return traversed;
+      }
+      return false;
+    }
+    for (const { landing, clear } of candidates) {
+      const [tx, ty, tz] = landing;
       const cut = `tunnel:${center}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
-      if (rejected.has(cut) || !clear.length || !clear.every(pos => terrain(blocks.get(String(pos))))
-          || !hasDrySupport(blocks.get(String([tx, ty - 1, tz]))) || hazard(blocks.get(String([tx, ty - 1, tz])))
-          || volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
-            && cell.y >= ty - 1 && cell.y <= ty + 2 && hazard(cell.b))) continue;
+      if (rejected.has(cut) || !clear.length || !clear.every(pos => terrain(blocks.get(String(pos))))) continue;
       rejected.add(cut);
       const covered = [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([x, y + height, z]))));
@@ -434,6 +462,8 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         await lightPassage(action, { anyDimension: true, smelt: false });
       }
       // Clear the head first. If even that block is occluded, try a different stance.
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
+        strategy: 'tunnel', from: center, toward: landing, goal: destination }));
       let cleared = 0;
       for (const pos of clear) {
         const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
