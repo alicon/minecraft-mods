@@ -81,9 +81,11 @@ const bridgeFingerprint = createHash('sha256').update(config.authToken).digest('
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
+const defenseRanged = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+  && process.env.MUSHROOM_EXPEDITION_DEFENSE_RANGED === '1';
 const defenseVisibility = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY === '1';
-const blockedStrike = !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+const blockedStrike = !defenseRanged && !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_BLOCKER === '1';
 const startingStatus = blockedStrike ? 'defense-config' : 'ready';
 let nativeStatus = await readFile(statusFile, 'utf8');
@@ -575,7 +577,8 @@ try {
     if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
   }
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
-  if (defenseVisibility) await runDefenseVisibility();
+  if (defenseRanged) await runDefenseRanged(start);
+  else if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
   else if (stage === 'deep-dive') {
@@ -1146,6 +1149,21 @@ try {
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
+}
+
+async function runDefenseRanged(start) {
+  const reflexes = await action('set_reflexes', { autoDefend: true, chargeRanged: true });
+  assert.ok(reflexes?.autoDefend && reflexes.chargeRanged, 'Ranged reflexes did not arm');
+  const { x, y, z } = start.position;
+  const waypoints = [z - 2, z + 2].map(next => [Math.floor(x), Math.floor(y), Math.floor(next)]);
+  const proof = join(dirname(statusFile), 'ranged-combat-proof');
+  await reportStatus('ranged-armed');
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (await readFile(proof, 'utf8').catch(() => '')) return;
+    await action('go_to', { pos: waypoints[attempt % waypoints.length], maxTicks: 4, stopDistance: 0.3 });
+    await setTimeout(100);
+  }
+  throw new Error('The native ranged response did not resolve');
 }
 
 async function runDefenseVisibility() {
