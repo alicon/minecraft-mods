@@ -24,6 +24,7 @@ from results import (LAUNCH_PASS, classify, native_scenario_score, read_log, rec
 
 REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
+QA_BRIGHTNESS_HOOK = Path(__file__).with_name('qa-brightness.init.gradle')
 OBSERVER_HANDOFF = Path('tools/playtest-harness/src/expedition-observer-stop.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
@@ -376,6 +377,22 @@ def attach_observer(qa_home, root, revision, launcher_pid, implementer):
     return observer
 
 
+def install_qa_brightness_hook(gradle_home):
+    hook = gradle_home / 'init.d' / QA_BRIGHTNESS_HOOK.name
+    expected = QA_BRIGHTNESS_HOOK.read_bytes()
+    if hook.is_file() and hook.read_bytes() == expected:
+        return
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=hook.parent, delete=False) as output:
+        pending = Path(output.name)
+        try:
+            output.write(expected)
+            output.flush()
+            os.replace(pending, hook)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop, *,
                  observer_thread=None):
     _, seed, fixture = case
@@ -421,6 +438,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
                          or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
+        install_qa_brightness_hook(Path(env['GRADLE_USER_HOME']))
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
                 runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(

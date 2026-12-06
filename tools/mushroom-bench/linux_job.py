@@ -14,7 +14,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
+from fixtures import now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
 from linux_storage import (discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
                            release_verified, storage_lock, sweep)
@@ -53,6 +53,7 @@ def stage_workspace(bench, job, revision):
     target.mkdir(parents=True)
     eula = source / RUN_DIRECTORY / 'eula.txt'
     (target / eula.name).write_bytes(eula.read_bytes())
+    set_qa_brightness(target)
     return work, client
 
 
