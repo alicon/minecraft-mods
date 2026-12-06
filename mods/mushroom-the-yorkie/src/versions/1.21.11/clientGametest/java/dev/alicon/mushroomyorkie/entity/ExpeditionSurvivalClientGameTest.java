@@ -208,7 +208,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				ExpeditionTickRate.apply(server, status);
-				if (runPrepared(stage, context, server, ownerId, status, recovery)) {
+				if (ExpeditionBenchmarkFixtureClientGameTest.runPrepared(stage, context, server, ownerId, status, recovery)) {
 					ExpeditionBenchmarkFixtureClientGameTest.harvest(server, ownerId, save.getSaveDirectory(), status, recovery);
 					return;
 				}
@@ -441,33 +441,6 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				throw new UncheckedIOException(failure);
 			}
 		}
-	}
-
-	private static boolean runPrepared(String stage, ClientGameTestContext context, TestServerContext server,
-			UUID ownerId, Path status, ExpeditionSaveRecovery recovery) throws IOException {
-		switch (stage) {
-			case "prepared-end-camp" -> ExpeditionEndEntryClientScenario.runPreparedCamp(context, server, ownerId, status, recovery);
-			case "prepared-end-arena" -> ExpeditionEndCrystalClientScenario.runPreparedArena(context, server, ownerId, status, recovery);
-			case "prepared-stronghold" -> ExpeditionEndEntryClientScenario.runPreparedStronghold(context, server, ownerId, status, recovery);
-			case "prepared-end-portal" -> ExpeditionEndEntryClientScenario.runPreparedPortal(context, server, ownerId, status, recovery);
-			case "prepared-end-kit" -> ExpeditionEndKitClientScenario.runPreparedKit(context, server, ownerId, status, recovery);
-			case "prepared-fortress" -> ExpeditionPortalClientScenario.runPreparedFortress(context, server, ownerId, status, recovery);
-			case "prepared-portal-bank" -> ExpeditionPortalCastingClientScenario.runPreparedBank(context, server, ownerId, status, recovery);
-			case "prepared-starter-gather" -> ExpeditionIronClientScenario.runPreparedGather(context, server, ownerId, status, recovery);
-			case "prepared-adoption" -> ExpeditionShelterClientScenario.runPreparedAdoption(context, server, ownerId, status, recovery);
-			case "prepared-iron-field" -> ExpeditionIronClientScenario.runPreparedField(context, server, ownerId, status, recovery);
-			case "prepared-iron-vein" -> ExpeditionIronClientScenario.runPreparedVein(context, server, ownerId, status, recovery);
-			case "prepared-nether-portal" -> ExpeditionPortalClientScenario.runPreparedRung(context, server, ownerId, status, recovery);
-			case "prepared-craft" -> ExpeditionIronClientScenario.runPreparedCraft(context, server, ownerId, status, recovery);
-			case "prepared-smelt" -> {
-				if (recovery == null || recovery.benchmarkStart() != ExpeditionBenchmarkStart.IRON_SMELT) {
-					throw new AssertionError("The furnace rung requires its closed prepared save");
-				}
-				ExpeditionIronClientScenario.runPreparedSmelt(context, server, ownerId, status, recovery);
-			}
-			default -> { return false; }
-		}
-		return true;
 	}
 
 	private static boolean equipped(MushroomYorkieEntity dog) {
