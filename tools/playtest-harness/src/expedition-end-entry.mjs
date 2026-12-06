@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recordStrongholdDrop, recoverWalkRoute,
+  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
@@ -442,6 +442,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     if (segment) {
       if (await advance(segment)) continue;
     }
+    const alignedStair = !segment && goals?.some(goal => needsVerticalStair(here, goal))
+      && !walkNeedsStair(rejected, here);
+    if (alignedStair && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited);
     if (passage?.segment) {
       if (await advance(passage.segment)) continue;
@@ -473,7 +476,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       continue;
     }
-    if (goals && (needsRecovery || recovering)) {
+    if (goals && !alignedStair && (needsRecovery || recovering)) {
       // Continue a verified recovery while each cut or passage still advances it.
       recovering = await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
       if (recovering) continue;
