@@ -68,9 +68,10 @@ def configured_holdout(qa_home, host, definitions, *, ladder=None, manifest=None
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError(f'Held-out starts are invalid for {name}')
         seeds = [row.get('seed') for row in rows]
-        if (len(seeds) != K or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
-                or len(set(seeds)) != K or visible_seeds.intersection(seeds)):
-            raise ValueError(f'{name} needs {K} distinct held-out seeds outside the visible roster')
+        size = len(ladder.starts[name]) if ladder is not None else K
+        if (len(seeds) != size or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
+                or len(set(seeds)) != size or visible_seeds.intersection(seeds)):
+            raise ValueError(f'{name} needs {size} distinct held-out seeds outside the visible roster')
         if start['kind'] in ('fresh', 'staged'):
             if any(row.keys() != {'seed'} for row in rows):
                 raise ValueError(f'Expected seed-only held-out starts for {name}')
@@ -82,7 +83,8 @@ def configured_holdout(qa_home, host, definitions, *, ladder=None, manifest=None
         index = fixtures / name / 'fixtures.json'
         if not index.resolve().is_relative_to(root.resolve()) or index.is_symlink():
             raise ValueError(f'Held-out fixture index must stay in its private lane for {name}')
-        observed = cases(fixtures, {**definition, 'start': {**start, 'fixture': f'{name}/fixtures.json'}}, K)
+        archive = {**definition, 'start': {**start, 'fixture': f'{name}/fixtures.json'}}
+        observed = cases(fixtures, archive, size, cohort_size=size)
         if [seed for _, seed, _ in observed] != seeds:
             raise ValueError(f'Held-out archive seeds differ from the frozen roster for {name}')
         for row, (_, seed, fixture) in zip(rows, observed):

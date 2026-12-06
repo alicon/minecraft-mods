@@ -19,12 +19,12 @@ from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
 
-def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac'):
+def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac', size=10):
     trials = []
-    for seed in range(10):
+    for seed in range(size):
         if seed < passes:
             outcome = 'pass'
-        elif seed >= 10 - harness_failures:
+        elif seed >= size - harness_failures:
             outcome = 'fail-harness'
         else:
             outcome = 'fail-bot'
@@ -35,10 +35,10 @@ def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host=
             'segments': {'S4-blaze': summarize(trials)}}
 
 
-def cohort(before, after, *, offset=0, category='route'):
+def cohort(before, after, *, offset=0, category='route', size=10):
     results = []
     for side, passes in enumerate((before, after)):
-        result = attempt(passes, category=category if side else 'route')
+        result = attempt(passes, category=category if side else 'route', size=size)
         result.update(revision='cd'[side] * 40, snapshot_sha256='ef'[side] * 64, launcher_policy='rules',
                       finished_at='2026-12-04T20:00:00Z')
         if offset:
@@ -153,11 +153,12 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'held-out comparison'):
                 require_benchmark_pass(home, candidate, host='mac', base=base)
 
-    def test_prepared_gate_keeps_every_rung_in_both_sealed_comparison_arms(self):
+    def test_prepared_gate_keeps_every_rung_and_all_30_pairs_in_both_cohorts(self):
         names = ('mine-iron', 'light-portal')
         definitions = {name: {'start': {'origin': 'assisted'}, 'parent': parent}
                        for name, parent in zip(names, ('S2-iron', 'S3-portal'))}
-        public, private = cohort(1, 9), cohort(1, 9, offset=200)
+        size = 30
+        public, private = cohort(6, 15, size=size), cohort(6, 15, offset=200, size=size)
         for arm in (*public, *private):
             scored = arm['segments'].pop('S4-blaze')
             arm['segments'] = dict.fromkeys(names, scored)
@@ -168,7 +169,8 @@ class GateTests(unittest.TestCase):
 
         def measure(options, _home, _definitions, *, held_out=None, ladder=None):
             self.assertIsNotNone(ladder)
-            self.assertEqual(options.k, 10)
+            self.assertEqual(options.k, size)
+            self.assertFalse(options.gate_preview)
             logged.append((options.revision, options.segments, bool(held_out)))
             result = next(arm for arm in (private if held_out else public) if arm['revision'] == options.revision)
             return {**result, 'run_id': f'attempt-{len(logged)}'}
@@ -180,7 +182,7 @@ class GateTests(unittest.TestCase):
             for manifest in (visible_manifest, sealed):
                 write_json(manifest, {'version': 3})
             ladder = SimpleNamespace(root=visible_manifest.parent, manifest=visible_manifest.name, digest=sha256(visible_manifest),
-                                     identity={'version': 3, 'sha256': sha256(visible_manifest)})
+                                     identity={'version': 3, 'sha256': sha256(visible_manifest)}, cohort_size=size)
             holdout = HeldOut(sealed.parent, 3, sha256(sealed), {})
             path = home / 'bench/gates' / f'{candidate}.json'
             with ExitStack() as mocks:
@@ -198,6 +200,7 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder), 0)
             result = read_json(path)['hosts']['mac']
             self.assertEqual(result['prepared_ladder'], ladder.identity)
+            self.assertEqual(result['prepared_cohort_size'], size)
             self.assertEqual(result['measured_scope'], list(names))
             self.assertEqual(result['held_out']['verdict'], 'PASS')
             self.assertNotIn('first_look', result)
