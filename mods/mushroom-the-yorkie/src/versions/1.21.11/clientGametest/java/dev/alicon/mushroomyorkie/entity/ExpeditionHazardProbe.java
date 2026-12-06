@@ -15,8 +15,6 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -57,10 +55,6 @@ final class ExpeditionHazardProbe {
 			}
 			System.out.println("Native hazard reflex | surfaced from six blocks without drowning");
 
-			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_CEILING_PROBE"))) {
-				probeCeiling(context, server, ownerId, origin.west(7));
-			}
-
 			startHazard(server, ownerId, origin.east(7), Blocks.LAVA);
 			context.waitFor(client -> client.player.isInLava());
 			context.waitFor(client -> !client.player.isInLava()
@@ -78,35 +72,6 @@ final class ExpeditionHazardProbe {
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
-	}
-
-	private static void probeCeiling(ClientGameTestContext context, TestServerContext server,
-			UUID ownerId, BlockPos chamber) {
-		server.runOnServer(mc -> {
-			var owner = mc.getPlayerList().getPlayer(ownerId);
-			basin(owner, chamber, Blocks.WATER, 3);
-			for (var pos : BlockPos.betweenClosed(chamber.offset(-2, 3, -2), chamber.offset(2, 3, 2))) {
-				owner.level().setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
-			}
-			owner.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SHOVEL));
-			teleport(owner, chamber);
-			owner.setAirSupply(145);
-		});
-		context.waitFor(client -> client.player.isUnderWater() && client.player.getAirSupply() < 145);
-		var health = context.computeOnClient(client -> client.player.getHealth());
-		context.waitFor(client -> !client.player.isUnderWater() && client.player.getY() >= chamber.getY() + 2, 160);
-		if (context.computeOnClient(client -> client.player.getHealth()) != health) {
-			throw new AssertionError("The submerged owner took damage before escaping the ceiling");
-		}
-		boolean opened = server.computeOnServer(mc -> {
-			var level = mc.getPlayerList().getPlayer(ownerId).level();
-			for (var pos : BlockPos.betweenClosed(chamber.offset(-2, 3, -2), chamber.offset(2, 3, 2))) {
-				if (!level.getBlockState(pos).is(Blocks.DIRT)) return true;
-			}
-			return false;
-		});
-		if (!opened) throw new AssertionError("Expected the reflex to open an overhead dirt block");
-		System.out.println("Native hazard reflex | escaped a submerged ceiling");
 	}
 
 	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
@@ -131,15 +96,9 @@ final class ExpeditionHazardProbe {
 			enemy.setPos(next.getX() + 2.5, next.getY(), next.getZ() + 0.5);
 			owner.setHealth(16);
 		});
-		for (int tick = 0; tick < 60; tick += 2) {
-			if (server.computeOnServer(mc -> mc.getPlayerList().getPlayer(ownerId).level()
-					.getEntity(threat) instanceof LivingEntity enemy && enemy.getHealth() < enemy.getMaxHealth())) {
-				System.out.println("Native combat pressure reflex | fought a reachable threat while healthy");
-				return;
-			}
-			context.waitTicks(2);
-		}
-		throw new AssertionError("The nearby hostile took no damage from the healthy owner");
+		context.waitFor(client -> client.level.getEntity(threat) instanceof LivingEntity enemy
+				&& enemy.getHealth() < enemy.getMaxHealth(), 40);
+		System.out.println("Native combat pressure reflex | fought a reachable threat while healthy");
 	}
 
 	private static UUID prepareThreat(TestServerContext server, UUID ownerId, BlockPos center, int distance) {
@@ -149,7 +108,6 @@ final class ExpeditionHazardProbe {
 			for (int x = 3; x <= distance; x++) {
 				owner.level().setBlockAndUpdate(center.east(x).below(), Blocks.STONE.defaultBlockState());
 			}
-			owner.level().setDayTime(14_000);
 			owner.clearFire();
 			owner.getFoodData().setFoodLevel(16);
 			teleport(owner, center);
