@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import release
+from java_policy import HARNESS, WALKER_CONTENT
 
 
 class ReleaseTests(unittest.TestCase):
@@ -25,6 +26,20 @@ class ReleaseTests(unittest.TestCase):
             'before': release.fingerprints(self.live, ['server.py']),
             'staged_files': release.fingerprints(self.source, ['server.py']),
         }
+
+    def write_java_archive(self, archive, missing=None):
+        with release.zipfile.ZipFile(archive, 'w') as bundle:
+            for source, features in WALKER_CONTENT.items():
+                bundle.writestr(HARNESS + source, b'\n'.join(
+                    fragment for label, fragment in features.items() if label != missing))
+
+    def test_java_archive_rejects_missing_gameplay_content(self):
+        archive = self.work / 'candidate.zip'
+        self.write_java_archive(archive, '#524 diagonal descent')
+        with self.assertRaisesRegex(RuntimeError, '#524 diagonal descent'):
+            release.verify_walker_content(archive)
+        self.write_java_archive(archive)
+        release.verify_walker_content(archive)
 
     def test_web_startup_retries_socket_read_timeout(self):
         with patch.object(release, 'request_check', side_effect=[socket.timeout('timed out'), None]) as request, \
@@ -121,7 +136,7 @@ class ReleaseTests(unittest.TestCase):
                 'bridge_sha256': 'bridge'}
         release.save(self.home / 'bench' / 'gates' / f'{revision}.json', gate)
         archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact archive')
+        self.write_java_archive(archive)
         report = self.work / 'reports/survival'
         report.mkdir(parents=True)
         (report / 'source-build.txt').write_text(f'Revision {revision}\n')
@@ -163,7 +178,7 @@ class ReleaseTests(unittest.TestCase):
                 'held_out_roster': {'sha256': release.sha(private)}}
         release.save(self.home / 'bench/gates' / f'{revision}.json', gate)
         archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact package')
+        self.write_java_archive(archive)
         report = self.work / 'canary'
         report.mkdir()
         (report / 'campaign-launch').write_text('walk_driver=baritone\n')
@@ -193,7 +208,7 @@ class ReleaseTests(unittest.TestCase):
         baritone.write_bytes(b'walking artifact')
         bridge.write_bytes(b'canary bridge')
         archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact package')
+        self.write_java_archive(archive)
         candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
                      'artifact': archive.name, 'sha256': release.sha(archive)}
         report = self.work / 'canary'
