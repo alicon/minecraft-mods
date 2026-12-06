@@ -12,7 +12,7 @@ import {
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
-import { observeWalk, resetWalkProgress, terrainBlocked } from './walk-progress.mjs';
+import { observeWalk, resetWalkProgress, terrainBlocked, walkResult } from './walk-progress.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -23,7 +23,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -391,7 +391,8 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
   const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id)
-    || /:(?:tuff|cobblestone|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id)) && !hazard(id);
+    || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
+    && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   const distance = pos => Math.hypot(...pos.map((value, axis) => value - destination[axis]));
   if (destination) {
@@ -455,7 +456,7 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -529,8 +530,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
-  const result = observeWalk(rejectedSteps, player.position,
-    await action('go_to', { pos, stopDistance: 0.3, maxTicks }), exactTargets ?? destination);
+  const walked = walkResult(await action('go_to', { pos, stopDistance: 0.3, maxTicks }));
+  // Waypoint-only callers can opt into shared recovery. Calls that manage
+  // their own scouting, companion, or water recovery retain that policy.
+  const result = guardProgress ? observeWalk(rejectedSteps, player.position, walked, exactTargets ?? destination) : walked;
   if (result?.trapped) {
     rejectedSteps.add(dryStepKey(center, pos));
     return !avoid && !stayNear && await recoverWalkRoute(action, destination ?? exactTargets?.[0],

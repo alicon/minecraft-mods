@@ -41,6 +41,10 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
     progress.set(rejected, state);
   }
   const left = distance(to, goals);
+  if (!blocked && result?.arrived && left <= MIN_GAIN) {
+    resetWalkProgress(rejected);
+    return result;
+  }
   const improved = left <= state.best - MIN_GAIN && Number.isFinite(left);
   const changedCell = endKey !== String(startCell);
   const revisited = changedCell && state.cells.has(endKey);

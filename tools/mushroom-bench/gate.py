@@ -391,6 +391,9 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        if ratio := segment.get('trapped_share'):
+            rows.append(f'\n{name} trapped movement {ratio["base"]:.1%} → {ratio["candidate"]:.1%} '
+                        f'across {ratio["pairs"]} matched starts.')
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '

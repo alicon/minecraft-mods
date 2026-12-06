@@ -103,9 +103,8 @@ export function createLiveViews({el, api}) {
       views = response.views;
       showHosts(response.hosts ?? []);
       health.hidden = !(response.health ?? []).length;
-      health.textContent = health.hidden ? "" : "Dumb-seconds per logged hour · "
-        + response.health.map(row => [row.host,
-          row.dumb_seconds_per_hour == null ? "" : `${row.dumb_seconds_per_hour}s stalled (${row.runs} runs)`,
+      health.textContent = health.hidden ? "" : response.health.map(row => [row.host,
+          row.dumb_seconds_per_hour == null ? "" : `${row.dumb_seconds_per_hour}s stalled per logged hour (${row.runs} runs)`,
           row.trapped_share == null ? "" : `${Math.round(row.trapped_share * 100)}% of movement trapped`]
           .filter(Boolean).join(" ")).join(" · ");
       const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));

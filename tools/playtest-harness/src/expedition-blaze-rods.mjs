@@ -165,7 +165,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
     if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected)) blocked = 0;
+      undefined, rejected, undefined, undefined, 90, { guardProgress: true })) blocked = 0;
     else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
@@ -268,7 +268,8 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
     const scout = await action('observe');
     const target = drop?.pos ?? blaze?.pos ?? fortress;
     const onward = target && !await clearOfPiglins(action, target) ? shelter : target;
-    await stepOut(action, scout, visited, onward, undefined, rejected);
+    await stepOut(action, scout, visited, onward, undefined, rejected, undefined, undefined, 90,
+      { guardProgress: true });
   }
   await returnToShelter(action, shelter);
   await careForFortressCompanion(action, uuid, shelter);

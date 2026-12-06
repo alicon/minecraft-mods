@@ -388,7 +388,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       detourSteps = 5;
     }
     visited.push(here);
-    await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected);
+    await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected,
+      undefined, undefined, 90, { guardProgress: true });
     detourSteps--;
   }
   assert.equal(broken.size, goal, cageOnly || tallestOnly

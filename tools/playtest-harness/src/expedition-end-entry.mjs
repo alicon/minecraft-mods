@@ -337,7 +337,8 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
     }
     const frame = ring ? undefined : room.cells.find(cell => cell.b === FRAME);
     const target = ring?.approaches[0] ?? (frame && [frame.x, frame.y, frame.z]);
-    const moved = await stepOut(action, player, visited, target, 'stronghold', rejected, undefined, undefined, 45);
+    const moved = await stepOut(action, player, visited, target, 'stronghold', rejected, undefined, undefined, 45,
+      { guardProgress: true });
     if (moved && step % 4 !== 3) continue;
     const position = (await action('observe')).position;
     for (const { x, y, z, b } of room.cells.filter(cell => STRONGHOLD_BARRIER.test(cell.b))) {
