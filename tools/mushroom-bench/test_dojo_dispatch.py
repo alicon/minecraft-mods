@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from unittest.mock import patch
 from bet_factory import assign
 from bet_queue import register
 from dojo_dispatch import available_scopes, proposal, qualifying_receipts
-from dojo_jobs import confirm_elite, confirmation_candidates, run_sessions, tuning_path
+from dojo_jobs import append_receipts, confirm_elite, confirmation_candidates, native_rows, run_sessions, tuning_path
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 
@@ -20,6 +21,23 @@ class DojoDispatchTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
+
+    def test_native_baseline_import_accepts_optional_slot_and_preserves_legacy_rows(self):
+        report = self.home / 'native'
+        report.mkdir()
+        raw = {'drill': 'walk', 'level': 1, 'session_seed': 7, 'arena': 2, 'committed_profile': True}
+        (report / 'dojo-results.jsonl').write_text(json.dumps(raw) + '\n')
+        result = {'revision': BASE, 'bridge_sha256': 'b' * 64, 'hud_debug': True, 'chat_debug': True}
+        attempt = {'outcome': 'pass', 'host': 'mac', 'report': str(report), 'seed': 7}
+        baseline = native_rows(result, attempt, 'walk', 1, 1)
+        destination = self.home / 'results.jsonl'
+        legacy = {'drill': 'walk', 'arena': 2}
+        destination.write_text(json.dumps(legacy) + '\n')
+        append_receipts(destination, baseline)
+        append_receipts(destination, baseline)
+        prior, recorded = map(json.loads, destination.read_text().splitlines())
+        self.assertEqual(prior, legacy)
+        self.assertEqual((recorded['slot'], recorded['source_revision'], recorded['platform']), (None, BASE, 'mac'))
 
     def confirmation(self, identity, gain, drill='walk', *, complete=True):
         report = self.home / 'reports' / identity
