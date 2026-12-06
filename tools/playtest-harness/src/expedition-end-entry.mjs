@@ -5,7 +5,7 @@ import {
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, takeWalkOpening,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
-import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
@@ -228,7 +228,7 @@ export async function descendToStronghold(action, uuid, toward, report = async (
 export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = (x, y, z) => blocks.get(String([x, y, z]));
-  const supported = (x, y, z) => hasDrySupport(block(x, y - 1, z));
+  const supported = (x, y, z) => hasStrongholdSupport(block(x, y - 1, z));
   const dry = (x, y, z) => supported(x, y, z) && free(block(x, y, z)) && free(block(x, y + 1, z));
   const closeTo = point => point[0] === here[0] && point[1] === here[1] && point[2] === here[2];
   const route = (start, ends) => dryWaypoint(cells, start, [], undefined, 'stronghold', rejectedSteps,
@@ -412,7 +412,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       if (await advance(fresh.segment)) continue;
     } else if (fresh) {
       opened.delete(String(fresh.wall));
-      if (await takeWalkOpening(action, fresh.wall)) {
+      if (await takeWalkOpening(action, fresh.wall, 'stronghold')) {
         resetWalkProgress(rejected, { terrainChanged: true });
         await report('took_open_passage', { wall: fresh.wall, toward: fresh.far });
         continue;
@@ -446,7 +446,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
         }
       }
       if (opened) {
-        const traversed = await takeWalkOpening(action, passage.wall);
+        const traversed = await takeWalkOpening(action, passage.wall, 'stronghold');
         resetWalkProgress(rejected, { terrainChanged: traversed });
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
           method: 'tunnel', from: here, toward: passage.far, traversed }));

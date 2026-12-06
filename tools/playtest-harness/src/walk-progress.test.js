@@ -141,10 +141,10 @@ test('trapped share charges only measured walks in a stalled best-distance stret
 test('the shared recovery chooses a gap or an openable door before a dry cut toward the nearest goal', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
-  for (const condition of ['gap', 'clear', 'door', 'flooded', 'partial', 'blocked']) {
+  for (const condition of ['gap', 'clear', 'door', 'infested-support', 'flooded', 'partial', 'blocked']) {
     const obstruction = condition === 'door' ? 'minecraft:oak_door' : stone;
     const cells = [
-      { x: 1, y: 21, z: 0, b: stone },
+      { x: 1, y: 21, z: 0, b: condition === 'infested-support' ? 'minecraft:infested_stone_bricks' : stone },
       ...([22, 23].filter(() => condition !== 'gap').map(y => ({ x: 1, y, z: 0, b: obstruction }))),
       { x: 1, y: 24, z: 0, b: stone },
       ...(condition === 'flooded' ? [{ x: 2, y: 22, z: 0, b: 'minecraft:lava' }] : []),
@@ -189,7 +189,7 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
     };
     const rejected = new Set();
     const recovered = await recoverWalkRoute(action, [[-8, 22, 0], [4, 22, 0]], [], rejected, 'stronghold');
-    assert.equal(recovered, ['gap', 'clear', 'door'].includes(condition), condition);
+    assert.equal(recovered, ['gap', 'clear', 'door', 'infested-support'].includes(condition), condition);
     const expectedCuts = ['gap', 'flooded', 'door'].includes(condition) ? [] : [[1, 23, 0], [1, 22, 0]];
     assert.deepEqual(cleared, expectedCuts, condition);
     assert.deepEqual(interacted, condition === 'door' ? [[1, 22, 0]] : [], condition);

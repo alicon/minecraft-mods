@@ -67,6 +67,10 @@ export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '');
 }
 
+export function hasStrongholdSupport(id) {
+  return hasDrySupport(id) || STRONGHOLD_STEPS.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
+}
+
 export function isWaterColumnBlock(id) {
   return /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
 }
@@ -621,8 +625,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const key = step.join(',');
         const support = block(tx, ty - 1, tz);
         const feet = block(tx, ty, tz);
-        const supported = hasDrySupport(support) || preferredGround === 'stronghold'
-          && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
+        const supported = preferredGround === 'stronghold' ? hasStrongholdSupport(support) : hasDrySupport(support);
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
