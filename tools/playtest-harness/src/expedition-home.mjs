@@ -396,7 +396,7 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   const descending = masonry && drop >= 1;
   const across = Math.hypot(x + 0.5 - (player?.position?.x ?? x), z + 0.5 - (player?.position?.z ?? z));
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
-      || (descending ? drop > 2 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
+      || (descending ? drop > 3 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
   const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
     /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
@@ -441,7 +441,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const footing = masonry ? strongholdFeet : feet;
   const center = footing(player);
   const [x, y, z] = center;
-  const volume = await action('get_blocks', { center, size: [7, 7, 7], format: 'json' });
+  const volume = await action('get_blocks', { center, size: [7, masonry ? 9 : 7, 7], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
@@ -475,7 +475,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     if (ascend) levels.push(1);
     if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
     if (refusedDrop) levels.push(-2);
-    const inspectLandings = (landings, repair = false) => landings
+    const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
       .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
         && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
         && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
@@ -488,8 +488,8 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
         if (ty > y) clearance.unshift([x, y + 2, z]);
         const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
-        // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
-        if (y - ty >= 2 && clear.length) return [];
+        // Prefer one-block cuts. The fallback may open a short, fully surveyed drop.
+        if (y - ty > cutDrop && clear.length) return [];
         if (!repair) return [{ landing, clear }];
         // The placement face must survive the cut. The bridge checks whether it is reachable.
         const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
@@ -618,6 +618,13 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
           from = candidate.landing;
         }
         if (from !== center) return true;
+      }
+      const shortDrops = sides.map(([sx, , sz]) => [sx, y - 3, sz])
+        .filter(landing => landing[1] >= destination[1] && distance(landing) < distance(center))
+        .sort((a, b) => distance(a) - distance(b));
+      for (const candidate of inspectLandings(shortDrops, false, 3)) {
+        const traversed = await traverseCut(candidate, center);
+        if (traversed !== null) return traversed;
       }
     }
     if (masonry && allowReposition) {
