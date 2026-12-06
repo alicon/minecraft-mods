@@ -20,6 +20,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.Vec3;
@@ -64,6 +65,17 @@ final class MushroomInvariantMonitor {
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
+			if (!blocked && damage > 0 && entity.level() instanceof ServerLevel level) {
+				var monitor = ACTIVE.get(level.getServer());
+				var attacker = source.getEntity();
+				if (monitor != null && !entity.getUUID().equals(monitor.ownerId)
+						&& attacker instanceof ServerPlayer player && player.getUUID().equals(monitor.ownerId)) {
+					monitor.evidence.recordCombatDamage(damage, 0);
+				}
+				if (monitor != null && entity.getUUID().equals(monitor.ownerId) && attacker instanceof Mob) {
+					monitor.evidence.recordCombatDamage(0, damage);
+				}
+			}
 			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity) {
 				observeOwnerCombat(owner.level().getServer(), owner);
 			}
@@ -103,6 +115,7 @@ final class MushroomInvariantMonitor {
 		this.ownerId = ownerId;
 		this.expeditionDog = expeditionDog;
 		this.evidence = new MushroomViolationReport(report);
+		this.evidence.recordCombatDamage(0, 0);
 		this.playerVitals = new PlayerVitalMonitor(report);
 	}
 
