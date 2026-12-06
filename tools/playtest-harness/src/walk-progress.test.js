@@ -94,15 +94,16 @@ test('trapped share charges only measured walks in a stalled best-distance stret
   });
 });
 
-test('the shared recovery clears a two-high passage toward the goal and skips a column with lava behind it', async () => {
+test('the shared recovery requires a dry two-high cut and a verified landing toward the nearest goal', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
-  for (const flooded of [false, true]) {
+  for (const condition of ['clear', 'flooded', 'partial', 'blocked']) {
     const cells = [
       { x: 1, y: 21, z: 0, b: stone },
       { x: 1, y: 22, z: 0, b: stone },
       { x: 1, y: 23, z: 0, b: stone },
-      ...(flooded ? [{ x: 2, y: 22, z: 0, b: 'minecraft:lava' }] : []),
+      { x: 1, y: 24, z: 0, b: stone },
+      ...(condition === 'flooded' ? [{ x: 2, y: 22, z: 0, b: 'minecraft:lava' }] : []),
     ];
     const cleared = [];
     const walked = [];
@@ -120,20 +121,23 @@ test('the shared recovery clears a two-high passage toward the goal and skips a 
       if (name === 'break_block') {
         cleared.push(args.pos);
         const [x, y, z] = args.pos;
+        if (condition === 'partial' && y === 22) return { broken: false };
         cells.splice(cells.findIndex(cell => cell.x === x && cell.y === y && cell.z === z), 1);
         return { broken: true };
       }
       if (name === 'go_to') {
         walked.push(args.pos);
+        if (condition === 'blocked') return { arrived: true, ok: true, reason: 'blocked by stone_bricks at 1,22,0 (feet)' };
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
         return { arrived: true };
       }
       assert.fail(name);
     };
-    const recovered = await recoverWalkRoute(action, [4, 22, 0], [], new Set(), 'stronghold');
-    assert.equal(recovered, !flooded);
-    assert.deepEqual(cleared, flooded ? [] : [[1, 23, 0], [1, 22, 0]]);
-    assert.deepEqual(walked, flooded ? [] : [[1, 22, 0]]);
+    const rejected = new Set();
+    const recovered = await recoverWalkRoute(action, [[-8, 22, 0], [4, 22, 0]], [], rejected, 'stronghold');
+    assert.equal(recovered, condition === 'clear', condition);
+    assert.deepEqual(cleared, condition === 'flooded' ? [] : [[1, 23, 0], [1, 22, 0]], condition);
+    assert.deepEqual(walked, ['flooded', 'partial'].includes(condition) ? [] : [[1, 22, 0]], condition);
   }
 });

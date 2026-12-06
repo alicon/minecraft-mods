@@ -331,7 +331,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     }
     visited.push(here);
     const goals = knownRing?.approaches;
-    if (goals && takeStalledHandoff() && await recoverWalkRoute(action, goals[0], visited, rejected, 'stronghold')) continue;
+    if (goals && takeStalledHandoff() && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
     const advance = async pos => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
@@ -340,7 +340,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       if (walk?.arrived) return true;
       rejected.add(dryStepKey(here, pos));
       return (takeStalledHandoff() || walk?.trapped)
-        && await recoverWalkRoute(action, goals[0], visited, rejected, 'stronghold');
+        && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
     };
     const fresh = goals && opened.size
       && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values());

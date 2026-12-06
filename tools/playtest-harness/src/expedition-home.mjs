@@ -396,7 +396,7 @@ export async function takeWalkOpening(action, landing) {
 }
 
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
-export async function recoverWalkRoute(action, destination, visited, rejected, preferredGround) {
+export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
       || player.threats?.some(threat => threat.distance <= 6)) return false;
@@ -411,7 +411,11 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
     && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
-  const distance = pos => Math.hypot(...pos.map((value, axis) => value - destination[axis]));
+  const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
+  const distanceTo = (position, target) => Math.hypot(...position.map((value, axis) => value - target[axis]));
+  const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
+  const destination = targets.reduce((nearest, target) =>
+    !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
   if (destination) {
     const candidates = sides.filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b));
     for (const [tx, ty, tz] of candidates) {
@@ -429,19 +433,24 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
         await lightPassage(action, { anyDimension: true, smelt: false });
       }
       // Clear the head first. If even that block is occluded, try a different stance.
-      let opened = false;
+      let cleared = 0;
       for (const pos of clear) {
         if (!(await breakVisible(action, pos, undefined, { requirePickaxe: true }))?.broken) break;
-        opened = true;
+        cleared++;
       }
-      if (opened) {
-        const traversed = await takeWalkOpening(action, landing);
+      if (cleared < clear.length) continue;
+      const traversed = await takeWalkOpening(action, landing);
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+        method: 'tunnel', from: center, toward: landing, traversed }));
+      if (traversed) {
         rejected.delete(dryStepKey(center, landing));
         resetWalkProgress(rejected);
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-          method: 'tunnel', from: center, toward: landing, traversed }));
-        return true;
+      } else {
+        rejected.add(dryStepKey(center, landing));
       }
+      // The walk may have changed our position. The caller must resurvey
+      // before attempting another cut from the original stance.
+      return traversed;
     }
   }
   // Prefer a surveyed dry change of height before placing support underfoot.
@@ -557,7 +566,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (result?.goalProgress?.gained) onProgress?.();
   if (result?.trapped) {
     rejectedSteps.add(dryStepKey(center, pos));
-    return !avoid && !stayNear && await recoverWalkRoute(action, destination ?? exactTargets?.[0],
+    return !avoid && !stayNear && await recoverWalkRoute(action, finalGoal ?? exactTargets ?? destination,
       visited, rejectedSteps, preferredGround);
   }
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
