@@ -121,7 +121,7 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
         progressAt = now();
         if (now() - closeAt >= linger) {
           reason = 'caught up';
-          return { player, fallback: false, progressBlocks };
+          return { player, fallback: false, progressBlocks, reason };
         }
       } else {
         closeAt = undefined;

@@ -80,3 +80,29 @@ test('a committed route follows scents for its own objective', async () => {
     assert.equal(result.position.x, target === portal ? 3 : 0);
   }
 });
+
+test('a refreshed notice resumes pursuit only after Mushroom moves on', async () => {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  let now = 10_000;
+  let lead = dog(7);
+  const targets = [];
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'village' }),
+    action: async () => ({ entities: [lead] }),
+    followMoving: async (_uuid, _player, sample) => {
+      const [x] = await sample();
+      targets.push(x);
+      return { player: owner(x - 2), fallback: false, reason: 'caught up' };
+    },
+    advance: async () => assert.fail('A completed follow should not fall back to fixed waypoints'),
+    report: () => {},
+  });
+  assert.deepEqual(await follow(owner(0), 'original'), owner(5));
+  now += 2_000;
+  assert.deepEqual(await follow(owner(0), 'original'), owner(0));
+  lead = dog(11);
+  now += 2_000;
+  assert.deepEqual(await follow(owner(5), 'original'), owner(9));
+  assert.deepEqual(targets, [7, 11]);
+});

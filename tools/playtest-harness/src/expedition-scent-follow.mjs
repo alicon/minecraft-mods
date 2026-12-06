@@ -25,6 +25,7 @@ function gap(player, target) {
 
 export function createScentFollower({ action, advance, followMoving, readNotice, report, now = Date.now }) {
   let nextSample = -Infinity;
+  let reachedLead;
   const fresh = notice => {
     const at = notice?.at ?? notice;
     return at > 0 && now() - at >= 0 && now() - at <= NOTICE_MS;
@@ -37,12 +38,18 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
     if (!uuid || !safe(player) || now() < nextSample) return player;
     nextSample = now() + 1_000;
     const leadNotice = await readNotice();
-    if (!fresh(leadNotice)) return player;
+    if (!fresh(leadNotice)) {
+      reachedLead = undefined;
+      return player;
+    }
     const target = leadNotice?.target;
     const allowed = scentTargets.getStore();
     if (allowed && !allowed.includes(target)) return player;
     const lead = await findDog(uuid);
     if (!lead || gap(player, lead.pos) <= 2.5) return player;
+    // A fresh notice for the same stationary lead must not pull the player back after catching up.
+    if (reachedLead?.uuid === uuid && reachedLead.target === target
+        && Math.hypot(...lead.pos.map((value, axis) => value - reachedLead.pos[axis])) < 2) return player;
 
     return followPhase.run(true, async () => {
       const start = performance.now();
@@ -56,15 +63,20 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
       report('following_scent', { state: 'started', dog: uuid, target, toward: dog.pos });
       try {
         if (followMoving) {
+          let tracked = lead.pos;
           const followed = await followMoving(uuid, current, async () => {
             const notice = await readNotice();
             if (!fresh(notice) || notice?.target !== target) return undefined;
-            return (await findDog(uuid))?.pos;
+            const sample = await findDog(uuid);
+            if (!sample) return undefined;
+            tracked = sample.pos;
+            return tracked;
           }, { linger: 2_000 });
           current = followed.player ?? current;
           progressBlocks += followed.progressBlocks ?? 0;
+          if (followed.reason === 'caught up') reachedLead = { uuid, target, pos: tracked };
           if (!followed.fallback || !safe(current)) {
-            reason = 'live follow ended';
+            reason = followed.reason ?? 'live follow ended';
             return current;
           }
           dog = await findDog(uuid);
