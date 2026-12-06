@@ -147,6 +147,13 @@ contribute a save for the next rung when its native start checks accept the
 player, companion and world state. Practice growth keeps the frozen visible
 comparison and sealed held-out roster intact.
 
+## Measure completion times
+
+Use `--claim metric:completion-seconds:gather-wood` to measure the time from
+controller start to completed stage on matched native passes. The pass rates
+remain the regression guard. The timing claim requires both native completions
+and their start and finish markers.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

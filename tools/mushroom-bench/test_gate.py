@@ -660,6 +660,26 @@ class GateTests(unittest.TestCase):
         self.assertLess(result['metric_effects']['metric:dumb-share']['mean_difference'], 0)
         self.assertLess(result['claims']['metric:dumb-share'], 0.01)
 
+    def test_completion_seconds_detects_a_faster_clear_when_both_arms_always_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, candidate = attempt(10), attempt(10)
+            for side, arm in enumerate((base, candidate)):
+                for trial in arm['segments']['S4-blaze']['runs']:
+                    report = Path(directory) / f"{side}-{trial['fixture']}"
+                    report.mkdir()
+                    seconds = 25 if side == 0 else 10
+                    (report / 'playtest.log').write_text(
+                        '[2026-12-06T10:00:00Z] Run | Started the Survival controller. Stage test.\n'
+                        f'[2026-12-06T10:00:{seconds:02d}Z] Result | The controller finished its stage. '
+                        'The game test is checking the outcome.\n')
+                    trial['report'] = str(report)
+            claim = 'metric:completion-seconds:S4-blaze'
+            result = self.evaluate(base, candidate, (claim,), change_kind='fix')
+        self.assertEqual(result['verdict'], 'PASS')
+        self.assertEqual(result['metric_effects'][claim], {'pairs': 10, 'mean_difference': -15.0})
+        self.assertEqual(result['segments']['S4-blaze']['base_counts']['passes'], 10)
+        self.assertEqual(result['segments']['S4-blaze']['candidate_counts']['passes'], 10)
+
     def test_metric_claim_without_logs_is_unmet_not_a_pass(self):
         result = self.evaluate(attempt(2), attempt(2), ('metric:dumb-share',), change_kind='fix')
         self.assertEqual(result['verdict'], 'REJECT')
