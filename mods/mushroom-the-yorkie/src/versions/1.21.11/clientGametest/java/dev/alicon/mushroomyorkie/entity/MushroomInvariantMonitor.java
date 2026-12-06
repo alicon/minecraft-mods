@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
@@ -67,11 +68,16 @@ final class MushroomInvariantMonitor {
 			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity) {
 				observeOwnerCombat(owner.level().getServer(), owner);
 			}
-			if (!blocked && damage > 0 && source.is(DamageTypes.STARVE)
-					&& entity instanceof MushroomYorkieEntity dog && dog.level() instanceof ServerLevel level) {
+			if (!blocked && damage > 0 && entity instanceof MushroomYorkieEntity dog && dog.level() instanceof ServerLevel level) {
 				var monitor = ACTIVE.get(level.getServer());
-				if (monitor != null && dog.getUUID().equals(monitor.originalId) && !dog.needs.isStarving()) {
-					monitor.hungerAtUnexpectedDamage = dog.needs.hunger();
+				if (monitor != null && dog.getUUID().equals(monitor.originalId)) {
+					if (source.is(DamageTypes.STARVE) && !dog.needs.isStarving()) {
+						monitor.hungerAtUnexpectedDamage = dog.needs.hunger();
+					}
+					// Damage from another entity or a blast can displace a dog that is obeying Stay.
+					if (source.getDirectEntity() != null || source.is(DamageTypeTags.IS_EXPLOSION)) {
+						monitor.resetStayAnchor();
+					}
 				}
 			}
 		});
@@ -279,12 +285,13 @@ final class MushroomInvariantMonitor {
 	}
 
 	private void checkStay(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog) {
-		if (!dog.isOrderedToSit() && !dog.isHoldingExpeditionShelter()) {
-			stayPosition = null;
-			ownerLeftStay = false;
+		// A shelter-holding dog can still be on its way to safe footing.
+		if (!dog.isOrderedToSit()) {
+			resetStayAnchor();
 			return;
 		}
 		if (stayPosition == null) {
+			if (!dog.onGround() || dog.hurtTime > 0) return;
 			stayPosition = dog.position();
 			stayDimension = dog.level().dimension();
 		}
@@ -296,6 +303,12 @@ final class MushroomInvariantMonitor {
 			report(server, "M7-stay", "Companion moved away from its stay position before the owner returned", dog, owner,
 					Map.of("stay_position", stayPosition.toString(), "limit_blocks", STAY_DISTANCE, "return_blocks", RETURN_DISTANCE));
 		}
+	}
+
+	private void resetStayAnchor() {
+		stayPosition = null;
+		stayDimension = null;
+		ownerLeftStay = false;
 	}
 
 	private void report(MinecraftServer server, String id, String detail, MushroomYorkieEntity dog, ServerPlayer owner,

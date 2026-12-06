@@ -29,6 +29,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 	private static final BlockPos DOG = new BlockPos(0, 100, 0);
 	private static final BlockPos NEAR = DOG.offset(0, 0, 2);
 	private static final BlockPos AWAY = DOG.offset(8, 0, 0);
+	private static final BlockPos PUSHED = DOG.offset(3, 0, 0);
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -53,6 +54,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
 				checkPhysicalAndCare(context, server, report, dogId, ownerId);
 				checkFollowAndPortal(context, server, report, dogId, ownerId);
+				checkStaySeparatesOtherMovement(context, server, report, dogId, ownerId);
 				checkStayAndExistence(context, server, report, dogId, ownerId);
 				long before = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
 				context.waitTicks(20);
@@ -151,7 +153,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 	private static UUID stageWorld(TestServerContext server, UUID ownerId) {
 		return server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
-			for (BlockPos position : List.of(DOG, NEAR, AWAY, DOG.offset(64, 0, 0))) {
+			for (BlockPos position : List.of(DOG, NEAR, AWAY, PUSHED, DOG.offset(64, 0, 0))) {
 				level.setBlockAndUpdate(position.below(), Blocks.STONE.defaultBlockState());
 				level.setBlockAndUpdate(position, Blocks.AIR.defaultBlockState());
 				level.setBlockAndUpdate(position.above(), Blocks.AIR.defaultBlockState());
@@ -212,6 +214,76 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			owner.setNoGravity(false);
 			dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(true);
 		});
+	}
+
+	private static void checkStaySeparatesOtherMovement(ClientGameTestContext context, TestServerContext server, Path report,
+			UUID dogId, UUID ownerId) throws IOException {
+		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(false));
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.setNoGravity(true);
+			move(dog, DOG.above(3));
+			dog.setOnGround(false);
+			dog.setMushroomOrderedToSit(true);
+			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.setNoGravity(false);
+			move(dog, DOG);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
+		context.waitTicks(25);
+		assertNoStayViolation(report);
+
+		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var dog = dog(level, dogId);
+			var zombie = Objects.requireNonNull(EntityType.ZOMBIE.create(level, EntitySpawnReason.EVENT));
+			dog.setInvulnerable(false);
+			if (!dog.hurtServer(level, level.damageSources().mobAttack(zombie), 1)) {
+				throw new AssertionError("The fixture's external hit did not reach the dog");
+			}
+			dog.setInvulnerable(true);
+			dog.setMushroomOrderedToSit(true);
+			move(dog, PUSHED);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
+		context.waitTicks(25);
+		assertNoStayViolation(report);
+
+		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(false));
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			move(dog, DOG);
+			dog.expeditionCamp.setHolding(true);
+			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			move(dog(minecraft.overworld(), dogId), PUSHED);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
+		context.waitTicks(25);
+		assertNoStayViolation(report);
+
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.expeditionCamp.setHolding(false);
+			move(dog, DOG);
+			dog.setMushroomOrderedToSit(true);
+		});
+	}
+
+	private static void assertNoStayViolation(Path report) throws IOException {
+		if (Files.readString(report.resolve("mushroom-violations.jsonl")).contains("M7-stay")) {
+			throw new AssertionError("Movement outside a settled Stay was reported as disobedience at " + report);
+		}
 	}
 
 	private static void checkStayAndExistence(ClientGameTestContext context, TestServerContext server, Path report,
