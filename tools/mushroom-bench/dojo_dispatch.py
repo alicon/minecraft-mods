@@ -85,7 +85,7 @@ def proposal(home, lane, pin, version, core, db):
         if not scopes:
             continue
         target, ladder = min(scopes, key=lambda item: (
-            rungs.get(item[0], {}).get('rate', 0), len(item[1].definitions), item[0], item[1].manifest))
+            rungs.get(item[0], {}).get('rate') or 0, len(item[1].definitions), item[0], item[1].manifest))
         settings = json.dumps(differences, sort_keys=True)
         mechanism = f'Transfer the {drill} dojo winner {settings} from {lane} at {pin}.'
         effect = f"{summary['meanDiff']:+.1f} over {summary['n']} matched drill attempts"

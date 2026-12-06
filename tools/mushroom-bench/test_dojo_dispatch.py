@@ -7,6 +7,7 @@ from unittest.mock import patch
 from bet_factory import assign
 from bet_queue import register
 from dojo_dispatch import proposal, qualifying_receipts
+from dojo_jobs import confirmation_candidates, run_sessions
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 
@@ -64,6 +65,32 @@ class DojoDispatchTests(unittest.TestCase):
             db.execute("UPDATE candidate_bet SET state='retired' WHERE issue=1")
             _, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual((evidence['id'], claim), ('next', 'reach-portal-room'))
+
+    def test_confirmation_can_start_from_a_clear_gain_before_a_chain_has_an_elite(self):
+        default = {'pathfinder': 'go_to'}
+        option = {'pathfinder': 'baritone'}
+        tuning = {'members': {'hunt': {'production': {'params': default}, 'elites': {},
+                  'history': [
+                      {'level': 4, 'candidateParams': default, 'clearWin': True, 'delta': 38},
+                      {'level': 4, 'candidateParams': option, 'clearWin': False, 'delta': 45},
+                      {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 24},
+                      {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 5},
+                  ]}}}
+        self.assertEqual(list(confirmation_candidates('walk', tuning)), [(4, option, 24)])
+
+    def test_mac_drills_load_the_exact_production_baritone_artifact(self):
+        digest = 'b' * 64
+        artifact = self.home / 'mac-runtime' / f'baritone-{digest}.jar'
+        profile = {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64}
+        with patch('bench.installed_walk_profile', return_value=profile), \
+                patch('bench.walking_profile', return_value=(artifact, digest)) as walking, \
+                patch('dojo_jobs.installed', return_value=True), patch('bench.run') as run:
+            drills = {'walk': {'drill': 'walk', 'level': 4, 'seeds': [77]}}
+            run_sessions(self.home, BASE, 'mac', drills, 24)
+        walking.assert_called_once_with(artifact, 'mac')
+        options = run.call_args.args[0]
+        self.assertEqual(options.baritone_jar, artifact)
+        self.assertEqual(options.bridge_sha256, profile['bridge_sha256'])
 
     def test_scoped_slots_prefer_strongest_fresh_candidate(self):
         with writer(self.home / KNOWLEDGE_DATABASE) as db:

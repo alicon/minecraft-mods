@@ -156,7 +156,7 @@ def start_workers(home, repo, *, dojo_only=False):
     busy = {row['lane'] for row in rows if row['state'] in ('building', 'gating', 'passed')}
     try:
         with writer(home / KNOWLEDGE_DATABASE) as db:
-            queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
+            queue_practice(home, pins, busy, db, datetime.now(timezone.utc), transfer_lanes=scoped_pins)
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f'Dojo practice dispatch is pending: {error}', file=sys.stderr)
     return started
