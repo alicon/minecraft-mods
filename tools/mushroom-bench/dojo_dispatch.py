@@ -24,6 +24,9 @@ TRANSFER_TARGETS = {
     'smelt': ('iron-smelt',),
 }
 TRANSFER_CONTROLS = {'reach-log': {'logRoute': 'harvest'}}
+TRANSFER_FIXTURE_VARIANTS = {
+    ('reach-log', 'logRoute', 'dig'): frozenset({'leaf-obstruction', 'dojo-leaf-obstruction'}),
+}
 
 
 def available_scopes(home, lane, version, core, pin):
@@ -74,6 +77,22 @@ def qualifying_receipts(home, lane, pin):
         yield row
 
 
+def covers_approach(ladder, rung, drill, differences):
+    required = [TRANSFER_FIXTURE_VARIANTS[drill, key, value] for key, value in differences.items()
+                if isinstance(value, str) and (drill, key, value) in TRANSFER_FIXTURE_VARIANTS]
+    if not required:
+        return True
+    starts = ladder.starts.get(rung, ())
+    if not starts:
+        return False
+    try:
+        # Keep the claim on a public cohort that repeatedly exercises the proposed mechanism.
+        variants = [read_json(fixture / 'restore.json').get('fixture_variant') for _, _, fixture in starts if fixture]
+    except (OSError, ValueError, TypeError):
+        return False
+    return all(2 * sum(variant in eligible for variant in variants) >= len(starts) for eligible in required)
+
+
 def proposal(home, lane, pin, version, core, db):
     ladders = available_scopes(home, lane, version, core, pin)
     if not ladders:
@@ -94,7 +113,7 @@ def proposal(home, lane, pin, version, core, db):
         if not differences:
             continue
         scopes = [(rung, ladder) for ladder in ladders for rung in TRANSFER_TARGETS[drill]
-                  if rung in ladder.definitions]
+                  if rung in ladder.definitions and covers_approach(ladder, rung, drill, differences)]
         if not scopes:
             continue
         target, ladder = min(scopes, key=lambda item: (

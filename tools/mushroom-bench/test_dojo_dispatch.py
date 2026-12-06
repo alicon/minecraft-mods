@@ -93,7 +93,12 @@ class DojoDispatchTests(unittest.TestCase):
         iron = SimpleNamespace(definitions={'find-exposed-iron': {'parent': 'S2-iron'}},
                                manifest='roster-iron.json')
         wood = SimpleNamespace(definitions={'gather-wood': {'parent': 'S1-stone'}},
-                               manifest='roster-wood.json')
+                               manifest='roster-wood.json', starts={'gather-wood': []})
+        for seed in range(10):
+            fixture = self.home / 'fixture-{}'.format(seed)
+            fixture.mkdir()
+            wood.starts['gather-wood'].append((str(seed), seed, fixture))
+            write_json(fixture / 'restore.json', {'fixture_variant': 'ordinary-wood'})
 
         def set_control(route):
             summary['production'] = {'logRoute': route} if route is not None else None
@@ -107,6 +112,9 @@ class DojoDispatchTests(unittest.TestCase):
                 set_control(invalid)
                 self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
             set_control('harvest')
+            self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
+            for _, _, fixture in wood.starts['gather-wood'][:5]:
+                write_json(fixture / 'restore.json', {'fixture_variant': 'leaf-obstruction'})
             _, _, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual(claim, 'gather-wood')
 
