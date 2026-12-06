@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.JsonObject;
+import dev.alicon.mushroomyorkie.block.ModBlocks;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -38,6 +39,7 @@ final class ExpeditionReachProbe {
 					level.setBlockAndUpdate(origin.offset(0, y, 1), Blocks.STONE.defaultBlockState());
 				}
 				level.setBlockAndUpdate(origin.offset(0, 1, 3), Blocks.BARREL.defaultBlockState());
+				level.setBlockAndUpdate(origin.offset(1, 0, -1), ModBlocks.CAMP_MAT.defaultBlockState());
 				var stand = Objects.requireNonNull(EntityType.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND));
 				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 2.55);
 				level.addFreshEntity(stand);
