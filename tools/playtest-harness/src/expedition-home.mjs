@@ -426,8 +426,10 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const destination = targets.reduce((nearest, target) =>
     !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
   if (destination) {
-    // Cut an adjacent stair with its own support. Leave deeper openings alone.
-    const drops = masonry && destination[1] < y ? [0, 1] : [0];
+    const below = y - destination[1];
+    const across = Math.hypot(x - destination[0], z - destination[2]);
+    // Keep approaching at the current level until height is the main remaining obstacle.
+    const drops = masonry && below > 0 && below >= across ? [0, 1] : [0];
     const candidates = sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
       .filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
       .filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
