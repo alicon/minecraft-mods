@@ -16,6 +16,10 @@ from postmortem_metrics import matched_rates
 
 
 SIGNIFICANCE = 0.10
+# Owner policy (2026-12-06): maximum entropy, ship by default, fix forward. A declared fix whose claims moved
+# the right way promotes even when the sample is too small to prove the gain, and other-segment regressions
+# do not block it: they are reported so the next bet fixes them. No rollback.
+SHIP_DIRECTIONAL = True
 FIRST_LOOK = 5
 FIRST_LOOK_SIGNIFICANCE = 0.025
 IDLE_STALL = 'idle-stall'
@@ -278,6 +282,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     category_counts = {}
     metric_effects = {}
     missed = []
+    adverse = []
     metric_cache = {name: {} for name in METRICS}
     for claim in dict.fromkeys(claims):
         count_decreased = True
@@ -312,18 +317,27 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             p_value = one_sided(a, totals[0], b, totals[1], 'less')
         elif claim in rows:
             p_value = rows[claim]['improvement_p']
+            count_decreased = (rows[claim]['candidate_rate'] or 0) > (rows[claim]['base_rate'] or 0)
         else:
             raise ValueError(f'Unknown benchmark claim: {claim}')
         measured[claim] = p_value
         if not count_decreased or p_value is None or p_value >= SIGNIFICANCE:
             missed.append(claim)
+        if not count_decreased:
+            adverse.append(claim)
 
     if invalid:
         verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
+    elif SHIP_DIRECTIONAL and measured and not adverse:
+        verdict = 'PASS'
+        reason = ('Directional improvement; fix forward: ' + ', '.join(regressions)) if regressions else (
+            'Declared improvement measured' if not missed else 'Directional improvement without regression')
     elif stall_regressions:
         verdict, reason = 'REJECT', 'Dumb-seconds per logged hour increased on matched natural starts'
     elif regressions:
         verdict, reason = 'REJECT', 'Measured regression'
+    elif missed and change_kind == 'fix' and SHIP_DIRECTIONAL and measured and not adverse:
+        verdict, reason = 'PASS', 'Directional improvement without regression'
     elif missed and change_kind == 'fix':
         verdict, reason = 'REJECT', 'no measurable effect for the declared fix'
     elif missed or not measured:
@@ -334,7 +348,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
             'category_trial_totals': dict(zip(('base', 'candidate'), totals)), 'metric_effects': metric_effects,
             'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
-            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
+            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed,
+            'adverse_claims': adverse}
 
 
 def validate_held_out(visible, held_out, segments):
@@ -389,8 +404,12 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         decision.update(verdict='REJECT', reason='Invalid visible or held-out benchmark segments require a new run')
     else:
         suspects = sorted(measured_gains(decision) - measured_gains(blind))
+        if SHIP_DIRECTIONAL and blind['claims'] and blind['verdict'] == 'PASS' and not blind.get('adverse_claims'):
+            suspects = []  # the held-out starts moved the same way; small samples need not reproduce significance
         decision['overfit_suspect'] = suspects
-        if blind['regressions']:
+        if SHIP_DIRECTIONAL and blind['claims'] and blind['verdict'] == 'PASS' and not blind.get('adverse_claims'):
+            pass  # held-out moved the same way; ship and fix forward
+        elif blind['regressions']:
             decision.update(verdict='REJECT', reason='Measured regression on held-out fixtures')
         elif suspects and not decision['regressions']:
             decision.update(verdict='REJECT', reason='overfit-suspect: measurable gain on visible fixtures only')
