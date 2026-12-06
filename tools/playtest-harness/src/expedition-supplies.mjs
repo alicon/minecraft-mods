@@ -336,12 +336,7 @@ async function runAction(name, args = {}) {
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to') result = walkResult(result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
-    recoveringWalk = true;
-    try {
-      result = await recoverBlockedWalk(args, result);
-    } finally {
-      recoveringWalk = false;
-    }
+    result = await recoverRulesWalk(args, result);
   }
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
@@ -380,6 +375,19 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+async function recoverRulesWalk(args, result, options) {
+  recoveringWalk = true;
+  try {
+    return await recoverBlockedWalk(args, result, options);
+  } finally {
+    recoveringWalk = false;
+  }
+}
+
+if (recoverBlockedWalk) {
+  action.recoverSurveyedRoute = pos => recoverRulesWalk({ pos, stopDistance: 0.3, maxTicks: 125 },
+    { arrived: false }, { surveyedGoal: true });
+}
 action.idleCompanion = () => companion;
 action.idleObserve = idleHands.observe;
 action.idleRestart = idleHands.restart;

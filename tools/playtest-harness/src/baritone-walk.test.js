@@ -120,3 +120,26 @@ test('Baritone renews an expired lease only when it gained real progress', async
     assert.equal(renewed.length, advances ? 1 : 0);
   }
 });
+
+test('a surveyed lower goal uses the existing lease with placement disabled', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const args = { pos: [500, -10, -1383], stopDistance: 0.3, maxTicks: 125 };
+  const result = { arrived: false };
+  const events = [];
+  const calls = [];
+  const recover = blockedWalkRecovery(async (name, payload) => {
+    if (name === 'observe') return ready;
+    if (name === 'stop') return;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(payload, { ...args, maxTicks: 20 });
+    return { arrived: true };
+  }, async (route, body) => {
+    calls.push({ route, body });
+    return { state: 'arrived', inputsHeld: false };
+  }, event => events.push(event));
+  assert.deepEqual(await recover(args, result), result);
+  assert.deepEqual(await recover(args, result, { surveyedGoal: true }), { arrived: true });
+  assert.deepEqual(calls, [{ route: '/path_to',
+    body: { pos: { x: 500, y: -10, z: -1383 }, maxTicks: 250, allowBreak: true, allowPlace: false } }]);
+  assert.deepEqual(events, ['path-surveyed', 'path-started', 'path-terminal']);
+});

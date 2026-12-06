@@ -1007,3 +1007,42 @@ test('a timber return abandons a two-block shelf loop while Mushroom waits below
   assert.equal(result, null);
   assert.ok(moves.length > 0 && moves.length <= 6, `Made ${moves.length} walks without leaving the shelf`);
 });
+
+test('a clipped portal survey extends below the platform and hands off the exposed lower goal', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const lower = [0, 62, 3];
+  const upper = [0, 70, 8];
+  const platform = cell(3, 64, 0, 'cracked_stone_bricks');
+  const ground = cell(0, 61, 3, 'stone_bricks');
+  const calls = [];
+  const final = [];
+  let position = { x: 0.5, y: 70, z: 8.5 };
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { inWorld: true, dimension: 'minecraft:overworld', position, onGround: true, health: 20, gameTime: 20 };
+    }
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+    if (name === 'get_blocks') {
+      calls.push(args);
+      const origin = args.center.map((coord, axis) => coord - Math.floor(args.size[axis] / 2));
+      const cells = [...frame, platform, ground, cell(0, 69, 8, 'stone_bricks')]
+        .filter(({ y }) => y >= origin[1] && y < origin[1] + args.size[1]);
+      if (calls.length === 3 && position.y === 70) assert.fail('failed to use the expanded route');
+      return { cells, origin, size: args.size, stats: { unloadedChunks: 0 } };
+    }
+    assert.fail(name);
+  };
+  action.recoverSurveyedRoute = async pos => {
+    assert.deepEqual(pos, lower);
+    position = { x: 0.5, y: 62, z: 3.5 };
+    return { arrived: true };
+  };
+  // The archive's survey bottom was at the frame height. The usable floor was three blocks lower.
+  const ring = await findStrongholdPortalRoom(action, 'original', (kind, details) => final.push({ kind, ...details }));
+  assert.deepEqual(ring.center, center);
+  assert.deepEqual(calls.slice(0, 2), [
+    { center: [upper[0], upper[1], upper[2]], size: [39, 13, 39], format: 'json' },
+    { center: [upper[0], 68, upper[2]], size: [39, 18, 39], format: 'json' },
+  ]);
+  assert.deepEqual(final, [{ kind: 'portal_room', center, from: lower }]);
+});
