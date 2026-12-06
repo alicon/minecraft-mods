@@ -34,6 +34,17 @@ PASS = {
 
 
 class BenchmarkCloseTests(unittest.TestCase):
+    def test_undefined_controller_symbol_is_a_harness_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            (report / 'status').write_text('failed')
+            (report / 'playtest.log').write_text(
+                '[time] Result | Run stopped. harvestReachableLog is not defined\n')
+            (report / 'controller.log').write_text(
+                'ReferenceError: harvestReachableLog is not defined\n')
+            self.assertEqual(classify(report, PASS, 1),
+                             ('fail-harness', 'ReferenceError: harvestReachableLog is not defined'))
+
     def test_native_close_preserves_the_save_without_treating_it_as_a_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
