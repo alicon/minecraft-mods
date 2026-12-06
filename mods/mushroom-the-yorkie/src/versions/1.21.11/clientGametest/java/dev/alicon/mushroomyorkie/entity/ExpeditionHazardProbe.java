@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -66,7 +67,7 @@ final class ExpeditionHazardProbe {
 			context.waitFor(client -> client.player.isInWater() && !client.player.isOnFire());
 			System.out.println("Native hazard reflex | stepped out of fire into water");
 			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_AMYGDALA_PROBE"))) {
-				probePressure(context, server, ownerId, origin.east(21));
+				probePressure(context, server, ownerId, origin.east(21), status.resolveSibling("native-reflexes.jsonl"));
 			}
 			Files.writeString(status, "finished");
 		} catch (IOException failure) {
@@ -75,11 +76,12 @@ final class ExpeditionHazardProbe {
 	}
 
 	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			BlockPos center) {
+			BlockPos center, Path trace) throws IOException {
 		var weakThreat = prepareThreat(server, ownerId, center, 3);
 		context.waitTicks(10);
 		server.runOnServer(mc -> mc.getPlayerList().getPlayer(ownerId).setHealth(5));
 		context.waitFor(client -> client.player.getHealth() <= 5 && client.player.getX() < center.getX(), 40);
+		verifyReflex(trace, "flight", weakThreat);
 		System.out.println("Native combat pressure reflex | fled a close threat at low health");
 		server.runOnServer(mc -> {
 			var owner = mc.getPlayerList().getPlayer(ownerId);
@@ -88,20 +90,36 @@ final class ExpeditionHazardProbe {
 		});
 		context.waitTicks(65);
 		BlockPos next = center.east(7);
-		var threat = prepareThreat(server, ownerId, next, 4);
-		context.waitTicks(5);
+		var threat = prepareThreat(server, ownerId, next, 2);
+		context.waitFor(client -> client.level.getEntity(threat) instanceof LivingEntity enemy
+				&& client.player.isWithinEntityInteractionRange(enemy, 0) && client.player.hasLineOfSight(enemy), 60);
 		server.runOnServer(mc -> {
 			var owner = mc.getPlayerList().getPlayer(ownerId);
-			var enemy = owner.level().getEntity(threat);
-			enemy.setPos(next.getX() + 2.5, next.getY(), next.getZ() + 0.5);
+			var enemy = (LivingEntity) owner.level().getEntity(threat);
+			enemy.setHealth(enemy.getMaxHealth());
+			enemy.invulnerableTime = 0;
 			owner.setHealth(16);
 		});
-		context.waitFor(client -> client.level.getEntity(threat) instanceof LivingEntity enemy
-				&& enemy.getHealth() < enemy.getMaxHealth(), 40);
+		context.waitTicks(30);
+		verifyReflex(trace, "fight", threat);
+		if (!server.computeOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			var enemy = owner.level().getEntity(threat);
+			return enemy instanceof LivingEntity living && living.getHealth() < living.getMaxHealth();
+		})) throw new AssertionError("The native fight did not damage the reachable threat");
 		System.out.println("Native combat pressure reflex | fought a reachable threat while healthy");
 	}
 
-	private static UUID prepareThreat(TestServerContext server, UUID ownerId, BlockPos center, int distance) {
+	private static void verifyReflex(Path trace, String response, int target) throws IOException {
+		for (String line : Files.readAllLines(trace)) {
+			var row = JsonParser.parseString(line).getAsJsonObject();
+			if ("amygdala".equals(row.get("by").getAsString())
+					&& response.equals(row.get("action").getAsString()) && row.get("target").getAsInt() == target) return;
+		}
+		throw new AssertionError("The native amygdala did not record " + response + " for the test threat");
+	}
+
+	private static int prepareThreat(TestServerContext server, UUID ownerId, BlockPos center, int distance) {
 		return server.computeOnServer(mc -> {
 			var owner = mc.getPlayerList().getPlayer(ownerId);
 			basin(owner, center, Blocks.AIR, 1);
@@ -109,13 +127,14 @@ final class ExpeditionHazardProbe {
 				owner.level().setBlockAndUpdate(center.east(x).below(), Blocks.STONE.defaultBlockState());
 			}
 			owner.clearFire();
+			owner.level().setDayTime(18_000);
 			owner.getFoodData().setFoodLevel(16);
 			teleport(owner, center);
 			var threat = Objects.requireNonNull(EntityType.ZOMBIE.create(owner.level(), EntitySpawnReason.TRIGGERED));
 			threat.setNoAi(true);
 			threat.setPos(center.getX() + distance + 0.5, center.getY(), center.getZ() + 0.5);
 			owner.level().addFreshEntity(threat);
-			return threat.getUUID();
+			return threat.getId();
 		});
 	}
 

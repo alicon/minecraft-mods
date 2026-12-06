@@ -1,14 +1,22 @@
 diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
-index 204266e..a079985 100644
+index 204266e..3fbd0a6 100644
 --- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
 +++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
-@@ -64,0 +65,5 @@ public final class Reflexes {
+@@ -37,0 +38,5 @@ import net.minecraft.world.phys.HitResult;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardOpenOption;
++import java.time.Instant;
+@@ -38,0 +44 @@ import java.util.ArrayList;
++import java.util.Arrays;
+@@ -64,0 +71,5 @@ public final class Reflexes {
 +	private static final int PRESSURE_WINDOW = 60;
 +	private static final int PRESSURE_COOLDOWN = 20;
 +	private static final float PRESSURE_DAMAGE = 3;
 +	private static final float FIGHT_HEALTH = 8;
 +	private static final double PRESSURE_RANGE = 8;
-@@ -85,0 +91,7 @@ public final class Reflexes {
+@@ -85,0 +97,7 @@ public final class Reflexes {
 +	private LocalPlayer damagePlayer;
 +	private final float[] damageWindow = new float[PRESSURE_WINDOW];
 +	private int damageIndex;
@@ -16,17 +24,17 @@ index 204266e..a079985 100644
 +	private int pressureCooldown;
 +	private int flightTicks;
 +
-@@ -101,0 +114,7 @@ public final class Reflexes {
+@@ -101,0 +120,7 @@ public final class Reflexes {
 +		if (p != damagePlayer) {
 +			damagePlayer = p;
-+			java.util.Arrays.fill(damageWindow, 0);
++			Arrays.fill(damageWindow, 0);
 +			damageIndex = pressureCooldown = flightTicks = 0;
 +			recentDamage = 0;
 +			lastHealth = -1;
 +		}
-@@ -121,0 +141 @@ public final class Reflexes {
+@@ -121,0 +147 @@ public final class Reflexes {
 +		if (reactUnderPressure(mc, p, hostiles)) return;
-@@ -197 +217,6 @@ public final class Reflexes {
+@@ -197 +223,6 @@ public final class Reflexes {
 -		if (lastHealth > 0 && h < lastHealth - 0.01f) {
 +		float lost = lastHealth > 0 ? Math.max(0, lastHealth - h) : 0;
 +		recentDamage += lost - damageWindow[damageIndex];
@@ -34,7 +42,7 @@ index 204266e..a079985 100644
 +		damageIndex = (damageIndex + 1) % PRESSURE_WINDOW;
 +		if (pressureCooldown > 0) pressureCooldown--;
 +		if (lost > 0.01f) {
-@@ -219,0 +245,53 @@ public final class Reflexes {
+@@ -219,0 +251,73 @@ public final class Reflexes {
 +	private boolean reactUnderPressure(Minecraft mc, LocalPlayer p, List<Entity> hostiles) {
 +		Entity nearest = hostiles.isEmpty() ? null : hostiles.getFirst();
 +		if (nearest == null || nearest.distanceToSqr(p) > PRESSURE_RANGE * PRESSURE_RANGE) {
@@ -46,7 +54,6 @@ index 204266e..a079985 100644
 +			return retreatFromThreat(mc, p, nearest);
 +		}
 +		if (recentDamage < PRESSURE_DAMAGE || pressureCooldown > 0) return false;
-+		pressureCooldown = PRESSURE_COOLDOWN;
 +		if (p.getHealth() >= FIGHT_HEALTH && p.isWithinEntityInteractionRange(nearest, 0) && p.hasLineOfSight(nearest)
 +				&& allowed("attack_entity", ToolCategory.INTERACTION)) {
 +			if (p.isUsingItem() || p.getAttackStrengthScale(0.5f) < 0.95f) return true;
@@ -55,13 +62,34 @@ index 204266e..a079985 100644
 +			AgentControl.lookAt(p, nearest.getBoundingBox().getCenter());
 +			mc.gameMode.attack(p, nearest);
 +			p.swing(InteractionHand.MAIN_HAND);
-+			events.add("reflex", null, "fight: health falling under a nearby threat");
++			recordPressure("fight", p, nearest);
 +			return true;
 +		}
 +		if (!retreatFromThreat(mc, p, nearest)) return false;
 +		flightTicks = PRESSURE_COOLDOWN - 1;
-+		events.add("reflex", null, "flight: health falling under a nearby threat");
++		recordPressure("flight", p, nearest);
 +		return true;
++	}
++
++	private void recordPressure(String response, LocalPlayer player, Entity threat) {
++		pressureCooldown = PRESSURE_COOLDOWN;
++		Arrays.fill(damageWindow, 0);
++		recentDamage = 0;
++		events.add("reflex", "amygdala", "amygdala: " + response + " under a nearby threat");
++		String status = System.getenv("MUSHROOM_EXPEDITION_STATUS");
++		if (status == null || status.isBlank()) return;
++		JsonObject row = new JsonObject();
++		row.addProperty("at", Instant.now().toString());
++		row.addProperty("by", "amygdala");
++		row.addProperty("action", response);
++		row.addProperty("health", player.getHealth());
++		row.addProperty("target", threat.getId());
++		try {
++			Files.writeString(Path.of(status).resolveSibling("native-reflexes.jsonl"),
++					row + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
++		} catch (IOException failure) {
++			System.err.println("Could not record the native pressure reflex: " + failure.getMessage());
++		}
 +	}
 +
 +	private boolean retreatFromThreat(Minecraft mc, LocalPlayer p, Entity nearest) {
