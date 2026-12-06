@@ -34,6 +34,7 @@ import {
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
+import { createScentFollower, isFollowingScent } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -200,6 +201,18 @@ const companionTether = createCompanionTether(
   (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
   recordPath,
 );
+let scentTravelMs = 0;
+const followScent = createScentFollower({
+  action: (name, args) => playerAction(name, args),
+  advance: (player, toward, visited, rejected, stayNear) => stepOut(playerAction, player, visited, toward, 'surface',
+    rejected, undefined, undefined, 28, { stayNear }),
+  readNotice: () => readNoticeTime('scent-follow-notice'),
+  report: (name, evidence) => {
+    if (evidence.state === 'finished') scentTravelMs += evidence.elapsedMs;
+    recordPath(name, evidence);
+  },
+});
+action.scentTravelMs = () => scentTravelMs;
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -365,6 +378,9 @@ async function runAction(name, args = {}) {
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
+  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore() && !practicingCampRecall) {
+    result = await followScent(result, companion);
+  }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
@@ -473,7 +489,8 @@ async function sendPlayerAction(name, args = {}) {
         observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: name,
+      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args, observation,
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;

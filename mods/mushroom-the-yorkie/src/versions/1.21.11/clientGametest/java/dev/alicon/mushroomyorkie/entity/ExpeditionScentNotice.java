@@ -42,7 +42,8 @@ final class ExpeditionScentNotice {
 		}
 		if (!key.startsWith(NOTICE_PREFIX)) return;
 		String previous = this.tracking;
-		switch (key.substring(NOTICE_PREFIX.length())) {
+		String event = key.substring(NOTICE_PREFIX.length());
+		switch (event) {
 			case "start", "recovered" -> this.tracking = Arrays.stream(content.getArgs())
 					.filter(arg -> arg instanceof Component component
 							&& component.getContents() instanceof TranslatableContents target
@@ -54,6 +55,12 @@ final class ExpeditionScentNotice {
 			default -> { return; }
 		}
 		try {
+			Path follow = this.status.resolveSibling("scent-follow-notice");
+			if (event.equals("follow") || event.equals("waiting")) {
+				Files.writeString(follow, Long.toString(System.currentTimeMillis()));
+			} else {
+				Files.deleteIfExists(follow);
+			}
 			if (previous != null && !previous.equals(this.tracking)) {
 				Files.deleteIfExists(this.status.resolveSibling(NOTICE_FILES.get(previous)));
 			}
