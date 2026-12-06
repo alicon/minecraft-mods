@@ -78,6 +78,17 @@ class DojoDispatchTests(unittest.TestCase):
                   ]}}}
         self.assertEqual(list(confirmation_candidates('walk', tuning)), [(4, option, 24)])
 
+    def test_large_short_round_can_earn_an_independent_confirmation(self):
+        production = {'attempts': 8}
+        proposal = {'level': 3, 'candidateParams': {'attempts': 16}, 'accepted': True,
+                    'clearWin': False, 'delta': 29.5, 'arenas': [1, 2, 3, 4]}
+        state = {'production': {'params': production}, 'history': [
+            {**proposal, 'delta': 65, 'arenas': [1]},
+            {**proposal, 'delta': 19},
+            proposal,
+        ]}
+        self.assertEqual(list(confirmation_candidates('log', state)), [(3, {'attempts': 16}, 29.5)])
+
     def test_mac_drills_load_the_exact_production_baritone_artifact(self):
         digest = 'b' * 64
         artifact = self.home / 'mac-runtime' / f'baritone-{digest}.jar'
