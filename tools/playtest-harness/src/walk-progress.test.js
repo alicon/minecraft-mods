@@ -321,6 +321,50 @@ test('stronghold recovery gains one supported step when the room is directly abo
   }
 });
 
+test('stronghold recovery selects a supported stair toward an aligned goal below without a drop refusal', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone';
+  const goal = [0, 17, 0];
+  const landing = [1, 21, 0];
+  const floor = [1, 20, 0];
+  const cell = ([x, y, z], b = stone) => ({ x, y, z, b });
+  for (const condition of ['stone', 'lava', 'unsupported']) {
+    const cells = [cell([0, 21, 0]), ...[21, 22, 23].map(y => cell([1, y, 0]))];
+    if (condition !== 'unsupported') cells.push(cell(floor));
+    if (condition === 'lava') cells.push(cell([2, 21, 0], 'minecraft:lava'));
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    let aimed;
+    const cuts = [], walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
+        crosshair: aimed && { pos: aimed, block: stone } };
+      if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+        [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      if (name === 'look') { aimed = args.at; return {}; }
+      if (name === 'get_inventory') {
+        const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
+        return { slots: [tool], mainHand: tool };
+      }
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells.splice(cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos)), 1);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    const success = condition === 'stone';
+    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
+    assert.deepEqual(cuts, success ? [[1, 23, 0], [1, 22, 0], landing] : [], condition);
+    assert.deepEqual(walks, success ? [landing] : [], condition);
+    if (success) assert.ok(cells.some(({ x, y, z }) => String([x, y, z]) === String(floor)));
+  }
+});
+
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';

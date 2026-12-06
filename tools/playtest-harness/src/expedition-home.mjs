@@ -418,6 +418,10 @@ export function walkNeedsStair(rejected, position) {
   return rejected.has(walkStair(position));
 }
 
+export function needsVerticalStair(from, goal) {
+  return Math.hypot(from[0] - goal[0], from[2] - goal[2]) <= 1 && Math.abs(from[1] - goal[1]) > 1;
+}
+
 export function recordStrongholdDrop(rejected, from, result) {
   if (!result?.reason?.includes('drop of more than 3 blocks')) return;
   rejected.add(walkStair(from));
@@ -464,9 +468,13 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     const rise = destination[1] - y;
+    const alignedStair = masonry && needsVerticalStair(center, destination);
     const ascend = masonry && rise >= 2 && across(center) < rise;
-    // Keep the level approach unless the room is primarily above us or the walker refused a drop.
-    const levels = ascend ? [0, 1] : masonry && rise < 0 && walkNeedsStair(rejected, center) ? [0, -1, -2] : [0];
+    const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
+    const levels = [0];
+    if (ascend) levels.push(1);
+    if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
+    if (refusedDrop) levels.push(-2);
     const inspectLandings = landings => landings.filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
         && !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
           && cell.y >= ty - 1 && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
@@ -481,7 +489,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
       .filter(({ landing, clear }) => y - landing[1] < 2 || !clear.length);
     const candidates = inspectLandings(sides.flatMap(([sx, , sz]) => levels.map(change => [sx, y + change, sz]))
-      .filter(pos => distance(pos) < distance(center) && (pos[1] >= y || across(pos) < across(center)))
+      .filter(pos => distance(pos) < distance(center) && (alignedStair || pos[1] >= y || across(pos) < across(center)))
       .sort((a, b) => distance(a) - distance(b)));
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
@@ -521,7 +529,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         await lightPassage(action, { anyDimension: true, smelt: false });
       }
       // Clear the head first. If even that block is occluded, try a different stance.
-      const strategy = ty > y ? 'stair-up' : 'tunnel';
+      const strategy = ty > y ? 'stair-up' : ty < y ? 'stair-down' : 'tunnel';
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
         strategy, from: center, toward: landing, goal: destination }));
       let cleared = 0;
