@@ -15,6 +15,7 @@ from dojo_order import FOUNDATIONS, wave
 
 from file_violations import filing_lock
 from fixtures import read_json, write_json
+from fixtures import sha256 as file_sha256
 from world_variety import seed_case
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -421,7 +422,9 @@ def confirm_elite(qa, plan, evidence):
     seed = int(identity[:12], 16)
     name = f'dojo-{drill}-confirm'
     profile = {'drill': drill, 'level': level, 'champion': knobs, 'watch': False, 'variety': True, 'seeds': [seed]}
-    result = run_sessions(qa, revision, lane, {name: profile}, 48)
+    # Linux's smaller heap exhausted after 40 arena tries. That still supplies 20 matched pairs.
+    tries = 40 if lane == 'linux' else 48
+    result = run_sessions(qa, revision, lane, {name: profile}, tries)
     run, = result['segments'][name]['runs']
     if run['outcome'] != 'pass':
         return None
@@ -431,7 +434,7 @@ def confirm_elite(qa, plan, evidence):
         raise ValueError('Dojo confirmation returned a different arena level')
     attempted.mkdir(parents=True, exist_ok=True)
     receipt = {'id': identity, 'base': revision, 'lane': lane, 'seed': seed,
-               'summary': summary, 'report': str(native.parent), 'sha256': sha256(native)}
+               'summary': summary, 'report': str(native.parent), 'sha256': file_sha256(native)}
     write_json(attempted / f'{identity}.json', receipt)
     return identity
 

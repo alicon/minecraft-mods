@@ -7,7 +7,7 @@ from unittest.mock import patch
 from bet_factory import assign
 from bet_queue import register
 from dojo_dispatch import available_scopes, proposal, qualifying_receipts
-from dojo_jobs import confirmation_candidates, run_sessions
+from dojo_jobs import confirm_elite, confirmation_candidates, run_sessions, tuning_path
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 
@@ -88,6 +88,29 @@ class DojoDispatchTests(unittest.TestCase):
             proposal,
         ]}
         self.assertEqual(list(confirmation_candidates('log', state)), [(3, {'attempts': 16}, 29.5)])
+
+    def test_native_confirmation_is_saved_with_a_verified_file_digest(self):
+        report = self.home / 'native-report'
+        report.mkdir()
+        champion, production = {'attempts': 16}, {'attempts': 8}
+        native = report / 'dojo-tuning.json'
+        summary = {'drill': 'log', 'level': 3, 'complete': True, 'meanDiff': 25,
+                   'p': 0.01, 'ci95': [15, 35], 'champion': champion, 'production': production}
+        for lane, tries in (('mac', 48), ('linux', 40)):
+            with self.subTest(lane=lane):
+                state = tuning_path(self.home, BASE, lane, 'log')
+                state.parent.mkdir(parents=True, exist_ok=True)
+                write_json(state, {'production': {'params': production}, 'history': [
+                    {'level': 3, 'candidateParams': champion, 'clearWin': True, 'delta': 25},
+                ]})
+                summary['n'] = tries // 2
+                write_json(native, {'confirmations': [summary]})
+                result = {'segments': {'dojo-log-confirm': {'runs': [{'outcome': 'pass', 'report': str(report)}]}}}
+                with patch('dojo_jobs.run_sessions', return_value=result) as run:
+                    identity = confirm_elite(self.home, {'lane': lane, 'revision': BASE}, [{'drill': 'log', 'tries': 4}])
+                self.assertEqual(run.call_args.args[4], tries)
+                receipt, = qualifying_receipts(self.home, lane, BASE)
+                self.assertEqual((receipt['id'], receipt['sha256'], receipt['summary']), (identity, sha256(native), summary))
 
     def test_mac_drills_load_the_exact_production_baritone_artifact(self):
         digest = 'b' * 64
