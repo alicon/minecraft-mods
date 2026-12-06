@@ -418,7 +418,8 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
     if (scout?.step) {
-      if (needsRecovery) await report('walk_opening', { from: here, toward: scoutTarget, step: scout.step });
+      if (needsRecovery) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
+        from: here, toward: scoutTarget, step: scout.step }));
       await advance(scout.step);
       continue;
     }
@@ -433,13 +434,15 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       if (!goals) return false;
       const opening = planStrongholdOpening(room.cells, here, visited, rejected, tried, goals, measured?.goalProgress?.best);
       if (opening) {
-        await report('walk_opening', { from: here, toward: opening.opening, step: opening.step });
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
+          from: here, toward: opening.opening, step: opening.step }));
         if (await advance(opening.step)) return true;
         tried.add(String(opening.opening));
       }
       const door = strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited, { onlyOpen: true });
       if (!door) return false;
-      await report('walk_opening', { from: here, toward: door.far, door: door.open });
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
+        from: here, toward: door.far, door: door.open }));
       if (door.segment) return advance(door.segment);
       rejectedWalls.add(String(door.wall));
       if (await advance(door.far)) return true;
