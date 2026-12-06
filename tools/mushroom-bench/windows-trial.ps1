@@ -151,13 +151,9 @@ try {
     foreach ($entry in $request.environment.PSObject.Properties) {
         [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
     }
-    $gameDirectory = Join-Path $source 'mods\mushroom-the-yorkie\build\run\clientGameTest'
-    New-Item -ItemType Directory -Path $gameDirectory -Force | Out-Null
-    $options = Join-Path $gameDirectory 'options.txt'
-    $lines = @(if (Test-Path -LiteralPath $options -PathType Leaf) {
-        [IO.File]::ReadAllLines($options) | Where-Object { !($_.StartsWith('gamma:')) }
-    })
-    [IO.File]::WriteAllLines($options, [string[]]($lines + 'gamma:1.0'), [Text.UTF8Encoding]::new($false))
+    $init = Join-Path $cache 'init.d'
+    New-Item -ItemType Directory -Path $init -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Job 'qa-brightness.init.gradle') -Destination $init -Force
     $launcher = Join-Path $source $launcherPath
     $nativeArgs = @{
         WorkingDirectory=$source; NoNewWindow=$true; PassThru=$true;
