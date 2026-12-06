@@ -1,3 +1,4 @@
+import { recordSurveys } from './expedition-survey-trace.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
@@ -108,6 +109,7 @@ const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
+const recordSurvey = recordSurveys(dirname(statusFile));
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const idleHands = createIdleController(action, { report: dirname(statusFile) });
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
@@ -504,7 +506,8 @@ async function sendPlayerAction(name, args = {}) {
       await publishQuestTiming(receivedAt);
     }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name,
-      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args, observation,
+      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args,
+      observation: recordSurvey(name, observation, !result.isError),
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
