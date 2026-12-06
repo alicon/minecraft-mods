@@ -19,7 +19,29 @@ The web gate runs the backend tests and serves the candidate against a disposabl
 
     python3 "$release" promote-web <candidate>
 
-For Java, run the segment benchmark against the host's current production pin. Use the same fixtures and tick rate for both revisions. Use `--claims` to pass a comma-separated list of claimed segment or failure-category improvements. For a category key that contains commas, use the repeatable `--claim 'category:<exact-key>'` form. A category claim requires both fewer occurrences and a one-sided p-value below 0.10. Save the result table on the owning issue. The Mac release coordinator and the pool require a `PASS` receipt for the host and exact candidate in `bench/gates/<candidate-sha>.json`. The file keeps independent `hosts.mac` and `hosts.windows` receipts. If the production pin changes before promotion, run the comparison against the new pin.
+For Mac and Linux Java gameplay changes, submit the exact revision and register its completed
+build, test and feature-specific native smoke evidence with `tools/mushroom-release/java_autopilot.py`.
+The coordinator promotes qualified commits on main as soon as the host runtime is available.
+The release queue records the previous exact pin and the outcome of each release check.
+
+    python3 tools/mushroom-release/java_autopilot.py --qualify <candidate> <qualification.json>
+
+The qualification JSON contains `revision`, `target`, `bridge_sha256`, `baritone_sha256`, and the
+prepared `stages` to check. Each item in `build`, `tests` (a list), and `smoke` specifies an absolute
+`log` path, `sha256`, a pass `marker`, and the actual `exit_code`. The named native `smoke` also
+includes the Linux driver's exact runtime manifest as `runtime` for Linux. The smoke log identifies
+the exact revision itself or sits beside its native `source-build.txt`.
+
+The scheduled comparison worker uses eight fresh matched starts per declared stage. It runs the
+shared Java gameplay comparison on Linux, retains both receipts for every start and alternates arm
+order. A clear drop requires at least four net losses, a pass-rate drop of 25 percentage points or
+more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored pairs do not support
+rollback. The coordinator restores only a still-current regressing pin after validating its saved
+predecessor.
+
+The separate #301 comparison and other research gates record evidence for their hypotheses. Use
+`--claims` to pass a comma-separated list of claimed improvements, or repeat
+`--claim 'category:<exact-key>'` for category keys that contain commas.
 
 The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Waiting gate trials get first claim on exam seats when the Dojo work mix is enabled. With the previous shared pool, they get first claim on the next available benchmark slots. Admissions still honor the existing memory checks, and active trials finish normally. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
 
