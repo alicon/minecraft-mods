@@ -10,6 +10,8 @@ import net.minecraft.world.phys.Vec3;
 final class StructureScentMovement {
 	private static final int MOVE_RETRY_TICKS = 28;
 
+	enum LeadPath { UNCHANGED, STARTED, BLOCKED }
+
 	private final MushroomYorkieEntity yorkie;
 	private int nextMoveTick;
 	private int circleStep;
@@ -47,13 +49,25 @@ final class StructureScentMovement {
 		barkOnInterval(config);
 	}
 
-	boolean leadOwner(ServerLevel level, Player owner, StructureScent scent, MushroomStructureScentConfig config) {
+	LeadPath leadOwner(ServerLevel level, Player owner, StructureScent scent, MushroomStructureScentConfig config) {
 		this.yorkie.getLookControl().setLookAt(scent.pos().getX(), scent.pos().getY(), scent.pos().getZ());
 		barkOnInterval(config);
-		if (!readyToMove()) {
-			return false;
+		boolean portalRoom = scent.target().isPortalRoom();
+		if (portalRoom ? this.nextMoveTick-- > 0 : !readyToMove()) {
+			return LeadPath.UNCHANGED;
 		}
 
+		if (portalRoom || scent.target().isSubsurface()
+				&& StructureScentTerrain.groundPos(level, this.yorkie, this.yorkie.position()).getY() - this.yorkie.getY() > 4) {
+			this.nextMoveTick = MOVE_RETRY_TICKS;
+			var path = this.yorkie.getNavigation().createPath(scent.pos(), 0);
+			boolean advancing = path != null && (path.canReach() || path.getEndNode() != null
+					&& path.getEndNode().asBlockPos().distSqr(scent.pos()) < this.yorkie.blockPosition().distSqr(scent.pos()));
+			if (advancing && StructureScentTerrain.safeGroundPath(path) && this.yorkie.getNavigation().moveTo(path, 1.2D)) {
+				return LeadPath.STARTED;
+			}
+			return LeadPath.BLOCKED;
+		}
 		Vec3 lead = StructureScentPolicy.leadPoint(owner.position(), scent.pos(), config.leadAheadBlocks());
 		boolean moving = this.moveToGround(level, lead, 1.2D);
 		if (!moving && Level.NETHER.equals(level.dimension())) {
@@ -61,7 +75,7 @@ final class StructureScentMovement {
 			moving = this.moveToGround(level, nearbyLead, 1.2D);
 		}
 		this.nextMoveTick = MOVE_RETRY_TICKS;
-		return !moving;
+		return moving ? LeadPath.STARTED : LeadPath.BLOCKED;
 	}
 
 	int circleBackToOwner(
@@ -79,6 +93,14 @@ final class StructureScentMovement {
 		}
 
 		Vec3 target = StructureScentPolicy.circleBackPoint(owner.position(), scent.pos(), config.circleBackDistanceBlocks());
+		if (scent.target().isPortalRoom()) {
+			var path = this.yorkie.getNavigation().createPath(owner.blockPosition(), 2);
+			if (path != null && path.canReach() && StructureScentTerrain.safeGroundPath(path)) {
+				this.yorkie.getNavigation().moveTo(path, 1.3D);
+			}
+			this.nextMoveTick = 16;
+			return circleBackTicks;
+		}
 		if (Level.NETHER.equals(level.dimension())) {
 			target = owner.position();
 		}

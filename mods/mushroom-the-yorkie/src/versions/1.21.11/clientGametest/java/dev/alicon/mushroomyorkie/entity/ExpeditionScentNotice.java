@@ -44,27 +44,31 @@ final class ExpeditionScentNotice {
 		String previous = this.tracking;
 		String event = key.substring(NOTICE_PREFIX.length());
 		switch (event) {
-			case "start", "recovered" -> this.tracking = Arrays.stream(content.getArgs())
+			case "start" -> this.tracking = Arrays.stream(content.getArgs())
 					.filter(arg -> arg instanceof Component component
 							&& component.getContents() instanceof TranslatableContents target
-							&& NOTICE_FILES.containsKey(target.getKey()))
+							&& target.getKey().startsWith("structure.mushroom_yorkie."))
 					.map(arg -> ((TranslatableContents) ((Component) arg).getContents()).getKey())
 					.findFirst().orElse(null);
-			case "arrived", "lost", "rejoining" -> this.tracking = null;
-			case "follow", "waiting" -> { }
+			case "arrived" -> this.tracking = null;
+			case "lost", "rejoining" -> { }
+			case "follow", "waiting", "recovered" -> { }
 			default -> { return; }
 		}
 		try {
 			Path follow = this.status.resolveSibling("scent-follow-notice");
 			if (event.equals("follow") || event.equals("waiting")) {
-				Files.writeString(follow, Long.toString(System.currentTimeMillis()));
+				Files.writeString(follow, System.currentTimeMillis() + "\n"
+						+ (this.tracking == null ? "" : this.tracking));
 			} else {
 				Files.deleteIfExists(follow);
 			}
-			if (previous != null && !previous.equals(this.tracking)) {
+			boolean interrupted = event.equals("lost") || event.equals("rejoining");
+			if (previous != null && NOTICE_FILES.containsKey(previous)
+					&& (interrupted || !previous.equals(this.tracking))) {
 				Files.deleteIfExists(this.status.resolveSibling(NOTICE_FILES.get(previous)));
 			}
-			if (this.tracking != null) {
+			if (!interrupted && this.tracking != null && NOTICE_FILES.containsKey(this.tracking)) {
 				Path notice = this.status.resolveSibling(NOTICE_FILES.get(this.tracking));
 				Files.writeString(notice, Long.toString(System.currentTimeMillis()));
 				if (key.endsWith("start")) System.out.printf("Expedition client saw Mushroom's %s%n", notice.getFileName());
