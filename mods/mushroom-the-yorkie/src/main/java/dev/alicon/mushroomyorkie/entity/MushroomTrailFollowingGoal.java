@@ -10,6 +10,8 @@ import net.minecraft.world.phys.Vec3;
 
 final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 	private static final double NEARBY_OWNER_SHELF_MARGIN = 0.75D;
+	// FollowOwnerGoal teleports at 12 blocks (TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ).
+	private static final double TELEPORT_DISTANCE_SQR = 144.0D;
 	private final MushroomYorkieEntity dog;
 	private BlockPos blockedStep;
 	private Vec3 ownerAtWarning;
@@ -21,7 +23,8 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 
 	@Override
 	public boolean canContinueToUse() {
-		return this.blockedStep != null && this.canCheckFooting() && !this.dog.isOrderedToSit()
+		return this.blockedStep != null && this.dog.getOwner() != null
+				&& this.dog.distanceToSqr(this.dog.getOwner()) < TELEPORT_DISTANCE_SQR && this.canCheckFooting() && !this.dog.isOrderedToSit()
 				&& this.dog.getOwner().position().distanceToSqr(this.ownerAtWarning) <= 4
 				|| super.canContinueToUse();
 	}
@@ -41,6 +44,14 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		}
 		ServerLevel level = (ServerLevel) this.dog.level();
 		Player owner = (Player) this.dog.getOwner();
+		if (this.dog.distanceToSqr(owner) >= TELEPORT_DISTANCE_SQR) {
+			// Out of walking range: like any tamed dog, rejoin the owner by vanilla teleport instead of
+			// waiting at a risky step for an owner who has stopped somewhere else.
+			this.blockedStep = null;
+			this.ownerAtWarning = null;
+			super.tick();
+			return;
+		}
 		if (this.blockedStep != null && owner.position().distanceToSqr(this.ownerAtWarning) <= 4
 				&& warnAtStep(this.dog, level, owner, this.blockedStep)) {
 			pauseWalking(this.dog);

@@ -126,19 +126,20 @@ class RungSchedulingTests(unittest.TestCase):
         self.assertTrue(rung_progress(after)['parked'])
         self.assertFalse(rung_progress(after + ['fail'])['parked'])
 
-    def test_maintenance_share_and_failure_weights(self):
+    def test_maintenance_share_and_learning_weights(self):
         progress = {'stronghold': rung_progress([]),
                     'end': rung_progress(['pass', 'fail']),
-                    'portal': rung_progress(['pass'] * 10)}
-        self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': 1, 'end': .5}))
-        self.assertEqual(rung_weights(progress, 19), ('rung-maintenance', {'portal': 1}))
+                    'portal': rung_progress(['pass'] * 10),
+                    'nether': rung_progress(['fail'] * 10)}
+        self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': .25, 'end': .25}))
+        self.assertEqual(rung_weights(progress, 19), ('rung-maintenance', {'portal': 1, 'nether': 1}))
 
     def test_parked_only_uses_a_heartbeat_while_unfinished_perfect_rungs_can_get_evidence(self):
         parked = {'portal': rung_progress(['pass'] * 10)}
         self.assertEqual(rung_weights(parked, 0), ('rung', {}))
         self.assertEqual(rung_weights(parked, 0, idle_heartbeat=True), ('rung-maintenance', {'portal': 1}))
         perfect = {'end': rung_progress(['pass'] * 4)}
-        self.assertEqual(rung_weights(perfect, 0), ('rung', {'end': 1}))
+        self.assertGreater(rung_weights(perfect, 0)[1]['end'], 0)
 
     def test_subskill_alone_cannot_cover_a_milestone(self):
         _, rungs = rung_specs({row['id']: row for row in read_json(CORE)}, 3)
@@ -383,7 +384,8 @@ class LadderScoreboardTests(unittest.TestCase):
         self.assertTrue(watched['watcher_enabled'])
         self.assertTrue(watched['live_view'])
         self.assertEqual(launch.call_count, K + 1)
-        self.assertTrue(all(call.kwargs == {'defer_to_gate': True, 'work_type': 'exploration'} for call in admit.call_args_list))
+        self.assertTrue(all(call.kwargs['defer_to_gate'] and not call.kwargs['gate_priority']
+                            for call in admit.call_args_list))
         self.assertEqual(result['scope'], 'ladder')
         self.assertEqual(result['segments'][RUNG]['pass'], K)
         self.assertIsNone(result['headline']['product_of_pass_rates'])

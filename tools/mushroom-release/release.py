@@ -25,7 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import recorded_java_pin, require_benchmark_pass
 from linux_benchmark import LinuxBenchmark
-from java_policy import qualified
+from java_policy import qualified, verify_walker_content
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
@@ -277,6 +277,7 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
+        verify_walker_content(archive)
         walking_profile = {}
         selected_digest = sha(baritone_jar) if (owner_cutover or qualification) and baritone_jar else None
         if qualification and selected_digest != qualification['baritone_sha256']:
