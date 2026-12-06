@@ -714,6 +714,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-hazard-reflex.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-pressure.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-air-ascent.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -1018,6 +1019,10 @@ Set `MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY=1` with the same stage and the
 patched bridge to test a skeleton inside melee reach behind a solid wall.
 Mining must succeed with the wall in place. Once the fixture removes the
 wall, the same skeleton must interrupt mining.
+Set `MUSHROOM_EXPEDITION_DEFENSE_RANGED=1` to spawn a visible archer nine
+blocks away after the reflex is armed. The player keeps issuing short
+movement requests while the native reflex fights or gets out of sight.
+The verifier requires resolution within 200 ticks with more than ten health.
 Set `MUSHROOM_EXPEDITION_DEFENSE_DISTANT=1` to stage a stationary zombie
 fourteen blocks from the player and near Mushroom, who starts at nine
 health without a recent hit. The first interrupt must move toward the zombie. The native

@@ -18,7 +18,7 @@ from bench import import_trials, mac_reattach_requests, result_path, run as run_
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
+from results import classify, compare, fisher_exact, headline, native_scenario_score, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
                     launch_trial, legacy_debug_view, wall_timeout_seconds)
@@ -32,6 +32,19 @@ PASS = {
 
 
 class BenchmarkCloseTests(unittest.TestCase):
+    def test_damaged_player_receipts_count_native_damage_without_guessing_for_older_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            self.assertEqual(native_scenario_score(report, 'explore'), {})
+            ledger = report / 'combat-damage.jsonl'
+            ledger.write_text('{"damage_dealt":0,"damage_taken_from_mobs":0}\n'
+                              '{"damage_dealt":4.5,"damage_taken_from_mobs":0}\n'
+                              '{"damage_dealt":0,"damage_taken_from_mobs":3.5}\n')
+            self.assertEqual(native_scenario_score(report, 'explore'),
+                             {'damage_dealt': 4.5, 'damage_taken_from_mobs': 3.5})
+            ledger.write_text('{"damage_dealt":0,')
+            self.assertEqual(native_scenario_score(report, 'explore'), {})
+
     def test_native_close_preserves_the_save_without_treating_it_as_a_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
