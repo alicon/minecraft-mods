@@ -1,6 +1,31 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('scouting grants the watcher only the surveyed walk and closes it before the next safety check', async () => {
+  const { walkHandoff, withSurveyedWalkHandoff } = await import('./walk-progress.mjs');
+  const rejected = new Set();
+  const target = [86, 111, -9];
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    assert.equal(walkHandoff().rejected, rejected);
+    if (name === 'go_to') {
+      assert.deepEqual(walkHandoff().goals, [target]);
+      assert.equal(args.pos, target);
+      return { arrived: true };
+    }
+    assert.equal(walkHandoff().goals, undefined);
+  };
+  await withSurveyedWalkHandoff(rejected, action, async walk => {
+    await action('get_entities');
+    assert.deepEqual(await walk('go_to', { pos: target }), { arrived: true });
+    await action('get_entities');
+    await action('use_item');
+  });
+  assert.equal(walkHandoff(), undefined);
+  assert.deepEqual(calls, ['get_entities', 'go_to', 'get_entities', 'use_item']);
+});
+
 test('local arrivals that return to a visited cell cannot masquerade as route progress', async () => {
   const { observeWalk } = await import('./walk-progress.mjs');
   const rejected = new Set();

@@ -61,6 +61,43 @@ test('the single-eye replay walks in the observed direction with the original do
   assert.ok(position.x >= 8.5);
 });
 
+test('stronghold bearings give the watcher only the current surveyed leg', async () => {
+  const { navigateToStronghold } = await import('./expedition-eye-route.mjs');
+  const { walkHandoff } = await import('./walk-progress.mjs');
+  const endOfProbe = new Error('observed the first surveyed walk');
+  const cells = Array.from({ length: 16 }, (_, z) => cell(0, 63, z, 'grass_block'));
+  let flying = false;
+  let flightSample = 0;
+  let goalDuringEye;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld',
+      health: 20, onGround: true, position: { x: 0.5, y: 64, z: 0.5 }, gameTime: 0 };
+    if (name === 'get_entities') {
+      if (args.type === 'minecraft:eye_of_ender') return { entities: flying
+        ? [{ uuid: 'eye', pos: [flightSample++ * 5, 65, 0] }] : [] };
+      return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+    }
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:ender_eye', count: 2, slot: 0 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:ender_eye' } };
+    if (name === 'look') return {};
+    if (name === 'use_item') {
+      goalDuringEye = walkHandoff()?.goals;
+      flying = true;
+      return {};
+    }
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      assert.ok(args.pos[2] > 0 && args.pos[2] <= 10);
+      assert.deepEqual(walkHandoff()?.goals, [args.pos]);
+      throw endOfProbe;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(navigateToStronghold(action, 'original'), reason => reason === endOfProbe);
+  assert.equal(goalDuringEye, undefined);
+  assert.equal(walkHandoff(), undefined);
+});
+
 test('End entry finds the full observed ring and sorts dry, unobstructed approaches by distance', async () => {
   const { findEndRing } = await import('./expedition-end-entry.mjs');
   const ring = findEndRing([...frame, ...dryFloor], player);

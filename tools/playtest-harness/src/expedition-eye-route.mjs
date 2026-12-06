@@ -9,6 +9,7 @@ import {
 } from './expedition-home.mjs';
 import { dryStepKey } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
+import { withSurveyedWalkHandoff } from './walk-progress.mjs';
 
 const EYE = 'minecraft:ender_eye';
 const FLYING_EYE = 'minecraft:eye_of_ender';
@@ -227,7 +228,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const approachKnownHeight = travel.returning && Number.isFinite(target.y)
       && (preferUphill || (!detour && (travel.careReturn || remaining <= 12)));
     const ground = preferUphill ? 'uphill' : approachKnownHeight ? 'elevation' : 'surface';
-    const walked = await stepOut(action, player, travel.visited, [
+    const walked = await stepOut(travel.walkAction ?? action, player, travel.visited, [
       Math.floor(destination.x), Math.floor(approachKnownHeight ? target.y : player.position.y), Math.floor(destination.z),
     ], ground, travel.rejected, undefined, undefined, walkTicks, { stayNear });
     if (walked) {
@@ -595,9 +596,15 @@ export async function restockQuarryWood(action, craft, { bed, dog, timberSite, t
   return gathered;
 }
 
-export async function navigateToStronghold(action, uuid, report = async () => {}) {
+export function navigateToStronghold(action, uuid, report = async () => {}) {
+  const rejected = new Set();
+  return withSurveyedWalkHandoff(rejected, action, walkAction =>
+    followStrongholdBearings(action, report, { visited: [], rejected, uuid, nextCareCheck: 0, walkAction }));
+}
+
+async function followStrongholdBearings(action, report, travel) {
+  const { uuid } = travel;
   const player = await withCompanion(action, OVERWORLD, uuid);
-  const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0 };
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
   for (let sight = 0; sight < 4; sight++) {
     await report('bearing', first);

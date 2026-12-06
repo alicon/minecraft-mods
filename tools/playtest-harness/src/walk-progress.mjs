@@ -61,6 +61,20 @@ export function setWalkHandoffGoal(goals) {
   handoff.goals = goals?.length ? goals : undefined;
 }
 
+/** Scope a takeover to a step selected by the existing terrain planner. */
+export function withSurveyedWalkHandoff(rejected, action, run) {
+  const walk = async (name, args) => {
+    if (name !== 'go_to' || !coordinates(args?.pos)) return action(name, args);
+    setWalkHandoffGoal([args.pos]);
+    try {
+      return await action(name, args);
+    } finally {
+      setWalkHandoffGoal(undefined);
+    }
+  };
+  return withWalkHandoff(rejected, () => run(walk));
+}
+
 export function handoffCanRetry(handoff) {
   return handoff.failedRevision === undefined
     || (progress.get(handoff.rejected)?.revision ?? 0) !== handoff.failedRevision;
