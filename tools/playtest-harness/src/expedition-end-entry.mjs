@@ -442,6 +442,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       await report('walk_opening', { from: here, toward: door.far, door: door.open });
       if (door.segment) return advance(door.segment);
       rejectedWalls.add(String(door.wall));
+      if (await advance(door.far)) return true;
       return (await useShelterDoor(action, door.open)) && advance(door.far);
     };
     const continuingStair = goals && walkNeedsStair(rejected, here);
