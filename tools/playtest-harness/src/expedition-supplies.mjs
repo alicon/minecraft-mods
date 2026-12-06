@@ -81,6 +81,8 @@ const bridgeFingerprint = createHash('sha256').update(config.authToken).digest('
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
+const defenseCreeperEvade = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+  && process.env.MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE === '1';
 const defenseVisibility = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY === '1';
 const blockedStrike = !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
@@ -575,7 +577,8 @@ try {
     if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
   }
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
-  if (defenseVisibility) await runDefenseVisibility();
+  if (defenseCreeperEvade) await runCreeperEvade();
+  else if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
   else if (stage === 'deep-dive') {
@@ -1146,6 +1149,22 @@ try {
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
+}
+
+async function runCreeperEvade() {
+  companion = (await readFile(join(dirname(statusFile), 'creeper-evade-dog'), 'utf8')).trim();
+  assert.ok(/^[\da-f-]{36}$/i.test(companion));
+  await reportStatus('creeper-armed');
+  for (let sample = 0; sample < 80; sample++) {
+    await action('observe');
+    const verified = await readFile(join(dirname(statusFile), 'creeper-evade-verified'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    if (verified === 'survived') return;
+    await setTimeout(125);
+  }
+  throw new Error('The native game did not verify a safe creeper evade');
 }
 
 async function runDefenseVisibility() {
