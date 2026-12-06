@@ -32,6 +32,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -123,6 +125,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				}
 				start.verify(owner, dog);
 				var result = manifest(seed, start, owner, dog, fixture);
+				if (leafObstruction(start)) result.addProperty("fixture_variant", "leaf-obstruction");
 				if (practice != null) result.add("practice", practice);
 				return result;
 			});
@@ -144,6 +147,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			if (start.dimension == Level.NETHER) context.waitTicks(200);
 			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
 			recovery.verifyAndWriteCheckpoint(context, reopened, ownerId, status);
+			if (leafObstruction(start)) {
+				reopened.getServer().runOnServer(minecraft -> {
+					var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+					verifyLeafObstruction(owner);
+				});
+			}
 		}
 		manifest.addProperty("source", target.resolve("world").toString());
 		Files.writeString(closedManifest, manifest.toString());
@@ -215,6 +224,54 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 	}
 
+	private static boolean leafObstruction(ExpeditionBenchmarkStart start) {
+		return start == ExpeditionBenchmarkStart.WOOD
+				&& "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_LEAF_OBSTRUCTION"));
+	}
+
+	private static BlockPos prepareLeafRoute(ServerLevel level, BlockPos camp) {
+		var direction = seedDirection(level.getSeed());
+		var landing = camp.south(2);
+		var bed = camp.south(4);
+		var face = landing.relative(direction, 6);
+		for (var pos : BlockPos.betweenClosed(bed.offset(-8, -3, -8), bed.offset(8, 4, 8))) {
+			if (pos.distSqr(bed) <= 81 && level.getBlockState(pos).is(BlockTags.LOGS)) {
+				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+			}
+		}
+		for (int distance = 0; distance <= 7; distance++) {
+			for (int side = -1; side <= 1; side++) {
+				var step = landing.relative(direction, distance).south(side);
+				level.setBlockAndUpdate(step.below(), Blocks.STONE.defaultBlockState());
+				for (int height = 0; height <= 2; height++) {
+					level.setBlockAndUpdate(step.above(height), distance == 2 && height < 2
+							? Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true)
+							: Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
+		return face;
+	}
+
+	private static void verifyLeafObstruction(ServerPlayer owner) {
+		var level = (ServerLevel) owner.level();
+		var direction = seedDirection(level.getSeed());
+		var landing = owner.blockPosition();
+		var barrier = landing.relative(direction, 2);
+		var target = landing.relative(direction, 6);
+		for (int side = -1; side <= 1; side++) {
+			var step = barrier.south(side);
+			if (!level.getBlockState(step).is(Blocks.OAK_LEAVES)
+					|| !level.getBlockState(step.above()).is(Blocks.OAK_LEAVES)
+					|| !level.getBlockState(step.below()).isFaceSturdy(level, step.below(), Direction.UP)) {
+				throw new AssertionError("Expected a supported two-high leaf obstruction on the gathered-wood route");
+			}
+		}
+		if (!level.getBlockState(target).is(Blocks.OAK_LOG)) {
+			throw new AssertionError("Expected the harvestable log beyond the prepared leaf obstruction");
+		}
+	}
+
 	private static Fixture stage(MinecraftServer server, UUID ownerId, ExpeditionBenchmarkStart start) {
 		var owner = Objects.requireNonNull(server.getPlayerList().getPlayer(ownerId));
 		var home = server.overworld();
@@ -233,7 +290,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			home.setBlockAndUpdate(camp.south(4).east(2), Blocks.FURNACE.defaultBlockState());
 		}
 		if (start.starterGatherRung()) {
-			var face = camp.relative(seedDirection(home.getSeed()), 3).south(2);
+			var face = leafObstruction(start) ? prepareLeafRoute(home, camp)
+					: camp.relative(seedDirection(home.getSeed()), 3).south(2);
 			for (var pos : BlockPos.betweenClosed(face.offset(-1, -1, -1), face.offset(1, 3, 1))) {
 				home.setBlockAndUpdate(pos, (pos.getY() < camp.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
 			}
