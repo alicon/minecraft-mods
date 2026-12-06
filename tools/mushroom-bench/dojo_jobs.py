@@ -148,7 +148,7 @@ def native_rows(result, item, drill, level, count):
     for row in rows:
         row.update(source_revision=result['revision'], platform=item['host'], fps_cap=item.get('fps_cap', 120),
                    tick_rate=20, bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'], chat_debug=result['chat_debug'],
-                   origin='assisted', report=str(report), slot=item['slot'])
+                   origin='assisted', report=str(report), slot=item.get('slot'))
     return rows
 
 
@@ -310,8 +310,9 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
 def append_receipts(target, rows):
     target.parent.mkdir(parents=True, exist_ok=True)
     with filing_lock(target.with_suffix('.lock')):
-        key = lambda row: (row['source_revision'], row['platform'], row['session_seed'], row['arena'])
-        existing = {key(row) for row in rows_in(target)}
+        fields = ('source_revision', 'platform', 'session_seed', 'arena')
+        key = lambda row: tuple(row[field] for field in fields)
+        existing = {key(row) for row in rows_in(target) if all(field in row for field in fields)}
         with target.open('a', encoding='utf-8') as evidence:
             for row in rows:
                 if key(row) not in existing:
