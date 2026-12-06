@@ -613,3 +613,26 @@ test('a short surveyed drop reaches a dry shelf when the next stairs have no flo
     assert.deepEqual(walks, safe ? [shelf] : [], condition);
   }
 });
+
+test('a room several blocks ahead and below gets a diagonal staircase, not a level shuffle', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone_bricks';
+  // Standing at y=22 on brick; the level tile ahead has no floor, the tile one step down and ahead does.
+  const cells = [{ x: 0, y: 21, z: 0, b: stone }, { x: 1, y: 20, z: 0, b: stone }];
+  let position = { x: 0.5, y: 22, z: 0.5 };
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+    if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+      [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+      return { arrived: true };
+    }
+    return {};
+  };
+  assert.equal(await recoverWalkRoute(action, [[10, 17, 0]], [], new Set(), 'stronghold'), true);
+  assert.deepEqual(walks.at(-1), [1, 21, 0]);
+});
