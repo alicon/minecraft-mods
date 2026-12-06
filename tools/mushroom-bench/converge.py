@@ -186,7 +186,8 @@ def settings(qa_home, config_path=None):
         raise ValueError('The independent reviewer needs at least 2700 seconds')
     return {'timeout_seconds': seconds, 'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
             'model': data.get('model'), 'autonomous': data.get('autonomous') is True,
-            'autonomous_selection': data.get('autonomous_selection') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
+            'autonomous_selection': data.get('autonomous_selection') is True,
+            'dojo_selection': data.get('dojo_selection') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
 
 
 def run_read_only(root, key, prompt, schema, config):
@@ -394,10 +395,10 @@ def main():
             with writer(root / KNOWLEDGE_DATABASE) as db:
                 status = check(root, db, as_of=datetime.now(timezone.utc), started=utc(config['history_start']),
                                autonomous=config['autonomous'])
-            if args.publish and config['autonomous_selection']:
+            if args.publish and (config['autonomous_selection'] or config['dojo_selection']):
                 from bet_factory import start_workers
 
-                start_workers(root, args.repo.resolve())
+                start_workers(root, args.repo.resolve(), dojo_only=not config['autonomous_selection'])
             if args.publish and status['improvement']:
                 from memo import publish_improvement_card
 
@@ -413,8 +414,8 @@ def main():
         if receipt and args.publish:
             receipt['publication'] = publish_review(root, Path(receipt['root']), receipt, HEADINGS,
                                                     github_client(root), args.bet)
-            if args.check and config['autonomous_selection']:
-                start_workers(root, args.repo.resolve())
+            if args.check and (config['autonomous_selection'] or config['dojo_selection']):
+                start_workers(root, args.repo.resolve(), dojo_only=not config['autonomous_selection'])
         if args.check and args.publish:
             from memo import publish_due_memos
             publish_due_memos(root, datetime.now(timezone.utc))

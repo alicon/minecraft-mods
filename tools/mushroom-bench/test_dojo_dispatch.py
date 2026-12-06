@@ -1,0 +1,118 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from bet_factory import assign
+from bet_queue import register
+from dojo_dispatch import available_scopes, proposal, qualifying_receipts
+from dojo_jobs import confirmation_candidates, run_sessions
+from fixtures import sha256, write_json
+from kb import KNOWLEDGE_DATABASE, writer
+
+
+BASE = 'a' * 40
+
+
+class DojoDispatchTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+
+    def confirmation(self, identity, gain, drill='walk', *, complete=True):
+        report = self.home / 'reports' / identity
+        report.mkdir(parents=True)
+        summary = {'drill': drill, 'complete': complete, 'n': 24,
+                   'level': 4, 'meanDiff': gain, 'p': 0.01, 'ci95': [gain - 5, gain + 5],
+                   'production': {'unstuck': 'none'}, 'champion': {'unstuck': identity}}
+        source = report / 'dojo-tuning.json'
+        write_json(source, {'confirmations': [summary]})
+        root = self.home / 'dojo/.confirmations/mac' / BASE
+        root.mkdir(parents=True, exist_ok=True)
+        write_json(root / f'{identity}.json',
+                   {'id': identity, 'lane': 'mac', 'base': BASE, 'summary': summary,
+                    'report': str(report), 'sha256': sha256(source)})
+        return source
+
+    def test_requires_large_independently_confirmed_gain_and_original_receipt(self):
+        self.confirmation('small', 9)
+        self.confirmation('unfinished', 32, complete=False)
+        self.confirmation('large', 28)
+        self.confirmation('changed', 40).write_text('{}')
+        self.assertEqual([row['id'] for row in qualifying_receipts(self.home, 'mac', BASE)], ['large'])
+        self.assertEqual(list(qualifying_receipts(self.home, 'mac', 'b' * 40)), [])
+
+    def test_uses_weakest_applicable_ready_rung_and_moves_on_to_next_gain(self):
+        self.confirmation('strongest', 36)
+        self.confirmation('next', 27)
+        self.confirmation('small', 9)
+        targets = {'find-exposed-iron': {'parent': 'S2-iron'},
+                   'reach-portal-room': {'parent': 'S5-eyes'}}
+        ladder = SimpleNamespace(definitions=targets, manifest='roster-fixture.json')
+        progress = self.home / 'bench/ladders/progress-mac.json'
+        progress.parent.mkdir(parents=True)
+        write_json(progress, {'version': 3, 'rungs': {'find-exposed-iron': {'rate': 0.6},
+                                                    'reach-portal-room': {'rate': 0.4}}})
+        with patch('dojo_dispatch.available_scopes', return_value=[ladder]), \
+                writer(self.home / KNOWLEDGE_DATABASE) as db:
+            bet, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
+            self.assertEqual((evidence['id'], claim), ('strongest', 'reach-portal-room'))
+            register(db, bet, 1)
+            db.execute('INSERT INTO dojo_offer VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                       (1, 'mac', BASE, 'walk', 4, 36, 'strongest', 3, '[]', claim))
+            db.execute("UPDATE candidate_bet SET state='retired' WHERE issue=1")
+            _, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
+            self.assertEqual((evidence['id'], claim), ('next', 'reach-portal-room'))
+
+    def test_confirmation_can_start_from_a_clear_gain_before_a_chain_has_an_elite(self):
+        default = {'pathfinder': 'go_to'}
+        option = {'pathfinder': 'baritone'}
+        tuning = {'members': {'hunt': {'production': {'params': default}, 'elites': {},
+                  'history': [
+                      {'level': 4, 'candidateParams': default, 'clearWin': True, 'delta': 38},
+                      {'level': 4, 'candidateParams': option, 'clearWin': False, 'delta': 45},
+                      {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 24},
+                      {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 5},
+                  ]}}}
+        self.assertEqual(list(confirmation_candidates('walk', tuning)), [(4, option, 24)])
+
+    def test_mac_drills_load_the_exact_production_baritone_artifact(self):
+        digest = 'b' * 64
+        artifact = self.home / 'mac-runtime' / f'baritone-{digest}.jar'
+        profile = {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64}
+        with patch('bench.installed_walk_profile', return_value=profile), \
+                patch('bench.walking_profile', return_value=(artifact, digest)) as walking, \
+                patch('dojo_jobs.installed', return_value=True), patch('bench.run') as run:
+            drills = {'walk': {'drill': 'walk', 'level': 4, 'seeds': [77]}}
+            run_sessions(self.home, BASE, 'mac', drills, 24)
+        walking.assert_called_once_with(artifact, 'mac')
+        options = run.call_args.args[0]
+        self.assertEqual(options.baritone_jar, artifact)
+        self.assertEqual(options.bridge_sha256, profile['bridge_sha256'])
+
+    def test_a_sealed_roster_needs_a_fixture_reference_that_applies_to_the_pin(self):
+        scope = ('reach-portal-room',)
+        from ladders import roster_manifest
+
+        directory = self.home / 'bench/ladders/mac/v3'
+        directory.mkdir(parents=True)
+        write_json(directory / roster_manifest(scope), {'rungs': list(scope)})
+        ladder = SimpleNamespace(calibration_revision='b' * 40, definitions={scope[0]: {}})
+        with patch('dojo_dispatch.load_roster', return_value=ladder), \
+                patch('dojo_dispatch.require_prepared_route'), \
+                patch('dojo_dispatch.configured_holdout', return_value=True), \
+                patch('dojo_dispatch.prepared_comparison', side_effect=ValueError('invalid reference')) as adapter:
+            self.assertEqual(available_scopes(self.home, 'mac', 3, {}, BASE), [])
+        self.assertEqual(adapter.call_args.args[1:], (BASE, BASE, ladder.calibration_revision, scope))
+
+    def test_scoped_slots_prefer_strongest_fresh_candidate(self):
+        with writer(self.home / KNOWLEDGE_DATABASE) as db:
+            for issue, gain, base in ((1, 20, BASE), (2, 32, BASE), (3, 41, 'b' * 40)):
+                register(db, {'target': 'iron', 'hypothesis': f'Proposal {issue}', 'segment': 'S2-iron',
+                              'success': 'Find ore', 'refuted': 'Still misses ore'}, issue)
+                db.execute('INSERT INTO dojo_offer VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                           (issue, 'mac', base, 'walk', 4, gain, str(issue), 3, '[]', 'find-exposed-iron'))
+            rows = assign(db, {}, {'mac': 8, 'linux': 11}, scoped_pins={'mac': BASE})
+            self.assertEqual([row['issue'] for row in rows if row['state'] == 'building'], [2])
