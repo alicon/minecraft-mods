@@ -3,6 +3,7 @@
 from collections import Counter
 from hashlib import sha256
 import json
+from math import ceil, log2
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,8 @@ from postmortem_metrics import matched_rates, matched_trapped_shares, trapped_sh
 SIGNIFICANCE = 0.10
 FIRST_LOOK = 5
 FIRST_LOOK_SIGNIFICANCE = 0.025
+# An exact paired sign flip cannot attain a smaller p-value than 2**-n.
+PAIRED_FIRST_LOOK = max(FIRST_LOOK, ceil(-log2(FIRST_LOOK_SIGNIFICANCE)))
 IDLE_STALL = 'idle-stall'
 BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
 DECISIVE_RATE_CHANGE = 0.60
@@ -261,7 +264,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             differences = paired_differences(base, candidate, names, measure)
             p_value = sign_flip_p(differences, 'less')
             mean = sum(differences) / len(differences) if differences else None
-            effect = {'pairs': len(differences), 'mean_difference': mean}
+            expected = sum(rows[name]['base_counts']['trials'] for name in names)
+            effect = {'pairs': len(differences), 'expected_pairs': expected, 'mean_difference': mean}
             metric_effects[claim] = effect
             count_decreased = mean is not None and mean < 0
             if metric == 'trapped-share':
@@ -385,7 +389,10 @@ def decisive_gate(decision):
                            >= DECISIVE_RATE_CHANGE for name in cohort['claims'])
         category_gain = any(row['base'] >= 4 and row['candidate'] <= row['base'] * 0.35
                             for row in cohort['category_counts'].values())
-        if not segment_gain and not category_gain:
+        metric_gain = any(row['pairs'] == row['expected_pairs'] and row['mean_difference'] is not None
+                          and row['mean_difference'] <= -DECISIVE_RATE_CHANGE
+                          for row in cohort['metric_effects'].values())
+        if not (segment_gain or category_gain or metric_gain):
             return None
     return 'PASS'
 
