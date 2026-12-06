@@ -39,6 +39,8 @@ import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
+import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
+import { feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
@@ -328,6 +330,7 @@ async function action(name, args = {}) {
 async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
+  result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
@@ -452,7 +455,7 @@ async function sendPlayerAction(name, args = {}) {
       await publishQuestTiming(receivedAt);
     }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
-      elapsedMs: Math.round(receivedAt - sentAt), ok: !result.isError }));
+      elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
@@ -535,6 +538,11 @@ await rpc('initialize', {
 });
 try {
   const stage = process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption';
+  if (process.env.MUSHROOM_EXPEDITION_REACH_PROBE === '1') {
+    await runNativeReachProbe(playerAction, dirname(statusFile));
+    await reportStatus('finished');
+    process.exit(0);
+  }
   const policy = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');

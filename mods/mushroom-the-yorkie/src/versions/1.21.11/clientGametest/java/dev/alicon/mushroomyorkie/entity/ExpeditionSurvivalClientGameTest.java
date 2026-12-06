@@ -54,6 +54,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			ExpeditionHazardProbe.run(context, status);
 			return;
 		}
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_REACH_PROBE"))) {
+			ExpeditionReachProbe.run(context, status);
+			return;
+		}
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
