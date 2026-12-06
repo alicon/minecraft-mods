@@ -405,8 +405,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
-    if not ladder and any(definitions[name].get('stage') == 'expedition' and definitions[name]['start']['kind'] == 'fresh'
-                          for name in (args.segments or definitions)):
+    names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
+    if not ladder and any(definitions[name].get('stage') == 'expedition'
+                          and definitions[name]['start'].get('kind') == 'fresh' for name in names_to_run):
         core = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         prepared = available_roster(qa_home, args.host, core)
         if prepared and prepared.version >= 2 and not from_scratch_ready(qa_home, prepared, core):
@@ -415,7 +416,6 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     native_revision = display_runtime(REPO, revision, hud=requested_hud is True, chat=chat_debug)
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
-    names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     after_promotion = getattr(args, 'after_promotion', False)
     if after_promotion and not args.baseline:
         raise ValueError('--after-promotion requires --baseline')
