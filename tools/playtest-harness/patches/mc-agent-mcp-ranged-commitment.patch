@@ -2,18 +2,9 @@ diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/c
 index b690dba..a6e9f06 100644
 --- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
 +++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
-@@ -37,6 +37,7 @@ import net.minecraft.world.level.Level;
- import net.minecraft.world.level.block.state.BlockState;
- import net.minecraft.world.phys.BlockHitResult;
- import net.minecraft.world.phys.HitResult;
+@@ -39,0 +40 @@ import net.minecraft.world.phys.HitResult;
 +import net.minecraft.world.phys.Vec3;
- 
- import java.io.IOException;
- import java.nio.file.Files;
-@@ -70,7 +71,12 @@ public final class Reflexes {
- 	private static final int COMBAT_LINGER_TICKS = 40;
- 	private static final int FLEE_TICKS = 24;
- 	private static final double CHARGE_RADIUS = 12;
+@@ -73 +74,6 @@ public final class Reflexes {
 -	private static final int CHARGE_TICKS = 8;
 +	private static final int RANGED_LIMIT = 160;
 +	private static final int CHARGE_STALL = 20;
@@ -21,23 +12,11 @@ index b690dba..a6e9f06 100644
 +	private static final int AFTER_RANGED = 40;
 +	private static final Input HOLD_GROUND = new Input(false, false, false, false, false, false, false);
 +	private static final Input CHARGE_FORWARD = new Input(true, false, false, false, true, false, true);
- 	private static final int PRESSURE_WINDOW = 60;
- 	private static final int PRESSURE_COOLDOWN = 20;
- 	private static final float PRESSURE_DAMAGE = 3;
-@@ -83,7 +89,8 @@ public final class Reflexes {
- 	private static final Input SWIM_UP = new Input(false, false, false, false, true, false, false);
- 	private static final Input JUMP_BACK = new Input(false, true, false, false, true, false, false);
- 	/** Below this, charging an archer is more likely to kill the player than the archer. */
+@@ -86 +92,2 @@ public final class Reflexes {
 -	private static final float CHARGE_MIN_HEALTH = 8;
 +	private static final float CHARGE_MIN_HEALTH = 14;
 +	private static final float BREAK_OFF_HEALTH = 12;
- 
- 	private final ReflexSettings settings;
- 	private final AgentControl control;
-@@ -98,7 +105,12 @@ public final class Reflexes {
- 	private int eatFoodBefore;
- 	private int creeperCooldown;
- 	private int armorCooldown;
+@@ -101 +108,6 @@ public final class Reflexes {
 -	private int chargeCooldown;
 +	private int rangedTicks;
 +	private int rangedCooldown;
@@ -45,25 +24,12 @@ index b690dba..a6e9f06 100644
 +	private double closestRange;
 +	private boolean findingCover;
 +	private boolean triedRangedCover;
- 	private Hazard hazard;
- 	private double ascentY;
- 	private int ascentTicks;
-@@ -133,6 +145,8 @@ public final class Reflexes {
- 			damagePlayer = p;
- 			Arrays.fill(damageWindow, 0);
- 			damageIndex = pressureCooldown = flightTicks = 0;
+@@ -135,0 +148,2 @@ public final class Reflexes {
 +			chargingId = Integer.MIN_VALUE;
 +			rangedCooldown = 0;
- 			recentDamage = 0;
- 			lastHealth = -1;
- 		}
-@@ -163,16 +177,14 @@ public final class Reflexes {
- 		if (settings.waterLanding && catchWaterLanding(mc, p)) return;
- 
- 		List<Entity> hostiles = hostiles(mc, p, THREAT_RADIUS);
+@@ -166 +179,0 @@ public final class Reflexes {
 -		if (reactUnderPressure(mc, p, hostiles)) return;
- 		if (creeperCooldown > 0) creeperCooldown--;
- 		if (armorCooldown > 0) armorCooldown--;
+@@ -169,7 +182,6 @@ public final class Reflexes {
 -
 -		if (settings.evadeCreepers) evadeCreepers(mc, p, hostiles);
 -		boolean meleeTarget = false;
@@ -77,21 +43,9 @@ index b690dba..a6e9f06 100644
 +		} else if (!respondToRangedThreat(mc, p, hostiles)) {
 +			if (reactUnderPressure(mc, p, hostiles)) return;
 +			if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) defend(mc, p, hostiles);
- 		}
- 		finishCombat(p);
- 		if (settings.autoEat) eat(mc, p, hostiles);
-@@ -229,6 +241,7 @@ public final class Reflexes {
- 			t.addProperty("type", typeId(e));
- 			t.addProperty("distance", Math.round(Math.sqrt(e.distanceToSqr(p)) * 10) / 10.0);
- 			if (e instanceof LivingEntity le) t.addProperty("health", le.getHealth());
+@@ -231,0 +244 @@ public final class Reflexes {
 +			if (e instanceof RangedAttackMob) t.addProperty("lineOfSight", p.hasLineOfSight(e));
- 			if (e instanceof Creeper c && c.getSwellDir() > 0) t.addProperty("hissing", true);
- 			arr.add(t);
- 		}
-@@ -403,32 +416,106 @@ public final class Reflexes {
- 		return true;
- 	}
- 
+@@ -406,8 +419,6 @@ public final class Reflexes {
 -	/**
 -	 * Archers out-range melee and win a standing fight; the vanilla answer is to close in.
 -	 * Sprint at the nearest visible ranged mob in short bursts; defend() hits it on arrival.
@@ -106,7 +60,7 @@ index b690dba..a6e9f06 100644
 +				|| !allowed("attack_entity", ToolCategory.INTERACTION)) {
 +			chargingId = Integer.MIN_VALUE;
 +			return false;
- 		}
+@@ -415,12 +426,90 @@ public final class Reflexes {
 -		if (p.getHealth() < CHARGE_MIN_HEALTH) return;
 -		for (Entity e : hostiles) {
 -			if (!(e instanceof RangedAttackMob) || e instanceof Creeper) continue;
@@ -209,12 +163,9 @@ index b690dba..a6e9f06 100644
 +				cover = step;
 +				bestDistance = distance;
 +				break;
- 			}
+@@ -428,3 +516,0 @@ public final class Reflexes {
 -			combatTicks = COMBAT_LINGER_TICKS;
 -			chargeCooldown = CHARGE_TICKS;
 -			return;
- 		}
+@@ -431,0 +518 @@ public final class Reflexes {
 +		return cover;
- 	}
- 
- 	/** After the fight: report kills and give the agent its previous hotbar slot back. */
