@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager, suppress
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,10 @@ from mac_disk import volume_has_room  # noqa: E402
 DISK_CEILING_PERCENT = 85
 RETENTION_TARGET_PERCENT = 70
 REPORT_TRANSFER_GRACE_SECONDS = 600
+# The Mac keeps every collected report. Linux keeps its own copy long enough for its sleep and triage to read it.
+RELEASE_AFTER_SECONDS = 3 * 3600
+# A prepared runtime nobody has staged a job on for this long is rebuilt on demand if it's ever needed again.
+RUNTIME_IDLE_SECONDS = 3 * 86400
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 
@@ -77,20 +82,96 @@ def discard_job_workspace(bench, job):
         discard_tree(bench, job, relative)
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def release_verified(bench, job_id, files, now_seconds=None):
+    """Delete this job's report files that the Mac holds byte-identical copies of (path -> SHA-256).
+
+    Call with the storage lock held. Only regular files under reports/ of a job scored at least
+    RELEASE_AFTER_SECONDS ago are touched; anything that differs from the Mac's digest stays."""
+    job = bench / 'jobs' / job_id
+    marker = job / 'scored.json'
+    released = {'job': job_id, 'files': 0, 'bytes': 0, 'kept': 0}
+    if job.is_symlink() or marker.is_symlink() or not marker.is_file():
+        return {**released, 'reason': 'not scored'}
+    if (now_seconds or time.time()) - marker.stat().st_mtime < RELEASE_AFTER_SECONDS:
+        return {**released, 'reason': 'too recent'}
+    root = job.resolve()
+    for relative, expected in sorted(files.items()):
+        path = job / relative
+        parts = Path(relative).parts
+        if (not parts or parts[0] != 'reports' or Path(relative).is_absolute() or '..' in parts
+                or path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root)):
+            released['kept'] += 1
+            continue
+        before = path.stat()
+        if file_sha256(path) != expected or (path.stat().st_ino, path.stat().st_size) != (before.st_ino, before.st_size):
+            released['kept'] += 1
+            continue
+        path.unlink()
+        released['files'] += 1
+        released['bytes'] += before.st_size
+    for directory in sorted((job / 'reports').rglob('*'), key=lambda item: -len(item.parts)):
+        if directory.is_dir() and not directory.is_symlink():
+            with suppress(OSError):
+                directory.rmdir()  # only empty ones
+    if released['files']:
+        with (bench / 'linux-retention.jsonl').open('a') as log:
+            log.write(json.dumps({'at': now(), 'job': job_id, 'removed': 'reports verified on the Mac',
+                                  'files': released['files'], 'logical_bytes': released['bytes']}) + '\n')
+    return released
+
+
+def runtimes_in_use(bench, since):
+    """Revisions that a job staged since `since` (Unix seconds) asked for."""
+    used = set()
+    for request in (bench / 'jobs').glob('*/request.json'):
+        with suppress(OSError, ValueError):
+            if request.stat().st_mtime >= since and isinstance(revision := read_json(request).get('revision'), str):
+                used.add(revision)
+    return used
+
+
+def prune_runtimes(bench, now_seconds=None):
+    """Remove prepared runtimes that no job has used for RUNTIME_IDLE_SECONDS. Call with the storage lock held."""
+    since = (now_seconds or time.time()) - RUNTIME_IDLE_SECONDS
+    used = runtimes_in_use(bench, since)
+    for runtime in sorted((bench / 'runtime').glob('*')):
+        if runtime.is_symlink() or not runtime.is_dir() or runtime.name in used:
+            continue
+        with suppress(OSError):
+            if max(runtime.stat().st_mtime, (runtime / 'runtime.json').stat().st_mtime) >= since:
+                continue  # prepared recently: about to be used
+            discard_tree(bench, bench / 'runtime', runtime.name)
+
+
+def reclaim(bench):
+    """Bring the volume back toward RETENTION_TARGET_PERCENT. Call with the storage lock held."""
+    scored = sorted(scored_jobs(bench))
+    if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
+        for _, job, _ in scored:
+            if volume_has_room(bench, RETENTION_TARGET_PERCENT):
+                break
+            discard_job_workspace(bench, job)
+    if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
+        prune_runtimes(bench)
+    cutoff = time.time() - REPORT_TRANSFER_GRACE_SECONDS
+    for _, job, score in scored:
+        with suppress(OSError):
+            if (job / 'scored.json').stat().st_mtime <= cutoff:
+                discard_passed_world(bench, job, score)
+    return linux_disk_has_room(bench)
+
+
 def sweep(bench):
     with storage_lock(bench):
-        scored = sorted(scored_jobs(bench))
-        if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
-            for _, job, _ in scored:
-                if volume_has_room(bench, RETENTION_TARGET_PERCENT):
-                    break
-                discard_job_workspace(bench, job)
-        cutoff = time.time() - REPORT_TRANSFER_GRACE_SECONDS
-        for _, job, score in scored:
-            with suppress(OSError):
-                if (job / 'scored.json').stat().st_mtime <= cutoff:
-                    discard_passed_world(bench, job, score)
-        return linux_disk_has_room(bench)
+        return reclaim(bench)
 
 
 if __name__ == '__main__':
