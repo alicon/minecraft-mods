@@ -134,12 +134,26 @@ export async function walkTowardGoal(action, args, rejected, start, goal, { obse
   const result = await action('go_to', args);
   const watcherMs = (handoff?.driveMs ?? 0) - before;
   const observedAt = performance.now();
-  const watched = observeWalk(route, start, result, goal, observedAt, began);
+  const scentMs = action.scentTravelMs?.() ?? 0;
+  const watched = observeWalk(route, start, result, goal, observedAt - scentMs, began - scentMs);
   if (watched?.goalProgress) {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_sample',
       ...watched.goalProgress, elapsedMs: Math.max(0, Math.round(observedAt - began - watcherMs)) }));
   }
   return observeOnly ? result : watched;
+}
+
+/** Following a real scent is route progress without changing the measured distance to the final goal. */
+export function creditScentTravel(rejected, now = performance.now()) {
+  const state = progress.get(rejected);
+  if (!state) return;
+  state.bestAt = now;
+  state.replannedAt = undefined;
+  state.revision++;
+  state.cells.clear();
+  state.edges.clear();
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_scent_progress',
+    route: state.route, revision: state.revision, best: state.best }));
 }
 
 /** A verified opening allows one new plan until another real gain is measured. */
