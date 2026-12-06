@@ -475,9 +475,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     const levels = [0];
     if (ascend) levels.push(1);
     if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
-    // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
-    if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
-    if (alignedStair && rise <= -3) levels.push(-3);
+    if (refusedDrop) levels.push(-2);
     const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
       .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
         && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
@@ -622,10 +620,14 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         }
         if (from !== center) return true;
       }
-      const shortDrops = sides.map(([sx, , sz]) => [sx, y - 3, sz])
-        .filter(landing => landing[1] >= destination[1] && distance(landing) < distance(center))
-        .sort((a, b) => distance(a) - distance(b));
-      for (const candidate of inspectLandings(shortDrops, false, 3)) {
+      const closer = landing => landing[1] >= destination[1] && distance(landing) < distance(center);
+      // Keep the supported stair or detour first. A short dry shelf can finish an
+      // otherwise unsupported descent, but choosing a deeper drop too early loses footing.
+      const dryShelves = sides.map(([sx, , sz]) => [sx, y - 2, sz]).filter(closer);
+      const shortDrops = sides.map(([sx, , sz]) => [sx, y - 3, sz]).filter(closer);
+      const shelves = [...inspectLandings(dryShelves), ...inspectLandings(shortDrops, false, 3)];
+      shelves.sort((a, b) => b.landing[1] - a.landing[1] || distance(a.landing) - distance(b.landing));
+      for (const candidate of shelves) {
         const traversed = await traverseCut(candidate, center);
         if (traversed !== null) return traversed;
       }
