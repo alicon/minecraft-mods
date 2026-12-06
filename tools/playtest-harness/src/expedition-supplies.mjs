@@ -174,7 +174,11 @@ const avatarSkillContext = new AsyncLocalStorage();
 let actionCalls = 0;
 let avatarSkillBoundary;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath, {
+    pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
+      && companionTether.pausePath(player, companion),
+    afterPause: player => companionTether.beforeTravel(player, companion),
+  })
   : null;
 recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
 let recoveringWalk = false;
@@ -191,7 +195,7 @@ let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
 let lastRulesTravelObservation;
-const respectCompanionTether = createCompanionTether(
+const companionTether = createCompanionTether(
   (name, args) => playerAction(name, args),
   (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail),
   recordPath,
@@ -341,7 +345,7 @@ async function runAction(name, args = {}) {
   if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   if (rulesTravel) {
-    await respectCompanionTether(lastPlayer, companion);
+    await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
     lastRulesTravelObservation = lastPlayer;
   }
   let result = await playerAction(name, args);

@@ -17,7 +17,7 @@ async function rig(afterBackStep) {
   let pet;
   const calls = [];
   const states = [];
-  const beforeTravel = createCompanionTether(async (name, args) => {
+  const { beforeTravel, pausePath } = createCompanionTether(async (name, args) => {
     if (name === 'get_entities') return { entities: pet ? [pet] : [] };
     if (name === 'observe') return player;
     calls.push({ name, args, time });
@@ -31,10 +31,15 @@ async function rig(afterBackStep) {
   }, { now: () => time, wait: async ms => { time += ms; } });
   return {
     calls, states,
-    async sample(nextPlayer, nextDog) {
+    async pollPath(nextPlayer, nextDog) {
       player = nextPlayer;
       pet = nextDog;
-      await beforeTravel(player, 'mushroom');
+      return pausePath(player, 'mushroom');
+    },
+    async sample(nextPlayer, nextDog, destination) {
+      player = nextPlayer;
+      pet = nextDog;
+      await beforeTravel(player, 'mushroom', destination);
     },
   };
 }
@@ -77,4 +82,29 @@ test('a narrowing gap, explicit stay, and an unsafe place to stop leave travel a
     await sample(owner(220, 6.5, 64, 0.5, next.player), dog(next.gap, [-8.5, 64, 0.5], next.pet));
     assert.deepEqual(calls, []);
   }
+});
+
+
+test('hold before a long next waypoint would widen an already near-limit gap', async () => {
+  const { sample, calls } = await rig();
+  const stable = dog(11.02, [-1803.26, 81.69, -526.66]);
+  const player = owner(282, -1798.30, 86, -535.51);
+  await sample(player, stable, [-1798, 86, -535]);
+  assert.deepEqual(calls, []);
+
+  await sample({ ...player, gameTime: 288 }, stable, [-1799, 87, -541]);
+  assert.deepEqual(calls.map(call => call.name), ['stop', 'regroup']);
+});
+
+
+test('path polling flags separation and recovery waits until the mover releases control', async () => {
+  const { sample, pollPath, calls } = await rig();
+  const position = [-8.5, 64, 0.5];
+  assert.equal(await pollPath(owner(200, 0.5, 64, 0.5), dog(9, position)), false);
+  const stopped = owner(238, 5.5, 64, 0.5);
+  assert.equal(await pollPath(stopped, dog(14, position)), true);
+  assert.deepEqual(calls, []);
+
+  await sample(stopped, dog(14, position));
+  assert.deepEqual(calls.map(call => call.name), ['stop', 'go_to', 'regroup']);
 });

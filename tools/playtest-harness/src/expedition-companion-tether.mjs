@@ -33,11 +33,12 @@ export function createCompanionTether(action, regroup, report, {
 } = {}) {
   let context;
   let recovering = false;
+  let pausedPath;
 
   const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 32 }))
     ?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
 
-  async function beforeTravel(player, uuid) {
+  async function separation(player, uuid, destination) {
     if (recovering || !player?.inWorld || !Number.isFinite(player.gameTime)) return;
     if (context?.uuid !== uuid || context.dimension !== player.dimension || context.tick > player.gameTime) {
       context = { uuid, dimension: player.dimension, tick: -Infinity, sightings: [], trail: [] };
@@ -54,10 +55,28 @@ export function createCompanionTether(action, regroup, report, {
     const sameWindow = context.sightings.filter(({ tick }) => player.gameTime - tick <= SIGHT_WINDOW_TICKS);
     const growing = sameWindow.some(({ gap }) => dog.distance - gap >= 2);
     context.sightings = [...sameWindow, { tick: player.gameTime, gap: dog.distance }];
-    if (!player.onGround || !safeToWait(player)) return;
+    if (!safeToWait(player)) return;
     const point = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-    if (String(point) !== String(context.trail.at(-1))) context.trail = [...context.trail.slice(-31), point];
-    if (dog.distance <= MAX_GAP || !growing) return;
+    if (player.onGround && String(point) !== String(context.trail.at(-1))) {
+      context.trail = [...context.trail.slice(-31), point];
+    }
+    const nearLimit = dog.distance >= MAX_GAP - 2;
+    const farther = destination && nearLimit ? distanceTo(destination, dog) : dog.distance;
+    const wouldSeparate = farther > MAX_GAP && farther - dog.distance >= 2;
+    if (wouldSeparate || (dog.distance > MAX_GAP && growing)) return dog;
+  }
+
+  async function pausePath(player, uuid) {
+    pausedPath = await separation(player, uuid);
+    return Boolean(pausedPath);
+  }
+
+  async function beforeTravel(player, uuid, destination) {
+    if (!safeToWait(player)) return;
+    const dog = pausedPath?.uuid === uuid && context?.dimension === player.dimension
+      ? pausedPath : await separation(player, uuid, destination);
+    pausedPath = undefined;
+    if (!dog) return;
 
     recovering = true;
     try {
@@ -73,7 +92,7 @@ export function createCompanionTether(action, regroup, report, {
     const started = now();
     report('companion_tether', { state: 'hold', dog: uuid, gap: dog.distance, gameTime: player.gameTime });
     await action('stop');
-    const step = backStep(trail, player, dog);
+    const step = player.onGround && backStep(trail, player, dog);
     if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
 
     let lastPosition = dog.pos;
@@ -102,5 +121,5 @@ export function createCompanionTether(action, regroup, report, {
     report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned.distance });
   }
 
-  return beforeTravel;
+  return { beforeTravel, pausePath };
 }
