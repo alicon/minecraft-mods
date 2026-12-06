@@ -196,8 +196,11 @@ def think_deep(model, key, frames, report, why, memory='', older=()):
         return json.loads(json.load(response)['choices'][0]['message']['content'])
 
 
-def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons=''):
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits=''):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if waits:
+        context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
+                    "don't take the wheel to fix a wait unless it has clearly gone on far too long.")
     if lessons:
         context += '\nLessons you learned from earlier games (heuristics, not rules):\n' + lessons
     if memory:
@@ -272,6 +275,7 @@ def main():
         rows = cortisol.tail_rows(report / 'actions.jsonl')
         memory.remember(rows, picture, time.time())
         stress, why, mode = cortisol.level(rows, time.time())
+        waits = cortisol.waiting(rows, time.time())
         wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
@@ -320,7 +324,8 @@ def main():
             try:
                 verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
                                        memory.recall(time.time(), lines=10),
-                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'))
+                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
+                                       waits)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -340,8 +345,9 @@ def main():
             speak(verdict.get('line'), kinds)
             intent = verdict.get('intent')
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
+            patient = waits and stress < 0.5  # a calm, deliberate wait: let the autopilot finish it
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
-                    and not thinking and mode != 'danger'):
+                    and not thinking and mode != 'danger' and not patient):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
