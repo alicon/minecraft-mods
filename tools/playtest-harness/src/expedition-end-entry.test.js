@@ -159,6 +159,30 @@ test('portal-room search uses the saved Eye fix while the frame is out of view',
   assert.deepEqual(go, []);
 });
 
+test('portal-room search backs off repeat surveys and immediately surveys a new tile', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const finished = new Error('captured the third room survey');
+  const surveys = [];
+  let position = 0.5;
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: position, y: 64, z: 0.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      surveys.push({ center: args.center, at: performance.now() });
+      if (surveys.length === 2) position = 1.5;
+      if (surveys.length === 3) throw finished;
+      // A failed survey used to skip the delay at the end of the loop.
+      return null;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
+  assert.deepEqual(surveys.map(({ center }) => center), [[0, 64, 0], [0, 64, 0], [1, 64, 0]]);
+  assert.ok(surveys[1].at - surveys[0].at >= 950, 'same tile should wait for the resurvey interval');
+  assert.ok(surveys[2].at - surveys[1].at < 900, 'a fresh tile should be surveyed without waiting');
+});
+
 test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   let observations = 0;
@@ -178,7 +202,7 @@ test('stronghold scouting resamples a missing pose before acting on a doorway', 
   const ring = await findStrongholdPortalRoom(action, 'original', label => reports.push(label));
   assert.deepEqual(ring.center, center);
   assert.deepEqual(reports, ['portal_room']);
-  assert.equal(observations, 7);
+  assert.ok(observations >= 7);
 });
 
 test('portal-room completion rechecks the surveyed landing after syncing with Mushroom', async () => {

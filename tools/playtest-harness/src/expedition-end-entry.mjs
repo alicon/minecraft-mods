@@ -21,6 +21,7 @@ const RING = SIDES.flatMap(([dx, dz]) => [-1, 0, 1].map(offset => [2 * dx + offs
 const INTERIOR = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]));
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const PORTAL_RESURVEY_MS = 1_000;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const distance = (pos, player) => Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
@@ -292,6 +293,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   const visited = [];
+  const surveyedAt = new Map();
   const rejectedWalls = new Set();
   const opened = new Map();
   let previousRoom;
@@ -329,6 +331,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
     }
     const here = strongholdFeet(player);
+    const tile = String(here);
+    const now = performance.now();
+    const wait = PORTAL_RESURVEY_MS - (now - (surveyedAt.get(tile) ?? -Infinity));
+    if (wait > 0) {
+      // A blocked plan can retry from the same tile through several paths.
+      // Reobserve after waiting and reserve the attempt budget for actual surveys.
+      await setTimeout(Math.ceil(wait));
+      spent--;
+      continue;
+    }
+    surveyedAt.set(tile, now);
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     let ring = findEndRing(room.cells, player.position);
@@ -477,12 +490,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       if (recovering) continue;
     }
     if (goals) {
-      const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
+      await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
-      if (moved) continue;
     }
-    // A failed move or exhausted frontier leaves the next local survey nearly identical.
-    await setTimeout(400);
   }
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
