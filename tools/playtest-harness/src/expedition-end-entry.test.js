@@ -103,6 +103,62 @@ test('stronghold scouting holds the same surveyed target across walks and avoids
   assert.equal(exhausted.step, null);
 });
 
+test('stronghold scouting uses the Eye fix as a horizontal bias among unexplored corridors', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 13 }, (_, x) => cell(x - 6, 63, 0, 'stone_bricks'));
+  const here = [0, 64, 0];
+  const rejected = new Set();
+  const tried = new Set();
+  const east = planStrongholdScout(cells, here, [here], rejected, tried, undefined, { surfaceFix: [90, 108, 0] });
+  const west = planStrongholdScout(cells, here, [here], rejected, tried, undefined, { surfaceFix: [-90, 108, 0] });
+  assert.deepEqual(east.target, [6, 64, 0]);
+  assert.deepEqual(west.target, [-6, 64, 0]);
+
+  const visited = [here, ...[1, 2, 3, 4, 5, 6].map(x => [x, 64, 0])];
+  const next = planStrongholdScout(cells, here, visited, rejected, tried, undefined, { surfaceFix: [90, 108, 0] });
+  assert.ok(next.target[0] < 0);
+  assert.deepEqual(next.target.slice(1), [64, 0]);
+});
+
+test('stronghold scouting prefers a connected frontier, with nearby torchlight as a tie-break', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 7 }, (_, x) => cell(x - 3, 63, 0, 'stone_bricks'));
+  const here = [0, 64, 0];
+  const tried = new Set(['3,64,-1', '3,64,1', '-3,64,-1', '-3,64,1']);
+  for (const x of [-3, 3]) {
+    const open = planStrongholdScout([...cells, cell(x, 63, -1, 'stone_bricks'), cell(x, 63, 1, 'stone_bricks')],
+      here, [here], new Set(), tried);
+    assert.deepEqual(open.target, [x, 64, 0]);
+    const lit = planStrongholdScout([...cells, cell(x, 65, 1, 'wall_torch')], here, [here], new Set(), tried);
+    assert.deepEqual(lit.target, [x, 64, 0]);
+  }
+});
+
+test('portal-room search uses the saved Eye fix while the frame is out of view', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = Array.from({ length: 13 }, (_, x) => cell(x - 6, 63, 0, 'stone_bricks'));
+  const stop = new Error('captured the first scouting move');
+  const go = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 0.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      go.push(args.pos);
+      throw stop;
+    }
+    assert.fail(name);
+  };
+  for (const x of [-90, 90]) {
+    await assert.rejects(findStrongholdPortalRoom(action, 'original', undefined, { surfaceFix: [x, 120, 0] }), stop);
+    const waypoint = go.shift();
+    assert.equal(Math.sign(waypoint[0]), Math.sign(x));
+    assert.deepEqual(waypoint.slice(1), [64, 0]);
+  }
+  assert.deepEqual(go, []);
+});
+
 test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   let observations = 0;

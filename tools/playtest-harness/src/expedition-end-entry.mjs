@@ -225,13 +225,13 @@ export async function descendToStronghold(action, uuid, toward, report = async (
   throw new Error('Could not find a dry descent into masonry below the Eye bearings');
 }
 
-export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened) {
+export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened, visited = []) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = (x, y, z) => blocks.get(String([x, y, z]));
   const supported = (x, y, z) => hasStrongholdSupport(block(x, y - 1, z));
   const dry = (x, y, z) => supported(x, y, z) && free(block(x, y, z)) && free(block(x, y + 1, z));
   const closeTo = point => point[0] === here[0] && point[1] === here[1] && point[2] === here[2];
-  const route = (start, ends) => dryWaypoint(cells, start, [], undefined, 'stronghold', rejectedSteps,
+  const route = (start, ends) => dryWaypoint(cells, start, visited, undefined, 'stronghold', rejectedSteps,
     undefined, ends, opened ? { searchSteps: 24 } : undefined);
   const candidates = [];
   const columns = opened ?? cells;
@@ -285,12 +285,12 @@ export async function surveyPortalRoom(action, here, player) {
   }
 }
 
-export function findStrongholdPortalRoom(action, uuid, report = async () => {}) {
+export function findStrongholdPortalRoom(action, uuid, report = async () => {}, { surfaceFix } = {}) {
   const rejected = new Set();
-  return withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected));
+  return withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected, surfaceFix));
 }
 
-async function followPortalRoomRoute(action, uuid, report, rejected) {
+async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   const visited = [];
   const rejectedWalls = new Set();
   const opened = new Map();
@@ -299,6 +299,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   let lastSurvey;
   let recovering = false;
   let scoutTarget;
+  let scoutFrame;
   const tried = new Set();
   let lastDog;
   let nextCare = 0;
@@ -371,9 +372,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     visited.push(here);
     const goals = knownRing?.approaches;
     const frame = goals ? undefined : room.cells.find(cell => cell.b === FRAME);
-    const frameTarget = frame && [frame.x, frame.y, frame.z];
+    if (frame && !scoutFrame) {
+      scoutFrame = [frame.x, frame.y, frame.z];
+      scoutTarget = undefined;
+    }
     const scout = goals || room.stats?.unloadedChunks ? undefined
-      : planStrongholdScout(room.cells, here, visited, rejected, tried, scoutTarget, frameTarget);
+      : planStrongholdScout(room.cells, here, visited, rejected, tried, scoutTarget, { frame: scoutFrame, surfaceFix });
     scoutTarget = scout?.target;
     if (scoutTarget) tried.add(String(scoutTarget));
     const movementGoals = goals ?? (scoutTarget && [scoutTarget]);
@@ -418,7 +422,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     if (goals && walkNeedsStair(rejected, here)
         && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const fresh = goals && opened.size
-      && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values());
+      && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values(), visited);
     if (fresh?.segment) {
       if (await advance(fresh.segment)) continue;
     } else if (fresh) {
@@ -433,7 +437,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     if (segment) {
       if (await advance(segment)) continue;
     }
-    const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls);
+    const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited);
     if (passage?.segment) {
       if (await advance(passage.segment)) continue;
     } else if (passage) {
@@ -449,7 +453,6 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       let opened = true;
       for (const pos of passage.clear) {
-        // A door disappears as a pair when one half is mined.
         const live = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
         if (!live || (!free(live.cells[0]?.b) && !(await breakVisible(action, pos))?.broken)) {
           opened = false;
@@ -474,9 +477,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
       if (moved) continue;
-      // A failed dry move leaves the next local survey nearly identical.
-      await setTimeout(400);
     }
+    // A failed move or exhausted frontier leaves the next local survey nearly identical.
+    await setTimeout(400);
   }
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
