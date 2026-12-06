@@ -44,6 +44,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(client -> ExpeditionSound.install(null));
 		if (Boolean.getBoolean("mushroom.expedition.clientTest") || Boolean.getBoolean("mushroom.expedition.survivalTest")
 				|| Boolean.getBoolean("mushroom.expedition.invariantTest")
 				|| Boolean.getBoolean("mushroom.expedition.playerVitalsTest")
