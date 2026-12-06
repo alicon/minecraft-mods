@@ -88,8 +88,18 @@ function describeCompanion(sample, cave) {
 
 const companionStates = { pending: 'adoption pending', unavailable: 'location unavailable', dead: 'died' };
 
+// The watcher's cortisol (cortisol.json): shown on the driver line when it matters, so you can see why the
+// slow brain was called in or why he is fighting or running.
+export function stressLabel(stress, now = Date.now()) {
+  if (!stress || typeof stress.level !== 'number' || !(now - Date.parse(stress.at) <= 20_000)) return '';
+  const mode = { danger: 'danger', alert: 'alert' }[stress.mode];
+  if (stress.level < 0.3 && !mode) return '';
+  const why = Array.isArray(stress.why) && typeof stress.why[0] === 'string' ? stress.why[0] : '';
+  return [`stress ${stress.level.toFixed(1)}${why ? ` (${why})` : ''}`, mode].filter(Boolean).join(' · ');
+}
+
 export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null,
-  now = Date.now(), nativeCompanion = null) {
+  now = Date.now(), nativeCompanion = null, stress = null) {
   const { privateSeed, ...identity } = run;
   const clean = value => {
     if (privateSeed && /^[+-]?\d+$/.test(privateSeed)) {
@@ -202,7 +212,8 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     [run.stage, [goal, progress].filter(Boolean).join(' · ')],
     ['Decision', thinking],
     ['Player', `${player ? `${player.health}/${player.maxHealth} HP · food ${player.food}/20` : 'vitals pending'} · Mushroom ${dog || 'unseen'}`],
-    [driver, driver === 'Avatar driving' ? wheel : [run.label, run.seedLabel].filter(Boolean).join(' · ')],
+    [driver, [driver === 'Avatar driving' ? wheel : [run.label, run.seedLabel].filter(Boolean).join(' · '),
+      stressLabel(stress, now)].filter(Boolean).join(' · ')],
   ] : [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
   const lines = fields.flatMap(([label, value]) => value ? [`${label} · ${value}`.slice(0, 220)] : []);
   if (voiceLine) lines.push(voiceLine);
@@ -236,10 +247,11 @@ async function publish(report, deadline = Infinity) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
       const now = Date.now();
-      const [spoken, watched, companion] = await Promise.all([
+      const [spoken, watched, companion, stress] = await Promise.all([
         tail(join(report, 'narration.jsonl'), 2048),
         tail(join(report, 'watcher-narration.jsonl'), 2048),
         readFile(join(report, 'companion-view.json'), 'utf8').then(JSON.parse).catch(() => null),
+        readFile(join(report, 'cortisol.json'), 'utf8').then(JSON.parse).catch(() => null),
       ]);
       if (now - logsAt >= 6000) {
         streams = await Promise.all([
@@ -252,7 +264,7 @@ async function publish(report, deadline = Infinity) {
       const dojo = stage === 'dojo'
         ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
       const voice = selectNarration(records(watched).at(-1), records(spoken).at(-1), now);
-      current = project(...streams, current, run, dojo, voice, now, companion);
+      current = project(...streams, current, run, dojo, voice, now, companion, stress);
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });

@@ -115,6 +115,19 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
     return record_creative_kit(reclassified, report, definition.get('stage'), definition.get('environment', {}))
 
 
+def without_watcher(attempt, trial):
+    """Require an explicit disabled setting or native proof for older Mac and Linux receipts."""
+    for row in (attempt, trial):
+        if row.get('watcher_enabled') is True:
+            return False
+    report = Path(trial['report']) if trial.get('report') else None
+    if report and any((report / artifact).exists() for artifact in ('bridge.json', 'watcher.jsonl',
+                                                                     'watcher-narration.jsonl')):
+        return False
+    return (attempt.get('watcher_enabled') is False or trial.get('watcher_enabled') is False
+            or trial.get('host') == 'windows' or bool(report and (report / 'watcher-disabled').is_file()))
+
+
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
@@ -138,6 +151,8 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                     raise ValueError(f'Prior attempt contains an observer-enabled trial: {path}')
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
+                    continue
+                if expected.get('watcher_enabled') is False and not without_watcher(previous, trial):
                     continue
                 revision = case_revision(expected, name)
                 if scorable_only and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
@@ -345,7 +360,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if ladder and (resource or held_out or replay_case or args.baseline or observer_thread or baritone_jar
                    or resume_standing or args.host != ladder.host or args.tick_rate != 20
                    or requested_hud is not True or not chat_debug or getattr(args, 'sample_hud_fps', False)
-                   or getattr(args, 'watch', False) or args.reattach or getattr(args, 'reattach_mac', ())):
+                   or args.reattach or getattr(args, 'reattach_mac', ())):
         raise ValueError('Ladders require their frozen host roster, HUD and chat, and 20 TPS')
     private_resume = held_out and getattr(args, 'gate_priority', False) and all(
         path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
@@ -359,12 +374,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private_resource = bool(resource and resource['cohort'] == 'held-out')
     private = bool(held_out or private_resource)
-    linux_watch = getattr(args, 'watch', False)
-    if linux_watch and (args.host != 'linux' or private or args.baseline or replay_case
-                        or getattr(args, 'gate_private_view', False)):
-        raise ValueError('--watch requires a public Linux trial outside the production baseline')
-    live_view = ((args.host != 'linux' or linux_watch) and not private
-                 and not ladder and not getattr(args, 'gate_private_view', False))
+    watch = getattr(args, 'watch', False)
+    if watch and (args.host not in ('mac', 'linux') or private or args.baseline or replay_case
+                  or getattr(args, 'gate_priority', False) or getattr(args, 'gate_private_view', False)):
+        raise ValueError('--watch requires a public Mac or Linux practice trial')
+    live_view = ((args.host != 'linux' or watch) and not private
+                 and (not ladder or watch) and not getattr(args, 'gate_private_view', False))
     if not live_view and observer_thread:
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
@@ -661,7 +676,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                     native_digest = adapted_digest if adapted else digest
                     result = launch_linux_trial(pool, native_digest, output['bridge_sha256'], native_source, case_root,
                                                 selected[name], case, slot, args.tick_rate, stop,
-                                                settings=linux_settings, watch=linux_watch)
+                                                settings=linux_settings, watch=watch)
                 else:
                     if adapted and not assisted_source.exists():
                         assisted_source.mkdir()
@@ -887,7 +902,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host or trial.get('observer_handoff', False) for trial in runs):
+            if any(trial.get('host') != args.host or trial.get('observer_handoff', False)
+                   or not without_watcher(result, trial) for trial in runs):
                 continue
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
@@ -1047,7 +1063,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind,
-                'baritone_overlay': BARITONE_OVERLAY}
+                'baritone_overlay': BARITONE_OVERLAY, 'watcher_enabled': False}
     if end_entry_check:
         metadata['end_entry_regression'] = end_entry_check
     if full_suite:
@@ -1391,7 +1407,7 @@ def parse_args():
                          help='Record native in-world FPS samples for a paired HUD measurement')
     execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     execute.add_argument('--watch', action='store_true',
-                         help='share a public Linux QA trial in the existing Multiverse live views')
+                         help='share a public Mac or Linux practice trial with the watcher and Multiverse')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
     execute.add_argument('--observer-thread', type=UUID,
                          help='observe eligible disposable Mac trials and route calibrated findings')

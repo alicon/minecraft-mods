@@ -90,6 +90,29 @@ def failed(row):
     return row.get('ok') is False or bool(obs.get('error')) or 'blocked' in reason or 'timed out' in reason
 
 
+WAIT_FRESH = 20  # seconds a declared wait counts as current
+
+
+def waiting(rows, now):
+    """What the autopilot is deliberately waiting on right now, or ''. A wait is declared by the controller
+    (stationary_activity / idle_work rows name the activity), or seen in a container it opened that is still
+    working (a furnace with something in its input slot). Waiting isn't being stuck."""
+    for row in reversed(rows):
+        age = now - stamp(row)
+        if age > WAIT_FRESH:
+            break
+        action = row.get('action')
+        if action in ('stationary_activity', 'idle_work') and row.get('activity'):
+            return str(row['activity'])
+        obs = _obs(row)
+        if action == 'get_container' and any(kind in str(obs.get('type', '')) for kind in ('furnace', 'smoker')):
+            slots = obs.get('slots') if isinstance(obs.get('slots'), list) else []
+            if any(isinstance(slot, dict) and slot.get('section') == 'input' and (slot.get('count') or 0) > 0
+                   for slot in slots):
+                return 'smelting'
+    return ''
+
+
 def health_loss(rows, now, seconds):
     """Hit points lost over the last `seconds`, from every row that reports the player's health."""
     seen = []
@@ -114,8 +137,11 @@ def level(rows, now):
 
     last_progress = max((stamp(r) for r in rows if productive(r)), default=stamp(rows[0]))
     idle = now - last_progress
+    waits = waiting(rows, now)
     if idle > 30:
-        signals[f'no progress for {idle:.0f}s'] = min(1.0, (idle - 30) / 90)
+        # A deliberate wait (smelting, waiting for Mushroom) is patience, not being stuck: it stresses half as much.
+        weight = min(1.0, (idle - 30) / 90) * (0.5 if waits else 1.0)
+        signals[f'no progress for {idle:.0f}s' + (f' (waiting: {waits})' if waits else '')] = weight
 
     # In the zone: if he is getting things done, moving around and repeating himself is just work.
     busy = any(productive(r) for r in recent)
@@ -129,9 +155,8 @@ def level(rows, now):
     if not busy and covered and len(spots) >= 2:
         net = math.dist(spots[0], spots[-1])
         path = sum(math.dist(a, b) for a, b in zip(spots, spots[1:]))
-        waiting = any(r.get('action') == 'stationary_activity' for r in recent[-10:])
         if path < 1.5:
-            signals['standing still'] = 0.3 if waiting else 0.6
+            signals['standing still'] = 0.2 if waits else 0.6
         elif path >= 15 and net < path / 4:
             signals['pacing without getting anywhere'] = 0.6
         turns = [y for y in (yaw(r) for r in recent) if y is not None]
