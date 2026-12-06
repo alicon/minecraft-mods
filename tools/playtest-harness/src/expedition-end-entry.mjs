@@ -390,7 +390,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       spent = 0;
     }
     const measured = goals && observeWalk(rejected, player.position, { position: player.position }, goals, clock);
-    if (measured?.goalProgress?.gained) spent = 0;
+    if (measured?.goalProgress?.gained) {
+      spent = 0;
+      recovering = false;
+    }
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));
     if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
