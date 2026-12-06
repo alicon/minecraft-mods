@@ -246,6 +246,14 @@ class RunnerTest(unittest.TestCase):
                 self.assertTrue(session.recovery_witness(guard))
                 keys.assert_not_called()
 
+    def test_a_closed_client_releases_the_hold(self):
+        with TemporaryDirectory() as folder:
+            session = runner.Session(Path(folder), {"worlds": folder, "profile_directory": folder, "client": "Retail"})
+            guard = {"witness": "visible-window", "client": [10, "original launch", "Retail"]}
+            with patch("runner.client_pid", return_value=None), patch.object(session, "frame") as capture:
+                self.assertTrue(session.recovery_witness(guard))
+                capture.assert_not_called()
+
     def test_operator_world_wait_does_not_back_off_future_attempts(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
