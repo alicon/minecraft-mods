@@ -517,7 +517,7 @@ class Backlog:
                         continue
                 else:
                     starts = [template.case]
-                if starts and not progress[template.name]['parked']:
+                if starts and rung_weights({template.name: progress[template.name]}, 0)[1]:
                     has_active_starts = True
                 if live_rungs[template.name] >= max_same_rung:
                     continue

@@ -1,5 +1,8 @@
 """Select a bounded curriculum wave before starting another family of skills."""
 
+from java_priority import learning_weight
+
+
 FOUNDATIONS = ('walk', 'log', 'survive')
 FIRST_DRILLS = ('tree', 'ledge', 'gap', 'zombie', 'skeleton', 'creeper', 'hole', 'pet-terrain', 'safe-descent')
 PRIMARY_MOVEMENT = ('walk', 'parkour', 'climb', 'tunnel', 'swim')
@@ -29,7 +32,8 @@ def wave(drills, known, focus, seats, minimum, tries, hour):
 
     candidates = [name for name in dict.fromkeys([*focus, *(name for group in phases for name in group)])
                   if known[name]['mastered'] < drills[name]['max_level']
-                  and not (known[name]['n'] >= minimum and known[name]['rate'] == 0)]
+                  and not (known[name]['n'] >= minimum and known[name]['rate'] in (0, 1))]
+    candidates.sort(key=lambda name: learning_weight(known[name]['rate']), reverse=True)
     if not candidates and hour % 4 == 0:
         # One heartbeat for an otherwise settled lane.
         candidates = focus[:1]

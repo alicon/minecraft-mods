@@ -140,6 +140,10 @@ class Weight:
         return self.consistent == 'pass' and self.stale >= 1
 
 
+def learning_weight(pass_rate):
+    return pass_rate * (1 - pass_rate)
+
+
 def priority(rows, revision, scenario, at, *, minimum=5, diversity=1, inputs=None):
     """Use only unchanged, consistent evidence to retire ordinary coverage."""
     wins, losses = 0.0, 0.0
@@ -165,7 +169,7 @@ def priority(rows, revision, scenario, at, *, minimum=5, diversity=1, inputs=Non
     # Owner rule: spend runs where the bot wins about half the time (the learning zone). p(1-p) peaks at 50%;
     # changes and staleness only boost a stage in proportion to how informative it is, and a stage the bot
     # always wins or always loses keeps only a small maintenance share (MAINTENANCE_SHARE of the peak).
-    info = p * (1 - p)
+    info = learning_weight(p)
     zone = info / 0.25
     weight = max(MAINTENANCE_SHARE * 0.25, info + zone * (CHURN_WEIGHT * min(1, churn / CHURN_SCALE)
                                                           + STALENESS_WEIGHT * min(1, stale)))
