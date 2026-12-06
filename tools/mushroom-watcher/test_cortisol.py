@@ -56,6 +56,27 @@ class CortisolTest(unittest.TestCase):
         self.assertEqual(mode, 'settled')
 
 
+class WaitingTest(unittest.TestCase):
+    def now(self, seconds):
+        return (START + timedelta(seconds=seconds)).timestamp()
+
+    def test_a_declared_wait_is_patience_not_stuck(self):
+        rows = [observe(second) for second in range(0, 120, 3)]
+        idle = cortisol.level(rows, self.now(120))[0]
+        rows.append({'at': at(115), 'action': 'stationary_activity', 'activity': 'smelting', 'ok': True})
+        self.assertEqual(cortisol.waiting(rows, self.now(120)), 'smelting')
+        self.assertLess(cortisol.level(rows, self.now(120))[0], idle)
+
+    def test_a_cooking_furnace_counts_as_waiting(self):
+        furnace = {'at': at(110), 'action': 'get_container', 'observation': {
+            'type': 'minecraft:furnace', 'slots': [{'slot': 0, 'section': 'input', 'id': 'minecraft:raw_iron', 'count': 3}]}}
+        self.assertEqual(cortisol.waiting([furnace], self.now(120)), 'smelting')
+
+    def test_an_old_wait_has_expired(self):
+        old = {'at': at(10), 'action': 'idle_work', 'activity': 'smelting'}
+        self.assertEqual(cortisol.waiting([old], self.now(120)), '')
+
+
 class AmygdalaTest(unittest.TestCase):
     def test_fights_back_when_healthy_and_in_reach(self):
         history = []

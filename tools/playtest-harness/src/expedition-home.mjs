@@ -3227,7 +3227,7 @@ async function openCampTable(action, table, visited) {
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
 
-async function takeCover(action, threats = [], { urgent = false, maxDrop } = {}) {
+export async function takeCover(action, threats = [], { urgent = false, maxDrop } = {}) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || (!urgent && (player.timeOfDay < 12_000 || player.timeOfDay >= 23_500))) {
     return false;

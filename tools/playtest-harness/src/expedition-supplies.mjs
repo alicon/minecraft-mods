@@ -13,10 +13,11 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -37,6 +38,9 @@ import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
+import { openSkillMailbox } from './expedition-skills.mjs';
+import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
+import { feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -164,6 +168,10 @@ let id = 0;
 let lastPlayer;
 let companion;
 const recordPath = (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence }));
+const runAvatarSkill = watchRun ? await openSkillMailbox(dirname(statusFile), recordPath) : null;
+const avatarSkillContext = new AsyncLocalStorage();
+let actionCalls = 0;
+let avatarSkillBoundary;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
   : null;
@@ -301,8 +309,29 @@ async function lightAtWaypoint() {
 }
 
 async function action(name, args = {}) {
+  if (avatarSkillContext.getStore()) return runAction(name, args);
+  if (avatarSkillBoundary) await avatarSkillBoundary;
+  if (runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
+      && !lastPlayer.dead && !lastPlayer.screen) {
+    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action));
+    try {
+      await avatarSkillBoundary;
+    } finally {
+      avatarSkillBoundary = undefined;
+    }
+  }
+  actionCalls++;
+  try {
+    return await runAction(name, args);
+  } finally {
+    actionCalls--;
+  }
+}
+
+async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
+  result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
@@ -427,7 +456,7 @@ async function sendPlayerAction(name, args = {}) {
       await publishQuestTiming(receivedAt);
     }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
-      elapsedMs: Math.round(receivedAt - sentAt), ok: !result.isError }));
+      elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
@@ -514,6 +543,12 @@ try {
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');
   await narrate('Run', `${resume ? 'Reattached to the same save' : 'Started the Survival controller'}. Stage ${stage}, policy ${policy}.`);
+  if (process.env.MUSHROOM_EXPEDITION_REACH_PROBE === '1') {
+    await runNativeReachProbe(playerAction, dirname(statusFile));
+    await narrate('Result', 'A blocked draw preserved every arrow; repositioning gave a clear shot.');
+    await reportStatus('finished');
+    process.exit(0);
+  }
   if (blockedStrike) {
     const reflexes = await playerAction('set_reflexes', { autoDefend: false, chargeRanged: false });
     assert.ok(reflexes?.autoDefend === false && reflexes.chargeRanged === false,

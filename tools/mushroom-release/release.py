@@ -236,12 +236,16 @@ def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha2
     return {'run': report.name, 'verified_at': timestamp()}
 
 
-def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *, owner_cutover=None):
+def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *,
+                     owner_cutover=None, native_bridge_jar=None):
     return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar,
-                        owner_cutover=owner_cutover)
+                        owner_cutover=owner_cutover, native_bridge_jar=native_bridge_jar)
 
 
-def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None, owner_cutover=None):
+def promote_java(candidate, work, qa_home, production_path, report, lane, *,
+                 baritone_jar=None, owner_cutover=None, native_bridge_jar=None):
+    if native_bridge_jar is not None and (lane != 'mac' or owner_cutover is None or baritone_jar is None):
+        raise ValueError('An explicit native bridge is supported for a Mac owner cutover with Baritone.')
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
@@ -299,6 +303,15 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
                     atomic(native_jar, baritone_jar.read_bytes())
                 if sha(native_jar) != digest:
                     raise RuntimeError('The installed Baritone artifact differs from the winning receipt.')
+            if native_bridge_jar is not None:
+                bridge = sha(native_bridge_jar)
+                installed_bridge = qa_home / 'mac-runtime' / f'mc-agent-mcp-{bridge}.jar'
+                if not installed_bridge.exists():
+                    atomic(installed_bridge, native_bridge_jar.read_bytes())
+                if sha(installed_bridge) != bridge:
+                    raise RuntimeError('The installed bridge differs from the native canary artifact.')
+                walking_profile['bridge_sha256'] = bridge
+                evidence['bridge_sha256'] = bridge
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:
                 raise RuntimeError('A different archive already uses the candidate name.')
@@ -438,6 +451,9 @@ def main():
         java.add_argument('--native-report', type=Path, required=True)
         java.add_argument('--owner-cutover', metavar='REASON', help='record explicit owner approval for a native-verified cutover')
         java.add_argument('--baritone-jar', type=Path)
+        if lane == 'mac':
+            java.add_argument('--native-bridge-jar', type=Path,
+                              help='exact bridge used by the Mac owner canary')
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -491,7 +507,7 @@ def main():
                 raise
         elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
             promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar,
-                             owner_cutover=args.owner_cutover)
+                             owner_cutover=args.owner_cutover, native_bridge_jar=args.native_bridge_jar)
             candidate['status'] = 'live'
         elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
               and candidate['status'] == 'awaiting-native-canary'):

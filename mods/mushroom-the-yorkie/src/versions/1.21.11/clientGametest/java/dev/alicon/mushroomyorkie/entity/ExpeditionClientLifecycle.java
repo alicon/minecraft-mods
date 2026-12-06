@@ -88,6 +88,7 @@ final class ExpeditionClientLifecycle {
 			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
 			client.options.framerateLimit().set(framerate);
 			ExpeditionDebugHud.install(report, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));
+			ExpeditionSound.install(report);
 		});
 	}
 
