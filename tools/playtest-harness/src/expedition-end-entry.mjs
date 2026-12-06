@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, regroupExpeditionCompanion, retreatFromNearbyMob, stepOut,
+  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
+  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut,
 } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
+import { observeWalk, resetWalkProgress } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
 const PORTAL = 'minecraft:end_portal';
@@ -300,17 +302,22 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       await report('portal_room', { center: ring.center, from: here });
       return ring;
     }
-    const segment = ring && dryWaypoint(room.cells, here, [], undefined, 'stronghold', rejected, undefined, ring.approaches);
+    visited.push(here);
+    const advance = async pos => {
+      const walk = observeWalk(rejected, player.position,
+        await action('go_to', { pos, stopDistance: 0.3, maxTicks: 45 }), ring.approaches);
+      if (walk?.arrived) return true;
+      rejected.add(dryStepKey(here, pos));
+      return walk?.trapped
+        && await recoverWalkRoute(action, ring.approaches[0], visited, rejected, 'stronghold');
+    };
+    const segment = ring && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, ring.approaches);
     if (segment) {
-      const walk = await action('go_to', { pos: segment, stopDistance: 0.3, maxTicks: 45 });
-      if (walk?.arrived) continue;
-      rejected.add(dryStepKey(here, segment));
+      if (await advance(segment)) continue;
     }
     const passage = ring && strongholdPassage(room.cells, here, ring.approaches, rejected, rejectedWalls);
     if (passage?.segment) {
-      const walk = await action('go_to', { pos: passage.segment, stopDistance: 0.3, maxTicks: 45 });
-      if (walk?.arrived) continue;
-      rejected.add(dryStepKey(here, passage.segment));
+      if (await advance(passage.segment)) continue;
     } else if (passage) {
       rejectedWalls.add(String(passage.wall));
       let opened = true;
@@ -322,10 +329,12 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
           break;
         }
       }
-      if (opened) await report('opened_passage', { wall: passage.wall, toward: passage.far });
+      if (opened) {
+        resetWalkProgress(rejected);
+        await report('opened_passage', { wall: passage.wall, toward: passage.far });
+      }
       continue;
     }
-    visited.push(here);
     const frame = ring ? undefined : room.cells.find(cell => cell.b === FRAME);
     const target = ring?.approaches[0] ?? (frame && [frame.x, frame.y, frame.z]);
     const moved = await stepOut(action, player, visited, target, 'stronghold', rejected, undefined, undefined, 45);

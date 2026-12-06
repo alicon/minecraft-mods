@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { movementShare } from './walk-progress.mjs';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
@@ -185,9 +186,23 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
   let outcome;
   // #320: standing around costs points, the same for every arm, so the search learns to keep busy.
   const idle = createIdleMeter({ exempt: sleepingExempt });
+  const movement = [];
+  let awaitingPosition;
   const watched = async (name, args) => {
+    const started = performance.now();
     const result = await smoothAction(name, args);
-    if (name === 'observe') idle.see(result);
+    if (name === 'go_to' || name === 'move') {
+      const sample = { started, ended: performance.now(), position: result?.position };
+      movement.push(sample);
+      awaitingPosition = sample.position ? null : sample;
+    }
+    if (name === 'observe') {
+      idle.see(result);
+      if (awaitingPosition) {
+        awaitingPosition.position = result?.position;
+        awaitingPosition = null;
+      }
+    }
     return result;
   };
   const recording = watch ? recordTry(report, attempt) : null;
@@ -221,7 +236,8 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
     ...(arena.start_conditions ? { start_conditions: arena.start_conditions } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
-    fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
+    fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params,
+    ...outcome, ...movementShare(movement),
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
   if (event) await queueVoice(event, captionFor(event, attempt), row.at);

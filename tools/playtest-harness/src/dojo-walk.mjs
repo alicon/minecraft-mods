@@ -6,6 +6,7 @@ import { useShelterDoor } from './expedition-shelter.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { headingError as angleBetween, headingTo, steerToward } from './expedition-agility.mjs';
 import { baritoneClient } from './baritone-walk.mjs';
+import { observeWalk } from './walk-progress.mjs';
 
 export { angleBetween, headingTo };
 
@@ -170,6 +171,7 @@ export async function walkTry(action, arena, params) {
   let detours = 0;
   let lastResult;
   const stuckReasons = {};
+  const route = new Set();
   if (params.pathfinder === 'baritone') {
     // Baritone plans the whole route (breaking and placing if allowed); we only sample how it walks.
     const baritone = params.baritone ?? baritoneClient(arena.save);
@@ -217,12 +219,19 @@ export async function walkTry(action, arena, params) {
     segments++;
     lastResult = result;
     const after = await action('observe');
+    const progress = observeWalk(route, here, { ...result, position: after.position }, arena.target);
     const step = horizontal(here, after.position);
     if (step > 0.3) {
       facingWeighted += angleBetween(after.yaw, headingTo(here, after.position)) * step;
       walked += step;
     }
-    if (step < 0.5 && !result?.arrived) {
+    if (progress?.trapped) {
+      stuckReasons.trapped = (stuckReasons.trapped ?? 0) + 1;
+      lastResult = { ...lastResult, reason: 'trapped with no goal progress' };
+      pose = after;
+      break;
+    }
+    if (step < 0.5 && !progress?.arrived) {
       stuck++;
       const kind = String(result?.reason ?? 'none').replace(/ at -?\d+,-?\d+,-?\d+.*$/, '');
       stuckReasons[kind] = (stuckReasons[kind] ?? 0) + 1;

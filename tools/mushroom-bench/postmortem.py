@@ -34,7 +34,9 @@ CYCLE_MIN_REPEATS = 3
 ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
-VERSION = 2
+TRAP_SECONDS = 30
+MOVEMENT = frozenset({'go_to', 'move'})
+VERSION = 3
 
 
 def instant(value):
@@ -238,6 +240,53 @@ def hollow_arrivals(rows):
                       f"arrived at {target} {hit['count']} times without acting on it")
 
 
+def movement_traps(rows):
+    """Charge movement time inside a three-by-three pocket for at least 30 seconds."""
+    moves = []
+    windows = []
+    movement = 0.0
+    left = 0
+    for row in rows:
+        if row['action'] not in MOVEMENT:
+            continue
+        ticks = observation_of(row).get('ticks', 0)
+        elapsed = row.get('elapsedMs')
+        seconds = elapsed / 1000 if type(elapsed) in (int, float) else ticks / 20 if type(ticks) in (int, float) else 0
+        if not math.isfinite(seconds) or seconds <= 0:
+            seconds = 0
+        movement += seconds
+        position = position_of(row)
+        if not position:
+            continue
+        if moves and row['t'] - seconds - moves[-1][0]['t'] >= TRAP_SECONDS:
+            left = len(moves)
+        right = len(moves)
+        moves.append((row, seconds, position))
+        # Use consecutive observed movement endpoints. Pauses add no movement time.
+        # Slide past excursions so one earlier step cannot hide a later pocket.
+        while any(max(axis) - min(axis) > 3 for axis in zip(*(entry[2] for entry in moves[left:]))):
+            left += 1
+        if right - left < 2 or row['t'] - moves[left][0]['t'] + moves[left][1] < TRAP_SECONDS:
+            continue
+        if windows and left <= windows[-1][1]:
+            windows[-1] = windows[-1][0], right
+        else:
+            windows.append((left, right))
+    episodes = []
+    trapped = 0.0
+    for left, right in windows:
+        seconds = sum(entry[1] for entry in moves[left:right + 1])
+        trapped += seconds
+        start = dict(moves[left][0])
+        start['t'] -= moves[left][1]
+        start['at'] = datetime.fromtimestamp(start['t'], tz=instant(start['at']).tzinfo).isoformat()
+        episodes.append({**finding('trapped', start, moves[right][0], 'movement confined to a 3 × 3 pocket'),
+                         'movement_seconds': round(seconds, 3)})
+    return {'movement_seconds': round(movement, 3), 'trapped_seconds': round(trapped, 3),
+            'trapped_share': round(trapped / movement, 5) if movement else None,
+            'trapped_episodes': episodes}
+
+
 def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
@@ -253,7 +302,7 @@ def review(path):
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
-            'findings': dedupe(hits)}
+            'findings': dedupe(hits), **movement_traps(rows)}
 
 
 def dedupe(findings):

@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from idle_score import CAP as IDLE_PENALTY_CAP
 from postmortem import review as postmortem_review
 from results import fisher_exact, read_log, summarize
-from postmortem_metrics import matched_rates
+from postmortem_metrics import matched_rates, matched_trapped_shares
 
 
 SIGNIFICANCE = 0.10
@@ -209,6 +209,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
+        if ratio := matched_trapped_shares(a_runs, b_runs):
+            row['trapped_share'] = ratio
         if claim_groups:
             pairs = paired_differences(base, candidate, [name], lambda trial: int(trial['outcome'] == 'pass'))
             regression, improvement = sign_flip_p(pairs, 'less'), sign_flip_p(pairs, 'greater')

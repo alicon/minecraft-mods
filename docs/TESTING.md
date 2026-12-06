@@ -2077,6 +2077,12 @@ The receipt keeps the recipe seed for replays. Both arms must match the
 start conditions as well as the arena fingerprint. The drill keeps its
 required kit and scripted objectives. The private gate uses its sealed starts.
 
+`trapped_share` is the fraction of movement-command time spent in a pocket
+with at least 30 seconds of movement observations within three blocks on
+each axis. It excludes time spent between movement commands. Gate reports
+use the same matched starts for both arms. A missing movement sample has no
+ratio.
+
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and
 lane. The existing hourly factory scheduler can offer one bounded practice batch

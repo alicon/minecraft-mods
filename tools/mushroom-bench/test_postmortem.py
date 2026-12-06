@@ -43,6 +43,20 @@ def kinds(report):
 
 
 class PostmortemTests(unittest.TestCase):
+    def test_trapped_share_counts_only_movement_inside_the_pocket(self):
+        approach = {**go_to(1, (12, 64, 0), 12), 'elapsedMs': 1000}
+        paced = [{**go_to(t, (t % 2, 64, 0), (t // 5) % 2), 'elapsedMs': 1000}
+                 for t in range(6, 42, 5)]
+        result = run([approach, *paced])
+        self.assertEqual(result['movement_seconds'], 9)
+        self.assertEqual(result['trapped_seconds'], 8)
+        self.assertAlmostEqual(result['trapped_share'], 8 / 9, places=5)
+        self.assertEqual(len(result['trapped_episodes']), 1)
+
+    def test_long_pause_does_not_turn_brief_pacing_into_a_trap(self):
+        rows = [{**go_to(t, (0, 64, 0), 0), 'elapsedMs': 1000} for t in (1, 5, 40, 41)]
+        self.assertEqual(run(rows)['trapped_share'], 0)
+
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:
             qa = Path(directory)

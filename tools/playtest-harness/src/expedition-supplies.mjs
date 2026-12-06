@@ -5,6 +5,7 @@ import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
+import { walkResult } from './walk-progress.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -332,6 +333,7 @@ async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
   result = await retryTargetedAction(playerAction, name, args, result);
+  if (name === 'go_to') result = walkResult(result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
