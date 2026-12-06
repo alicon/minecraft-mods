@@ -234,6 +234,21 @@ async function firingGround(action, crystal, plan) {
   return first ?? null;
 }
 
+export async function pillarUp(action, player, top, dangerous) {
+  for (let height = Math.floor(player.position.y); height < top; height++) {
+    if (await dangerous(player)) break;
+    const placed = await action('place_block', { pos: feet(player) });
+    if (!placed?.placed) break;
+    player = await action('observe');
+    for (let settle = 0; !player.onGround && settle < 8; settle++) {
+      await setTimeout(110);
+      player = await action('observe');
+    }
+    if (!player.onGround || Math.floor(player.position.y) !== height + 1) break;
+  }
+  return player;
+}
+
 export async function openCrystalCage(action, player, crystal, dangerous) {
   const [x, y, z] = crystal.pos.map(Math.floor);
   const floor = Math.floor(player.position.y);
@@ -274,17 +289,8 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   }
   await hold(action, blocks);
   let opened = false;
-  for (let height = plan.base[1]; height < plan.top; height++) {
-    if (player.health < 16 || closeDragon(player) || await dangerous()) break;
-    const placed = await action('place_block', { pos: feet(player) });
-    if (!placed?.placed) break;
-    player = await action('observe');
-    for (let settle = 0; !player.onGround && settle < 8; settle++) {
-      await setTimeout(110);
-      player = await action('observe');
-    }
-    if (!player.onGround || Math.floor(player.position.y) !== height + 1) break;
-  }
+  player = await pillarUp(action, player, plan.top,
+    pose => pose.health < 16 || closeDragon(pose) || dangerous());
   if (player.onGround && Math.floor(player.position.y) === plan.top && player.health >= 16
       && !closeDragon(player) && !await dangerous()) {
     await hold(action, pickaxe);

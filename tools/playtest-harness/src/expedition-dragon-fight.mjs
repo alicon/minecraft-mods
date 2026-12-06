@@ -82,7 +82,7 @@ function endermanThatHit(player, previousHealth) {
   return undefined;
 }
 
-async function shootFlyingDragon(action, player, dragon) {
+export async function shootFlyingDragon(action, player, dragon) {
   const initialAim = bowAim(player, partCenter(dragon, 'body') ?? partCenter(dragon, 'head'));
   if (!initialAim) return null;
   if (player.mainHand?.id !== BOW) await hold(action, BOW);
