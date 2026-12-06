@@ -74,6 +74,11 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(kinds(report), ['idle'])
         self.assertEqual(report['dumb_seconds'], 25)
 
+    def test_following_scent_is_a_separate_phase(self):
+        rows = [dict(go_to(t, (10, 64, 0), t / 2), phase='following_scent') for t in (0, 8, 16, 24)]
+        self.assertIn('hollow-arrival', kinds(run([{**row, 'phase': None} for row in rows])))
+        self.assertEqual(kinds(run(rows)), [])
+
     def test_standing_still_while_only_watching_is_idle(self):
         rows = [observe(t, 5.0) for t in range(0, 40, 2)] + [go_to(41, (9, 64, 0), 9.0)]
         report = run(rows)
