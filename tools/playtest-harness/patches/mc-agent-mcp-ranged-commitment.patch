@@ -1,0 +1,171 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+index facf76e..110c15e 100644
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -38,0 +39 @@ import net.minecraft.world.phys.HitResult;
++import net.minecraft.world.phys.Vec3;
+@@ -72 +73,6 @@ public final class Reflexes {
+-	private static final int CHARGE_TICKS = 8;
++	private static final int RANGED_LIMIT = 160;
++	private static final int CHARGE_STALL = 20;
++	private static final double APPROACH_GAIN = 0.35;
++	private static final int AFTER_RANGED = 40;
++	private static final Input HOLD_GROUND = new Input(false, false, false, false, false, false, false);
++	private static final Input CHARGE_FORWARD = new Input(true, false, false, false, true, false, true);
+@@ -85 +91,2 @@ public final class Reflexes {
+-	private static final float CHARGE_MIN_HEALTH = 8;
++	private static final float CHARGE_MIN_HEALTH = 14;
++	private static final float BREAK_OFF_HEALTH = 12;
+@@ -100 +107,6 @@ public final class Reflexes {
+-	private int chargeCooldown;
++	private int rangedTicks;
++	private int rangedCooldown;
++	private int withoutApproach;
++	private double closestRange;
++	private boolean findingCover;
++	private boolean triedRangedCover;
+@@ -134,0 +147,2 @@ public final class Reflexes {
++			chargingId = Integer.MIN_VALUE;
++			rangedCooldown = 0;
+@@ -165 +178,0 @@ public final class Reflexes {
+-		if (reactUnderPressure(mc, p, hostiles)) return;
+@@ -168,7 +181,6 @@ public final class Reflexes {
+-
+-		if (settings.evadeCreepers) evadeCreepers(mc, p, hostiles);
+-		boolean meleeTarget = false;
+-		if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) meleeTarget = defend(mc, p, hostiles);
+-		if (settings.chargeRanged && !meleeTarget && allowed("move", ToolCategory.MOVEMENT)
+-				&& allowed("attack_entity", ToolCategory.INTERACTION)) {
+-			chargeRanged(p, hostiles);
++		if (settings.evadeCreepers && hostiles.stream().anyMatch(e ->
++				e instanceof Creeper && e.distanceToSqr(p) <= CREEPER_DANGER * CREEPER_DANGER)) {
++			evadeCreepers(mc, p, hostiles);
++		} else if (!respondToRangedThreat(mc, p, hostiles)) {
++			if (reactUnderPressure(mc, p, hostiles)) return;
++			if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) defend(mc, p, hostiles);
+@@ -230,0 +243 @@ public final class Reflexes {
++			if (e instanceof RangedAttackMob) t.addProperty("lineOfSight", p.hasLineOfSight(e));
+@@ -404,8 +417,6 @@ public final class Reflexes {
+-	/**
+-	 * Archers out-range melee and win a standing fight; the vanilla answer is to close in.
+-	 * Sprint at the nearest visible ranged mob in short bursts; defend() hits it on arrival.
+-	 */
+-	private void chargeRanged(LocalPlayer p, List<Entity> hostiles) {
+-		if (chargeCooldown > 0) {
+-			chargeCooldown--;
+-			return;
++	/** Choose one reaction to a visible ranged threat and hold it until there is a result. */
++	private boolean respondToRangedThreat(Minecraft mc, LocalPlayer p, List<Entity> hostiles) {
++		if (!settings.chargeRanged || !allowed("move", ToolCategory.MOVEMENT)
++				|| !allowed("attack_entity", ToolCategory.INTERACTION)) {
++			chargingId = Integer.MIN_VALUE;
++			return false;
+@@ -413,12 +424,90 @@ public final class Reflexes {
+-		if (p.getHealth() < CHARGE_MIN_HEALTH) return;
+-		for (Entity e : hostiles) {
+-			if (!(e instanceof RangedAttackMob) || e instanceof Creeper) continue;
+-			double d = Math.sqrt(e.distanceToSqr(p));
+-			if (d > CHARGE_RADIUS) return;
+-			if (!p.hasLineOfSight(e)) continue;
+-			AgentControl.lookAt(p, e.getBoundingBox().getCenter());
+-			control.reflexMove(new Input(true, false, false, false, false, false, true), CHARGE_TICKS,
+-					"charging a " + typeId(e));
+-			if (e.getId() != chargingId) {
+-				chargingId = e.getId();
+-				events.add("reflex", null, "charging " + typeId(e) + " #" + e.getId() + " at " + fmt(d) + " blocks");
++		if (rangedCooldown > 0) {
++			rangedCooldown--;
++			return false;
++		}
++		Entity target = chargingId == Integer.MIN_VALUE ? null : p.level().getEntity(chargingId);
++		if (chargingId != Integer.MIN_VALUE && (target == null || !target.isAlive() || !p.hasLineOfSight(target)
++				|| --rangedTicks == 0)) {
++			String outcome = target == null ? "gone" : !target.isAlive() ? "defeated"
++					: rangedTicks == 0 ? "expired" : "out_of_sight";
++			recordRangedResponse(p, "finished", outcome);
++			chargingId = Integer.MIN_VALUE;
++			rangedCooldown = AFTER_RANGED;
++			return false;
++		}
++		if (target == null) {
++			target = hostiles.stream().filter(e -> e instanceof RangedAttackMob && e.distanceToSqr(p) <= CHARGE_RADIUS * CHARGE_RADIUS
++					&& p.hasLineOfSight(e)).findFirst().orElse(null);
++			if (target == null) return false;
++			chargingId = target.getId();
++			rangedTicks = RANGED_LIMIT;
++			closestRange = p.distanceTo(target);
++			withoutApproach = 0;
++			findingCover = p.getHealth() < CHARGE_MIN_HEALTH;
++			triedRangedCover = false;
++			events.add("reflex", null, (findingCover ? "breaking sight with " : "committing to ")
++					+ typeId(target) + " #" + chargingId);
++			recordRangedResponse(p, "started", findingCover ? "cover" : "charge");
++		}
++		double distance = p.distanceTo(target);
++		if (distance <= closestRange - APPROACH_GAIN || p.isWithinEntityInteractionRange(target, 0)) {
++			closestRange = Math.min(closestRange, distance);
++			withoutApproach = 0;
++		} else withoutApproach++;
++		if (!findingCover && (p.getHealth() < BREAK_OFF_HEALTH || withoutApproach >= CHARGE_STALL)) {
++			findingCover = true;
++			events.add("reflex", null, "breaking sight after the charge against " + typeId(target));
++			recordRangedResponse(p, "switched", "cover");
++		}
++		if (findingCover) {
++			if (!triedRangedCover) {
++				triedRangedCover = true;
++				var cover = nearbyRangedCover(p, target);
++				if (cover != null) {
++					control.armCover(mc, cover, 1);
++					return true;
++				}
++			}
++			return retreatFromThreat(mc, p, target);
++		}
++		var reason = "committed to " + typeId(target);
++		if (p.isWithinEntityInteractionRange(target, 0) && p.hasLineOfSight(target)) {
++			control.setHazardInput(mc, HOLD_GROUND, reason);
++			defend(mc, p, List.of(target));
++		} else {
++			AgentControl.lookAt(p, target.getBoundingBox().getCenter());
++			control.setHazardInput(mc, CHARGE_FORWARD, reason);
++		}
++		return true;
++	}
++
++	private void recordRangedResponse(LocalPlayer player, String state, String reason) {
++		var row = new JsonObject();
++		row.addProperty("action", "ranged_response");
++		row.addProperty("state", state);
++		row.addProperty("reason", reason);
++		row.addProperty("target", chargingId);
++		row.addProperty("health", player.getHealth());
++		recordNativeReflex(row);
++	}
++
++	/** Find nearby dry ground that blocks the archer's view, then use the existing cover mover. */
++	private BlockPos nearbyRangedCover(LocalPlayer player, Entity target) {
++		var level = player.level();
++		var origin = player.blockPosition();
++		BlockPos cover = null;
++		int bestDistance = 6;
++		for (Direction direction : Direction.Plane.HORIZONTAL) {
++			for (int distance = 1; distance < bestDistance; distance++) {
++				var step = origin.relative(direction, distance);
++				var offset = Vec3.atBottomCenterOf(step).subtract(player.position());
++				if (!level.hasChunkAt(step) || !level.getFluidState(step).isEmpty() || !level.getFluidState(step.above()).isEmpty()
++						|| isFire(level, step) || isFire(level, step.above()) || isFire(level, step.below())
++						|| !level.noCollision(player, player.getBoundingBox().move(offset))
++						|| !level.getBlockState(step.below()).isFaceSturdy(level, step.below(), Direction.UP)) break;
++				var view = level.clip(new ClipContext(player.getEyePosition().add(offset), target.getEyePosition(),
++						ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
++				if (view.getType() == HitResult.Type.MISS) continue;
++				cover = step;
++				bestDistance = distance;
++				break;
+@@ -426,3 +514,0 @@ public final class Reflexes {
+-			combatTicks = COMBAT_LINGER_TICKS;
+-			chargeCooldown = CHARGE_TICKS;
+-			return;
+@@ -429,0 +516 @@ public final class Reflexes {
++		return cover;
