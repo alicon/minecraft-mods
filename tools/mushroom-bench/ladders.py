@@ -12,6 +12,7 @@ from typing import Optional
 
 from fixtures import (K, cases, multiverse_route, practice_cases, read_json, sha256,
                       verify_prepared_manifest, write_json)
+from java_priority import learning_weight
 from results import OUTCOMES, classify, read_log, summarize
 
 
@@ -46,12 +47,15 @@ def rung_progress(outcomes):
 
 
 def rung_weights(progress, since_maintenance, *, idle_heartbeat=False):
-    parked = {name: state for name, state in progress.items() if state['parked']}
-    active = {name: 1 - state['rate'] for name, state in progress.items() if not state['parked']}
-    if parked and (since_maintenance >= MAINTENANCE_INTERVAL - 1 or (not active and idle_heartbeat)):
-        return 'rung-maintenance', dict.fromkeys(parked, 1.0)
-    # A rung with a perfect but short record still needs a chance to reach ten scored tries.
-    return 'rung', active if any(active.values()) else dict.fromkeys(active, 1.0)
+    maintenance = {
+        name for name, state in progress.items()
+        if state['parked'] or (state['tries'] >= WINDOW and state['rate'] == 0)
+    }
+    active = {name: learning_weight((state['wins'] + 1) / (state['tries'] + 2))
+              for name, state in progress.items() if name not in maintenance}
+    if maintenance and (since_maintenance >= MAINTENANCE_INTERVAL - 1 or (not active and idle_heartbeat)):
+        return 'rung-maintenance', {name: 1.0 for name in progress if name in maintenance}
+    return 'rung', active
 
 
 @dataclass(frozen=True)
