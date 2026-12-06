@@ -98,7 +98,18 @@ final class ExpeditionHazardProbe {
 			owner.setAirSupply(145);
 		});
 		context.waitFor(client -> client.player.isUnderWater() && client.player.getAirSupply() <= 145);
-		context.waitFor(client -> !client.player.isUnderWater() && client.player.getAirSupply() > 145, 145);
+		try {
+			context.waitFor(client -> !client.player.isUnderWater(), 145);
+			context.waitFor(client -> client.player.getAirSupply() > 145, 80);
+		} catch (AssertionError timeout) {
+			String diver = context.computeOnClient(client -> {
+				var player = client.player;
+				return "Y=" + player.getY() + ", air=" + player.getAirSupply()
+						+ ", health=" + player.getHealth() + ", item=" + player.getMainHandItem();
+			});
+			throw new AssertionError("Ceiling escape timed out at " + diver
+					+ ", ceiling opened=" + ceilingOpened(server, ownerId, chamber), timeout);
+		}
 		if (context.computeOnClient(client -> client.player.getHealth() < client.player.getMaxHealth())) {
 			throw new AssertionError("The submerged owner took damage before escaping the ceiling");
 		}
@@ -111,17 +122,20 @@ final class ExpeditionHazardProbe {
 			if ("try-swim-direction".equals(action) && row.has("felt")) triedAnotherDirection = true;
 			if ("break-overhead".equals(action) && triedAnotherDirection) openedOverhead = true;
 		}
-		boolean roofOpened = server.computeOnServer(mc -> {
+		if (!triedAnotherDirection || !openedOverhead || !ceilingOpened(server, ownerId, chamber)) {
+			throw new AssertionError("Expected a felt stall, a side attempt, and an opening in the ceiling");
+		}
+		System.out.println("Native hazard reflex | escaped a submerged ceiling without drowning damage");
+	}
+
+	private static boolean ceilingOpened(TestServerContext server, UUID ownerId, BlockPos chamber) {
+		return server.computeOnServer(mc -> {
 			var level = mc.getPlayerList().getPlayer(ownerId).level();
 			for (var block : BlockPos.betweenClosed(chamber.offset(-2, 3, -2), chamber.offset(2, 3, 2))) {
 				if (!level.getBlockState(block).is(Blocks.DIRT)) return true;
 			}
 			return false;
 		});
-		if (!triedAnotherDirection || !openedOverhead || !roofOpened) {
-			throw new AssertionError("Expected a felt stall, a side attempt, and an opening in the ceiling");
-		}
-		System.out.println("Native hazard reflex | escaped a submerged ceiling without drowning damage");
 	}
 
 	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
