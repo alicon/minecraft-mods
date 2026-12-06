@@ -111,6 +111,12 @@ final class ExpeditionPortalRoomScentClientScenario {
 				var owner = minecraft.getPlayerList().getPlayers().getFirst();
 				var start = Vec3.atBottomCenterOf(fixture.begin());
 				owner.teleportTo(level, start.x, start.y, start.z, Set.of(), 0, 0, false);
+				// While the owner stood on the surface, vanilla follow-owner may have teleported Mushroom up to him.
+				// Bring him back to the corridor too, so the lead starts where the room is in scent range.
+				var dog = (MushroomYorkieEntity) level.getEntity(fixture.dogId());
+				dog.setPos(start);
+				dog.getNavigation().stop();
+				dog.setOnGround(true);
 			});
 
 			for (int tick = 0; tick < 240 && !following.get(); tick++) context.waitTick();
