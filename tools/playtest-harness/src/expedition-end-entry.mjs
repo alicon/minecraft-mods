@@ -4,7 +4,7 @@ import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, takeWalkOpening,
 } from './expedition-home.mjs';
-import { dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
@@ -20,12 +20,11 @@ const RING = SIDES.flatMap(([dx, dz]) => [-1, 0, 1].map(offset => [2 * dx + offs
 const INTERIOR = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]));
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
-const STRONGHOLD_BARRIER = /^minecraft:(?:\w+_door|iron_bars)$/;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const distance = (pos, player) => Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 const free = id => id === undefined || AIR.test(id);
-const passageBlock = id => STRONGHOLD_MASONRY.test(id ?? '') || STRONGHOLD_BARRIER.test(id ?? '');
+const passageBlock = id => STRONGHOLD_MASONRY.test(id ?? '') || DOORWAY_OBSTRUCTION.test(id ?? '');
 
 export function enderEyeCount(inventory) {
   return count(inventory, EYE);
@@ -386,7 +385,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       { guardProgress: true, finalGoal: goals ?? frameTarget, onProgress });
     if (moved && spent % 4 !== 3) continue;
     const position = (await action('observe')).position;
-    for (const { x, y, z, b } of room.cells.filter(cell => STRONGHOLD_BARRIER.test(cell.b))) {
+    for (const { x, y, z, b } of room.cells.filter(cell => DOORWAY_OBSTRUCTION.test(cell.b))) {
       const pos = [x, y, z];
       if (distance(pos, position) > 3.6) continue;
       if (!(await breakVisible(action, pos))?.broken) continue;

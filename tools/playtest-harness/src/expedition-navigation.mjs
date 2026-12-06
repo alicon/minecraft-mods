@@ -54,6 +54,7 @@ const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|
 const MAX_WALK_SEGMENT = 10;
 export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
+export const DOORWAY_OBSTRUCTION = /^minecraft:(?:\w+_door|iron_bars)$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
 const STRONGHOLD_STEPS = /^minecraft:(?:(?:mossy_)?stone_brick_(?:stairs|slab)|smooth_stone_slab)$/;
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;

@@ -5,7 +5,7 @@ import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -25,6 +25,7 @@ const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
+const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
 const COBBLESTONE = 'minecraft:cobblestone';
@@ -407,7 +408,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id)
+  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || DOORWAY_OBSTRUCTION.test(id)
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
     && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
@@ -435,7 +436,12 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       // Clear the head first. If even that block is occluded, try a different stance.
       let cleared = 0;
       for (const pos of clear) {
-        if (!(await breakVisible(action, pos, undefined, { requirePickaxe: true }))?.broken) break;
+        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+        if (!observed?.cells || observed.stats?.unloadedChunks) break;
+        const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
+        // A compounded obstruction such as a door can lose both halves on the first break.
+        if (!air(block) && (!terrain(block) || !(await breakVisible(action, pos, undefined,
+          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) break;
         cleared++;
       }
       if (cleared < clear.length) continue;
@@ -2617,7 +2623,7 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
 
 async function selectBreakingTool(action, block, requirePickaxe = false) {
   const kind = DIGGABLE.test(block) ? 'shovel' : (MINEABLE.test(block) || requirePickaxe) ? 'pickaxe'
-    : CHOPPABLE.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
+    : CHOPPABLE.test(block) || WOODEN_DOOR.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
   let tiers = TOOL_TIERS;
