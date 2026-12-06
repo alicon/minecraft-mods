@@ -20,6 +20,7 @@ const RING = SIDES.flatMap(([dx, dz]) => [-1, 0, 1].map(offset => [2 * dx + offs
 const INTERIOR = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]));
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const COMPANION_ROUTE_RANGE = 16;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const distance = (pos, player) => Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
@@ -270,10 +271,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   const visited = [];
   const rejectedWalls = new Set();
   const surveyedLevels = new Set();
-  const triedVerticalRoutes = new Set();
+  const triedSurveyedRoutes = new Set();
   const opened = new Map();
   let previousRoom;
   let knownRing;
+  let remoteRing;
+  let scanCenter;
   let scoutTarget;
   const tried = new Set();
   let lastDog;
@@ -291,7 +294,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       nextCare = player.gameTime + 240;
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      if (!dog || dog.distance > 16) {
+      if (!dog || dog.distance > COMPANION_ROUTE_RANGE) {
         lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
         continue;
       }
@@ -319,6 +322,24 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
           surveyedLevels.add(level);
           const expanded = findEndRing(deep.cells, player.position);
           if (String(expanded?.center) === level) ring = expanded;
+        }
+      }
+    }
+    // Recheck the loaded neighborhood only after crossing a chunk's width.
+    if (!ring && !knownRing && room.origin
+        && (!scanCenter || Math.max(...here.map((value, axis) => Math.abs(value - scanCenter[axis]))) >= 16)) {
+      scanCenter = here;
+      const scan = await action('scan_blocks', { blocks: ['end_portal_frame'], center: here, radius: 32, max: 12 });
+      const frame = scan?.matches?.find(match => match.name === FRAME)?.positions?.[0];
+      if (frame) {
+        const observed = await action('get_blocks', { center: frame, size: [11, 13, 11], format: 'json' });
+        if (observed?.cells && !observed.stats?.unloadedChunks) {
+          const candidate = findEndRing(observed.cells, player.position);
+          if (candidate?.frame.some(pos => String(pos) === String(frame))) {
+            ring = candidate;
+            remoteRing = String(ring.center);
+            await report('portal_survey', { frame, center: ring.center, from: here });
+          }
         }
       }
     }
@@ -419,12 +440,29 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       continue;
     }
-    const verticalGoal = action.recoverSurveyedRoute && goals
-      ?.filter(pos => Math.abs(pos[1] - here[1]) >= 2 && !triedVerticalRoutes.has(`${here[1]}:${pos[1]}`))
+    const remoteGoal = remoteRing && remoteRing === String(knownRing?.center);
+    const surveyedGoal = action.recoverSurveyedRoute && goals
+      ?.filter(pos => (remoteGoal || Math.abs(pos[1] - here[1]) >= 2)
+        && !triedSurveyedRoutes.has(`${here[1]}:${pos[1]}`))
       .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
-    if (verticalGoal) {
-      triedVerticalRoutes.add(`${here[1]}:${verticalGoal[1]}`);
-      await action.recoverSurveyedRoute(verticalGoal);
+    if (surveyedGoal) {
+      const route = `${here[1]}:${surveyedGoal[1]}`;
+      triedSurveyedRoutes.add(route);
+      let nextCompanionSample = 0;
+      const result = await action.recoverSurveyedRoute(surveyedGoal, async ({ gameTime }) => {
+        if (gameTime < nextCompanionSample) return true;
+        nextCompanionSample = gameTime + 10;
+        const dogs = await action('get_entities', { type: DOG, radius: 24 });
+        const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+        if (dog) lastDog = dog.pos;
+        return dog?.health > 8 && dog.distance <= COMPANION_ROUTE_RANGE;
+      });
+      if (result?.interrupted) {
+        nextCare = 0;
+        // Resume after regrouping if the lease advanced or never took control.
+        if (result.advanced !== false) triedSurveyedRoutes.delete(route);
+        await report('portal_route_regroup', { toward: surveyedGoal, advanced: result.advanced ?? false });
+      }
       // Even a failed lease can change the player position or open a route.
       continue;
     }

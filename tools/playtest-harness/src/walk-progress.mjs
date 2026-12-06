@@ -119,6 +119,10 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   return { ...walkResult(result), ...(trapped ? { arrived: false, trapped: true } : {}), goalProgress };
 }
 
+export function walkProgressSample(result, elapsedMs) {
+  return result?.goalProgress && { ...result.goalProgress, elapsedMs: Math.max(0, Math.round(elapsedMs)) };
+}
+
 export async function walkTowardGoal(action, args, rejected, start, goal, { observeOnly = false } = {}) {
   let route = rejected;
   if (observeOnly) {
@@ -133,10 +137,8 @@ export async function walkTowardGoal(action, args, rejected, start, goal, { obse
   const watcherMs = (handoff?.driveMs ?? 0) - before;
   const observedAt = performance.now();
   const watched = observeWalk(route, start, result, goal, observedAt, began);
-  if (watched?.goalProgress) {
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_sample',
-      ...watched.goalProgress, elapsedMs: Math.max(0, Math.round(observedAt - began - watcherMs)) }));
-  }
+  const sample = walkProgressSample(watched, observedAt - began - watcherMs);
+  if (sample) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_sample', ...sample }));
   return observeOnly ? result : watched;
 }
 

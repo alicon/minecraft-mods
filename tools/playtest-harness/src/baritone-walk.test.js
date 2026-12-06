@@ -143,3 +143,78 @@ test('a surveyed lower goal uses the existing lease with placement disabled', as
     body: { pos: { x: 500, y: -10, z: -1383 }, maxTicks: 250, allowBreak: true, allowPlace: false } }]);
   assert.deepEqual(events, ['path-surveyed', 'path-started', 'path-terminal']);
 });
+
+test('a standalone surveyed route counts its own movement without double-counting a normal handoff', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const surveyedGoal of [false, true]) {
+    const samples = [];
+    let pathing = false;
+    const recover = blockedWalkRecovery(async (name) => {
+      if (name === 'stop') return;
+      if (name === 'go_to') return { arrived: true };
+      assert.equal(name, 'observe');
+      return pathing ? { ...ready, position: { x: 4.5, y: 61, z: 2.5 } } : ready;
+    }, async (route) => {
+      if (route === '/path_to') {
+        pathing = true;
+        return { state: 'pathing', inputsHeld: true };
+      }
+      assert.equal(route, '/path_status');
+      return { state: 'arrived', inputsHeld: false };
+    }, (label, detail) => {
+      if (label === 'walk_goal_sample') samples.push(detail);
+    });
+    assert.deepEqual(await recover(move, blocked, { surveyedGoal }), { arrived: true });
+    assert.equal(samples.length, surveyedGoal ? 1 : 0);
+    if (surveyedGoal) {
+      assert.ok(samples[0].gained);
+      assert.ok(samples[0].elapsedMs >= 0);
+    }
+  }
+});
+
+test('a route releases its movement before Rules handles a failed companion check', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const dogKeepsUp of [true, false]) {
+    const bridgeCalls = [];
+    const events = [];
+    let moving = false;
+    let checkedWhileMoving = false;
+    let fallbackAttempts = 0;
+    const recover = blockedWalkRecovery(async name => {
+      if (name === 'stop') return;
+      if (name === 'go_to') {
+        fallbackAttempts++;
+        return { arrived: true };
+      }
+      assert.equal(name, 'observe');
+      return moving ? { ...ready, gameTime: 11, position: { x: 6.5, y: 61, z: 1.5 } }
+        : { ...ready, gameTime: 0 };
+    }, async route => {
+      bridgeCalls.push(route);
+      if (route === '/path_to') {
+        moving = true;
+        return { state: 'pathing', inputsHeld: true };
+      }
+      assert.equal(route, dogKeepsUp ? '/path_status' : '/path_cancel');
+      return { state: dogKeepsUp ? 'arrived' : 'idle', inputsHeld: false };
+    }, (kind, details) => events.push({ kind, ...details }));
+    const result = await recover(move, blocked, {
+      surveyedGoal: true,
+      canContinue: async player => {
+        checkedWhileMoving ||= player.gameTime > 0;
+        return player.gameTime === 0 || dogKeepsUp;
+      },
+    });
+    assert.ok(checkedWhileMoving);
+    assert.equal(events.at(-1).status.inputsHeld, false);
+    assert.deepEqual(bridgeCalls, ['/path_to', dogKeepsUp ? '/path_status' : '/path_cancel']);
+    if (dogKeepsUp) {
+      assert.deepEqual(result, { arrived: true });
+      assert.equal(fallbackAttempts, 1);
+    } else {
+      assert.deepEqual(result, { ...blocked, interrupted: true, advanced: true });
+      assert.equal(fallbackAttempts, 0);
+    }
+  }
+});
