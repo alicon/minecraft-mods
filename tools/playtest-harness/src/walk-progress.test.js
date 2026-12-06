@@ -189,3 +189,24 @@ test('the shared recovery requires a dry two-high cut and a verified landing tow
     assert.deepEqual(walked, ['flooded', 'partial'].includes(condition) ? [] : [[1, 22, 0]], condition);
   }
 });
+
+test('b9hgJL rejects the fourth wall-hop arrival at the stronghold portal', async () => {
+  const { observeWalk } = await import('./walk-progress.mjs');
+  const approaches = [
+    [-1082, -13, 1289], [-1080, -16, 1291], [-1082, -13, 1288], [-1079, -16, 1291],
+    [-1082, -13, 1287], [-1078, -16, 1291], [-1080, -16, 1285], [-1079, -16, 1285],
+    [-1076, -16, 1289], [-1078, -16, 1285], [-1076, -16, 1288], [-1076, -16, 1287],
+  ];
+  // First four walks after the room survey, with native arrivals and times.
+  const walks = [
+    { from: [-1094.700, -18, 1298.299], to: [-1092.60, -18, 1298.49], at: 592, elapsed: 592 },
+    { from: [-1092.386, -18, 1298.513], to: [-1092.46, -18, 1297.70], at: 1037, elapsed: 262 },
+    { from: [-1092.485, -18, 1297.498], to: [-1093.31, -18, 1297.51], at: 1490, elapsed: 275 },
+    { from: [-1093.517, -18, 1297.515], to: [-1092.73, -18, 1297.52], at: 1940, elapsed: 284 },
+  ];
+  const route = new Set();
+  const results = walks.map(({ from, to, at, elapsed }) =>
+    observeWalk(route, from, { arrived: true, position: to }, approaches, at, at - elapsed));
+  assert.deepEqual(results.map(result => result.arrived), [true, true, true, false]);
+  assert.equal(results.at(-1).trapped, true);
+});
