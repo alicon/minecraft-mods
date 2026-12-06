@@ -138,9 +138,10 @@ def fingerprint(home, lane):
 
 
 class GitHub:
-    def __init__(self):
+    def __init__(self, checkout=None):
+        # The repo checkout's own git config carries the GitHub credential helper.
         fill = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',
-                              capture_output=True, text=True, check=True, timeout=30)
+                              capture_output=True, text=True, check=True, timeout=30, cwd=checkout)
         self.token = next(line.split('=', 1)[1] for line in fill.stdout.splitlines() if line.startswith('password='))
 
     def call(self, path, data=None, method=None):
@@ -298,7 +299,7 @@ def main():
             print(lane, json.dumps(loop_verdict(runs(home, lane, now - HISTORY), now)))
         return 0
     try:
-        github = GitHub()
+        github = GitHub(config.get('checkout'))
     except Exception as error:  # still pause without GitHub
         github = None
         log(f'GitHub unavailable: {error}')
