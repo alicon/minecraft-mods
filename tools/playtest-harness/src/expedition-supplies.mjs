@@ -2390,7 +2390,7 @@ async function playExpedition(start, stage, continued, takeover) {
   if (findStronghold && checkpoint.phase === 'descend-stronghold') {
     await narrate('Objective', 'Find a safe way down from the Eye bearings and lead Mushroom to the portal room.');
     await descendToStronghold(action, checkpoint.dog, checkpoint.surfaceFix, reportStrongholdEntry);
-    ring = await findStrongholdPortalRoom(action, checkpoint.dog, reportStrongholdEntry);
+    ring = await findStrongholdPortalRoom(action, checkpoint.dog, reportStrongholdEntry, { surfaceFix: checkpoint.surfaceFix });
     if (full) {
       checkpoint.phase = 'cross-end';
       if (saveProgress) await writeCheckpoint(checkpoint);
@@ -2411,7 +2411,7 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
   if (checkpoint.phase === 'cross-end') {
     await narrate('Objective', 'Activate the generated End portal and bring the original Mushroom through.');
     if ((await action('observe')).dimension !== END) {
-      const ring = observedRing ?? await findStrongholdPortalRoom(action, uuid, reportStrongholdEntry);
+      const ring = observedRing ?? await findStrongholdPortalRoom(action, uuid, reportStrongholdEntry, { surfaceFix: checkpoint.surfaceFix });
       await crossEndPortal(action, craft, uuid, ring);
     }
     await next('end-camp');

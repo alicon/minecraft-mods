@@ -54,6 +54,7 @@ const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|
 const MAX_WALK_SEGMENT = 10;
 export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
+export const DOORWAY_OBSTRUCTION = /^minecraft:(?:\w+_door|iron_bars)$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
 const STRONGHOLD_STEPS = /^minecraft:(?:(?:mossy_)?stone_brick_(?:stairs|slab)|smooth_stone_slab)$/;
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;
@@ -64,6 +65,10 @@ function gap(id) {
 
 export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '');
+}
+
+export function hasStrongholdSupport(id) {
+  return hasDrySupport(id) || STRONGHOLD_STEPS.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
 }
 
 export function isWaterColumnBlock(id) {
@@ -513,9 +518,28 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, knownAir } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const fix = strongholdFrontier?.surfaceFix;
+  const surfaceFix = Array.isArray(fix) && Number.isFinite(fix[0]) && Number.isFinite(fix[2]) ? fix : undefined;
+  const horizontalToFix = ([x, , z]) => Math.hypot(x - surfaceFix[0], z - surfaceFix[2]);
+  const startToFix = surfaceFix ? horizontalToFix(start) : 0;
+  const frontierScore = ([x, y, z]) => {
+    let open = 0;
+    let lit = false;
+    for (const [dx, dz] of [[0, 0], ...CARDINAL]) {
+      const px = x + dx;
+      const pz = z + dz;
+      if ((dx || dz) && hasStrongholdSupport(block(px, y - 1, pz))
+          && gap(block(px, y, pz)) && gap(block(px, y + 1, pz))) open++;
+      lit ||= [0, 1].some(height => /:(?:torch|wall_torch|lantern)$/.test(block(px, y + height, pz) ?? ''));
+    }
+    // The Eye fix is the stronghold, not the room. Favor its bearing gently
+    // while rewarding fresh corridors even after reaching the estimated site.
+    const bearing = startToFix > 4 ? 0.65 * (startToFix - horizontalToFix([x, y, z])) : 0;
+    return bearing + 0.7 * open + 0.15 * Number(lit);
+  };
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
   const horizonWaters = new Map();
@@ -595,8 +619,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
   const openExplore = Boolean(explorationState && !destination && !targets);
-  const diversifyTargets = Boolean(targets && explorationState
-    && (explorationState.failedZones?.length || explorationState.attempt > 0));
+  const diversifyTargets = Boolean(targets && (strongholdFrontier && visited.length
+    || explorationState && (explorationState.failedZones?.length || explorationState.attempt > 0)));
   const bestRouteCosts = new Map();
   const sectorTurn = openExplore ? (explorationSector === undefined
     ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
@@ -620,8 +644,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const key = step.join(',');
         const support = block(tx, ty - 1, tz);
         const feet = block(tx, ty, tz);
-        const supported = hasDrySupport(support) || preferredGround === 'stronghold'
-          && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
+        const supported = preferredGround === 'stronghold' ? hasStrongholdSupport(support) : hasDrySupport(support);
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
@@ -647,7 +670,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         let cost;
         if (diversifyTargets) {
           const [firstX, , firstZ] = route[0];
-          const attemptJitter = explorationState.attempt > 0
+          const attemptJitter = explorationState?.attempt > 0
             ? hashUnit(explorationState.seed, explorationState.attempt, firstX, firstZ) * 1.5 : 0;
           cost = route.length * 0.5 + routeZoneCost * 3 + routeRepeatCost * 1.5 + routeShoreCost * 2 - attemptJitter;
           // A safer route may reach the same junction after the direct route.
@@ -676,6 +699,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           continue;
         }
         if (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange) continue;
+        if (acceptEndpoint && !acceptEndpoint(step)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
@@ -692,7 +716,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const cave = ['cave', 'iron'].includes(preferredGround) ? CARDINAL.filter(([ox, oz]) =>
           rock(block(tx + ox, ty, tz + oz)) || rock(block(tx + ox, ty + 1, tz + oz))).length
           + Number(rock(block(tx, ty - 1, tz))) + Number(rock(block(tx, ty + 2, tz))) : 0;
-        const masonry = preferredGround === 'stronghold' ? CARDINAL.filter(([ox, oz]) =>
+        const masonry = preferredGround === 'stronghold' && !strongholdFrontier ? CARDINAL.filter(([ox, oz]) =>
           STRONGHOLD_MASONRY.test(block(tx + ox, ty, tz + oz) ?? ''))
           .length + Number(STRONGHOLD_MASONRY.test(support)) : 0;
         const exploreBonus = openExplore ? (() => {
@@ -714,7 +738,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
-            + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz);
+            + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
+          + (strongholdFrontier ? frontierScore(step) : 0);
         if (score > bestScore) {
           best = route;
           bestScore = score;
@@ -743,4 +768,22 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     }
   }
   return next;
+}
+
+// Until the ring is observable, give the walk meter a real surveyed stance
+// to advance toward. Routes may reuse junctions but must end on new ground.
+export function planStrongholdScout(cells, here, visited, rejected, tried, target, { frame, surfaceFix } = {}) {
+  if (target && String(target) !== String(here)) {
+    const step = dryWaypoint(cells, here, visited, undefined, 'stronghold', rejected, undefined, [target],
+      { strongholdFrontier: {} });
+    return { target, step };
+  }
+  const seen = new Set(visited.map(String));
+  let next;
+  const step = dryWaypoint(cells, here, visited, frame, 'stronghold', rejected, undefined, undefined, {
+    strongholdFrontier: { surfaceFix },
+    acceptEndpoint: tile => !tried.has(String(tile)) && !seen.has(String(tile)),
+    plannedRoute: path => { next = path.at(-1); },
+  });
+  return { target: next, step };
 }
