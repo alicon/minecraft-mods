@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import dev.alicon.mushroomyorkie.MushroomTheYorkie;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Set;
@@ -37,7 +38,8 @@ final class ExpeditionPortalRoomScentClientScenario {
 			boolean identifiesRoom = Arrays.stream(notice.getArgs()).anyMatch(arg -> arg instanceof Component subject
 					&& subject.getContents() instanceof TranslatableContents name && name.getKey().equals(ROOM_NAME));
 			if (identifiesRoom && notice.getKey().equals("message.mushroom_yorkie.scent_start")) started.set(true);
-			if (started.get() && notice.getKey().equals("message.mushroom_yorkie.scent_follow")) following.set(true);
+			if (started.get() && (notice.getKey().equals("message.mushroom_yorkie.scent_follow")
+					|| notice.getKey().equals("message.mushroom_yorkie.scent_waiting"))) following.set(true);
 			if (identifiesRoom && notice.getKey().equals("message.mushroom_yorkie.scent_arrived")) arrived.set(true);
 		});
 		try (var world = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> {
@@ -112,7 +114,17 @@ final class ExpeditionPortalRoomScentClientScenario {
 			});
 
 			for (int tick = 0; tick < 240 && !following.get(); tick++) context.waitTick();
-			if (!following.get()) throw new AssertionError("The client did not see Mushroom's portal room follow prompt");
+			if (!following.get()) {
+				String dogState = server.computeOnServer(minecraft -> {
+					var level = minecraft.overworld();
+					var dog = (MushroomYorkieEntity) level.getEntity(fixture.dogId());
+					return dog == null ? "dog missing" : "position=" + dog.blockPosition() + " health=" + dog.getHealth()
+							+ " sitting=" + dog.isOrderedToSit() + " hasRoom="
+							+ StructureScentLocator.findPortalRoom(level, dog.blockPosition()).isPresent()
+							+ " eligible=" + StructureScentEligibility.canSniff(level, dog, MushroomTheYorkie.structureScentConfig());
+				});
+				throw new AssertionError("No portal room follow prompt, started=" + started.get() + ", " + dogState);
+			}
 			for (int tick = 0; tick < 160; tick++) {
 				boolean inRoom = server.computeOnServer(minecraft -> {
 					var dog = (MushroomYorkieEntity) minecraft.overworld().getEntity(fixture.dogId());

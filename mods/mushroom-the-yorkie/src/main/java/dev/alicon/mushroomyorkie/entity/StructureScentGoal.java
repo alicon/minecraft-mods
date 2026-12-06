@@ -142,6 +142,12 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
+		if (this.scent.room() != null && this.scent.room().isInside(this.yorkie.blockPosition())
+				&& StructureScentPolicy.withinDistance(this.yorkie.position(), this.scent.pos(), 2)) {
+			this.waitForOwner(owner);
+			return;
+		}
+
 		if (this.shouldCircleBack(owner)) {
 			this.circleBackTicks = this.config.circleBackTicks();
 			this.nextCircleBackTick = this.config.circleBackIntervalTicks();
