@@ -40,6 +40,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(client -> ExpeditionSound.install(null));
 		if (!Boolean.getBoolean("mushroom.expedition.survivalTest")) {
 			return;
 		}

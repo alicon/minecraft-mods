@@ -36,6 +36,7 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(client -> ExpeditionSound.install(null));
 		if (!Boolean.getBoolean("mushroom.expedition.benchmarkFixtures")) return;
 		var root = Path.of(Objects.requireNonNull(System.getenv("MUSHROOM_BENCH_FIXTURE_OUTPUT"))).toAbsolutePath().normalize();
 		var seeds = Arrays.stream(Objects.requireNonNull(System.getenv("MUSHROOM_BENCH_FIXTURE_SEEDS")).split(",", -1))
