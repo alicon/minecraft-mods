@@ -422,7 +422,9 @@ def confirm_elite(qa, plan, evidence):
     seed = int(identity[:12], 16)
     name = f'dojo-{drill}-confirm'
     profile = {'drill': drill, 'level': level, 'champion': knobs, 'watch': False, 'variety': True, 'seeds': [seed]}
-    result = run_sessions(qa, revision, lane, {name: profile}, 48)
+    # Linux's smaller heap exhausted after 40 arena tries. That still supplies 20 matched pairs.
+    tries = 40 if lane == 'linux' else 48
+    result = run_sessions(qa, revision, lane, {name: profile}, tries)
     run, = result['segments'][name]['runs']
     if run['outcome'] != 'pass':
         return None
