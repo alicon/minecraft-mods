@@ -125,7 +125,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				}
 				start.verify(owner, dog);
 				var result = manifest(seed, start, owner, dog, fixture);
-				if (leafObstruction(start)) result.addProperty("fixture_variant", "leaf-obstruction");
+				if (leafObstruction(start)) result.addProperty("fixture_variant", "dojo-leaf-obstruction");
 				if (practice != null) result.add("practice", practice);
 				return result;
 			});
@@ -233,18 +233,21 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var direction = seedDirection(level.getSeed());
 		var landing = camp.south(2);
 		var bed = camp.south(4);
-		var face = landing.relative(direction, 6);
+		int trunkDistance = 7 + (int) (level.getSeed() & 1);
+		var face = landing.relative(direction, trunkDistance);
 		for (var pos : BlockPos.betweenClosed(bed.offset(-8, -3, -8), bed.offset(8, 4, 8))) {
 			if (pos.distSqr(bed) <= 81 && level.getBlockState(pos).is(BlockTags.LOGS)) {
 				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 			}
 		}
-		for (int distance = 0; distance <= 7; distance++) {
-			for (int side = -1; side <= 1; side++) {
+		// Match the dojo canopy: two blocks deep, five across, and three blocks high.
+		for (int distance = 0; distance <= trunkDistance + 1; distance++) {
+			for (int side = -2; side <= 2; side++) {
 				var step = landing.relative(direction, distance).south(side);
 				level.setBlockAndUpdate(step.below(), Blocks.STONE.defaultBlockState());
+				boolean canopy = distance == trunkDistance - 2 || distance == trunkDistance - 1;
 				for (int height = 0; height <= 2; height++) {
-					level.setBlockAndUpdate(step.above(height), distance == 2 && height < 2
+					level.setBlockAndUpdate(step.above(height), canopy
 							? Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true)
 							: Blocks.AIR.defaultBlockState());
 				}
@@ -257,14 +260,17 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var level = (ServerLevel) owner.level();
 		var direction = seedDirection(level.getSeed());
 		var landing = owner.blockPosition();
-		var barrier = landing.relative(direction, 2);
-		var target = landing.relative(direction, 6);
-		for (int side = -1; side <= 1; side++) {
-			var step = barrier.south(side);
-			if (!level.getBlockState(step).is(Blocks.OAK_LEAVES)
-					|| !level.getBlockState(step.above()).is(Blocks.OAK_LEAVES)
-					|| !level.getBlockState(step.below()).isFaceSturdy(level, step.below(), Direction.UP)) {
-				throw new AssertionError("Expected a supported two-high leaf obstruction on the gathered-wood route");
+		int trunkDistance = 7 + (int) (level.getSeed() & 1);
+		var target = landing.relative(direction, trunkDistance);
+		for (int distance = trunkDistance - 2; distance < trunkDistance; distance++) {
+			for (int side = -2; side <= 2; side++) {
+				var step = landing.relative(direction, distance).south(side);
+				if (!level.getBlockState(step).is(Blocks.OAK_LEAVES)
+						|| !level.getBlockState(step.above()).is(Blocks.OAK_LEAVES)
+						|| !level.getBlockState(step.above(2)).is(Blocks.OAK_LEAVES)
+						|| !level.getBlockState(step.below()).isFaceSturdy(level, step.below(), Direction.UP)) {
+					throw new AssertionError("Expected the supported dojo canopy on the gathered-wood route");
+				}
 			}
 		}
 		if (!level.getBlockState(target).is(Blocks.OAK_LOG)) {
@@ -292,8 +298,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start.starterGatherRung()) {
 			var face = leafObstruction(start) ? prepareLeafRoute(home, camp)
 					: camp.relative(seedDirection(home.getSeed()), 3).south(2);
-			for (var pos : BlockPos.betweenClosed(face.offset(-1, -1, -1), face.offset(1, 3, 1))) {
-				home.setBlockAndUpdate(pos, (pos.getY() < camp.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			if (!leafObstruction(start)) {
+				for (var pos : BlockPos.betweenClosed(face.offset(-1, -1, -1), face.offset(1, 3, 1))) {
+					home.setBlockAndUpdate(pos, (pos.getY() < camp.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+				}
 			}
 			if (start == ExpeditionBenchmarkStart.WOOD) {
 				for (int y = 0; y < 4; y++) home.setBlockAndUpdate(face.above(y), Blocks.OAK_LOG.defaultBlockState());
