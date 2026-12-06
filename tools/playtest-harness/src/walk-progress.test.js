@@ -255,6 +255,25 @@ test('a confirmed flank can reuse a safe step rejected as an aimless revisit', a
   assert.deepEqual(cuts, [[-1, 23, -1], [-1, 22, -1]]);
 });
 
+test('a surveyed stronghold opening stays verified on grounded half-block footing', async () => {
+  const { takeWalkOpening, strongholdFeet } = await import('./expedition-home.mjs');
+  let position = { x: 0.6, y: 30, z: 0.5 };
+  const landing = [1, 31, 0];
+  const player = () => ({ position, health: 20, onGround: true, inWorld: true });
+  const action = async (name, args) => {
+    if (name === 'observe') return player();
+    if (name === 'get_blocks') return { cells: [{ x: 1, y: 30, z: 0, b: 'minecraft:stone_brick_slab' }] };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      position = { x: 1.5, y: 30.5, z: 0.5 };
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await takeWalkOpening(action, landing, 'stronghold'), true);
+  assert.deepEqual(strongholdFeet(player()), landing);
+});
+
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';

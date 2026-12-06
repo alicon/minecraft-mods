@@ -380,6 +380,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   return false;
 }
 
+export function strongholdFeet(player) {
+  const position = feet(player);
+  if (player.onGround) position[1] = Math.ceil(player.position.y);
+  return position;
+}
+
+
 /** Take the new passage before the local planner can send us back down the old route. */
 export async function takeWalkOpening(action, landing, preferredGround, onDeepDrop) {
   const [x, y, z] = landing;
@@ -401,7 +408,8 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   if (descending) return reachQuarryLanding(action, landing, drop, true);
   const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
   if (outcome?.reason?.includes('drop of more than 3 blocks')) onDeepDrop?.();
-  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing));
+  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing,
+    setTimeout, false, 8, masonry ? strongholdFeet : feet));
 }
 
 const walkStair = pos => `walk_stair:${pos}`;
@@ -415,9 +423,10 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
       || player.threats?.some(threat => threat.distance <= 6)) return false;
-  const center = feet(player);
-  const [x, y, z] = center;
   const masonry = preferredGround === 'stronghold';
+  const footing = masonry ? strongholdFeet : feet;
+  const center = footing(player);
+  const [x, y, z] = center;
   const volume = await action('get_blocks', { center, size: [7, 7, 7], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -475,7 +484,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       rejected.add(key);
       const walk = async () => {
         const result = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
-        return Boolean(result?.arrived && await settleOnDryStep(action, landing));
+        return Boolean(result?.arrived && await settleOnDryStep(action, landing, setTimeout, false, 8, footing));
       };
       if (await walk()) return true;
       if (await useShelterDoor(action, clear.at(-1))) {
@@ -558,7 +567,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     undefined, heights, { searchSteps: 2 });
   if (step) {
     const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 30 });
-    if (moved?.arrived && !terrainBlocked(moved) && await settleOnDryStep(action, step)) {
+    if (moved?.arrived && !terrainBlocked(moved) && await settleOnDryStep(action, step, setTimeout, false, 8, footing)) {
       resetWalkProgress(rejected);
       return true;
     }
@@ -584,8 +593,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false, finalGoal, onProgress,
   } = {}) {
-  const center = feet(player);
-  if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
+  const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
@@ -3031,13 +3039,14 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   return false;
 }
 
-export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8) {
+export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
+  footing = feet) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
-    if (player.onGround && feet(player).join(',') === target) {
+    if (player.onGround && footing(player).join(',') === target) {
       const { x, z } = player.position;
       if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) return true;
       previous = player.position;
@@ -3066,7 +3075,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
 
 export async function reachQuarryLanding(action, landing, drop = 1, masonry = false) {
   const outcome = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 45 });
-  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true);
+  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
   if (!outcome?.reason?.includes('drop of more than 3 blocks')) return false;
 
   const player = await action('observe');
@@ -3085,7 +3094,7 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!view || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
-  return settleOnDryStep(action, landing, setTimeout, true);
+  return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
 
 export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
