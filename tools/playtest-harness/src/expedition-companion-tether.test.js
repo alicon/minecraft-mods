@@ -10,7 +10,7 @@ function dog(distance, pos, extra = {}) {
   return { uuid: 'mushroom', distance, pos, health: 12, sitting: false, sleeping: false, ...extra };
 }
 
-async function rig(afterBackStep) {
+async function rig(afterBackStep, cells = []) {
   const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
   let time = 0;
   let player;
@@ -20,8 +20,13 @@ async function rig(afterBackStep) {
   const { beforeTravel, pausePath } = createCompanionTether(async (name, args) => {
     if (name === 'get_entities') return { entities: pet ? [pet] : [] };
     if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
     calls.push({ name, args, time });
-    if (name === 'go_to' && afterBackStep) pet = afterBackStep;
+    if (name === 'go_to' && afterBackStep) {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      pet = afterBackStep;
+    }
   }, async (uuid, at, trail) => {
     calls.push({ name: 'regroup', uuid, at, trail, time });
     return dog(5, at);
@@ -46,7 +51,9 @@ async function rig(afterBackStep) {
 
 test('the recorded stronghold drop stops the next outbound walk and retraces the previous step', async () => {
   const lowerDip = [-1801.1, 78, -526.38];
-  const { sample, calls, states } = await rig(dog(7.5, [-1802, 84, -529]));
+  const trail = [[-1801, 85, -536], [-1800, 85, -536], [-1799, 86, -536]];
+  const footing = trail.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:dirt' }));
+  const { sample, calls, states } = await rig(dog(2.5, [-1800.5, 85, -535.5]), footing);
   await sample(owner(275, -1797.47, 86, -535.45), dog(11.85, [-1804.5, 81.33, -527.13]));
   await sample(owner(282, -1798.30, 86, -535.51), dog(11.02, [-1803.26, 81.69, -526.66]));
   await sample(owner(313, -1798.50, 87, -540.31), dog(16.79, lowerDip));
@@ -56,6 +63,17 @@ test('the recorded stronghold drop stops the next outbound walk and retraces the
     { name: 'go_to', args: { pos: [-1799, 86, -536], stopDistance: 0.4, maxTicks: 30 }, time: 0 },
   ]);
   assert.deepEqual(states, ['hold', 'regrouped']);
+});
+
+test('a three-block rim above a close Mushroom still requires a return', async () => {
+  const hollow = [0.5, 76, 0.5];
+  const footing = [{ x: 0, y: 75, z: 0, b: 'minecraft:stone' },
+    { x: 1, y: 78, z: 0, b: 'minecraft:stone' }];
+  const { sample, calls, states } = await rig(dog(3.2, hollow), footing);
+  await sample(owner(200, 1.5, 79, 0.5), dog(9, hollow));
+  await sample(owner(238, 1.5, 79, 0.5), dog(15, hollow));
+  assert.deepEqual(calls.map(call => call.name), ['stop', 'go_to', 'regroup']);
+  assert.deepEqual(states, ['hold', 'return', 'regrouped']);
 });
 
 test('after ten seconds apart on flat ground, call the existing regroup route', async () => {

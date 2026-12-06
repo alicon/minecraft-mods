@@ -197,7 +197,7 @@ const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_blo
 let lastRulesTravelObservation;
 const companionTether = createCompanionTether(
   (name, args) => playerAction(name, args),
-  (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail),
+  (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
   recordPath,
 );
 const lastReport = new Map();

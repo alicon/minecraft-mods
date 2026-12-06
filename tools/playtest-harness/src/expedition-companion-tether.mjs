@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const MAX_GAP = 12;
@@ -26,6 +27,23 @@ function backStep(trail, player, dog) {
   return trail.findLast(([tx, ty, tz]) =>
     Math.abs(ty - y) <= 1 && Math.hypot(tx + 0.5 - x, ty - y, tz + 0.5 - z) <= 6
     && distanceTo([tx, ty, tz], dog) <= dog.distance - 1);
+}
+
+export async function hasCompanionWalkRoute(action, player, dog) {
+  if (!player.onGround || player.inWater) return false;
+  const { x, y, z } = player.position;
+  const owner = [x, y, z].map(Math.floor);
+  const start = dog.pos.map(Math.floor);
+  if (String(start) === String(owner)) return true;
+  const center = owner.map((coordinate, axis) => Math.floor((coordinate + start[axis]) / 2));
+  const size = owner.map((coordinate, axis) => Math.abs(coordinate - start[axis]) + 9);
+  const survey = await action('get_blocks', { center, size, format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
+  if (!survey.cells.some(({ x, y, z, b }) => x === start[0] && y === start[1] - 1 && z === start[2]
+    && hasDrySupport(b))) return false;
+  // Search from the dog with one-block steps. A drop the owner can take down
+  // into a hollow does not prove that Mushroom can climb out the same way.
+  return Boolean(dryWaypoint(survey.cells, start, [], undefined, 'surface', undefined, undefined, [owner], { survey }));
 }
 
 export function createCompanionTether(action, regroup, report, {
@@ -106,8 +124,10 @@ export function createCompanionTether(action, regroup, report, {
       if (followingDog) {
         if (!following(followingDog)) return;
         lastPosition = followingDog.pos;
-        if (followingDog.distance <= RESUME_GAP && Math.abs(current.position.y - followingDog.pos[1]) <= 3) {
-          report('companion_tether', { state: 'regrouped', dog: uuid, gap: followingDog.distance });
+        if (followingDog.distance <= RESUME_GAP && Math.abs(current.position.y - followingDog.pos[1]) <= 3
+            && await hasCompanionWalkRoute(action, current, followingDog)) {
+          report('companion_tether', { state: 'regrouped', dog: uuid, gap: followingDog.distance,
+            position: followingDog.pos, evidence: 'walkable_route' });
           return;
         }
       }
@@ -118,7 +138,8 @@ export function createCompanionTether(action, regroup, report, {
 
     report('companion_tether', { state: 'return', dog: uuid });
     const returned = await regroup(uuid, lastPosition, trail);
-    report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned.distance });
+    report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned.distance,
+      position: returned.pos, evidence: 'walkable_route' });
   }
 
   return { beforeTravel, pausePath };
