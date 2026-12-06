@@ -7,6 +7,8 @@ calls hand_back. Each call is appended to actions.jsonl with "by": "watcher".
 """
 import base64
 import json
+
+import budget
 import math
 import threading
 import time
@@ -203,13 +205,10 @@ def image_part(picture):
 
 
 def chat(model, key, messages, tools, effort='minimal'):
-    body = {'model': model, 'messages': messages, 'tools': tools}
+    body = {'model': model, 'messages': budget.only_latest_screens(messages), 'tools': tools}
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.load(response)['choices'][0]['message']
+    return budget.call(body, key, 120, 'drive')['choices'][0]['message']
 
 
 def ask_for_wheel(report, intent):
