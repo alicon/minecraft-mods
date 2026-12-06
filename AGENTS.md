@@ -102,7 +102,8 @@ This section overrides any slower rule below. The owner wrote it into force on 2
 
 - **Stakes.** This is a home project played by the owner, his daughter and a few neighbor kids.
   The QA machines do nothing else. There are no customers. Tolerate maximum entropy: break things,
-  fix them, ship them. Do not roll back. Fix forward.
+  fix them, ship them. Automatically restore the previous Java pin only when a matched fresh-start
+  comparison shows a clear stage regression. Fix forward for other findings.
 - **Authority.** Claude Code is chief of staff and lead engineer for #191. It has the owner's full
   authority to change anything in scope: the harness, bot behavior, strategy, gates, infra on the QA
   hosts and this file. It merges its own PRs when tests pass. Sol has the same authority for #191
@@ -112,10 +113,9 @@ This section overrides any slower rule below. The owner wrote it into force on 2
   bot visibly better?" If a blocker is within reach, fix it this turn and report afterwards. Asking
   permission, holding a release on an unrelated or flaky check, or reporting without fixing all count
   as failures.
-- **Ship by default.** A change that passes its own smoke plus build and tests gets pinned. The gate
-  ships directional improvements (`SHIP_DIRECTIONAL` in `tools/mushroom-bench/gate.py`).
-  Regressions elsewhere are filed for the next bet; they don't block. One failing check holds back
-  only its own change, never a bundle.
+- **Ship by default.** The release coordinator automatically pins a Java change when its own native
+  smoke, build and tests pass. It runs a matched comparison on fresh starts after the cutover.
+  Each change qualifies independently. The separate #301 30+30 comparison records research evidence.
 - **Temperature, not hill-climbing.** Sometimes a change has to go down before it goes up. If a change
   makes conceptual sense (for example, a player would obviously do it), try it and ship it even if
   it doesn't score better yet. When it doesn't score, ask **why** before trusting the harness. The

@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import recorded_java_pin, require_benchmark_pass
 from linux_benchmark import LinuxBenchmark
+from java_policy import qualified
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
@@ -236,6 +237,12 @@ def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha2
     return {'run': report.name, 'verified_at': timestamp()}
 
 
+def require_main_ancestry(revision):
+    if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', revision, 'origin/main'],
+                      check=False).returncode:
+        raise ValueError('The release revision must already be on origin/main.')
+
+
 def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *,
                      owner_cutover=None, native_bridge_jar=None):
     return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar,
@@ -243,8 +250,8 @@ def promote_mac_java(candidate, work, qa_home, production_path, report, baritone
 
 
 def promote_java(candidate, work, qa_home, production_path, report, lane, *,
-                 baritone_jar=None, owner_cutover=None, native_bridge_jar=None):
-    if native_bridge_jar is not None and (lane != 'mac' or owner_cutover is None or baritone_jar is None):
+                 baritone_jar=None, owner_cutover=None, native_bridge_jar=None, qualification=None):
+    if native_bridge_jar is not None and (lane != 'mac' or not (owner_cutover or qualification) or baritone_jar is None):
         raise ValueError('An explicit native bridge is supported for a Mac owner cutover with Baritone.')
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
@@ -255,21 +262,25 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise RuntimeError(f'The {lane} Java pin changed since staging. Restage against the current configuration.')
         current = recorded_java_pin(qa_home, state, lane)
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
-        if owner_cutover is None:
+        if qualification:
+            witness = qualified(candidate, qualification, sha)
+            require_main_ancestry(candidate['revision'])
+            authority = {'qualified_release': {**witness, 'base': base, 'stages': qualification['stages']}}
+        elif owner_cutover is None:
             authority = {'benchmark_gate': require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)}
         else:
             if not owner_cutover.strip():
                 raise ValueError('An owner cutover requires a reason.')
-            if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', candidate['revision'], 'origin/main'],
-                              check=False).returncode:
-                raise ValueError('The owner cutover revision must already be on origin/main.')
+            require_main_ancestry(candidate['revision'])
             authority = {'owner_cutover': {'reason': owner_cutover.strip(), 'base': base}}
         gate_receipt = authority.get('benchmark_gate', {})
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
         walking_profile = {}
-        selected_digest = sha(baritone_jar) if owner_cutover and baritone_jar else None
+        selected_digest = sha(baritone_jar) if (owner_cutover or qualification) and baritone_jar else None
+        if qualification and selected_digest != qualification['baritone_sha256']:
+            raise ValueError('The installed Baritone differs from the qualified runtime')
         prepared = gate_receipt.get('prepared_ladder')
         if prepared and lane == 'linux':
             selected_digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
@@ -294,8 +305,9 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                 walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
             elif baritone_jar is not None and not selected_digest:
                 raise RuntimeError('The gate did not authorize a Baritone walk driver.')
-            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover or prepared else 'fleet-hybrid',
-                                         baritone_sha256=walking_profile.get('baritone_sha256'))
+            evidence = (witness.copy() if qualification else
+                        check_native_java(candidate, report, policy='rules' if owner_cutover or prepared else 'fleet-hybrid',
+                                          baritone_sha256=walking_profile.get('baritone_sha256')))
             if walking_profile:
                 digest = walking_profile['baritone_sha256']
                 native_jar = qa_home / 'mac-runtime' / f'baritone-{digest}.jar'
@@ -305,6 +317,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                     raise RuntimeError('The installed Baritone artifact differs from the winning receipt.')
             if native_bridge_jar is not None:
                 bridge = sha(native_bridge_jar)
+                if qualification and bridge != qualification['bridge_sha256']:
+                    raise ValueError('The installed bridge differs from the qualified runtime')
                 installed_bridge = qa_home / 'mac-runtime' / f'mc-agent-mcp-{bridge}.jar'
                 if not installed_bridge.exists():
                     atomic(installed_bridge, native_bridge_jar.read_bytes())
@@ -319,8 +333,10 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                 atomic(live_archive, archive.read_bytes())
         else:
             runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', candidate['revision'])
-            request = load(report.parent.parent / 'linux-job.json', {}).get('request', {})
-            expected_bridge = request.get('bridge_sha256') if owner_cutover else gate_receipt['bridge_sha256']
+            request = (qualification['smoke']['runtime'] if qualification else
+                       load(report.parent.parent / 'linux-job.json', {}).get('request', {}))
+            expected_bridge = (qualification['bridge_sha256'] if qualification else
+                               request.get('bridge_sha256') if owner_cutover else gate_receipt['bridge_sha256'])
             if (not runtime or runtime['bridge_sha256'] != expected_bridge
                     or request.get('revision') != candidate['revision']
                     or request.get('runtime_sha256') != runtime['runtime_sha256']):
@@ -328,7 +344,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             if (runtime.get('baritone_sha256') != selected_digest
                     or request.get('baritone_sha256') != selected_digest):
                 raise RuntimeError('The Linux runtime and canary need the exact Baritone artifact selected for release.')
-            evidence = check_native_java(candidate, report, policy='rules', baritone_sha256=selected_digest)
+            evidence = (witness.copy() if qualification else
+                        check_native_java(candidate, report, policy='rules', baritone_sha256=selected_digest))
             evidence['runtime_sha256'] = runtime['runtime_sha256']
             if walking_profile:
                 walking_profile['bridge_sha256'] = expected_bridge
