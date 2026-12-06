@@ -308,6 +308,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let lastDog;
   let nextCare = 0;
   let creditedScent = action.scentProgress?.() ?? 0;
+  let closest = Infinity;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -379,6 +380,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     visited.push(here);
     const goals = knownRing?.approaches;
+    // A player keeps going while each try gets them closer: only tries that set no new best distance spend budget.
+    if (goals?.length) {
+      const gap = Math.min(...goals.map(goal => Math.hypot(...goal.map((axis, index) => axis - here[index]))));
+      if (gap < closest - 1) {
+        closest = gap;
+        spent = Math.min(spent, 75);
+      }
+    }
     const frame = goals ? undefined : room.cells.find(cell => cell.b === FRAME);
     if (frame && !scoutFrame) {
       scoutFrame = [frame.x, frame.y, frame.z];
