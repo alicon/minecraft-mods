@@ -212,6 +212,46 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
   }
 });
 
+test('a closed iron door can be bypassed from an observed dry side stance', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const bricks = 'minecraft:stone_bricks';
+  const cells = [[0, 21, 0], [-1, 21, 0], [0, 21, -1], [-1, 21, -1],
+    [-1, 22, -1], [-1, 23, -1]].map(([x, y, z]) => ({ x, y, z, b: bricks }));
+  cells.push(...[22, 23].map(y => ({ x: -1, y, z: 0, b: 'minecraft:iron_door' })));
+  let position = { x: 0.5, y: 22, z: 0.5 };
+  let aimed;
+  const cuts = [];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
+      crosshair: aimed && { pos: aimed, block: bricks } };
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+        Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    if (name === 'look') { aimed = args.at; return {}; }
+    if (name === 'get_inventory') {
+      const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
+      return { slots: [tool], mainHand: tool };
+    }
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      cells.splice(cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos)), 1);
+      return { broken: true };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await recoverWalkRoute(action, [[-8, 22, 2]], [], new Set(), 'stronghold'), true);
+  assert.deepEqual(walks, [[0, 22, -1], [-1, 22, -1]]);
+  assert.deepEqual(cuts, [[-1, 23, -1], [-1, 22, -1]]);
+});
+
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
