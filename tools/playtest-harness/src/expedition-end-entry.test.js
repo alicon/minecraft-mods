@@ -112,7 +112,7 @@ test('stronghold scouting resamples a missing pose before acting on a doorway', 
     if (name === 'observe') {
       observations++;
       if (observations === 2 || observations === 3) return null;
-      return { position: player, onGround: true, inWorld: true, health: 20,
+      return { position: { ...player, z: 3.5 }, onGround: true, inWorld: true, health: 20,
         dimension: 'minecraft:overworld', gameTime: 0 };
     }
     if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
@@ -122,7 +122,38 @@ test('stronghold scouting resamples a missing pose before acting on a doorway', 
   const ring = await findStrongholdPortalRoom(action, 'original', label => reports.push(label));
   assert.deepEqual(ring.center, center);
   assert.deepEqual(reports, ['portal_room']);
-  assert.equal(observations, 5);
+  assert.equal(observations, 7);
+});
+
+test('portal-room completion rechecks the surveyed landing after syncing with Mushroom', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const landing = [0, 64, 3];
+  const settled = { x: 0.5, y: 64, z: 3.5 };
+  let position = settled;
+  let dogChecks = 0;
+  const walks = [];
+  const reports = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, onGround: true, inWorld: true, health: 20,
+      dimension: 'minecraft:overworld', gameTime: 0 };
+    if (name === 'get_entities') {
+      // The live recorder saw a takeover move the player off the landing
+      // while Rules was checking that the original dog was with them.
+      if (++dogChecks === 2) position = { x: 0.5, y: 64, z: 4.5 };
+      return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+    }
+    if (name === 'get_blocks') return { cells: [...frame, ...dryFloor, cell(0, 63, 4, 'stone_bricks')] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      position = settled;
+      return { arrived: true, position: [position.x, position.y, position.z] };
+    }
+    assert.fail(name);
+  };
+  const room = await findStrongholdPortalRoom(action, 'original', (kind, result) => reports.push({ kind, ...result }));
+  assert.deepEqual(room.center, center);
+  assert.deepEqual(walks, [landing]);
+  assert.deepEqual(reports, [{ kind: 'portal_room', center, from: landing }]);
 });
 
 test('End entry requires all nine vanilla portal blocks when deciding if it can cross', async () => {
