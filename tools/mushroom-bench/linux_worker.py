@@ -41,9 +41,19 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 def fetch_report(worker, job_id, root):
     with tempfile.TemporaryFile() as payload:
-        worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
-                       '--exclude=session.lock',
-                       '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
+        for attempt in range(3):
+            try:
+                worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
+                               '--exclude=session.lock',
+                               '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
+                break
+            except subprocess.CalledProcessError as error:
+                # The native receipt can precede the last report writer closing its file.
+                if attempt == 2 or error.returncode != 1:
+                    raise
+                payload.seek(0)
+                payload.truncate()
+                time.sleep(1 << attempt)
         payload.seek(0)
         with tarfile.open(fileobj=payload) as archive:
             for member in archive.getmembers():
