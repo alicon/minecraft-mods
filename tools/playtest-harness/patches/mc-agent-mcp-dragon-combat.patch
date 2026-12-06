@@ -15,15 +15,18 @@
 +					o.addProperty("targetHealth", part.parentMob.getHealth());
 --- a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
 +++ b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
-@@ -14,0 +15,2 @@
+@@ -14,0 +15,3 @@
 +import net.minecraft.world.entity.AreaEffectCloud;
 +import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-@@ -86,0 +89,16 @@
++import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
+@@ -86,0 +90,18 @@
 +				if (e instanceof AreaEffectCloud cloud) {
 +					o.addProperty("radius", cloud.getRadius());
 +				}
 +				if ("minecraft:ender_dragon".equals(typeId) && e instanceof EnderDragon dragon) {
-+					o.addProperty("perched", dragon.getPhaseManager().getCurrentPhase().isSitting());
++					var phase = dragon.getPhaseManager().getCurrentPhase();
++					o.addProperty("perched", phase.isSitting());
++					o.addProperty("landing", phase.getPhase() == EnderDragonPhase.LANDING);
 +					var parts = new JsonArray();
 +					for (var part : dragon.getSubEntities()) {
 +						var entry = new JsonObject();

@@ -276,6 +276,47 @@ test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   }), error => error === protectedByWater);
 });
 
+test('the landing cue moves the player to surveyed melee footing before a bow draw', async () => {
+  const { fightEndDragon, landingSetupTargets } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [sword, bow, { id: 'minecraft:arrow', slot: 9, count: 12 }];
+  const fountain = [0, 59, 0];
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const volume = { cells: Array.from({ length: 8 }, (_, i) => ({ x: 6 + i, y: 60, z: 0, b: 'minecraft:end_stone' })) };
+  const dragon = { id: 52, uuid: 'dragon', perched: false, landing: true, health: 200, distance: 22,
+    parts: [{ name: 'body', center: [-12, 68, 0] }, { name: 'head', center: [-6, 67, 0] }] };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: sword, health: 20, food: 20, position: { x: 13.5, y: 61, z: 0.5 }, gameTime: 200 };
+  const reached = new Error('Native landing setup was reported');
+  const walking = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0,59,0], [0,60,0], [0,61,0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'get_blocks') return volume;
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      walking.push(args.pos);
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: [player.position.x,y,player.position.z] };
+    }
+    assert.fail(`Unexpected ${name} before perch setup`);
+  };
+  assert.deepEqual(landingSetupTargets(player, { ...dragon, landing: false }, fountain, [], volume), []);
+  const flooded = { cells: [...volume.cells, { x: 8, y: 61, z: 0, b: 'minecraft:water' }] };
+  assert.ok(!landingSetupTargets(player, dragon, fountain, [], flooded).some(pos => String(pos) === '8,61,0'));
+  await assert.rejects(fightEndDragon(action, (kind, data) => {
+    if (kind === 'perch_setup') {
+      assert.deepEqual(data.position, [8, 61, 0]);
+      throw reached;
+    }
+  }, {}, { shootWhileFlying: true }), error => error === reached);
+  assert.deepEqual(walking, [[8,61,0]]);
+});
+
 test('a player with the head already in reach uses a clear perch while arrows remain', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };
