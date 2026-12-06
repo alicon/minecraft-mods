@@ -403,6 +403,12 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   return Boolean(outcome?.arrived && await settleOnDryStep(action, landing));
 }
 
+const walkStair = pos => `walk_stair:${pos}`;
+
+export function walkNeedsStair(rejected, position) {
+  return rejected.has(walkStair(position));
+}
+
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
 export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround) {
   const player = await action('observe');
@@ -421,13 +427,12 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   const support = masonry ? hasStrongholdSupport : hasDrySupport;
-  const stair = pos => `walk_stair:${pos}`;
   const walkOpening = async landing => {
     const walked = await takeWalkOpening(action, landing, preferredGround, () => {
-      rejected.add(stair(center));
-      rejected.add(stair(landing));
+      rejected.add(walkStair(center));
+      rejected.add(walkStair(landing));
     });
-    if (walked && landing[1] < y) rejected.add(stair(landing));
+    if (walked && landing[1] < y) rejected.add(walkStair(landing));
     return walked;
   };
   const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
@@ -438,7 +443,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     // Continue level until the native walker refuses an unsafe drop.
-    const drops = masonry && destination[1] < y && rejected.has(stair(center)) ? [0, 1] : [0];
+    const drops = masonry && destination[1] < y && walkNeedsStair(rejected, center) ? [0, 1] : [0];
     const candidates = sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
       .filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
       .filter(pos => pos[1] === y || across(pos) < across(center))

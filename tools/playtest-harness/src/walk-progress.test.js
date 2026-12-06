@@ -199,7 +199,7 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
 });
 
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
-  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
   for (const { flooded, unconfirmed } of [{}, { flooded: true }, { unconfirmed: true }]) {
     const cells = [
@@ -244,6 +244,7 @@ test('stronghold recovery cuts a downhill stair where the level tunnel has no fl
     const shouldDescend = !flooded && !unconfirmed;
     const recovered = await recoverWalkRoute(action, goals, [], rejected, 'stronghold');
     assert.equal(recovered, shouldDescend);
+    assert.equal(walkNeedsStair(rejected, [1, 21, 0]), shouldDescend);
     assert.deepEqual(cuts, shouldDescend ? [[1, 23, 0]] : []);
     assert.deepEqual(walks, [...(!unconfirmed ? [[0, 22, 1]] : []), ...(shouldDescend ? [[1, 21, 0]] : [])]);
   }

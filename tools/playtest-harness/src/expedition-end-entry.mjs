@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, takeWalkOpening,
+  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
@@ -251,7 +251,6 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
       if (!dry(...near) || !dry(...far)) continue;
       const range = point => Math.min(...targets.map(target =>
         Math.hypot(...point.map((axis, index) => axis - target[index]))));
-      if (opened && range(far) >= range(here)) continue;
       if (!opened && !operable && range(wall) >= range(near)) continue;
       candidates.push({ near, far, wall, ...(operable ? { open: wall } : {}),
         clear: opened || operable ? [] : free(upper) ? [wall] : [[x, y + 1, z], wall] });
@@ -407,6 +406,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       scoutTarget = undefined;
       setWalkHandoffGoal(undefined);
     }
+    // After the walker refuses a drop, keep the new stair before reconsidering
+    // the openings on the level we just left.
+    if (goals && walkNeedsStair(rejected, here)
+        && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const fresh = goals && opened.size
       && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values());
     if (fresh?.segment) {
