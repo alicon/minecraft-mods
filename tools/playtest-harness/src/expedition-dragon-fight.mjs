@@ -18,6 +18,7 @@ const WATER_BUCKET = 'minecraft:water_bucket';
 const BOW = 'minecraft:bow';
 const ARROW = 'minecraft:arrow';
 const ENDERMAN = 'minecraft:enderman';
+const OPEN_FOOTING = /^minecraft:(?:air|cave_air|void_air|torch|wall_torch)$/;
 const BUCKET = 'minecraft:bucket';
 const SWORDS = ['netherite', 'diamond', 'iron', 'stone'].map(tier => `minecraft:${tier}_sword`);
 const RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread'].map(id => `minecraft:${id}`);
@@ -172,6 +173,31 @@ export function perchApproach(player, head, fountain, clouds) {
   const [best] = [here, ...ring.filter(target => !breathBlocksWalk(player, target, clouds))]
     .sort((a, b) => distance(a) - distance(b));
   return { target: best === here ? null : best, waiting: true };
+}
+
+export function landingSetupTargets(player, dragon, fountain, clouds, area) {
+  if (!dragon.landing || !area?.cells || area.stats?.unloadedChunks) return [];
+  const head = partCenter(dragon, 'head');
+  const body = partCenter(dragon, 'body');
+  if (!head || !body) return [];
+  const [fx, fy, fz] = fountain;
+  const dx = head[0] - body[0];
+  const dz = head[2] - body[2];
+  const heading = Math.hypot(dx, dz);
+  if (heading < 1) return [];
+  // At the fountain the head sits roughly six blocks out, above the rim.
+  const predicted = [fx + 0.5 + 6 * dx / heading, fy + 4.5, fz + 0.5 + 6 * dz / heading];
+  const cells = new Map(area.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const open = pos => !cells.has(String(pos)) || OPEN_FOOTING.test(cells.get(String(pos)));
+  return area.cells.flatMap(({ x, y, z, b }) => {
+    if (y < fy || y > fy + 4 || !hasDrySupport(b)) return [];
+    const target = [x, y + 1, z];
+    const playerEyes = [x + 0.5, y + 2.62, z + 0.5];
+    if (Math.hypot(x - fx, z - fz) < 6
+        || Math.hypot(...predicted.map((axis, index) => axis - playerEyes[index])) > 3
+        || !open(target) || !open([x, y + 2, z]) || breathBlocksWalk(player, target, clouds)) return [];
+    return [target];
+  });
 }
 
 export async function keepLandingBucketOnHotbar(action, stock) {
@@ -359,6 +385,9 @@ export async function fightEndDragon(action, report, progress = {},
   const visited = [];
   const rejected = new Set();
   let lastPerch;
+  let perchNumber = 0;
+  let landingTerrain;
+  let landingSetupReported = false;
   let seenDragon = progress.dragon;
   let hits = progress.hits ?? 0;
   let nextMeal = 0;
@@ -429,6 +458,10 @@ export async function fightEndDragon(action, report, progress = {},
     // Vanilla's nearby scan can return the head, wings and tails under the
     // same type as their parent. Include all eight parts plus the dragon.
     const dragon = await observeDragon(action);
+    if (!dragon?.landing) {
+      landingTerrain = undefined;
+      landingSetupReported = false;
+    }
     const dragonFrame = dragon && { tick: player.gameTime, dragon };
     const dodge = shootWhileFlying ? dragonSweepDodge(player, lastDragonFrame, dragonFrame, fountain) : null;
     lastDragonFrame = dragonFrame;
@@ -456,7 +489,8 @@ export async function fightEndDragon(action, report, progress = {},
       }
       if (lastPerch !== dragon.perched) {
         lastPerch = dragon.perched;
-        await report('phase', { dragon: dragon.uuid, perched: dragon.perched, health: dragon.health });
+        if (lastPerch) perchNumber++;
+        await report('phase', { dragon: dragon.uuid, perched: dragon.perched, health: dragon.health, perch: perchNumber });
       }
     }
 
@@ -605,7 +639,7 @@ export async function fightEndDragon(action, report, progress = {},
         if (after?.uuid === dragon.uuid && after.health < dragon.health) {
           hits++;
           await report('strike', { dragon: dragon.uuid, before: dragon.health, after: after.health,
-            attackStrength: hit.attackStrength, hits });
+            attackStrength: hit.attackStrength, hits, method: 'melee', aimedPart: 'head', perch: perchNumber });
         }
         continue;
       }
@@ -625,6 +659,29 @@ export async function fightEndDragon(action, report, progress = {},
         approach.waiting ? 'surface' : 'elevation', rejected, undefined, undefined, 26);
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
+    }
+    if (dragon?.landing && readyForPerch) {
+      landingTerrain ??= await action('get_blocks', {
+        center: [fx, fountain[1] + 2, fz], size: [29, 11, 29], format: 'json',
+      });
+      const targets = landingSetupTargets(player, dragon, fountain, approachClouds, landingTerrain);
+      const here = feet(player);
+      if (targets.some(pos => String(pos) === String(here))) {
+        if (player.mainHand?.id !== weapon) await hold(action, weapon);
+        if (!landingSetupReported) {
+          const current = await observeDragon(action);
+          const standing = await action('observe');
+          if (current?.uuid === dragon.uuid && current.landing && standing?.onGround && !standing.inWater
+              && String(feet(standing)) === String(here)) {
+            await report('perch_setup', { dragon: dragon.uuid, perch: perchNumber + 1, position: here });
+            landingSetupReported = true;
+          }
+        }
+        await setTimeout(130);
+        continue;
+      }
+      if (targets.length && await stepOut(action, player, [], undefined, 'elevation', rejected,
+        undefined, undefined, 24, { volume: landingTerrain, exactTargets: targets, longDryRoute: true })) continue;
     }
     // After a melee opening, get clear of the fountain before committing to a full bow draw.
     const fountainRange = Math.hypot(player.position.x - fx - 0.5, player.position.z - fz - 0.5);
