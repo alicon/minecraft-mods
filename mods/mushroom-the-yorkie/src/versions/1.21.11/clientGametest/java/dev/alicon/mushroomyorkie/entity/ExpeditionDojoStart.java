@@ -1,7 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.JsonObject;
-import java.util.Random;
+import java.util.SplittableRandom;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
@@ -25,7 +25,7 @@ record ExpeditionDojoStart(long seed, int offset, int yaw, int time, String weat
 	}
 
 	private static int draw(long seed, String axis, int count) {
-		return new Random(seed ^ (long) axis.hashCode() * 0x9e3779b97f4a7c15L).nextInt(count);
+		return new SplittableRandom(seed ^ (long) axis.hashCode() * 0x9e3779b97f4a7c15L).nextInt(count);
 	}
 
 	void world(MinecraftServer server) {
