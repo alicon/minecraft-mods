@@ -33,6 +33,7 @@ import {
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
+import { createCompanionTether } from './expedition-companion-tether.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -189,6 +190,12 @@ let campaignSavedAt = 0;
 let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
+let lastRulesTravelObservation;
+const respectCompanionTether = createCompanionTether(
+  (name, args) => playerAction(name, args),
+  (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail),
+  recordPath,
+);
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -329,7 +336,14 @@ async function action(name, args = {}) {
 }
 
 async function runAction(name, args = {}) {
+  const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
+    && (name === 'go_to' || name === 'move');
+  if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (rulesTravel) {
+    await respectCompanionTether(lastPlayer, companion);
+    lastRulesTravelObservation = lastPlayer;
+  }
   let result = await playerAction(name, args);
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {

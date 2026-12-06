@@ -1,0 +1,106 @@
+import { performance } from 'node:perf_hooks';
+import { setTimeout } from 'node:timers/promises';
+
+const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const MAX_GAP = 12;
+const RESUME_GAP = 8;
+const WAIT_MS = 10_000;
+const SIGHT_WINDOW_TICKS = 60;
+
+function safeToWait(player) {
+  return player?.inWorld && !player.dead && !player.inWater && !player.onFire
+    && !player.screen && player.health >= 8
+    && !player.threats?.some(threat => threat.distance <= 8);
+}
+
+function following(dog) {
+  return dog?.health > 0 && dog.sitting === false && dog.sleeping === false;
+}
+
+function distanceTo(point, dog) {
+  return Math.hypot(point[0] + 0.5 - dog.pos[0], point[1] - dog.pos[1], point[2] + 0.5 - dog.pos[2]);
+}
+
+function backStep(trail, player, dog) {
+  const { x, y, z } = player.position;
+  return trail.findLast(([tx, ty, tz]) =>
+    Math.abs(ty - y) <= 1 && Math.hypot(tx + 0.5 - x, ty - y, tz + 0.5 - z) <= 6
+    && distanceTo([tx, ty, tz], dog) <= dog.distance - 1);
+}
+
+export function createCompanionTether(action, regroup, report, {
+  now = () => performance.now(), wait = setTimeout,
+} = {}) {
+  let context;
+  let recovering = false;
+
+  const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 32 }))
+    ?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+
+  async function beforeTravel(player, uuid) {
+    if (recovering || !player?.inWorld || !Number.isFinite(player.gameTime)) return;
+    if (context?.uuid !== uuid || context.dimension !== player.dimension || context.tick > player.gameTime) {
+      context = { uuid, dimension: player.dimension, tick: -Infinity, sightings: [], trail: [] };
+    }
+    if (player.gameTime - context.tick < 6) return;
+    context.tick = player.gameTime;
+    const dog = await findDog(uuid);
+    if (!following(dog)) {
+      context.sightings.length = 0;
+      context.trail.length = 0;
+      return;
+    }
+
+    const sameWindow = context.sightings.filter(({ tick }) => player.gameTime - tick <= SIGHT_WINDOW_TICKS);
+    const growing = sameWindow.some(({ gap }) => dog.distance - gap >= 2);
+    context.sightings = [...sameWindow, { tick: player.gameTime, gap: dog.distance }];
+    if (!player.onGround || !safeToWait(player)) return;
+    const point = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+    if (String(point) !== String(context.trail.at(-1))) context.trail = [...context.trail.slice(-31), point];
+    if (dog.distance <= MAX_GAP || !growing) return;
+
+    recovering = true;
+    try {
+      await catchUp(player, dog, context.trail);
+    } finally {
+      context.sightings.length = 0;
+      recovering = false;
+    }
+  }
+
+  async function catchUp(player, dog, trail) {
+    const uuid = dog.uuid;
+    const started = now();
+    report('companion_tether', { state: 'hold', dog: uuid, gap: dog.distance, gameTime: player.gameTime });
+    await action('stop');
+    const step = backStep(trail, player, dog);
+    if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
+
+    let lastPosition = dog.pos;
+    do {
+      const current = await action('observe');
+      if (!safeToWait(current) || current.dimension !== player.dimension) {
+        report('companion_tether', { state: 'yield', dog: uuid });
+        return;
+      }
+      const followingDog = await findDog(uuid);
+      if (followingDog) {
+        if (!following(followingDog)) return;
+        lastPosition = followingDog.pos;
+        if (followingDog.distance <= RESUME_GAP && Math.abs(current.position.y - followingDog.pos[1]) <= 3) {
+          report('companion_tether', { state: 'regrouped', dog: uuid, gap: followingDog.distance });
+          return;
+        }
+      }
+      const remaining = WAIT_MS - (now() - started);
+      if (remaining <= 0) break;
+      await wait(Math.min(500, remaining));
+    } while (true);
+
+    report('companion_tether', { state: 'return', dog: uuid });
+    const returned = await regroup(uuid, lastPosition, trail);
+    report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned.distance });
+  }
+
+  return beforeTravel;
+}
