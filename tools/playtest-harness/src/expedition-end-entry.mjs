@@ -1,8 +1,7 @@
-import { withScentTargets } from './expedition-scent-follow.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, lootRouteChest, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
+  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
@@ -289,15 +288,13 @@ export async function surveyPortalRoom(action, here, player) {
 
 export function findStrongholdPortalRoom(action, uuid, report = async () => {}, { surfaceFix } = {}) {
   const rejected = new Set();
-  return withScentTargets(['structure.mushroom_yorkie.stronghold_portal_room'], () =>
-    withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)));
+  return withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected, surfaceFix));
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   const visited = [];
   const rejectedWalls = new Set();
   const opened = new Map();
-  const checkedChests = new Set();
   let previousRoom;
   let knownRing;
   let lastSurvey;
@@ -335,10 +332,6 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const here = strongholdFeet(player);
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
-    const loot = await lootRouteChest(action, player, room.cells, checkedChests, 'stronghold');
-    if (loot?.chest) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'loot_chest',
-      chest: loot.chest, items: loot.items }));
-    if (loot?.moved) continue;
     let ring = findEndRing(room.cells, player.position);
     if (!ring && !knownRing && room.origin
         && (!lastSurvey || Math.max(...here.map((axis, index) => Math.abs(axis - lastSurvey[index]))) >= 16)) {

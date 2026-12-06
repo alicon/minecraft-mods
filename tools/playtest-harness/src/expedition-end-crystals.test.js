@@ -316,20 +316,24 @@ test('landing on the client one tick before a lethal server hit is not a recover
   assert.equal(await catchEndFall(action, airborne), false);
 });
 
-test('a cleared cage checks the native shot from each candidate height', async () => {
+test('a cleared cage can be shot from an alternate dry stance using current block observations', async () => {
   const { surveyedCrystalShot } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, position: { x: -18.5, y: 57, z: 70.5 } };
   const crystal = { uuid: 'guarded', pos: [-12.5, 83, 39.5] };
-  let blocked = false;
+  let blocks = [];
   const action = async (name, args) => {
-    assert.equal(name, 'can_reach');
-    assert.equal(args.item, 'minecraft:bow');
-    return blocked ? { status: 'blocked' } : { ok: true, flightTicks: 16 };
+    assert.equal(name, 'get_blocks');
+    assert.equal(args.format, 'json');
+    assert.ok(args.size[2] > 30);
+    return { cells: blocks, stats: { unloadedChunks: 0 } };
   };
   const available = await surveyedCrystalShot(action, player, crystal, [1, 1.5], new Set());
+  assert.ok(available?.aim);
   const next = await surveyedCrystalShot(action, player, crystal, [1, 1.5], new Set([available.key]));
+  assert.ok(next?.aim);
   assert.notEqual(next.key, available.key);
-  blocked = true;
+  blocks = Array.from({ length: 32 }, (_, index) => 57 + index).flatMap(y =>
+    [-18, -17, -16].map(x => ({ x, y, z: 63, b: 'minecraft:obsidian' })));
   assert.equal(await surveyedCrystalShot(action, player, crystal, [1, 1.5], new Set()), null);
 });
 

@@ -183,36 +183,5 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
 
 
-    def test_owner_mac_cutover_installs_the_tested_bridge_in_the_walking_profile(self):
-        revision, base = 'a' * 40, 'b' * 40
-        previous = {'enabled': True, 'exact_revision': base}
-        config = release.pool_config(self.home)
-        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
-        baritone = self.work / 'baritone.jar'
-        bridge = self.work / 'mc-agent-mcp.jar'
-        baritone.write_bytes(b'walking artifact')
-        bridge.write_bytes(b'canary bridge')
-        archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact package')
-        candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
-                     'artifact': archive.name, 'sha256': release.sha(archive)}
-        report = self.work / 'canary'
-        report.mkdir()
-        (report / 'campaign-launch').write_text('walk_driver=baritone\n')
-        (report / 'source-build.txt').write_text(
-            f'Revision {revision}\nBaritone 1.17.0 SHA-256 {release.sha(baritone)}\n')
-        (report / 'game.log').write_text('World loading finished\n')
-        (report / 'playtest.log').write_text('[time] Run | policy rules.\n[time] Result | Completed Survival.\n')
-        with patch.object(release.subprocess, 'run') as ancestry:
-            ancestry.return_value.returncode = 0
-            release.promote_mac_java(candidate, self.work, self.home, self.production, report, baritone,
-                                     owner_cutover='Owner approved the canary', native_bridge_jar=bridge)
-        expected = release.sha(bridge)
-        pin = release.load(config)['fleet_campaign_rollout']['mac']
-        self.assertEqual(pin['walking_profile']['bridge_sha256'], expected)
-        self.assertEqual(release.load(self.production)['native']['bridge_sha256'], expected)
-        self.assertEqual(release.sha(self.home / 'mac-runtime' / f'mc-agent-mcp-{expected}.jar'), expected)
-
-
 if __name__ == '__main__':
     unittest.main()

@@ -1,10 +1,10 @@
 diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
-index b690dba..a6e9f06 100644
+index facf76e..110c15e 100644
 --- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
 +++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
-@@ -39,0 +40 @@ import net.minecraft.world.phys.HitResult;
+@@ -38,0 +39 @@ import net.minecraft.world.phys.HitResult;
 +import net.minecraft.world.phys.Vec3;
-@@ -73 +74,6 @@ public final class Reflexes {
+@@ -72 +73,6 @@ public final class Reflexes {
 -	private static final int CHARGE_TICKS = 8;
 +	private static final int RANGED_LIMIT = 160;
 +	private static final int CHARGE_STALL = 20;
@@ -12,11 +12,11 @@ index b690dba..a6e9f06 100644
 +	private static final int AFTER_RANGED = 40;
 +	private static final Input HOLD_GROUND = new Input(false, false, false, false, false, false, false);
 +	private static final Input CHARGE_FORWARD = new Input(true, false, false, false, true, false, true);
-@@ -86 +92,2 @@ public final class Reflexes {
+@@ -85 +91,2 @@ public final class Reflexes {
 -	private static final float CHARGE_MIN_HEALTH = 8;
 +	private static final float CHARGE_MIN_HEALTH = 14;
 +	private static final float BREAK_OFF_HEALTH = 12;
-@@ -101 +108,6 @@ public final class Reflexes {
+@@ -100 +107,6 @@ public final class Reflexes {
 -	private int chargeCooldown;
 +	private int rangedTicks;
 +	private int rangedCooldown;
@@ -24,12 +24,12 @@ index b690dba..a6e9f06 100644
 +	private double closestRange;
 +	private boolean findingCover;
 +	private boolean triedRangedCover;
-@@ -135,0 +148,2 @@ public final class Reflexes {
+@@ -134,0 +147,2 @@ public final class Reflexes {
 +			chargingId = Integer.MIN_VALUE;
 +			rangedCooldown = 0;
-@@ -166 +179,0 @@ public final class Reflexes {
+@@ -165 +178,0 @@ public final class Reflexes {
 -		if (reactUnderPressure(mc, p, hostiles)) return;
-@@ -169,7 +182,6 @@ public final class Reflexes {
+@@ -168,7 +181,6 @@ public final class Reflexes {
 -
 -		if (settings.evadeCreepers) evadeCreepers(mc, p, hostiles);
 -		boolean meleeTarget = false;
@@ -43,9 +43,9 @@ index b690dba..a6e9f06 100644
 +		} else if (!respondToRangedThreat(mc, p, hostiles)) {
 +			if (reactUnderPressure(mc, p, hostiles)) return;
 +			if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) defend(mc, p, hostiles);
-@@ -231,0 +244 @@ public final class Reflexes {
+@@ -230,0 +243 @@ public final class Reflexes {
 +			if (e instanceof RangedAttackMob) t.addProperty("lineOfSight", p.hasLineOfSight(e));
-@@ -406,8 +419,6 @@ public final class Reflexes {
+@@ -404,8 +417,6 @@ public final class Reflexes {
 -	/**
 -	 * Archers out-range melee and win a standing fight; the vanilla answer is to close in.
 -	 * Sprint at the nearest visible ranged mob in short bursts; defend() hits it on arrival.
@@ -60,7 +60,7 @@ index b690dba..a6e9f06 100644
 +				|| !allowed("attack_entity", ToolCategory.INTERACTION)) {
 +			chargingId = Integer.MIN_VALUE;
 +			return false;
-@@ -415,12 +426,90 @@ public final class Reflexes {
+@@ -413,12 +424,90 @@ public final class Reflexes {
 -		if (p.getHealth() < CHARGE_MIN_HEALTH) return;
 -		for (Entity e : hostiles) {
 -			if (!(e instanceof RangedAttackMob) || e instanceof Creeper) continue;
@@ -123,7 +123,7 @@ index b690dba..a6e9f06 100644
 +			return retreatFromThreat(mc, p, target);
 +		}
 +		var reason = "committed to " + typeId(target);
-+		if (ReachTool.entity(p, target).ok()) {
++		if (p.isWithinEntityInteractionRange(target, 0) && p.hasLineOfSight(target)) {
 +			control.setHazardInput(mc, HOLD_GROUND, reason);
 +			defend(mc, p, List.of(target));
 +		} else {
@@ -163,9 +163,9 @@ index b690dba..a6e9f06 100644
 +				cover = step;
 +				bestDistance = distance;
 +				break;
-@@ -428,3 +516,0 @@ public final class Reflexes {
+@@ -426,3 +514,0 @@ public final class Reflexes {
 -			combatTicks = COMBAT_LINGER_TICKS;
 -			chargeCooldown = CHARGE_TICKS;
 -			return;
-@@ -431,0 +518 @@ public final class Reflexes {
+@@ -429,0 +516 @@ public final class Reflexes {
 +		return cover;

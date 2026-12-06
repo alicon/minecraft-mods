@@ -16,7 +16,7 @@ from datetime import datetime
 WINDOW = 60            # seconds of recent play the signals look at
 DEEP_AT = 0.7          # stress at which the slow brain is called in
 ROUTINE = {'observe', 'get_blocks', 'scan_blocks', 'get_entities', 'get_inventory', 'get_container', 'look',
-           'select_slot', 'set_reflexes', 'can_reach'}  # aiming and checking are muscle memory, not a stuck loop
+           'select_slot', 'set_reflexes'}  # aiming and checking are muscle memory, not a stuck loop
 PRODUCTIVE = {'craft', 'interact_entity', 'transfer_items', 'smelt', 'equip', 'sleep', 'eat'}
 
 
@@ -166,11 +166,6 @@ def level(rows, now):
     failures = sum(1 for r in recent if failed(r))
     if failures >= 4:
         signals[f'{failures} failed actions'] = min(0.8, 0.15 * failures)
-
-    bumps = {row['felt'] for row in recent if isinstance(row.get('felt'), str)
-             and row['felt'].startswith('target line hit terrain')}
-    if bumps:
-        signals['target line blocked'] = min(0.5, 0.2 * len(bumps))
 
     repeats = Counter((r.get('action'), json.dumps(r.get('args'), sort_keys=True)) for r in recent
                       if r.get('action') not in ROUTINE)

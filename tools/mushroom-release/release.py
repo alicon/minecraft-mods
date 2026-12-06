@@ -236,16 +236,12 @@ def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha2
     return {'run': report.name, 'verified_at': timestamp()}
 
 
-def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *,
-                     owner_cutover=None, native_bridge_jar=None):
+def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *, owner_cutover=None):
     return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar,
-                        owner_cutover=owner_cutover, native_bridge_jar=native_bridge_jar)
+                        owner_cutover=owner_cutover)
 
 
-def promote_java(candidate, work, qa_home, production_path, report, lane, *,
-                 baritone_jar=None, owner_cutover=None, native_bridge_jar=None):
-    if native_bridge_jar is not None and (lane != 'mac' or owner_cutover is None or baritone_jar is None):
-        raise ValueError('An explicit native bridge is supported for a Mac owner cutover with Baritone.')
+def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None, owner_cutover=None):
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
@@ -270,9 +266,6 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise RuntimeError('The native package changed after staging.')
         walking_profile = {}
         selected_digest = sha(baritone_jar) if owner_cutover and baritone_jar else None
-        prepared = gate_receipt.get('prepared_ladder')
-        if prepared and lane == 'linux':
-            selected_digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
         if selected_digest:
             walking_profile = {'driver': 'baritone', 'baritone_sha256': selected_digest}
         if lane == 'mac':
@@ -281,20 +274,14 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                 digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
                 if baritone_jar is None or not digest or sha(baritone_jar) != digest:
                     raise RuntimeError('The exact Baritone artifact from the gate is required.')
-                private = qa_home / 'bench/held-out/mac'
-                if prepared:
-                    private /= f"prepared-v{prepared['version']}"
-                manifest = prepared.get('manifest', 'roster.json') if prepared else 'roster.json'
-                if not re.fullmatch(r'roster(?:-[a-f0-9]{16})?\.json', manifest):
-                    raise RuntimeError('Invalid prepared gate roster name')
-                roster = private / manifest
+                roster = qa_home / 'bench/held-out/mac/roster.json'
                 if not roster.is_file() or (gate_receipt.get('held_out') or {}).get('verdict') != 'PASS':
                     raise RuntimeError('The promoted walking profile requires the measured private PASS.')
                 bridge = gate_receipt['bridge_sha256']
                 walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
             elif baritone_jar is not None and not selected_digest:
                 raise RuntimeError('The gate did not authorize a Baritone walk driver.')
-            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover or prepared else 'fleet-hybrid',
+            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover else 'fleet-hybrid',
                                          baritone_sha256=walking_profile.get('baritone_sha256'))
             if walking_profile:
                 digest = walking_profile['baritone_sha256']
@@ -303,15 +290,6 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                     atomic(native_jar, baritone_jar.read_bytes())
                 if sha(native_jar) != digest:
                     raise RuntimeError('The installed Baritone artifact differs from the winning receipt.')
-            if native_bridge_jar is not None:
-                bridge = sha(native_bridge_jar)
-                installed_bridge = qa_home / 'mac-runtime' / f'mc-agent-mcp-{bridge}.jar'
-                if not installed_bridge.exists():
-                    atomic(installed_bridge, native_bridge_jar.read_bytes())
-                if sha(installed_bridge) != bridge:
-                    raise RuntimeError('The installed bridge differs from the native canary artifact.')
-                walking_profile['bridge_sha256'] = bridge
-                evidence['bridge_sha256'] = bridge
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:
                 raise RuntimeError('A different archive already uses the candidate name.')
@@ -451,9 +429,6 @@ def main():
         java.add_argument('--native-report', type=Path, required=True)
         java.add_argument('--owner-cutover', metavar='REASON', help='record explicit owner approval for a native-verified cutover')
         java.add_argument('--baritone-jar', type=Path)
-        if lane == 'mac':
-            java.add_argument('--native-bridge-jar', type=Path,
-                              help='exact bridge used by the Mac owner canary')
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -507,7 +482,7 @@ def main():
                 raise
         elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
             promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar,
-                             owner_cutover=args.owner_cutover, native_bridge_jar=args.native_bridge_jar)
+                             owner_cutover=args.owner_cutover)
             candidate['status'] = 'live'
         elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
               and candidate['status'] == 'awaiting-native-canary'):

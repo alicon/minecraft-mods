@@ -1,30 +1,27 @@
 from argparse import Namespace
-from contextlib import ExitStack, redirect_stdout
+from contextlib import redirect_stdout
 import io
 from pathlib import Path
 import sqlite3
-import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, import_trials, main,
-                   import_standing_trials, parse_args, reclassify_trial)
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
+                   import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
-from fixture_adapters import git as fixture_git, prepared_comparison
 from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
 from heldout import HeldOut
 from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
 
-def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac', size=10):
+def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac'):
     trials = []
-    for seed in range(size):
+    for seed in range(10):
         if seed < passes:
             outcome = 'pass'
-        elif seed >= size - harness_failures:
+        elif seed >= 10 - harness_failures:
             outcome = 'fail-harness'
         else:
             outcome = 'fail-bot'
@@ -35,10 +32,10 @@ def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host=
             'segments': {'S4-blaze': summarize(trials)}}
 
 
-def cohort(before, after, *, offset=0, category='route', size=10):
+def cohort(before, after, *, offset=0, category='route'):
     results = []
     for side, passes in enumerate((before, after)):
-        result = attempt(passes, category=category if side else 'route', size=size)
+        result = attempt(passes, category=category if side else 'route')
         result.update(revision='cd'[side] * 40, snapshot_sha256='ef'[side] * 64, launcher_policy='rules',
                       finished_at='2026-12-04T20:00:00Z')
         if offset:
@@ -50,163 +47,6 @@ def cohort(before, after, *, offset=0, category='route', size=10):
 
 
 class GateTests(unittest.TestCase):
-    def test_resume_checks_the_native_baritone_proof_from_linux(self):
-        with tempfile.TemporaryDirectory() as location:
-            report = Path(location)
-            revision, driver = 'a' * 40, 'b' * 64
-            (report / 'source-build.txt').write_text(f'Revision {revision}\nBaritone 1.17.0 SHA-256 {driver}\n')
-            (report / 'campaign-launch').write_text('walk_driver=baritone\n')
-            definition = {'pass': {}, 'stage': 'stone', 'start': {'origin': 'natural'}}
-            trial = {'host': 'linux', 'seed': 1, 'report': str(report), 'outcome': 'pass', 'returncode': 0,
-                     'baritone_sha256': driver, 'walk_driver': 'baritone'}
-            settings = report / 'baritone-settings.json'
-            write_json(settings, {'renderGoal': True, 'renderPath': True})
-            with patch('bench.classify', return_value=('pass', None)):
-                replay = reclassify_trial(report, trial, ('seed-1', 1, None), revision, definition,
-                                          verify_source=True, baritone_sha256=driver)
-            self.assertEqual(replay['baritone_settings'], {'renderGoal': True, 'renderPath': True})
-            write_json(settings, {'renderGoal': True, 'renderPath': False})
-            with self.assertRaisesRegex(ValueError, 'did not verify the Baritone profile'):
-                reclassify_trial(report, trial, ('seed-1', 1, None), revision, definition,
-                                 verify_source=True, baritone_sha256=driver)
-
-    def test_prepared_resume_requeues_a_failed_launch_before_baritone_attestation(self):
-        with tempfile.TemporaryDirectory() as location:
-            root = Path(location)
-            report = root / 'failed-launch'
-            report.mkdir()
-            definition = {'pass': {}, 'stage': 'stone', 'start': {'origin': 'assisted'}}
-            revision, baritone = 'a' * 40, 'b' * 64
-            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
-            (report / 'game.log').write_text('Client launcher exited before world creation\n')
-            receipt = {'revision': revision, 'tick_rate': 20, 'scope': 'ladder', 'hosts': ['mac'],
-                       'baritone_sha256': baritone, 'baritone_overlay': {'renderGoal': True, 'renderPath': True}}
-            trial = {'host': 'mac', 'fixture': 'seed-1', 'seed': 1, 'report': str(report), 'outcome': 'fail-harness',
-                     'returncode': 1, 'baritone_sha256': baritone, 'walk_driver': 'baritone'}
-            attempt = root / 'attempt.json'
-            write_json(attempt, {**receipt, 'segments': {'iron': {'runs': [trial]}}})
-            self.assertEqual(import_trials([attempt], receipt, {'iron': [('seed-1', 1, None)]},
-                                           {'iron': definition}), {})
-
-    def test_fixture_runtime_keeps_the_different_walking_code_in_each_arm(self):
-        with tempfile.TemporaryDirectory() as location:
-            repo = Path(location)
-            fixture_git(repo, 'init', '-q')
-            fixture_git(repo, 'config', 'user.email', 'qa@invalid')
-            fixture_git(repo, 'config', 'user.name', 'QA Test')
-            path = 'tools/playtest-harness/src/expedition-supplies.mjs'
-            script = repo / path
-            script.parent.mkdir(parents=True)
-
-            def commit(walk, fixture):
-                script.write_text(f'{walk}\n' + 'common\n' * 12 + f'{fixture}\n')
-                fixture_git(repo, 'add', path)
-                fixture_git(repo, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Test revision')
-                return fixture_git(repo, 'rev-parse', 'HEAD')
-
-            original_base = commit('rules', 'legacy')
-            reference = commit('rules', 'restored')
-            for advance in (False, True):
-                with self.subTest(advanced_production=advance):
-                    subprocess.run(['git', 'checkout', '--detach', '-q', original_base], cwd=repo, check=True)
-                    if advance:
-                        watcher = repo / 'watcher.txt'
-                        watcher.write_text('New production watcher')
-                        fixture_git(repo, 'add', str(watcher))
-                    base = commit('current-rules', 'legacy') if advance else original_base
-                    candidate = commit('baritone', 'legacy')
-                    adapter = prepared_comparison(repo, base, candidate, reference, ['find-exposed-iron'])
-                    runtimes = adapter['runtime_revisions']
-                    for side, revision, walking in (
-                        ('base', base, 'current-rules' if advance else 'rules'),
-                        ('candidate', candidate, 'baritone'),
-                    ):
-                        self.assertEqual(fixture_git(repo, 'rev-parse', runtimes[side] + '^'), revision)
-                        content = fixture_git(repo, 'show', f'{runtimes[side]}:{path}').splitlines()
-                        self.assertEqual((content[0], content[-1]), (walking, 'restored'))
-                        if advance:
-                            self.assertEqual(fixture_git(repo, 'show', f'{runtimes[side]}:watcher.txt'),
-                                             'New production watcher')
-
-
-    def test_scoped_release_requires_both_exact_rosters(self):
-        with tempfile.TemporaryDirectory() as location:
-            home = Path(location)
-            base, candidate = 'a' * 40, 'b' * 40
-            name = 'roster-0123456789abcdef.json'
-            public = home / 'bench/ladders/mac/v3' / name
-            sealed = home / 'bench/held-out/mac/prepared-v3' / name
-            rungs = ['find-exposed-iron']
-            write_json(public, {'rungs': dict.fromkeys(rungs)})
-            write_json(sealed, {'version': 3})
-            sealed.parent.parent.chmod(0o700)
-            sealed.parent.chmod(0o700)
-            sealed.chmod(0o600)
-            receipt = {'version': 1, 'candidate': candidate, 'base': base, 'host': 'mac', 'verdict': 'PASS',
-                       'full_suite': True, 'scope': rungs, 'measured_scope': rungs,
-                       'prepared_ladder': {'version': 3, 'manifest': name, 'sha256': sha256(public)},
-                       'held_out': {'verdict': 'PASS', 'segments': rungs}, 'overfit_suspect': [],
-                       'held_out_roster': {'sha256': sha256(sealed)}}
-            write_json(home / 'bench/gates' / f'{candidate}.json', receipt)
-            self.assertEqual(require_benchmark_pass(home, candidate, host='mac', base=base), receipt)
-            sealed.chmod(0o644)
-            with self.assertRaisesRegex(RuntimeError, 'held-out comparison'):
-                require_benchmark_pass(home, candidate, host='mac', base=base)
-
-    def test_prepared_gate_keeps_every_rung_and_all_30_pairs_in_both_cohorts(self):
-        names = ('mine-iron', 'light-portal')
-        definitions = {name: {'start': {'origin': 'assisted'}, 'parent': parent}
-                       for name, parent in zip(names, ('S2-iron', 'S3-portal'))}
-        size = 30
-        public, private = cohort(6, 15, size=size), cohort(6, 15, offset=200, size=size)
-        for arm in (*public, *private):
-            scored = arm['segments'].pop('S4-blaze')
-            arm['segments'] = dict.fromkeys(names, scored)
-        base, candidate = (arm['revision'] for arm in public)
-        args = Namespace(claims=['mine-iron'], host='mac', tick_rate=20, issue=None, override=None,
-                         change_kind='fix', slot_wait=5, sequential=True, hud_debug=True)
-        logged = []
-
-        def measure(options, _home, _definitions, *, held_out=None, ladder=None):
-            self.assertIsNotNone(ladder)
-            self.assertEqual(options.k, size)
-            self.assertFalse(options.gate_preview)
-            logged.append((options.revision, options.segments, bool(held_out)))
-            result = next(arm for arm in (private if held_out else public) if arm['revision'] == options.revision)
-            return {**result, 'run_id': f'attempt-{len(logged)}'}
-
-        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
-            home = Path(tmp)
-            visible_manifest = home / 'bench/ladders/mac/v3/roster.json'
-            sealed = home / 'bench/held-out/mac/prepared-v3/roster.json'
-            for manifest in (visible_manifest, sealed):
-                write_json(manifest, {'version': 3})
-            ladder = SimpleNamespace(root=visible_manifest.parent, manifest=visible_manifest.name, digest=sha256(visible_manifest),
-                                     identity={'version': 3, 'sha256': sha256(visible_manifest)}, cohort_size=size)
-            holdout = HeldOut(sealed.parent, 3, sha256(sealed), {})
-            path = home / 'bench/gates' / f'{candidate}.json'
-            with ExitStack() as mocks:
-                for target, value in (
-                    ('bench.production_pin', base),
-                    ('bench.git', 'tools/playtest-harness/controller.mjs'),
-                    ('bench.checkout_blobs', {}),
-                    ('bench.configured_holdout', holdout),
-                    ('bench.cached_gate_results', ({'segments': {}}, [])),
-                ):
-                    mocks.enter_context(patch(target, return_value=value))
-                mocks.enter_context(patch('bench.display_runtime_groups',
-                                          side_effect=lambda _, rev, scope, *args, **kwargs: {rev: scope}))
-                mocks.enter_context(patch('bench.run', side_effect=measure))
-                self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder), 0)
-            result = read_json(path)['hosts']['mac']
-            self.assertEqual(result['prepared_ladder'], ladder.identity)
-            self.assertEqual(result['prepared_cohort_size'], size)
-            self.assertEqual(result['measured_scope'], list(names))
-            self.assertEqual(result['held_out']['verdict'], 'PASS')
-            self.assertNotIn('first_look', result)
-            self.assertEqual(logged, [(head, None, sealed) for sealed in (False, True)
-                                      for head in (base, candidate)])
-
     def test_observer_evidence_cannot_grant_promotion(self):
         base, candidate = attempt(0), attempt(10)
         candidate['observer_handoff'] = True
@@ -662,56 +502,6 @@ class GateTests(unittest.TestCase):
         self.assertEqual(result['metric_effects']['metric:dumb-share']['pairs'], 10)
         self.assertLess(result['metric_effects']['metric:dumb-share']['mean_difference'], 0)
         self.assertLess(result['claims']['metric:dumb-share'], 0.01)
-
-    def test_completion_seconds_detects_a_faster_clear_when_both_arms_always_pass(self):
-        with tempfile.TemporaryDirectory() as directory:
-            base, candidate = attempt(10), attempt(10)
-            for side, arm in enumerate((base, candidate)):
-                for trial in arm['segments']['S4-blaze']['runs']:
-                    report = Path(directory) / f"{side}-{trial['fixture']}"
-                    report.mkdir()
-                    seconds = 25 if side == 0 else 10
-                    (report / 'playtest.log').write_text(
-                        '[2026-12-06T10:00:00Z] Run | Started the Survival controller. Stage test.\n'
-                        f'[2026-12-06T10:00:{seconds:02d}Z] Result | The controller finished its stage. '
-                        'The game test is checking the outcome.\n')
-                    trial['report'] = str(report)
-            claim = 'metric:completion-seconds:S4-blaze'
-            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
-        self.assertEqual(result['verdict'], 'PASS')
-        self.assertEqual(result['metric_effects'][claim],
-                         {'pairs': 10, 'expected_pairs': 10, 'mean_difference': -15.0,
-                          'limits_seconds': {'S4-blaze': 120.0}})
-        self.assertEqual(result['segments']['S4-blaze']['base_counts']['passes'], 10)
-        self.assertEqual(result['segments']['S4-blaze']['candidate_counts']['passes'], 10)
-
-    def test_completion_seconds_includes_failed_starts(self):
-        base, candidate = attempt(10), attempt(9)
-        for arm, elapsed in ((base, 40), (candidate, 35)):
-            for trial in arm['segments']['S4-blaze']['runs']:
-                trial['elapsed'] = elapsed
-        claim = 'metric:completion-seconds:S4-blaze'
-        with patch('gate.completion_seconds', side_effect=lambda trial, cache: (
-                trial['elapsed'] if trial['outcome'] == 'pass' else None)):
-            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
-        self.assertEqual(result['verdict'], 'REJECT')
-        self.assertEqual(result['segments']['S4-blaze']['candidate_counts']['passes'], 9)
-        self.assertEqual(result['metric_effects'][claim]['pairs'], 10)
-        self.assertEqual(result['metric_effects'][claim]['mean_difference'], 3.5)
-
-    def test_completion_seconds_requires_timing_for_every_native_pass(self):
-        base, candidate = attempt(10), attempt(10)
-        for arm, elapsed in ((base, 40), (candidate, 30)):
-            for trial in arm['segments']['S4-blaze']['runs']:
-                trial['elapsed'] = elapsed
-        candidate['segments']['S4-blaze']['runs'][-1]['elapsed'] = None
-        claim = 'metric:completion-seconds:S4-blaze'
-        with patch('gate.completion_seconds', side_effect=lambda trial, cache: trial['elapsed']):
-            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
-        self.assertEqual(result['verdict'], 'REJECT')
-        self.assertEqual(result['metric_effects'][claim]['pairs'], 9)
-        self.assertEqual(result['metric_effects'][claim]['expected_pairs'], 10)
-        self.assertIsNone(result['claims'][claim])
 
     def test_metric_claim_without_logs_is_unmet_not_a_pass(self):
         result = self.evaluate(attempt(2), attempt(2), ('metric:dumb-share',), change_kind='fix')

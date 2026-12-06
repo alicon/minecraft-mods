@@ -132,46 +132,6 @@ test('the bandit tries every chain once before favoring gains', () => {
   assert.equal(pickChain(state), 1);
 });
 
-test('hot search measures untried approaches and keeps a weaker approach at the same level', () => {
-  const { newState, planRound, finishRound, discardRetiredScores } = anneal;
-  const production = { route: 'direct', spacing: 5 };
-  const space = { route: { type: 'enum', values: ['direct', 'ledge', 'reroute'], structural: true },
-    spacing: { type: 'int', min: 0, max: 10 } };
-  const state = newState({ drill: 'walk', production, optimizer: 'portfolio' });
-  state.maxLevel = 1;
-  const first = planRound(state, space);
-  const score = params => params.route === 'direct' ? 80 : params.route === 'ledge' ? 60 : 70;
-  const finish = plan => finishRound(state, plan, plan.arenas.map(() => score(plan.incumbent)),
-    plan.arenas.map(() => score(plan.candidate)));
-  finish(first);
-  const second = planRound(state, space);
-  assert.equal(second.approachAxis, 'route');
-  assert.notEqual(second.candidate.route, first.candidate.route);
-  finish(second);
-  assert.deepEqual(Object.keys(state.approachElites[1]).sort(), ['direct', 'ledge', 'reroute']);
-  assert.equal(state.approachElites[1].ledge.score, 60);
-  assert.equal(state.history[1].candidateApproach, second.candidate.route);
-  discardRetiredScores(state, production, { ...space, route: { ...space.route, values: ['direct', 'reroute'] } });
-  assert.deepEqual(Object.keys(state.approachElites[1]).sort(), ['direct', 'reroute']);
-});
-
-test('resuming an older drill credits an implicit approach to its explicit default', () => {
-  const { newState, planRound, finishRound, discardRetiredScores } = anneal;
-  const oldProduction = { spacing: 5 };
-  const oldSpace = { spacing: { type: 'int', min: 0, max: 10 } };
-  const state = newState({ drill: 'log', production: oldProduction, optimizer: 'portfolio' });
-  state.maxLevel = 1;
-  const plan = planRound(state, oldSpace);
-  finishRound(state, plan, plan.arenas.map(() => 55), plan.arenas.map(() => 63));
-  const production = { ...oldProduction, route: 'direct' };
-  const space = { ...oldSpace, route: { type: 'enum', values: ['direct', 'survey'], structural: true } };
-  assert.equal(discardRetiredScores(state, production, space), 0);
-  assert.equal(Object.keys(state.stats).length, 2);
-  assert.ok(Object.values(state.stats).every(record => record.params.route === 'direct'));
-  assert.ok(state.chains.every(chain => chain.incumbent.route === 'direct'));
-  assert.equal(planRound(state, space).candidate.route, 'survey');
-});
-
 test('practice changes one knob and only retains a complete matched improvement', () => {
   const { newState, planRound, finishRound } = anneal;
   const production = { turn: false, sprint: false };

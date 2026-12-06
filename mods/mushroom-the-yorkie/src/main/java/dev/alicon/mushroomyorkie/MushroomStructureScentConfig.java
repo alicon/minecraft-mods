@@ -35,12 +35,7 @@ public record MushroomStructureScentConfig(
 			"swamp_hut",
 			"ruined_portal"
 	);
-	private static final List<String> FORTRESS_DEFAULT_TARGETS = Stream.concat(LEGACY_DEFAULT_TARGETS.stream(), Stream.of("fortress")).toList();
-	static final List<String> DEFAULT_TARGETS = Stream.concat(FORTRESS_DEFAULT_TARGETS.stream(), Stream.of(
-			"stronghold", "stronghold_portal_room", "ancient_city", "mineshaft", "desert_pyramid", "jungle_temple",
-			"shipwreck", "buried_treasure", "trail_ruins", "ocean_ruin", "ocean_monument", "igloo", "trial_chambers",
-			"bastion_remnant", "nether_fossil", "end_city"
-	)).toList();
+	static final List<String> DEFAULT_TARGETS = Stream.concat(LEGACY_DEFAULT_TARGETS.stream(), Stream.of("fortress")).toList();
 	private static final Set<String> SUPPORTED_TARGETS = Set.copyOf(DEFAULT_TARGETS);
 
 	public MushroomStructureScentConfig {
@@ -80,7 +75,7 @@ public record MushroomStructureScentConfig(
 	}
 
 	private static List<String> supportedTargets(List<String> targets) {
-		if (targets == null || targets.isEmpty() || targets.equals(LEGACY_DEFAULT_TARGETS) || targets.equals(FORTRESS_DEFAULT_TARGETS)) {
+		if (targets == null || targets.isEmpty() || targets.equals(LEGACY_DEFAULT_TARGETS)) {
 			return DEFAULT_TARGETS;
 		}
 

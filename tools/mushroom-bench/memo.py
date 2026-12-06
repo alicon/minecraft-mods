@@ -252,7 +252,6 @@ def ladder_facts(qa_home, host, pin, at, core_score):
     try:
         roster = available_roster(qa_home, host, core)
         if roster:
-            _, rungs = rung_specs(core, roster.version)
             bridge = core_score['cohort'][3] if core_score['cohort'] else None
             measured = baseline_scores(roster, pin, at, bridge=bridge)
             calibration_revision = roster.calibration_revision

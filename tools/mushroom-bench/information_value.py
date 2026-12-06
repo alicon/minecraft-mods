@@ -101,7 +101,7 @@ def end_entry_spot_check_ready(db, lane, at):
 
 def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=None, priority=None):
     """Check the policy and account for the run before committing a slot."""
-    if intent not in ('routine', 'heartbeat', 'soak', 'gate', 'rung', 'rung-maintenance'):
+    if intent not in ('routine', 'heartbeat', 'soak', 'gate'):
         raise ValueError('Unknown QA run intent')
     if intent in ('soak', 'gate'):
         if not isinstance(purpose, str) or not purpose.strip() or type(budget) is not int or budget < 1:

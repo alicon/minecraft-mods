@@ -10,9 +10,6 @@ const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 const CREEPER_APPROACH_RADIUS = 8;
-const CREEPER_DANGER = 4;
-const creeperRetreats = new WeakMap();
-const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const SOLID_QUARRY_ROCK = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|cobblestone|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore)$/;
 const ADJACENT_CELLS = [-1, 0, 1].flatMap(x =>
   [-1, 0, 1].flatMap(y => [-1, 0, 1].filter(z => x || y || z).map(z => [x, y, z])));
@@ -31,7 +28,7 @@ function shouldIntercept(entity, dog, engaging = false) {
   return dog.distance <= 12 && gap <= 3 && heightGap <= 1.25;
 }
 
-export async function defendCompanion(action, player, dogUuid, record = () => {}) {
+export async function defendCompanion(action, player, dogUuid) {
   const snapshot = await action('get_entities', { radius: 24, max: 128 });
   let dog = snapshot?.entities.find(entity => entity.type === DOG && entity.uuid === dogUuid);
   if (!dog) return false;
@@ -41,13 +38,14 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
   let threats = snapshot.entities.filter(threatensDog);
   const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper'
-    && (entity.distance <= CREEPER_DANGER || distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
+    && (distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
     .sort((a, b) => a.distance - b.distance);
   for (const creeper of nearbyCreepers) {
     if (!injured && await quarryRockBlocksApproach(action, player, dog, creeper)) continue;
-    return avoidCreeper(action, player, creeper, record);
+    await action('stop', { closeScreen: Boolean(player.screen) });
+    await retreat(action, player, creeper);
+    return true;
   }
-  creeperRetreats.delete(action);
   let attacker = threats.filter(entity => shouldIntercept(entity, dog))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
@@ -76,7 +74,14 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       && entity.distance <= 4.25 && shouldIntercept(entity, nearbyDog, true));
     if (!attacker) return true;
   }
-  await equipSword(action);
+  const inventory = await action('get_inventory');
+  const sword = SWORDS.map(id => inventory?.slots.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
+  if (sword) {
+    if (sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
+  } else {
+    const packedSword = SWORDS.find(id => inventory?.slots.some(stack => stack.id === id));
+    if (packedSword) await hold(action, packedSword);
+  }
   let aimed = await aimAtAttacker(action, attacker.id);
   const obstruction = aimed?.crosshair;
   if (obstruction?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(obstruction.block ?? '')
@@ -159,81 +164,14 @@ async function approach(action, attacker, dogPosition) {
   if (waypoint) await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
 }
 
-async function equipSword(action) {
-  const inventory = await action('get_inventory');
-  const sword = SWORDS.map(id => inventory?.slots.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
-  if (sword) {
-    if (sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
-    return;
-  }
-  const packedSword = SWORDS.find(id => inventory?.slots.some(stack => stack.id === id));
-  if (packedSword) await hold(action, packedSword);
-}
-
-function movementHeld(player) {
-  return player.agent?.moveTicksLeft > 0 || player.agent?.coverRetreat?.state === 'retreating';
-}
-
-async function avoidCreeper(action, player, creeper, record) {
-  // stop and new movement commands both clear the native flee input.
-  if (movementHeld(player)) {
-    creeperRetreats.delete(action);
-    return true;
-  }
-  const previous = creeperRetreats.get(action);
-  const failures = (previous?.id === creeper.id ? previous.failures : 0) + 1;
-  const urgent = creeper.distance <= CREEPER_DANGER;
-  const escaped = await retreat(action, player, creeper, urgent || failures >= 3);
-  if (escaped) {
-    creeperRetreats.delete(action);
-    return true;
-  }
-
-  creeperRetreats.set(action, { id: creeper.id, failures });
-  record('companion_retreat', { outcome: 'no_escape_step', threat: creeper.id, gap: creeper.distance, failures });
-  if (!urgent) return false;
-
-  // Striking is the last option when the player has no safe step and the creeper
-  // is in melee reach. Leave cooldown and line of sight to the native tool.
-  if (!player.screen && creeper.distance <= 3 && player.attackStrength >= 0.88) {
-    await equipSword(action);
-    if (await action('look', { entityId: creeper.id })) {
-      const strike = await action('attack_entity', { entityId: creeper.id });
-      if (Number.isFinite(strike?.attackStrength)) {
-        record('companion_retreat', { outcome: 'knockback_attempt', threat: creeper.id });
-      }
-    }
-  }
-  return true;
-}
-
-async function retreat(action, player, threat, trySprint = false) {
-  const from = [player.position.x, player.position.y, player.position.z];
-  const start = from.map(Math.floor);
-  const [dx, , dz] = from.map((axis, index) => axis - threat.pos[index]);
+async function retreat(action, player, threat) {
+  const { x, y, z } = player.position;
+  const start = [x, y, z].map(Math.floor);
+  const [dx, , dz] = [x, y, z].map((axis, index) => axis - threat.pos[index]);
   const goal = [start[0] + Math.sign(dx) * 6, start[1], start[2] + Math.sign(dz) * 6];
   const local = await action('get_blocks', { center: start, size: [15, 7, 15], format: 'json' });
-  if (!local?.cells || local.stats?.unloadedChunks) return false;
-  const gap = distance(from, threat.pos);
-  const farther = ([x, y, z]) => distance([x + 0.5, y, z + 0.5], threat.pos) > gap + 0.1;
-  const waypoint = dryWaypoint(local.cells, start, [start], goal, undefined, new Set(), threat.pos);
-  if (waypoint && farther(waypoint)) {
-    if (player.screen) await action('stop', { closeScreen: true });
-    const walked = await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
-    if (walked?.arrived || (walked?.position && distance(walked.position, threat.pos) > gap + 0.25)) return true;
-    // An interrupted move may already have yielded to the client reflex.
-    if (walked?.reason?.startsWith('interrupted:')) return true;
-    if (walked?.position && distance(walked.position, from) > 0.3) return false;
+  const waypoint = local && dryWaypoint(local.cells, start, [start], goal, undefined, new Set(), threat.pos);
+  if (waypoint && distance(waypoint, threat.pos) > distance(start, threat.pos)) {
+    await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
   }
-  if (!trySprint || !player.onGround) return false;
-  const exits = CARDINAL.flatMap(([x, z]) => [0, -1, -2].map(drop =>
-    [start[0] + x, start[1] + drop, start[2] + z])).filter(farther);
-  const step = dryWaypoint(local.cells, start, [], undefined, undefined, new Set(), threat.pos, exits,
-    { allowTwoBlockDrop: true });
-  if (!step) return false;
-  if (player.screen && !waypoint) await action('stop', { closeScreen: true });
-  const yaw = Math.atan2(from[0] - step[0] - 0.5, step[2] + 0.5 - from[2]) * 180 / Math.PI;
-  const sprinted = await action('move', { yaw, forward: true, sprint: true, ticks: 6 });
-  return Boolean(sprinted?.interrupted || (sprinted?.player?.position
-    && distance(sprinted.player.position, threat.pos) > gap + 0.25));
 }

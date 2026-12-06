@@ -72,7 +72,7 @@ def main():
         raise RuntimeError('The current incident agent is still finishing its work.')
     for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'incidents.py', 'supervisor.py',
                  'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py', 'windows_feeding.py',
-                 'application.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py', 'steward.py'):
+                 'application.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
     with tempfile.TemporaryDirectory(dir=home) as directory:
         executable = Path(directory) / 'quit-background-java'

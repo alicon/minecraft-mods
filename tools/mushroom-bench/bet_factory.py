@@ -1,7 +1,6 @@
 """Build queued experiments in short-lived Codex worktrees and submit exact gates."""
 
 import argparse
-import json
 from contextlib import suppress
 from pathlib import Path
 import os
@@ -37,33 +36,22 @@ def git(repo, *args):
     return command(repo, 'git', *args, capture=True)
 
 
-def assign(db, pins, limits, *, held_out_ready=None, scoped_pins=None):
-    scoped_pins = scoped_pins or {}
-    known = {**pins, **scoped_pins}
+def assign(db, pins, limits, *, held_out_ready=None):
     inventory = bet_queue.inventory(db)
     working = [row for row in inventory if row['state'] in ('building', 'gating')
                or row['state'] == 'passed' and (held_out_ready is None or row['lane'] in held_out_ready)]
     busy = {row['lane'] for row in working}
-    pending = [row for row in inventory if row['state'] == 'queued']
-    for lane in ('mac', 'linux'):
-        if not limits.get(lane, 0) or not known.get(lane) or lane in busy or len(working) >= CAP:
-            continue
-        candidates = [row for row in pending if (
-            row['offer_base'] == scoped_pins.get(lane) and row['offer_lane'] == lane
-            if row['offer_lane'] else lane in pins)]
-        if not candidates:
-            continue
-        job = min(candidates, key=lambda row: (
-            row['offer_lane'] is None, -(row['offer_effect'] or 0),
-            row['novelty'] != 'structural', row['issue']))
-        db.execute("UPDATE candidate_bet SET state='building', lane=?, base=?, updated_at=? WHERE issue=?",
-                   (lane, known[lane], now(), job['issue']))
-        pending.remove(job)
-        working.append(job)
+    active = len(working)
+    available = (lane for lane in ('mac', 'linux') if limits.get(lane, 0) and pins.get(lane) and lane not in busy)
+    queued = sorted((row for row in inventory if row['state'] == 'queued'),
+                    key=lambda row: row['novelty'] != 'structural')
+    for row, lane in zip(queued[:max(0, CAP - active)], available):
+        db.execute("""UPDATE candidate_bet SET state='building', lane=?, base=?, updated_at=? WHERE issue=?""",
+                   (lane, pins[lane], now(), row['issue']))
     return bet_queue.inventory(db)
 
 
-def start_workers(home, repo, *, dojo_only=False):
+def start_workers(home, repo):
     pool = home / 'dads-beast/pool-config.json'
     if not pool.is_file():
         return []
@@ -76,55 +64,12 @@ def start_workers(home, repo, *, dojo_only=False):
             pins[lane] = production_pin(home, lane)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Cannot dispatch the {lane} bet lane: {error}', file=sys.stderr)
-    from bet_selection import prepared_version, private_roster
-    from dojo_dispatch import available_scopes, submit_winner
-    from heldout import configured_holdout
-    from ladders import load_roster, require_prepared_route
+    from bet_selection import private_roster
     from gate_transfer import publish_transfer
 
-    core = {item['id']: item for item in read_json(DEFINITIONS)}
-    held_out_ready = set()
-    gated_pins = {} if dojo_only else dict(pins)
-    scoped_pins = {}
+    held_out_ready = {lane for lane in pins if private_roster(home, lane).is_file()}
     with writer(home / KNOWLEDGE_DATABASE) as db:
-        for lane, pin in pins.items():
-            stale = db.execute("SELECT issue FROM candidate_bet WHERE lane=? AND base<>? AND "
-                               "(state IN ('building','gating') OR state='passed' AND candidate<>?)",
-                               (lane, pin, pin)).fetchall()
-            db.executemany("UPDATE candidate_bet SET state='blocked', updated_at=? WHERE issue=?",
-                           [(now(), issue) for (issue,) in stale])
-            db.executemany("UPDATE candidate_job SET reason='Production pin advanced before disposition' WHERE issue=?",
-                           stale)
-        queued = bet_queue.inventory(db)
-    for lane, pin in pins.items():
-        version = prepared_version(home, lane)
-        if version is None:
-            if private_roster(home, lane).is_file():
-                held_out_ready.add(lane)
-            continue
-        if available_scopes(home, lane, version, core, pin):
-            scoped_pins[lane] = pin
-            held_out_ready.add(lane)
-            if not any((row['lane'] == lane and row['state'] in ('building', 'gating', 'passed'))
-                       or (row['offer_lane'] == lane and row['offer_base'] == pin and row['state'] == 'queued')
-                       for row in queued):
-                try:
-                    submit_winner(home, lane, pin, version, core)
-                except (OSError, ValueError, sqlite3.Error) as error:
-                    print(f'Dojo candidate filing for {lane} is pending: {error}', file=sys.stderr)
-        if lane not in gated_pins:
-            continue
-        try:
-            ladder = load_roster(home, lane, version, core)
-            require_prepared_route(ladder, core)
-            if configured_holdout(home, lane, ladder.definitions, ladder=ladder) is None:
-                raise ValueError('The sealed prepared roster is still missing')
-            held_out_ready.add(lane)
-        except (OSError, ValueError) as error:
-            print(f'Prepared promotion gate for {lane} is waiting. {error}', file=sys.stderr)
-            gated_pins.pop(lane, None)
-    with writer(home / KNOWLEDGE_DATABASE) as db:
-        rows = assign(db, gated_pins, limits, held_out_ready=held_out_ready, scoped_pins=scoped_pins)
+        rows = assign(db, pins, limits, held_out_ready=held_out_ready)
     started = []
 
     for row in rows:
@@ -142,10 +87,8 @@ def start_workers(home, repo, *, dojo_only=False):
         if row['state'] == 'promoted':
             prefix = 'linux-' if row['lane'] == 'linux' else ''
             baseline = home / 'bench/results' / f'baseline-{prefix}{row["candidate"]}.json'
-            runnable = (prepared_version(home, row['lane']) is None and not baseline.exists()
-                        and pins.get(row['lane']) == row['candidate'])
-        eligible = scoped_pins if row['offer_lane'] else gated_pins
-        if not runnable or row['lane'] not in eligible:
+            runnable = not baseline.exists() and pins.get(row['lane']) == row['candidate']
+        if not runnable or row['lane'] not in pins:
             continue
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (directory / 'worker.log').open('ab') as log:
@@ -158,7 +101,7 @@ def start_workers(home, repo, *, dojo_only=False):
     busy = {row['lane'] for row in rows if row['state'] in ('building', 'gating', 'passed')}
     try:
         with writer(home / KNOWLEDGE_DATABASE) as db:
-            queue_practice(home, pins, busy, db, datetime.now(timezone.utc), transfer_lanes=scoped_pins)
+            queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f'Dojo practice dispatch is pending: {error}', file=sys.stderr)
     return started
@@ -260,19 +203,17 @@ def current(home, issue):
         return next(row for row in bet_queue.inventory(db) if row['issue'] == issue)
 
 
-def claims(row, *, prepared=False):
-    if row['offer_scope']:
-        return ['--claim', f'metric:dumb-share:{row["offer_claim"]}']
+def claims(row):
     valid = {item['id'] for item in read_json(DEFINITIONS)}
     if row['segment'] not in valid:
         raise ValueError('The bet needs a measured segment claim before it can run')
-    return ['--claim', f'metric:dumb-share:{row["segment"]}' if prepared else row['segment']]
+    return ['--claim', row['segment']]
 
 
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
-    from bet_selection import StalePass, deploy, needs_private_recheck, prepared_version, private_roster, rebaseline
+    from bet_selection import StalePass, deploy, needs_private_recheck, private_roster, rebaseline
 
     directory = home / 'knowledge/candidate-jobs' / str(issue)
     with filing_lock(directory / 'worker.lock'):
@@ -290,7 +231,7 @@ def worker(home, repo, issue):
                     return
             rebaseline(home, repo, current(home, issue))
 
-        if row['state'] == 'passed' and not row['offer_scope'] and not private_roster(home, row['lane']).is_file():
+        if row['state'] == 'passed' and not private_roster(home, row['lane']).is_file():
             return
         if row['state'] == 'promoted' or row['state'] == 'passed' and not needs_private_recheck(home, row):
             select(row)
@@ -298,11 +239,7 @@ def worker(home, repo, issue):
         if row['state'] not in ('building', 'gating', 'passed'):
             return
         try:
-            if row['offer_scope']:
-                scope = json.loads(row['offer_scope'])
-                declared = ['--ladder-version', str(row['offer_version']), '--ready-rungs', *scope, *claims(row)]
-            else:
-                declared = claims(row, prepared=prepared_version(home, row['lane']) is not None)
+            declared = claims(row)
             if production_pin(home, row['lane']) != row['base']:
                 raise ValueError('Production advanced before this candidate could run')
             candidate = row['candidate'] or build(home, repo, directory, row, settings(home))
@@ -312,7 +249,7 @@ def worker(home, repo, issue):
                 with writer(home / KNOWLEDGE_DATABASE) as db:
                     db.execute("UPDATE candidate_bet SET state='gating', updated_at=? "
                                "WHERE issue=? AND state='passed'", (now(), issue))
-            if row['lane'] == 'linux' and prepared_version(home, row['lane']) is None:
+            if row['lane'] == 'linux':
                 prepare_linux(home, repo, row['base'], candidate)
             from dojo_jobs import matched_drills
 
@@ -337,12 +274,8 @@ def worker(home, repo, issue):
                     WHERE issue=? AND state IN ('building','gating','passed')""", (now(), issue))
                 db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (str(error), issue))
             raise
-        if state['state'] == 'passed' and not needs_private_recheck(home, state):
+        if state['state'] == 'passed' and private_roster(home, state['lane']).is_file():
             select(state)
-        if row['receipt_issue']:
-            from gate_transfer import publish_transfer
-
-            publish_transfer(home, current(home, issue))
 
 
 
@@ -350,18 +283,15 @@ def wake_after_disposition(home, repo, issue):
     from converge import settings
     from thermostat import FLOOR
 
-    config = settings(home)
-    if not (config['autonomous_selection'] or config['dojo_selection']):
+    if not settings(home)['autonomous_selection']:
         return
     row = current(home, issue)
     if row['state'] not in ('passed', 'retired', 'promoted', 'blocked'):
         return
-    start_workers(home, repo, dojo_only=not config['autonomous_selection'])
-    if not config['autonomous_selection']:
-        return
     with writer(home / KNOWLEDGE_DATABASE) as db:
         inventory = bet_queue.inventory(db)
     if sum(row['state'] in bet_queue.PENDING for row in inventory) >= FLOOR:
+        start_workers(home, repo)
         return
     log_path = home / 'knowledge/candidate-jobs/on-demand-convergence.log'
     with log_path.open('ab') as log:

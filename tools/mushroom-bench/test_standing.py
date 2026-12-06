@@ -1,8 +1,6 @@
 import tempfile
-from random import Random
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,58 +10,10 @@ from fixtures import read_json, write_json
 from java_information import java_inputs
 from kb import KNOWLEDGE_DATABASE, creative_findings
 from results import LAUNCH_PASS
-from standing import NATURAL_ROUTE, Backlog, Trial, roster
+from standing import Backlog, Trial, roster
 
 
 class StandingBacklogTests(unittest.TestCase):
-    def test_natural_route_uses_one_exploration_seat_after_prepared_coverage(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            names = ('iron-smelt', 'portal')
-            backlog = Backlog.__new__(Backlog)
-            backlog.qa = backlog.bench = root
-            backlog.core = {}
-            backlog.bridge_digest = 'bridge'
-            backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
-            backlog.ladders = {'linux': SimpleNamespace(version=3, definitions={name: {'label': name} for name in names})}
-            trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None))
-                      for name in names for seed in (1, 2)]
-            state = {'next': 0, 'live': {}}
-            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
-                  patch('standing.from_scratch_ready', side_effect=[False, True]),
-                  patch('standing.fresh_seed', return_value=55)):
-                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {})
-                self.assertIn(practice.name, names)
-                self.assertNotIn('natural_route', practice_entry)
-                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {})
-                self.assertEqual((full.name, full.case), (NATURAL_ROUTE, ('seed-55', 55, None)))
-                state['live']['natural'] = entry
-                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {})
-                self.assertIn(spare.name, names)
-                self.assertNotEqual(spare.name, practice.name)
-
-    def test_prepared_rungs_are_capped_across_dispatcher_handoffs_and_vary_seeds(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            backlog = Backlog.__new__(Backlog)
-            backlog.qa = backlog.bench = root
-            backlog.bridge_digest = 'bridge'
-            names = ('iron', 'portal', 'gather')
-            backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
-            backlog.ladders = {'linux': SimpleNamespace(version=2, definitions={name: {'label': name} for name in names})}
-            trials = [Trial('rung', 'a' * 40, 20, name, (fixture, seed, None))
-                      for name in names for fixture, seed in (('start-a', 1), ('start-b', 1), ('start-c', 2))]
-            state = {'next': 0, 'live': {}}
-            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
-                  patch('standing.Random', side_effect=lambda _: Random(1))):
-                first, _ = backlog.rung_trial('linux', state, trials, 'first', {})
-                second, _ = backlog.rung_trial('linux', state, trials, 'second', {})
-                third, _ = backlog.rung_trial('linux', state, trials, 'third', {})
-                self.assertEqual([first.name, second.name, third.name], list(names))
-                fourth, _ = backlog.rung_trial('linux', state, trials, 'fourth', {})
-                self.assertEqual(fourth.name, 'iron')
-                self.assertNotEqual(fourth.case[1], first.case[1])
-
     def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

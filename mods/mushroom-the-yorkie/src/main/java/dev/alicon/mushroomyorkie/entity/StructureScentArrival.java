@@ -4,7 +4,6 @@ import dev.alicon.mushroomyorkie.MushroomStructureScentConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
 
 final class StructureScentArrival {
 	private static final int VILLAGE_ARRIVAL_SCAN_RADIUS = 48;
@@ -20,22 +19,10 @@ final class StructureScentArrival {
 			StructureScent scent,
 			MushroomStructureScentConfig config
 	) {
-		if (scent.room() != null) {
-			return scent.room().isInside(yorkie.blockPosition()) && scent.room().isInside(owner.blockPosition())
-					&& yorkie.distanceToSqr(owner) <= 36;
-		}
-		return withinReach(yorkie.blockPosition(), scent, config) || withinReach(owner.blockPosition(), scent, config)
+		return StructureScentPolicy.withinDistance(yorkie.position(), scent.pos(), config.foundDistanceBlocks())
+				|| StructureScentPolicy.withinDistance(owner.position(), scent.pos(), config.foundDistanceBlocks())
 				|| scent.target() == StructureScentTarget.VILLAGE
 				&& (nearVillage(level, yorkie.blockPosition()) || nearVillage(level, owner.blockPosition()));
-	}
-
-	private static boolean withinReach(BlockPos pos, StructureScent scent, MushroomStructureScentConfig config) {
-		if (scent.target().usesGeneratedHeight() && !scent.target().isSubsurface()) {
-			return StructureScentPolicy.withinDistance(Vec3.atCenterOf(pos), scent.pos(),
-					config.foundDistanceBlocks());
-		}
-		int radius = scent.target().isSubsurface() ? Math.min(8, config.foundDistanceBlocks()) : config.foundDistanceBlocks();
-		return StructureScentLocator.horizontalDistanceSqr(pos, scent.pos()) <= (double) radius * radius;
 	}
 
 	private static boolean nearVillage(ServerLevel level, BlockPos origin) {

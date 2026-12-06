@@ -72,13 +72,6 @@ generated fortress and a prepared roofed approach. The test checks that seated
 Mushroom stays quiet, the client sees the scent notice after he starts
 following, and the same living dog advances toward the fortress under the roof.
 
-Prefix the Java command with `MUSHROOM_EXPEDITION_PORTAL_ROOM_SCENT_ONLY=1`
-to exercise a generated stronghold and its End portal room on the public
-`ljeYBC` seed. The fixture checks that the portal room scent stays quiet while
-Mushroom is sitting or his owner is far away, the client sees his follow
-prompt, and the same living dog reaches the real portal room. It checks for the
-arrival message after his owner catches up inside.
-
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
@@ -721,7 +714,6 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-hazard-reflex.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-pressure.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-air-ascent.patch"
-git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-target-reach.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
 ```
 
@@ -2074,20 +2066,6 @@ and companion drills. The existing Dojo runner accepts the catalogue IDs through
 `--drill`. Fixed sessions replay a course from the revision, seed, arena key, and
 level. The new lessons measure server-side outcomes through the same Survival
 inputs that the bot uses. Rehearsal starts are assisted.
-
-Drills with distinct approaches use a categorical setting alongside their numeric
-settings. Hot search samples unmeasured approaches and keeps the best observed
-profile for each approach at each level. Each native try records the approach,
-session seed and arena key. Confirm a saved alternative with `--mode confirm`
-and `--champion` JSON. The confirmation records both approach labels and the
-keys of the arenas that matched in both arms.
-
-Public sessions with `MUSHROOM_DOJO_VARIETY=1` draw start conditions from the
-session seed, arena key and level. Applied conditions appear in each try's
-`start_conditions` receipt and in the Multiverse Dojo's recent-try filters.
-The receipt keeps the recipe seed for replays. Both arms must match the
-start conditions as well as the arena fingerprint. The drill keeps its
-required kit and scripted objectives. The private gate uses its sealed starts.
 
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and

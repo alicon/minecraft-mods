@@ -4694,7 +4694,7 @@ test('regrouping routes to feeding range when a nearby lower dog tile is isolate
   const floor = [
     cell(0, 69, 0), cell(0, 69, 1), cell(0, 63, 3),
     ...Array.from({ length: 12 }, (_, x) => cell(x + 1, 69, 0)),
-    ...Array.from({ length: 7 }, (_, z) => cell(12, 67 - Math.min(4, z), z + 1)),
+    ...Array.from({ length: 7 }, (_, z) => cell(12, 68 - Math.min(5, z), z + 1)),
     ...Array.from({ length: 12 }, (_, x) => cell(x, 63, 7)),
   ];
   let owner = [0, 70, 0];
@@ -5422,36 +5422,6 @@ test('regrouping steps down through a tree to solid ground near Mushroom', async
   };
   assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
   assert.deepEqual(walked, [[2, 68, 0]]);
-});
-
-test('the tether descends past the rim before releasing Mushroom on a walkable route', async () => {
-  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
-  const dog = { uuid: 'original', health: 12, pos: [3.5, 76, 0.5] };
-  const cells = [cell(0, 78, 0), cell(1, 76, 0), cell(2, 74, 0), cell(3, 75, 0)];
-  let position = [0.5, 79, 0.5];
-  const walked = [];
-  const action = async (name, args) => {
-    switch (name) {
-      case 'observe':
-        return { inWorld: true, onGround: true, health: 20, timeOfDay: 1_000, dimension: 'minecraft:overworld',
-          position: { x: position[0], y: position[1], z: position[2] } };
-      case 'get_entities':
-        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
-      case 'get_blocks':
-        return { cells, stats: { unloadedChunks: 0 } };
-      case 'get_inventory':
-        return { slots: [] };
-      case 'go_to':
-        walked.push(args.pos);
-        position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
-        return { arrived: true, position };
-      default:
-        assert.fail(name);
-    }
-  };
-  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
-  assert.equal(reunited.uuid, dog.uuid);
-  assert.deepEqual(walked, [[1, 77, 0], [2, 75, 0]]);
 });
 
 test('foraging can open one supported fence passage and leaves an unsafe bank intact', async () => {

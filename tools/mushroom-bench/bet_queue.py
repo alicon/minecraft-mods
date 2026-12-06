@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from hashlib import sha256
-import json
 import re
 import sqlite3
 
@@ -39,19 +38,6 @@ CREATE TABLE IF NOT EXISTS candidate_transfer (
     receipt_issue INTEGER NOT NULL,
     profile_path TEXT NOT NULL,
     profile_sha256 TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS dojo_offer (
-    issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
-    lane TEXT NOT NULL,
-    base TEXT NOT NULL,
-    drill TEXT NOT NULL,
-    level INTEGER NOT NULL,
-    effect REAL NOT NULL,
-    confirmation TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    scope TEXT NOT NULL,
-    claim TEXT NOT NULL,
-    UNIQUE (base, lane, confirmation)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_gates ON candidate_bet(candidate, base, lane)
     WHERE candidate IS NOT NULL;
@@ -136,15 +122,6 @@ def begin_gate(db, issue, candidate, base, lane):
 def apply_gate(db, digest, receipt):
     if receipt.get('override') or not receipt.get('measured_scope'):
         return
-    offer = db.execute('''SELECT o.version, o.scope, o.drill FROM dojo_offer o
-        JOIN candidate_bet b USING (issue) WHERE b.candidate=? AND b.base=? AND b.lane=?''',
-                       (receipt['candidate'], receipt['base'], receipt['host'])).fetchone()
-    if offer:
-        version, scope, drill = offer
-        ladder = receipt.get('prepared_ladder') or {}
-        if (ladder.get('version') != version or sorted(receipt['measured_scope']) != json.loads(scope)
-                or drill not in (receipt.get('dojo_transfer') or {})):
-            return
     invalid = receipt.get('invalid_segments') or (receipt.get('held_out') or {}).get('invalid_segments')
     state = 'passed' if receipt['verdict'] == 'PASS' else 'blocked' if invalid else 'retired'
     db.execute("""UPDATE candidate_bet SET state = ?, updated_at = ?,
@@ -162,9 +139,6 @@ def inventory(db):
     with closing(db.cursor()) as cursor:
         cursor.row_factory = sqlite3.Row
         cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,\n                   j.segment, j.category, j.lineage, j.reason AS worker_reason,
-                   coalesce(t.receipt_issue, CASE WHEN o.issue IS NOT NULL THEN 301 END) AS receipt_issue,
-                   t.profile_path, t.profile_sha256, o.lane AS offer_lane, o.base AS offer_base,
-                   o.drill AS offer_drill, o.level AS offer_level, o.effect AS offer_effect,
-                   o.scope AS offer_scope, o.version AS offer_version, o.claim AS offer_claim
-            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_transfer t USING (issue) LEFT JOIN dojo_offer o USING (issue) ORDER BY b.issue""")
+                   t.receipt_issue, t.profile_path, t.profile_sha256
+            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_transfer t USING (issue) ORDER BY b.issue""")
         return [dict(row) for row in cursor.fetchall()]

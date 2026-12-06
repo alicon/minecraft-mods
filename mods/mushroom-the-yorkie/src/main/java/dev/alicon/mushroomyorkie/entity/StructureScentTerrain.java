@@ -57,14 +57,14 @@ final class StructureScentTerrain {
 				continue;
 			}
 			Path path = yorkie.getNavigation().createPath(feet, 0);
-			if (path != null && path.canReach() && safeGroundPath(path)) {
+			if (path != null && path.canReach() && safeNetherNodes(path)) {
 				return path;
 			}
 		}
 		return null;
 	}
 
-	static boolean safeGroundPath(Path path) {
+	private static boolean safeNetherNodes(Path path) {
 		for (int index = 0; index < path.getNodeCount(); index++) {
 			PathType type = path.getNode(index).type;
 			if (type == PathType.LAVA || type == PathType.DANGER_FIRE || type == PathType.DAMAGE_FIRE

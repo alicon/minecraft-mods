@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import bet_queue
-from bet_factory import assign, claims
+from bet_factory import assign
 from bet_selection import confirmed_pass, private_roster
 from fixtures import sha256, write_json
 from gate_transfer import publish_transfer
@@ -48,10 +48,6 @@ class BetFactoryTests(unittest.TestCase):
             rows = assign(db, {'mac': BASE}, {'mac': 8}, held_out_ready=set())
             self.assertEqual([(row['issue'], row['state']) for row in rows],
                              [(1, 'passed'), (2, 'queued'), (3, 'building')])
-
-    def test_dojo_offer_uses_one_paired_improvement_claim(self):
-        row = {'offer_scope': '["reach-portal-room"]', 'offer_claim': 'reach-portal-room'}
-        self.assertEqual(claims(row), ['--claim', 'metric:dumb-share:reach-portal-room'])
 
     def test_current_pass_must_match_the_generation_and_exact_host(self):
         with writer(self.database) as db:

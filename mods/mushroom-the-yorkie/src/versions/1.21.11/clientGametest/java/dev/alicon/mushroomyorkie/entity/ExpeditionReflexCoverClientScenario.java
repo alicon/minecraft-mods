@@ -79,63 +79,6 @@ final class ExpeditionReflexCoverClientScenario {
 		System.out.println("Reflex visibility fixture verified both covered mining and visible defense");
 	}
 
-	static void runCreeperEvade(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status)
-			throws IOException {
-		var start = server.computeOnServer(minecraft -> {
-			var level = minecraft.overworld();
-			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
-			var origin = owner.blockPosition().above(7);
-			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
-			for (var pos : BlockPos.betweenClosed(origin.offset(-14, -1, -4), origin.offset(8, 3, 4))) {
-				// This floor is solid in Minecraft. The conservative Rules terrain survey excludes quartz.
-				level.setBlockAndUpdate(pos, (pos.getY() < origin.getY() ? Blocks.QUARTZ_BLOCK : Blocks.AIR).defaultBlockState());
-			}
-			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
-			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
-			dog.claimFor(owner);
-			dog.setNoAi(true);
-			dog.setPos(origin.getX() - 2.5, origin.getY(), origin.getZ() + 0.5);
-			level.addFreshEntity(dog);
-			return new CreeperEvadeStart(origin, dog.getUUID());
-		});
-		context.waitFor(client -> client.player.blockPosition().equals(start.origin()));
-		Files.writeString(status.resolveSibling("creeper-evade-dog"), start.dog().toString());
-		Files.writeString(status, "ready");
-		await(context, status, "creeper-armed");
-
-		var targetId = server.computeOnServer(minecraft -> {
-			var level = minecraft.overworld();
-			var creeper = Objects.requireNonNull(EntityType.CREEPER.create(level, EntitySpawnReason.TRIGGERED));
-			var origin = start.origin();
-			creeper.setPos(origin.getX() + 3.25, origin.getY(), origin.getZ() + 0.5);
-			creeper.setNoAi(true);
-			level.addFreshEntity(creeper);
-			creeper.ignite();
-			return creeper.getUUID();
-		});
-		for (int tick = 0; tick <= 100; tick += 2) {
-			var survived = server.computeOnServer(minecraft -> {
-				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
-				if (!owner.isAlive() || owner.getHealth() < 18) {
-					throw new AssertionError("The player did not preserve the escape from the ignited creeper");
-				}
-				var creeper = minecraft.overworld().getEntity(targetId);
-				return (creeper == null || !creeper.isAlive()) && owner.getX() < start.origin().getX() - 3;
-			});
-			if (survived) {
-				Files.writeString(status.resolveSibling("creeper-evade-verified"), "survived");
-				await(context, status, "finished");
-				System.out.println("Expedition native live creeper evade passed");
-				return;
-			}
-			context.waitTicks(2);
-		}
-		throw new AssertionError("The player did not put distance between itself and the ignited creeper");
-	}
-
-	private record CreeperEvadeStart(BlockPos origin, UUID dog) {}
-
 	static void runRanged(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		var center = server.computeOnServer(minecraft -> {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));

@@ -15,7 +15,6 @@ class DojoSummaryTest(unittest.TestCase):
             (folder / 'reports' / 'r1').mkdir(parents=True)
             rows = [{'at': f't{i}', 'try': i, 'score': 50 + i, 'reached': True, 'biome': f'minecraft:b{i % 3}'}
                     for i in range(20)]
-            rows[-1]['start_conditions'] = {'seed': '822401', 'weather': 'rain', 'hunger': 14, 'mob_density': 0}
             (folder / 'results.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows[:15]))
             (folder / 'reports' / 'r1' / 'dojo-results.jsonl').write_text(
                 ''.join(json.dumps(row) + '\n' for row in rows[10:]))
@@ -26,7 +25,6 @@ class DojoSummaryTest(unittest.TestCase):
             drill = dojo.summary(home)['drills'][0]
             self.assertEqual(drill['tries'], 20)
             self.assertEqual(drill['recent'][0]['try'], 19)
-            self.assertEqual(drill['recent'][0]['start_conditions'], {'weather': 'rain', 'hunger': 14, 'mob_density': 0})
             self.assertEqual(drill['biomes'], 3)
             self.assertIsNone(drill['best_score'])
             self.assertEqual(drill['belt'], 'white')

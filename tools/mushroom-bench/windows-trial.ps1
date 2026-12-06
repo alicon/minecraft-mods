@@ -151,9 +151,6 @@ try {
     foreach ($entry in $request.environment.PSObject.Properties) {
         [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
     }
-    $init = Join-Path $cache 'init.d'
-    New-Item -ItemType Directory -Path $init -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $Job 'qa-brightness.init.gradle') -Destination $init -Force
     $launcher = Join-Path $source $launcherPath
     $nativeArgs = @{
         WorkingDirectory=$source; NoNewWindow=$true; PassThru=$true;

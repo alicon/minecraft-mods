@@ -148,8 +148,10 @@ def consolidate(model, key, lessons, digests):
             + json.dumps(digests)[:60000]}]}
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = 'medium'
-    import budget  # noqa: E402  (same folder)
-    reply = json.loads(budget.call(body, key, 300, 'sleep')['choices'][0]['message']['content'])
+    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
+                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        reply = json.loads(json.load(response)['choices'][0]['message']['content'])
     kept = [l for l in reply.get('lessons', []) if isinstance(l, dict) and l.get('lesson')]
     return kept[:MAX_LESSONS]
 

@@ -28,7 +28,7 @@ function safe(player) {
 }
 
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
-export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause } = {}) {
+export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
   return async (args, walked) => {
     if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
@@ -48,15 +48,12 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
     const maxTicks = Math.min(360, 2 * args.maxTicks);
     const deadline = performance.now() + 4000 + 125 * maxTicks;
     let status;
-    let paused = false;
     try {
       status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
       record('path-started', { status, target: [x, y, z], reason: walked.reason });
       while (status.state === 'pathing' && performance.now() < deadline) {
         const observed = await action('observe');
         if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
-        paused = Boolean(await pause?.(observed));
-        if (paused) break;
         status = await bridge('/path_status', {});
         if (status.state === 'pathing') await sleep(125);
       }
@@ -64,10 +61,6 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
       if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
       assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
       record('path-terminal', { status, target: [x, y, z] });
-    }
-    if (paused) {
-      await afterPause?.(await action('observe'));
-      return walked;
     }
     if (status.state !== 'arrived') return walked;
     const arrived = await action('observe');

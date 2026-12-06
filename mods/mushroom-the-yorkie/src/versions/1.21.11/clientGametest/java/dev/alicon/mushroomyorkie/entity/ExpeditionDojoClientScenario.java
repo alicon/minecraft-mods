@@ -1,7 +1,5 @@
 package dev.alicon.mushroomyorkie.entity;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,14 +58,11 @@ final class ExpeditionDojoClientScenario {
 		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
 		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", env("MUSHROOM_EXPEDITION_SEED", "301")));
 		int radius = Integer.parseInt(env("MUSHROOM_DOJO_RADIUS", "1500"));
-		boolean variedStart = "1".equals(env("MUSHROOM_DOJO_VARIETY", "0"))
-				&& !"1".equals(env("MUSHROOM_EXPEDITION_PRIVATE_RUN", "0"));
 		Path dir = status.getParent();
 		server.runOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
 			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
-			if (variedStart) level.getGameRules().set(GameRules.ADVANCE_WEATHER, false, minecraft);
 			level.setDayTime(List.of("survive", "zombie", "skeleton", "creeper", "night-group", "shield", "retreat", "light", "shelter").contains(drill) ? 14_000 : 1_000);
 		});
 		BlockPos center = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
@@ -95,9 +90,8 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			var conditions = variedStart ? ExpeditionDojoStart.draw(seed, arenaKey, drillLevel) : null;
 			if (!List.of("walk", "log", "survive").contains(drill)) {
-				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill, conditions);
+				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill);
 				continue;
 			}
 			String snapshotKey = arenaKey + "|" + drillLevel;
@@ -105,34 +99,23 @@ final class ExpeditionDojoClientScenario {
 				// A repeated arena key is the second arm of a pair: put the terrain back exactly first.
 				var saved = SNAPSHOTS.get(snapshotKey);
 				if (saved != null) saved.restore(minecraft.overworld());
-				if (conditions != null) conditions.world(minecraft);
 				String placed = switch (drill) {
 					case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
-					case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center,
-							conditions == null ? 0 : conditions.mobAdjustment());
+					case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
 					default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
 				};
 				if (placed == null) return null;
-				var owner = minecraft.getPlayerList().getPlayer(ownerId);
-				resetPlayer(owner);
+				resetPlayer(minecraft.getPlayerList().getPlayer(ownerId));
 				var start = startOf(placed);
 				int reach = "walk".equals(drill) ? distance + 14 * (drillLevel - 1) + 8 : 24;
 				var snapshot = saved != null && saved.start().equals(start) ? saved
 						: Snapshot.capture(minecraft.overworld(), start, reach);
 				SNAPSHOTS.put(snapshotKey, snapshot);
-				String pairedArena = placed.substring(0, placed.length() - 1)
+				return placed.substring(0, placed.length() - 1)
 						+ ",\"fingerprint\":\"%016x\",\"restored\":%s,\"save\":\"%s\"}".formatted(snapshot.hash(), saved != null,
 								// The Baritone bridge only takes path requests that name this save.
 								minecraft.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize()
 										.getFileName().toString().replace("\\", "\\\\").replace("\"", "\\\""));
-				if (conditions == null) return pairedArena;
-				// Walk is an empty kit in practice. Clear any apples left by its previous arm.
-				if (drill.equals("walk")) owner.getInventory().clearContent();
-				var recipe = JsonParser.parseString(pairedArena).getAsJsonObject();
-				var applied = conditions.player(owner, drill);
-				applied.addProperty("mob_density", recipe.has("mobs") ? recipe.getAsJsonArray("mobs").size() : 0);
-				recipe.add("start_conditions", applied);
-				return recipe.toString();
 			});
 			if (arena == null) {
 				System.out.printf("Dojo try %d skipped: no dry site found%n", n);
@@ -164,27 +147,16 @@ final class ExpeditionDojoClientScenario {
 	}
 
 	private static void runScored(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
-			BlockPos center, Random random, int attempt, int key, int difficulty, String drill,
-			ExpeditionDojoStart conditions) throws IOException {
+			BlockPos center, Random random, int attempt, int key, int difficulty, String drill) throws IOException {
 		int level = Math.min(10, difficulty);
 		boolean companion = "1".equals(env("MUSHROOM_DOJO_PARKOUR_DOG", "0"));
 		boolean gap = "gap".equals(drill);
 		boolean parkour = gap || "parkour".equals(drill);
-		JsonObject[] startConditions = {null};
-		java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> setStart = owner -> {
-			if (conditions != null) startConditions[0] = conditions.player(owner, drill);
-		};
-		if (conditions != null) server.runOnServer(conditions::world);
-		var course = parkour ? server.computeOnServer(minecraft -> {
-			var placed = new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion, gap);
-			setStart.accept(minecraft.getPlayerList().getPlayer(ownerId));
-			return placed;
-		}) : null;
+		var course = parkour ? server.computeOnServer(minecraft ->
+				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion, gap)) : null;
 		var lesson = parkour ? null : server.computeOnServer(minecraft ->
 				new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
-						center, random, drill, Math.min(5, level), setStart,
-						conditions == null ? 0 : conditions.mobAdjustment(),
-						conditions == null ? "open" : conditions.nearby()));
+						center, random, drill, Math.min(5, level)));
 		java.util.function.Function<MinecraftServer, com.google.gson.JsonObject> observe = minecraft ->
 				parkour ? course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)) : lesson.observe();
 		try {
@@ -199,11 +171,6 @@ final class ExpeditionDojoClientScenario {
 			var layout = parkour ? course.layout(attempt, key, level)
 					: server.computeOnServer(minecraft -> lesson.layout(attempt, key));
 			layout.addProperty("drill", drill);
-			if (startConditions[0] != null) {
-				startConditions[0].addProperty("mob_density", parkour ? 0 : lesson.monsterCount());
-				if (!parkour) startConditions[0].addProperty("nearby", conditions.nearby());
-				layout.add("start_conditions", startConditions[0]);
-			}
 			if (!layout.has("biome")) {
 				String biome = server.computeOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -375,7 +342,7 @@ final class ExpeditionDojoClientScenario {
 	 * Short night encounter on natural terrain with a nearby hostile, low health and low food.
 	 */
 	private static String placeSurviveArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
-			int difficulty, int radius, BlockPos spawn, int mobAdjustment) {
+			int difficulty, int radius, BlockPos spawn) {
 		var level = minecraft.overworld();
 		var owner = minecraft.getPlayerList().getPlayer(ownerId);
 		for (int site = 0; site < SITE_ATTEMPTS; site++) {
@@ -383,7 +350,7 @@ final class ExpeditionDojoClientScenario {
 					spawn.getZ() + random.nextInt(-radius, radius + 1));
 			if (start == null || !watchBiome(level, start, arenaKey, site)) continue;
 			for (var old : level.getEntitiesOfClass(Monster.class, new AABB(start).inflate(64))) old.discard();
-			int count = Math.clamp(Math.min(5, difficulty + random.nextInt(2)) + mobAdjustment, 1, 6);
+			int count = Math.min(5, 1 + random.nextInt(2) + (difficulty - 1));
 			List<String> placed = new ArrayList<>();
 			List<Mob> mobs = new ArrayList<>();
 			for (int i = 0; i < count; i++) {

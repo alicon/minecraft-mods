@@ -6,9 +6,8 @@ import { shootFlyingDragon } from './expedition-dragon-fight.mjs';
 import { pillarUp } from './expedition-end-cage.mjs';
 import { placeBridgeStep } from './expedition-end-route.mjs';
 import { breakVisible, durableExpeditionSword, eatExpeditionMeal, expeditionPlayerMeal, hold,
-  swimToDryGround, takeCover } from './expedition-home.mjs';
+  swimToDryGround, takeCover, visible } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { findClearTarget, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 
 const HANDLE = /^[0-9a-f]{32}$/;
 const MAX_QUEUE_AGE_MS = 30_000;
@@ -64,24 +63,7 @@ async function placeWater(action, args) {
   return { support: pos, face: hit.face };
 }
 
-function skillTarget({ entity_id: id, x, y, z, operation }) {
-  if (id !== undefined) return { entityId: entityId(id) };
-  targetPosition({ x, y, z });
-  return operation === 'block' || operation === 'place' ? { pos: [x, y, z].map(Math.floor) }
-    : targetPoint([x, y, z]);
-}
-
 export const expeditionSkills = {
-  async can_reach(action, { item, operation, charge_ticks: chargeTicks, ...target }) {
-    return action('can_reach', { ...skillTarget({ ...target, operation }), item,
-      operation, chargeTicks, suggest: true });
-  },
-  async throw(action, { item, ...target }) {
-    if (typeof item !== 'string' || !/^minecraft:[a-z_]+$/.test(item)) throw new Error('Supply a projectile item ID');
-    const result = await fireAtTarget(action, skillTarget(target), item);
-    if (!(result?.completed || result?.success)) throw new Error(result?.reason || 'No clear throw');
-    return result;
-  },
   async go_to(action, args) {
     const pos = targetPosition(args);
     const result = await action('go_to', { pos, stopDistance: 1.3, maxTicks: 125 });
@@ -107,10 +89,9 @@ export const expeditionSkills = {
       const shot = await shootFlyingDragon(action, player, entity);
       if (shot) return { target: id, part: shot.part, released: true };
     } else if (entity.type === BLAZE) {
-      if (await shootBlaze(action, entity)) return { target: id, released: true };
+      if (await shootBlaze(action, player, entity)) return { target: id, released: true };
     } else {
-      const shot = await fireAtTarget(action, { entityId: id }, 'minecraft:bow');
-      if (shot?.completed) return { target: id, released: true };
+      throw new Error('Use ranged aim for a flying dragon or blaze');
     }
     throw new Error('No safe shot or bow draw was interrupted');
   },
@@ -119,8 +100,9 @@ export const expeditionSkills = {
     const stock = await action('get_inventory');
     const sword = stock && durableExpeditionSword(stock);
     if (sword) await hold(action, sword);
+    if (!await visible(action, id)) throw new Error('Target is outside melee reach or line of sight');
     const result = await action('attack_entity', { entityId: id });
-    if (!result || result.success === false) throw new Error(result?.reason || 'No strike was registered');
+    if (!result) throw new Error('No strike was registered');
     return result;
   },
   async flee_to_cover(action, args, { cleanup = action } = {}) {
@@ -177,8 +159,6 @@ export const expeditionSkills = {
   },
   async mine_block(action, args) {
     const pos = targetPosition(args);
-    const reach = await findClearTarget(action, { pos, operation: 'block' });
-    if (!reach?.ok) throw new Error(reach?.reason || 'Block cannot be reached');
     const result = await breakVisible(action, pos);
     if (!result?.broken) throw new Error('Block cannot be seen or mined with the available tools');
     return { broken: true, pos };
@@ -194,9 +174,7 @@ export const expeditionSkills = {
       const next = pending.shift();
       if (checked.has(String(next))) continue;
       checked.add(String(next));
-      if (await placedBlock(action, next) !== ore) continue;
-      const reach = await findClearTarget(action, { pos: next, operation: 'block' });
-      if (!reach?.ok || !(await breakVisible(action, next))?.broken) continue;
+      if (await placedBlock(action, next) !== ore || !(await breakVisible(action, next))?.broken) continue;
       mined++;
       for (let axis = 0; axis < 3; axis++) for (const direction of [-1, 1]) {
         const neighbor = [...next];

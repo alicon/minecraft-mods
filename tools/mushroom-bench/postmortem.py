@@ -11,7 +11,6 @@ With --write each run directory gets a postmortem.json beside its actions.jsonl.
 
 import argparse
 from datetime import datetime
-from itertools import groupby
 import json
 import math
 import re
@@ -26,7 +25,6 @@ ACTIVE = frozenset({'go_to', 'move', 'break_block', 'place_block', 'craft', 'att
                     'interact_entity', 'use_item', 'click_slot', 'transfer_items'})
 BULKY = ('get_blocks', 'scan_blocks', 'get_entities', 'get_block')
 ACTION_NAME = re.compile(r'"action":\s*"([^"]+)"')
-SCENT_PHASE = re.compile(r'"phase":\s*"following_scent"')
 AT = re.compile(r'"at":\s*"([^"]+)"')
 IDLE_SECONDS = 20  # report long idle findings for triage
 IDLE_WORK_SECONDS = 4  # measure the threshold used by the live idle-work controller
@@ -54,10 +52,7 @@ def read_rows(path):
                 stamp = AT.search(head)
                 at = stamp.group(1) if stamp else ''
                 try:
-                    row = {'at': at, 'action': skim, 't': instant(at).timestamp()}
-                    if SCENT_PHASE.search(head):
-                        row['phase'] = 'following_scent'
-                    rows.append(row)
+                    rows.append({'at': at, 'action': skim, 't': instant(at).timestamp()})
                 except ValueError:
                     pass
                 continue
@@ -247,16 +242,14 @@ def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
     rows = read_rows(actions)
-    ordinary = [list(group) for following, group in groupby(rows, key=lambda row:
-                row.get('phase') == 'following_scent' or row['action'] == 'following_scent') if not following]
-    hits = [finding for section in ordinary
-            for finding in idle_stretches(section) + cycles(section) + list(hollow_arrivals(section))
-            if finding['kind'] == 'idle' or finding['seconds'] >= MIN_SECONDS]
+    idle = idle_stretches(rows)
+    hits = [f for f in idle + cycles(rows) + list(hollow_arrivals(rows))
+            if f['kind'] == 'idle' or f['seconds'] >= MIN_SECONDS]
     jobs = [row for row in rows if row['action'] == 'idle_work']
     gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)
     notices = sum(row['action'] == 'noticed' and row.get('kind') in ('idle', 'long_idle', 'long-idle') for row in rows)
     return {'version': VERSION, 'run': actions.parent.name, 'actions': len(rows),
-            'idle_seconds': round(sum(f['seconds'] for section in ordinary for f in idle_stretches(section, IDLE_WORK_SECONDS, productive=True)), 1),
+            'idle_seconds': round(sum(f['seconds'] for f in idle_stretches(rows, IDLE_WORK_SECONDS, productive=True)), 1),
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),

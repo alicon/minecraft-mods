@@ -19,29 +19,77 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
-for (const status of ['blocked', 'ok', 'closed-during-draw']) {
-  test(`the blaze shot uses the native target guard: ${status}`, async () => {
+test('a blaze behind a fortress wall does not cost an arrow', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const player = { position: { x: 219.5, y: 76, z: -160.5 } };
+  const blaze = { uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+  const blocker = { x: 219, y: 76, z: -163, b: 'minecraft:netherrack' };
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      assert.ok(Math.abs(blocker.z - args.center[2]) <= Math.floor(args.size[2] / 2));
+      return { cells: [blocker], stats: { unloadedChunks: 0 } };
+    }
+    assert.fail('An occluded shot must not draw the bow: ' + name);
+  };
+  assert.equal(await shootBlaze(action, player, blaze), false);
+});
+
+test('a clear, loaded path lets the player shoot a blaze', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const player = { position: { x: 219.5, y: 76, z: -160.5 } };
+  const blaze = { uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  let draws = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.type ? [{ ...blaze, health: 15 }] : [] };
+      case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots: [bow], mainHand: bow };
+      case 'select_slot': return { mainHand: bow };
+      case 'look': return args;
+      case 'use_item': draws++; return { completed: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shootBlaze(action, player, blaze), true);
+  assert.equal(draws, 1);
+});
+
+for (const protectedByPiglin of [false, true]) {
+  test(protectedByPiglin ? 'a blaze shot does not lead into a neutral piglin' : 'a blaze shot tracks its target while the bow is drawn', async () => {
     const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
-    const blaze = { id: 12, uuid: 'blaze', health: 20 };
+    const player = { position: { x: 219.5, y: 76, z: -160.5 }, health: 20, onGround: true };
+    const blaze = { type: 'minecraft:blaze', uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+    const moved = { ...blaze, pos: [220.5, 74, -167.5] };
+    const piglin = { type: 'minecraft:zombified_piglin', pos: [224, 74, -167.5] };
     const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
-    const draws = [];
+    const looks = [];
+    let draw;
+    let samples = 0;
+    let settled = false;
     const action = async (name, args) => {
       switch (name) {
+        case 'get_entities':
+          if (args.type) return { entities: [{ ...moved, health: 14 }] };
+          return { entities: samples >= 2 ? [moved, ...(protectedByPiglin ? [piglin] : [])] : [blaze] };
+        case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
         case 'get_inventory': return { slots: [bow], mainHand: bow };
         case 'select_slot': return { mainHand: bow };
-        case 'can_reach':
-          assert.equal(args.entityId, blaze.id);
-          return status === 'blocked' ? { status, blockedAt: [3, 69, 4] } : { status: 'ok', ok: true };
+        case 'look': looks.push({ yaw: args.yaw, drawing: Boolean(draw) && !settled }); return args;
         case 'use_item':
-          draws.push(args);
-          return status === 'ok' ? { completed: true } : { status: 'blocked', blockedAt: [3, 69, 4] };
-        case 'get_entities': return { entities: [{ ...blaze, health: 15 }] };
+          draw = new Promise(resolve => setTimeout(resolve, 550));
+          return draw.then(() => { settled = true; return { completed: true }; });
+        case 'observe':
+          samples++;
+          return { ...player, inWorld: true, gameTime: 100 + samples * 4, agent: { useTicksLeft: [12, 8][samples - 1] ?? 0 } };
         default: assert.fail(name);
       }
     };
-    assert.equal(await shootBlaze(action, blaze), status === 'ok');
-    assert.equal(draws.length, status === 'blocked' ? 0 : 1);
-    if (draws.length) assert.equal(draws[0].entityId, blaze.id);
+    assert.equal(await shootBlaze(action, player, blaze), true);
+    assert.equal(looks[0].drawing, false);
+    if (protectedByPiglin) assert.equal(looks.length, 1);
+    else assert.ok(looks.some(look => look.drawing && look.yaw > -162 && look.yaw < 0), 'No leading aim was applied during the draw');
   });
 }
 

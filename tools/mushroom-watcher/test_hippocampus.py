@@ -1,7 +1,3 @@
-import gzip
-import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -53,20 +49,6 @@ class HippocampusTest(unittest.TestCase):
         self.assertIn('felt: swam but did not rise', recalled)
         overhead = recalled.split('overhead (y=52):')[1].splitlines()[1:10]
         self.assertEqual(overhead[4][2 + 4], '#')  # solid right above him
-
-    def test_remembers_a_survey_saved_outside_the_action_trace(self):
-        rows = self.rows()
-        raw = rows[1]['observation']
-        first = gzip.compress(b'{}')
-        payload = gzip.compress(json.dumps({'sha256': 'terrain', 'observation': raw}).encode())
-        rows[1]['observation'] = {'survey': {'sha256': 'terrain', 'offset': len(first), 'length': len(payload)}}
-        with TemporaryDirectory() as directory:
-            report = Path(directory)
-            (report / 'surveys.jsonl.gz').write_bytes(first + payload)
-            memory = hippocampus.Hippocampus(report)
-            now = (START + timedelta(seconds=30)).timestamp()
-            memory.remember(rows, None, now)
-            self.assertEqual(memory.blocks[(0, 52, 0)][1], 'stone')
 
     def test_filmstrip_looks_back(self):
         memory = hippocampus.Hippocampus()

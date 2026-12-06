@@ -20,22 +20,11 @@ final class MushroomStructureScentConfigTest {
 		assertEquals(80, config.minDistanceBlocks());
 		assertEquals(192, config.maxDistanceBlocks());
 		assertEquals(32, config.foundDistanceBlocks());
-		assertTrue(config.targets().containsAll(List.of("fortress", "stronghold", "stronghold_portal_room",
-				"ancient_city", "mineshaft", "desert_pyramid", "jungle_temple", "shipwreck", "buried_treasure",
-				"trail_ruins", "igloo", "bastion_remnant", "end_city", "trial_chambers")));
+		assertTrue(config.targets().contains("fortress"));
 	}
 
 	@Test
-	void upgradesBothPreviouslyGeneratedTargetLists() {
-		var file = new MushroomYorkieConfigFile();
-		file.structureScentTargets = List.of("village", "woodland_mansion", "pillager_outpost", "swamp_hut", "ruined_portal");
-		assertEquals(MushroomStructureScentConfig.defaults().targets(), file.toConfig().structureScent().targets());
-		file.structureScentTargets = List.of("village", "woodland_mansion", "pillager_outpost", "swamp_hut", "ruined_portal", "fortress");
-		assertEquals(MushroomStructureScentConfig.defaults().targets(), file.toConfig().structureScent().targets());
-	}
-
-	@Test
-	void keepsCustomSelectionAndFiltersUnknownTargets() {
+	void filtersUnsupportedUndergroundTargetsFromExistingConfigs() {
 		MushroomStructureScentConfig config = new MushroomStructureScentConfig(
 				true,
 				true,
@@ -52,9 +41,10 @@ final class MushroomStructureScentConfigTest {
 				80,
 				600,
 				10,
-				List.of("village", "trial_chambers", "not_a_structure")
+				List.of("village", "trial_chambers")
 		);
 
-		assertEquals(List.of("village", "trial_chambers"), config.targets());
+		assertTrue(config.targets().contains("village"));
+		assertFalse(config.targets().contains("trial_chambers"));
 	}
 }

@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
-import { hasCompanionWalkRoute } from './expedition-companion-tether.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
@@ -25,7 +24,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
@@ -397,7 +396,7 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   const descending = masonry && drop >= 1;
   const across = Math.hypot(x + 0.5 - (player?.position?.x ?? x), z + 0.5 - (player?.position?.z ?? z));
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
-      || (descending ? drop > 3 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
+      || (descending ? drop > 2 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
   const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
     /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
@@ -442,23 +441,23 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const footing = masonry ? strongholdFeet : feet;
   const center = footing(player);
   const [x, y, z] = center;
-  const volume = await action('get_blocks', { center, size: [7, masonry ? 9 : 7, 7], format: 'json' });
+  const volume = await action('get_blocks', { center, size: [7, 7, 7], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
   const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || id === 'minecraft:iron_bars'
-    || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/.test(id))
+    || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
     && !hazard(id);
   const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
   const sides = adjacent(center);
   const support = masonry ? hasStrongholdSupport : hasDrySupport;
-  const walkOpening = async (landing, from = center) => {
+  const walkOpening = async landing => {
     const walked = await takeWalkOpening(action, landing, preferredGround, () => {
-      rejected.add(walkStair(from));
+      rejected.add(walkStair(center));
       rejected.add(walkStair(landing));
     });
-    if (walked && landing[1] < from[1]) rejected.add(walkStair(landing));
+    if (walked && landing[1] < y) rejected.add(walkStair(landing));
     return walked;
   };
   const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
@@ -474,13 +473,9 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
     const levels = [0];
     if (ascend) levels.push(1);
-    // A player digs a diagonal staircase: step down whenever the room is below, not only once lined up.
-    if (masonry && rise <= -2 && across(center) >= 3) levels.push(-1);
-    else if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
-    // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
-    if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
-    if (alignedStair && rise <= -3) levels.push(-3);
-    const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
+    if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
+    if (refusedDrop) levels.push(-2);
+    const inspectLandings = (landings, repair = false) => landings
       .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
         && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
         && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
@@ -493,8 +488,8 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
         if (ty > y) clearance.unshift([x, y + 2, z]);
         const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
-        // Prefer one-block cuts. The fallback may open a short, fully surveyed drop.
-        if (y - ty > cutDrop && clear.length) return [];
+        // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
+        if (y - ty >= 2 && clear.length) return [];
         if (!repair) return [{ landing, clear }];
         // The placement face must survive the cut. The bridge checks whether it is reachable.
         const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
@@ -533,143 +528,59 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       }
       return false;
     }
-    // #525: before cutting anything, look for an opening a player would notice: any standable, two-high
-    // gap in the survey (doorway, gap between bars, corridor mouth) that is closer to the goal, preferring
-    // places not yet visited. Walk there with the native pathfinder.
-    const seen = (visited || []).filter(Array.isArray);
-    const novelty = pos => (seen.some(([vx, vy, vz]) => Math.abs(vx - pos[0]) <= 1 && Math.abs(vy - pos[1]) <= 1
-      && Math.abs(vz - pos[2]) <= 1) ? 2 : 0);
-    const standable = pos => air(blocks.get(String(pos))) && air(blocks.get(String([pos[0], pos[1] + 1, pos[2]])))
-      && support(blocks.get(String([pos[0], pos[1] - 1, pos[2]])))
-      && !volume.cells.some(cell => Math.abs(cell.x - pos[0]) <= 1 && Math.abs(cell.z - pos[2]) <= 1
-        && cell.y >= pos[1] - 1 && cell.y <= pos[1] + 1 && hazard(cell.b));
-    // Spatial awareness: flood-fill the floor the player can walk from here (one-block steps, no gaps).
-    const reach = new Map([[String(center), center]]);
-    for (const queue = [center]; queue.length;) {
-      const [qx, qy, qz] = queue.shift();
-      for (const [sx, , sz] of adjacent([qx, qy, qz])) {
-        if (Math.abs(sx - x) > 3 || Math.abs(sz - z) > 3) continue;
-        for (const sy of [qy, qy + 1, qy - 1]) {
-          const next = [sx, sy, sz];
-          if (reach.has(String(next)) || Math.abs(sy - y) > 3 || !standable(next)) continue;
-          if (sy > qy && !air(blocks.get(String([qx, qy + 2, qz])))) continue;
-          reach.set(String(next), next);
-          queue.push(next);
-          break;
-        }
-      }
-    }
-    const openings = [...reach.values()]
-      .filter(pos => Math.abs(pos[0] - x) + Math.abs(pos[2] - z) >= 2
-        && distance(pos) < distance(center) - 1 && !rejected.has(`opening:${pos}`))
-      .map(pos => ({ pos, score: distance(pos) + novelty(pos) }));
-    openings.sort((a, b) => a.score - b.score);
-    for (const { pos } of openings.slice(0, 2)) {
-      rejected.add(`opening:${pos}`);
-      const result = walkResult(await action('go_to', { pos, stopDistance: 0.3, maxTicks: 80 }));
-      const arrived = Boolean(result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, footing));
-      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
-        from: center, toward: pos, goal: destination, arrived }));
-      if (arrived) return true;
-    }
     const repairs = masonry ? inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true) : [];
     let supportMaterial;
-    const usableCut = ({ clear }) => clear.every(pos => terrain(blocks.get(String(pos))));
-    const traverseCut = async ({ landing, clear, placement }, from) => {
+    for (const { landing, clear, placement } of [...candidates, ...repairs]) {
       const [tx, ty, tz] = landing;
-      const [fx, fy, fz] = from;
-      const cut = placement ? `support:${from}>${placement}`
-        : `tunnel:${from}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
-      if (rejected.has(cut) || !usableCut({ clear })) return null;
+      const cut = placement ? `support:${center}>${placement}`
+        : `tunnel:${center}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
+      if (rejected.has(cut) || (!clear.length && !placement) || !clear.every(pos => terrain(blocks.get(String(pos))))) continue;
       if (placement && !supportMaterial) {
         const stock = await action('get_inventory');
         supportMaterial = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt']
           .find(item => count(stock, item));
-        if (!supportMaterial) return null;
+        if (!supportMaterial) break;
       }
       rejected.add(cut);
       const covered = [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
-        || !air(blocks.get(String([fx, fy + height, fz]))));
-      if (covered) await lightPassage(action, { anyDimension: true, smelt: false });
+        || !air(blocks.get(String([x, y + height, z]))));
+      if (covered) {
+        await lightPassage(action, { anyDimension: true, smelt: false });
+      }
       // Clear the head first. If even that block is occluded, try a different stance.
-      const strategy = ty > fy ? 'stair-up' : ty < fy ? 'stair-down' : 'tunnel';
+      const strategy = ty > y ? 'stair-up' : ty < y ? 'stair-down' : 'tunnel';
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
-        strategy, from, toward: landing, goal: destination, ...(placement && { support: placement }) }));
+        strategy, from: center, toward: landing, goal: destination, ...(placement && { support: placement }) }));
+      let cleared = 0;
       for (const pos of clear) {
         const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-        if (!observed?.cells || observed.stats?.unloadedChunks) return null;
+        if (!observed?.cells || observed.stats?.unloadedChunks) break;
         const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
         // A compounded obstruction such as a door can lose both halves on the first break.
         if (!air(block) && (!terrain(block) || !(await breakVisible(action, pos, undefined,
-          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) return null;
+          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) break;
+        cleared++;
       }
+      if (cleared < clear.length) continue;
       if (placement) {
-        if (!await hold(action, supportMaterial, { allowConsumed: true })) return null;
+        if (!await hold(action, supportMaterial, { allowConsumed: true })) break;
         const placed = await action('place_block', { pos: placement });
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_support',
           pos: placement, placed: placed?.placed === true, reason: placed?.reason }));
-        if (!placed?.placed || placed.blockAtPos !== supportMaterial) return null;
+        if (!placed?.placed || placed.blockAtPos !== supportMaterial) continue;
       }
-      const traversed = await walkOpening(landing, from);
+      const traversed = await walkOpening(landing);
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-        method: strategy, from, toward: landing, traversed }));
+        method: strategy, from: center, toward: landing, traversed }));
       if (traversed) {
-        rejected.delete(dryStepKey(from, landing));
-        resetWalkProgress(rejected, { terrainChanged: clear.length > 0 || Boolean(placement) });
+        rejected.delete(dryStepKey(center, landing));
+        resetWalkProgress(rejected, { terrainChanged: true });
       } else {
-        rejected.add(dryStepKey(from, landing));
+        rejected.add(dryStepKey(center, landing));
       }
+      // The walk may have changed our position. The caller must resurvey
+      // before attempting another cut from the original stance.
       return traversed;
-    };
-    for (const candidate of [...candidates, ...repairs]) {
-      if (!candidate.clear.length && !candidate.placement) continue;
-      const traversed = await traverseCut(candidate, center);
-      // A walk may have changed our position. Survey again from the actual footing.
-      if (traversed !== null) return traversed;
-    }
-    if (rise < -1 && (alignedStair || refusedDrop)) {
-      // If air cannot hold a block, follow the nearby solid edge of this floor
-      // to a surveyed stair. Take the whole short approach so the usual
-      // goal-seeking path cannot turn back before reaching the lower step.
-      const routes = [];
-      for (const [sx, , sz] of sides) {
-        const dx = sx - x, dz = sz - z;
-        const path = [];
-        for (let length = 1; length <= 3; length++) {
-          const tx = x + dx * length, tz = z + dz * length;
-          const down = inspectLandings([[tx, y - 1, tz]]).find(usableCut);
-          if (down) {
-            routes.push([...path, down]);
-            break;
-          }
-          const level = inspectLandings([[tx, y, tz]]).find(usableCut);
-          if (!level) break;
-          path.push(level);
-        }
-      }
-      routes.sort((a, b) => a.length - b.length || distance(a.at(-1).landing) - distance(b.at(-1).landing));
-      for (const route of routes) {
-        const key = `stair-detour:${center}>${route.at(-1).landing}`;
-        if (rejected.has(key)) continue;
-        rejected.add(key);
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_stair_detour',
-          from: center, toward: route.at(-1).landing, goal: destination, steps: route.length }));
-        let from = center;
-        for (const candidate of route) {
-          const traversed = await traverseCut(candidate, from);
-          if (traversed === false) return from !== center;
-          if (traversed === null) break;
-          from = candidate.landing;
-        }
-        if (from !== center) return true;
-      }
-      const shortDrops = sides.map(([sx, , sz]) => [sx, y - 3, sz])
-        .filter(landing => landing[1] >= destination[1] && distance(landing) < distance(center))
-        .sort((a, b) => distance(a) - distance(b));
-      for (const candidate of inspectLandings(shortDrops, false, 3)) {
-        const traversed = await traverseCut(candidate, center);
-        if (traversed !== null) return traversed;
-      }
     }
     if (masonry && allowReposition) {
       // Reposition only when an observed opening or safe cut will advance the leg.
@@ -1557,19 +1468,8 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
 export const LOG_HARVEST_DEFAULTS = Object.freeze({
   scanRadius: 12, wideRadius: 32, eyeWindow: 4, maxScouting: 32, searchLimit: 8,
-  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8, logApproach: 'direct',
+  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8,
 });
-
-/** Make the production log approach, cutting a reported leaf obstruction once. */
-export async function approachHarvestLog(action, { pos, approachStop, approachTicks }) {
-  const args = { pos, stopDistance: approachStop, maxTicks: approachTicks };
-  const approached = await action('go_to', args);
-  const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
-  if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
-    return action('go_to', args);
-  }
-  return approached;
-}
 
 export async function harvestReachableLog(action, camp, timberSite, options = {}) {
   const knobs = { ...LOG_HARVEST_DEFAULTS, ...options };
@@ -1640,14 +1540,12 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     const tree = candidates.shift();
     attempted.add(String(tree.pos));
     const column = `${tree.pos[0]},${tree.pos[2]}`;
-    if (knobs.logApproach === 'survey' && !camp) {
-      const player = await action('observe');
-      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8) {
-        visited.push(feet(player));
-        await stepOut(action, player, visited, tree.pos, 'surface', rejected);
-      }
+    const approach = () => action('go_to', { pos: tree.pos, stopDistance: knobs.approachStop, maxTicks: knobs.approachTicks });
+    let approached = await approach();
+    const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
+    if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
+      approached = await approach();
     }
-    const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
     if (!approached?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);
@@ -2517,89 +2415,27 @@ export async function stockCampFallback(action, player, camp) {
   return { bed };
 }
 
-async function collectVisibleChest(action, player, pos, block, useful) {
-  if (Math.hypot(pos[0] + 0.5 - player.position.x, pos[1] - player.position.y, pos[2] + 0.5 - player.position.z) >= 3.8) {
-    return null;
-  }
-  const hit = await aimAtBlock(action, { at: pos });
-  if (hit?.block !== block || String(hit.pos) !== String(pos)) return null;
-  if ((await action('interact_block', { pos }))?.screenOpened !== 'ContainerScreen') return null;
-  const items = [];
-  try {
-    const slots = (await action('get_container'))?.slots ?? [];
-    const carried = slots.filter(stack => stack.section === 'player');
-    const wanted = new Set(slots.filter(stack => stack.section === 'container' && useful(stack, carried)).map(stack => stack.id));
-    for (const item of wanted) {
-      const count = (await action('transfer_items', { to: 'player', item }))?.moved;
-      if (count > 0) items.push({ item, count });
-    }
-  } finally {
-    await action('stop', { closeScreen: true });
-  }
-  return items;
-}
-
 async function packVisibleCampChest(action, player, chests) {
   for (const { x, y, z } of chests) {
-    const items = await collectVisibleChest(action, player, [x, y, z], 'minecraft:chest', stack => DOG_FOOD.includes(stack.id));
-    if (items?.length) return true;
+    if (Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;
+    const pos = [x, y, z];
+    const hit = await aimAtBlock(action, { at: pos });
+    if (hit?.block !== 'minecraft:chest' || String(hit.pos) !== String(pos)) continue;
+    if ((await action('interact_block', { pos }))?.screenOpened !== 'ContainerScreen') continue;
+    let packed = false;
+    try {
+      const chest = await action('get_container');
+      const food = new Set((chest?.slots ?? []).filter(stack => stack.section === 'container' && DOG_FOOD.includes(stack.id))
+        .map(stack => stack.id));
+      for (const item of food) {
+        if ((await action('transfer_items', { to: 'player', item }))?.moved > 0) packed = true;
+      }
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+    if (packed) return true;
   }
   return false;
-}
-
-const ROUTE_CHEST = /^minecraft:(?:chest|barrel)$/;
-const CHEST_VALUABLE = /^minecraft:(?:ender_pearl|ender_eye|iron_ingot|gold_ingot|raw_iron|raw_gold|diamond|golden_apple|enchanted_golden_apple|turtle_helmet|(?:leather|chainmail|golden|iron|diamond|netherite)_(?:helmet|chestplate|leggings|boots))$/;
-const CHEST_TOOL = /^minecraft:(wooden|golden|stone|iron|diamond|netherite)_(pickaxe|axe|shovel|sword|hoe)$/;
-const CHEST_TOOL_TIER = ['wooden', 'golden', 'stone', 'iron', 'diamond', 'netherite'];
-
-function usefulChestLoot(stack, carried) {
-  if (DOG_FOOD.includes(stack.id) || CHEST_VALUABLE.test(stack.id)) return true;
-  const tool = CHEST_TOOL.exec(stack.id);
-  if (!tool) return false;
-  const [, material, kind] = tool;
-  return !carried.some(existing => {
-    const current = CHEST_TOOL.exec(existing.id);
-    return current?.[2] === kind && CHEST_TOOL_TIER.indexOf(current[1]) >= CHEST_TOOL_TIER.indexOf(material);
-  });
-}
-
-const safeToLoot = player => player?.inWorld && player.onGround && !player.dead && !player.inWater
-  && !player.onFire && !player.screen && player.health >= 10 && !player.threats?.some(threat => threat.distance <= 8);
-
-export async function lootRouteChest(action, player, cells, checked, ground) {
-  if (!safeToLoot(player)) return null;
-  const from = ground === 'stronghold' ? strongholdFeet(player) : feet(player);
-  const range = ([x, y, z], observed = player) =>
-    Math.hypot(x + 0.5 - observed.position.x, y - observed.position.y, z + 0.5 - observed.position.z);
-  const chests = cells.filter(({ x, y, z, b }) => ROUTE_CHEST.test(b) && !checked.has(String([x, y, z])))
-    .map(({ x, y, z, b }) => ({ pos: [x, y, z], block: b })).filter(({ pos }) => range(pos) <= 6)
-    .sort((a, b) => range(a.pos) - range(b.pos));
-  for (const { pos, block } of chests) {
-    const items = await collectVisibleChest(action, player, pos, block, usefulChestLoot);
-    if (items) {
-      checked.add(String(pos));
-      return { chest: pos, items };
-    }
-
-    const [x, y, z] = pos;
-    const approaches = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
-      .flatMap(([ax, az]) => [y, y - 1, y + 1].map(ay => [ax, ay, az]))
-      .filter(candidate => String(candidate) !== String(from));
-    let length;
-    const step = dryWaypoint(cells, from, [], undefined, ground, new Set(), undefined, approaches,
-      { plannedRoute: route => { length = route.length; } });
-    checked.add(String(pos));
-    if (!step || length > 6) continue;
-    await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 35 });
-    const after = await action('observe');
-    if (!after?.position || String(feet(after)) === String(feet(player))) return null;
-    if (!safeToLoot(after)) return { moved: true };
-    const acquired = await collectVisibleChest(action, after, pos, block, usefulChestLoot);
-    if (acquired) return { chest: pos, items: acquired, moved: true };
-    if (range(pos, after) < range(pos) - 0.5) checked.delete(String(pos));
-    return { moved: true };
-  }
-  return null;
 }
 
 export async function stockQuarryProvisions(action, options, report) {
@@ -4202,7 +4038,7 @@ async function widenSwimmerBank(action, player, dog) {
 }
 
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
-    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false, confirmWalkable = false } = {}) {
+    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -4268,16 +4104,13 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // A dog taking cover can remain there when visibly nearby. Get within his
     // native release range once the owner and the original dog are safe.
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
-    const closeEnoughToRelease = async (target, pose) => (!confirmRetreat
-      || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
-      && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target));
-    if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) return dog;
-    if (close && nearbyFooting === false && await closeEnoughToRelease(dog, player) && await waitForForagingCompanion(action, player, dog, 6,
+    const closeEnoughToRelease = target => !confirmRetreat
+      || target.distance <= 1.8 && Math.abs(target.pos[1] - player.position.y) <= 1;
+    if (close && !swimmingDuringRegroup && closeEnoughToRelease(dog)) return dog;
+    if (close && nearbyFooting === false && closeEnoughToRelease(dog) && await waitForForagingCompanion(action, player, dog, 6,
       { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
-      const pose = confirmWalkable ? await action('observe') : player;
       const recovered = await findDog();
-      if (recovered && pose?.position && await closeEnoughToRelease(recovered, pose)
-          && await companionWaterAtFeet(action, recovered.pos) === false) return recovered;
+      if (recovered && closeEnoughToRelease(recovered) && await companionWaterAtFeet(action, recovered.pos) === false) return recovered;
       continue;
     }
     if (close && swimmingDuringRegroup && nearbyFooting === undefined && shoreWaits.length
@@ -4519,7 +4352,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const ledgeDrop = here[1] - dogTile[1];
       const localRouteFailed = blocked >= 2 || scoutingDetour(visited);
       const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral <= 24
-        && ledgeDrop >= 2 && ledgeDrop <= 18 && (localRouteFailed || confirmWalkable);
+        && ledgeDrop >= 2 && ledgeDrop <= 18 && localRouteFailed;
       const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
         && Math.abs(rise) < 2 && localRouteFailed;
       if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
@@ -4530,8 +4363,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
           const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
             'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
-          wideSurvey = { volume: observed, nearDog: levelDetour || (isolatedLowerTile && !confirmWalkable),
-            allowTwoBlockDrop: lowerLedgeDetour };
+          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile };
         } else {
           wideSurvey = false;
         }
@@ -4544,8 +4376,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
           .map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
         if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
-          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true,
-            allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
+          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true })) {
           blocked = 0;
           approach--;
           continue;

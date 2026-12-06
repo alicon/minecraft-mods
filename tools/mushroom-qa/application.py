@@ -28,10 +28,9 @@ PHASES = {
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
     'convergence': 'converge.py',
-    'steward': 'steward.py',
 }
 INTERVAL = 30
-PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300}
+PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600}
 
 
 def boot_session():

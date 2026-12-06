@@ -5,7 +5,6 @@ import { LOG_HARVEST_DEFAULTS, harvestReachableLog } from './expedition-home.mjs
 export const PRODUCTION_LOG = Object.freeze({ ...LOG_HARVEST_DEFAULTS });
 
 export const LOG_SPACE = Object.freeze({
-  logApproach: { type: 'enum', values: ['direct', 'survey'] },
   scanRadius: { type: 'int', min: 6, max: 32 },
   wideRadius: { type: 'int', min: 16, max: 48 },
   eyeWindow: { type: 'float', min: 2, max: 10 },

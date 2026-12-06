@@ -1,4 +1,3 @@
-import { recordSurveys } from './expedition-survey-trace.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
@@ -18,7 +17,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -34,16 +33,12 @@ import {
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
-import { createCompanionTether } from './expedition-companion-tether.mjs';
-import { createScentFollower, isFollowingScent } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
-import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
-import { feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -84,13 +79,11 @@ const bridgeFingerprint = createHash('sha256').update(config.authToken).digest('
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
-const defenseCreeperEvade = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
-  && process.env.MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE === '1';
 const defenseRanged = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_RANGED === '1';
 const defenseVisibility = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY === '1';
-const blockedStrike = !defenseCreeperEvade && !defenseRanged && !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+const blockedStrike = !defenseRanged && !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_BLOCKER === '1';
 const startingStatus = blockedStrike ? 'defense-config' : 'ready';
 let nativeStatus = await readFile(statusFile, 'utf8');
@@ -109,7 +102,6 @@ const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
-const recordSurvey = recordSurveys(dirname(statusFile));
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const idleHands = createIdleController(action, { report: dirname(statusFile) });
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
@@ -181,11 +173,7 @@ const avatarSkillContext = new AsyncLocalStorage();
 let actionCalls = 0;
 let avatarSkillBoundary;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath, {
-    pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
-      && companionTether.pausePath(player, companion),
-    afterPause: player => companionTether.beforeTravel(player, companion),
-  })
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
   : null;
 recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
 let recoveringWalk = false;
@@ -201,34 +189,6 @@ let campaignSavedAt = 0;
 let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
-let lastRulesTravelObservation;
-const companionTether = createCompanionTether(
-  (name, args) => playerAction(name, args),
-  (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
-  recordPath,
-);
-let scentTravelMs = 0;
-let scentProgress = 0;
-const followScent = createScentFollower({
-  action: (name, args) => playerAction(name, args),
-  advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
-    target === 'structure.mushroom_yorkie.stronghold_portal_room' ? 'stronghold'
-      : player.dimension === 'minecraft:overworld' ? 'surface' : undefined,
-    rejected, undefined, undefined, 28, { stayNear }),
-  readNotice: async () => {
-    const [at, target] = (await readNotice('scent-follow-notice')).split('\n');
-    return { at: Number(at), target: target || undefined };
-  },
-  report: (name, evidence) => {
-    if (evidence.state === 'finished') {
-      scentTravelMs += evidence.elapsedMs;
-      scentProgress += evidence.progressBlocks;
-    }
-    recordPath(name, evidence);
-  },
-});
-action.scentTravelMs = () => scentTravelMs;
-action.scentProgress = () => scentProgress;
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -369,16 +329,8 @@ async function action(name, args = {}) {
 }
 
 async function runAction(name, args = {}) {
-  const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
-    && (name === 'go_to' || name === 'move');
-  if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
-  if (rulesTravel) {
-    await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
-    lastRulesTravelObservation = lastPlayer;
-  }
   let result = await playerAction(name, args);
-  result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
@@ -394,9 +346,6 @@ async function runAction(name, args = {}) {
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
-  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore() && !practicingCampRecall) {
-    result = await followScent(result, companion);
-  }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
@@ -464,7 +413,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion, recordPath);
+  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
@@ -505,10 +454,8 @@ async function sendPlayerAction(name, args = {}) {
         observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: name,
-      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args,
-      observation: recordSurvey(name, observation, !result.isError),
-      elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
+      elapsedMs: Math.round(receivedAt - sentAt), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
@@ -595,12 +542,6 @@ try {
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');
   await narrate('Run', `${resume ? 'Reattached to the same save' : 'Started the Survival controller'}. Stage ${stage}, policy ${policy}.`);
-  if (process.env.MUSHROOM_EXPEDITION_REACH_PROBE === '1') {
-    await runNativeReachProbe(playerAction, dirname(statusFile));
-    await narrate('Result', 'A blocked draw preserved every arrow; repositioning gave a clear shot.');
-    await reportStatus('finished');
-    process.exit(0);
-  }
   if (blockedStrike) {
     const reflexes = await playerAction('set_reflexes', { autoDefend: false, chargeRanged: false });
     assert.ok(reflexes?.autoDefend === false && reflexes.chargeRanged === false,
@@ -627,8 +568,7 @@ try {
     if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
   }
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
-  if (defenseCreeperEvade) await runCreeperEvade();
-  else if (defenseRanged) await runDefenseRanged(start);
+  if (defenseRanged) await runDefenseRanged(start);
   else if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
@@ -689,23 +629,10 @@ try {
     } else {
       await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
       const mined = new Set();
-      const visited = [];
-      const rejected = new Set();
-      const rawIron = 'minecraft:raw_iron';
-      const drops = new Set([rawIron]);
-      const oreCount = async () => (await action('get_inventory')).slots
-        .reduce((total, slot) => total + (slot.id === rawIron ? slot.count : 0), 0);
-      for (let attempt = 0; attempt < 8 && await oreCount() < 3; attempt++) {
-        if (await mineVisible(action, campaign.camp.bed, mined, iron, drops,
-          new Set(), { guardExposures: true })) continue;
-        const player = await action('observe');
-        const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 7, max: 24 });
-        const target = scan?.matches.find(match => iron.has(match.name))?.positions
-          .find(pos => !mined.has(String(pos)));
-        if (!target || !await stepOut(action, player, visited, target, 'stone', rejected)) break;
-        visited.push([player.position.x, player.position.y, player.position.z].map(Math.floor));
+      for (let attempt = 0; attempt < 3; attempt++) {
+        assert.ok(await mineVisible(action, campaign.camp.bed, mined, iron, new Set(['minecraft:raw_iron']),
+          new Set(), { guardExposures: true }), 'Could not collect iron from the exposed vein');
       }
-      assert.equal(await oreCount(), 3, 'Could not collect three raw iron from the exposed vein');
     }
   } else if (stage === 'prepared-end-camp') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
@@ -1200,22 +1127,6 @@ try {
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
-}
-
-async function runCreeperEvade() {
-  companion = (await readFile(join(dirname(statusFile), 'creeper-evade-dog'), 'utf8')).trim();
-  assert.ok(/^[\da-f-]{36}$/i.test(companion));
-  await reportStatus('creeper-armed');
-  for (let sample = 0; sample < 80; sample++) {
-    await action('observe');
-    const verified = await readFile(join(dirname(statusFile), 'creeper-evade-verified'), 'utf8').catch(error => {
-      if (error.code === 'ENOENT') return '';
-      throw error;
-    });
-    if (verified === 'survived') return;
-    await setTimeout(125);
-  }
-  throw new Error('The native game did not verify a safe creeper evade');
 }
 
 async function runDefenseRanged(start) {
@@ -2823,15 +2734,12 @@ async function readScentNotice(kind) {
   return age >= 0 && age <= 20_000;
 }
 
-async function readNotice(name) {
-  return readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
+async function readNoticeTime(name) {
+  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-}
-
-async function readNoticeTime(name) {
-  return Number(await readNotice(name));
+  return Number(timestamp);
 }
 
 async function awaitNativeProof(file, expected, failure) {
