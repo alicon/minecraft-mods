@@ -50,7 +50,7 @@ def inspect_trial(trial, *, archive=False):
     if data['trapped_episodes']:
         kinds['trapped'] = len(data['trapped_episodes'])
     return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'], 'kinds': dict(kinds),
-            **{key: data[key] for key in ('movement_seconds', 'trapped_seconds', 'trapped_share')}}
+            **{key: data[key] for key in ('movement_seconds', 'trapped_seconds', 'trapped_share', 'watcher_takeovers')}}
 
 
 def record_trial(qa, revision, segment, trial, finished, *, private=False):

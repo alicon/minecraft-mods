@@ -9,6 +9,7 @@ import base64
 import json
 
 import budget
+import walk_handoff
 import math
 import threading
 import time
@@ -220,15 +221,16 @@ def ask_for_wheel(report, intent):
 
     def heartbeat():
         temporary = report / f'.{REQUEST}.watcher'
-        temporary.write_text(json.dumps({'id': wheel_id, 'at': now(), 'intent': intent}))
+        temporary.write_text(json.dumps({'id': wheel_id, 'at': now(), 'intent': intent, 'walk_contract': 1}))
         temporary.replace(path)
 
     heartbeat()
     deadline = time.monotonic() + GRANT_WAIT
     while time.monotonic() < deadline:
         try:
-            if json.loads((report / GRANT).read_text()).get('id') == wheel_id:
-                return heartbeat
+            grant = json.loads((report / GRANT).read_text())
+            if grant.get('id') == wheel_id:
+                return heartbeat, grant
         except (OSError, ValueError):
             pass
         heartbeat()
@@ -300,7 +302,7 @@ def bridge_reflexes(bridge):
         return {}
 
 
-def brainstem(report, finished, actions):
+def brainstem(report, finished, actions, active=lambda: True):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
     threat near -> the amygdala fights back or runs."""
@@ -314,12 +316,14 @@ def brainstem(report, finished, actions):
     if native_hazards and native_pressure:
         return
     history, blocked = [], 0
-    while not finished.wait(0.5):
+    while not finished.wait(0.5) and active():
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
             if player.get('dead'):
                 continue  # no reflexes after death
+            if not active():
+                return
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
@@ -341,10 +345,14 @@ def brainstem(report, finished, actions):
                 else:  # boxed in everywhere: dig up through whatever is overhead
                     x, y, z = (math.floor(v) for v in here)
                     for height in (2, 3):
+                        if not active():
+                            return
                         bridge.call('tools/call', {'name': 'break_block', 'arguments': {'pos': [x, y + height, z]}}, timeout=8)
                     arguments = {'jump': True, 'ticks': 10}
                     note = f"air {player['air']}, boxed in: dug up through the ceiling"
                     blocked = 0
+                if not active():
+                    return
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=8)
                 there = where(result.get('structuredContent') or {})
                 felt = efference(arguments, here, there)
@@ -364,15 +372,26 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
-    heartbeat = ask_for_wheel(report, intent)
-    if not heartbeat:
+    lease = ask_for_wheel(report, intent)
+    if not lease:
         return 'the controller did not yield'
+    heartbeat, award = lease
+    if award.get('denied'):
+        (report / REQUEST).unlink(missing_ok=True)
+        return award['denied']
     grant = report / GRANT
+    contract = award.get('contract')
     finished = threading.Event()
+
+    def active():
+        try:
+            return json.loads(grant.read_text()).get('id') == award['id']
+        except (OSError, ValueError):
+            return False
 
     def keep_lease():
         while not finished.wait(5):
-            if not grant.exists():
+            if not active():
                 break
             try:
                 heartbeat()
@@ -382,17 +401,32 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
     actions = report / 'actions.jsonl'
-    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
+    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions, active), daemon=True)
     reflexes.start()
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
     try:
         bridge = Bridge(report)
-        tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
+        def bridge_tool(name, args):
+            if not active():
+                raise ValueError('The controller took the wheel back')
+            return bridge.call('tools/call', {'name': name, 'arguments': args}, timeout=5 if contract else 90)
+
+        scoped = walk_handoff.WalkHandoff(contract, bridge_tool, where) if contract else None
+        offered = bridge.call('tools/list', {}).get('tools', [])
+        tools = function_tools(tool for tool in offered if not scoped or tool['name'] in walk_handoff.TOOLS)
         last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
-        if plan:
+        if scoped:
+            inventory = scoped.read('get_inventory', {})
+            system = ('Walk to the controller’s surveyed dry approach using the offered tools. '
+                      'Track the best distance to those positions. Hand back if you cannot improve. '
+                      'Only mine a verified blockage from your last walk with an available pickaxe. '
+                      'Ignore doors, buttons, chests and crafting unless Rules asks for that separately. '
+                      f'Controller goal: {json.dumps(contract)}. '
+                      f'Live inventory: {json.dumps(inventory.get("slots", []))[:2500]}.')
+        elif plan:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
             system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
@@ -400,7 +434,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
-            if not grant.exists():
+            if not active():
                 reason = 'the controller took the wheel back'
                 break
             message = chat(model, key, messages, tools, effort)
@@ -411,7 +445,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                 break
             done = False
             for call in calls:
-                if not grant.exists():
+                if not active():
                     done, reason = True, 'the controller took the wheel back'
                     break
                 name = call['function']['name'].removeprefix('functions.')
@@ -419,13 +453,15 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     args = json.loads(call['function'].get('arguments') or '{}')
                 except ValueError:
                     args = {}
+                if not isinstance(args, dict):
+                    args = {}
                 if name == 'hand_back':
                     done, reason, result = True, str(args.get('reason', ''))[:200], {'ok': True}
                 elif name == 'say':
                     say(str(args.get('line', ''))[:120])
                     result = {'ok': True}
                 else:
-                    if name == 'batch' and isinstance(args.get('steps'), list):
+                    if not scoped and name == 'batch' and isinstance(args.get('steps'), list):
                         # say and hand_back are the watcher's own tools; take them out of a bridge batch.
                         kept = []
                         for step in args['steps']:
@@ -440,9 +476,13 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                                 kept.append({**step, 'tool': tool})
                         args = {**args, 'steps': kept}
                     try:
-                        reply = bridge.call('tools/call', {'name': name, 'arguments': args})
+                        if scoped:
+                            args = scoped.prepare(name, args)
+                        reply = bridge_tool(name, args)
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
+                        if scoped:
+                            scoped.observed(name, result)
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
                     felt = efference(args, last_seen, where(result)) if name == 'move' else None

@@ -2083,6 +2083,14 @@ to the final goal by half a block. Successful advances and gaps between
 commands add no trapped time. Gate reports use the same matched starts
 for both arms. A receipt without goal samples has no ratio.
 
+The portal-room watcher receives the surveyed approach as its walking goal.
+The controller takes back control after 20 seconds without a new best distance
+and runs route recovery before granting the same route again. The scoped
+watcher can clear a block its walk actually hit after checking the current
+block, nearby hazards and the pickaxe in its inventory. Postmortem receipts
+list each measured takeover with its duration, best distance gained and
+handback reason.
+
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and
 lane. The existing hourly factory scheduler can offer one bounded practice batch

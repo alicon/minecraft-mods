@@ -35,7 +35,7 @@ ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
 TRAP_SECONDS = 20
-VERSION = 4
+VERSION = 5
 
 
 def instant(value):
@@ -273,6 +273,15 @@ def movement_traps(rows):
             'trapped_episodes': episodes}
 
 
+def watcher_takeovers(rows):
+    takeovers = []
+    keys = ('id', 'reason', 'watcher_drive_seconds', 'watcher_progress', 'goal_best_before', 'goal_best_after')
+    for row in rows:
+        if row['action'] == 'watcher_wheel' and row.get('state') == 'resumed' and all(key in row for key in keys):
+            takeovers.append({key: row[key] for key in keys})
+    return takeovers
+
+
 def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
@@ -288,7 +297,7 @@ def review(path):
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
-            'findings': dedupe(hits), **movement_traps(rows)}
+            'findings': dedupe(hits), 'watcher_takeovers': watcher_takeovers(rows), **movement_traps(rows)}
 
 
 def dedupe(findings):

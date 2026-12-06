@@ -6,7 +6,7 @@ import {
 } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
-import { resetWalkProgress, walkTowardGoal } from './walk-progress.mjs';
+import { resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
 const PORTAL = 'minecraft:end_portal';
@@ -262,9 +262,13 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
   return null;
 }
 
-export async function findStrongholdPortalRoom(action, uuid, report = async () => {}) {
-  const visited = [];
+export function findStrongholdPortalRoom(action, uuid, report = async () => {}) {
   const rejected = new Set();
+  return withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected));
+}
+
+async function followPortalRoomRoute(action, uuid, report, rejected) {
+  const visited = [];
   const rejectedWalls = new Set();
   const opened = new Map();
   let previousRoom;
@@ -298,7 +302,10 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const ring = findEndRing(room.cells, player.position);
-    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    if (ring && String(ring.center) !== String(knownRing?.center)) {
+      knownRing = ring;
+      setWalkHandoffGoal(ring.approaches);
+    }
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -324,6 +331,7 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
     }
     visited.push(here);
     const goals = knownRing?.approaches;
+    if (goals && takeStalledHandoff() && await recoverWalkRoute(action, goals[0], visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
     const advance = async pos => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
@@ -331,7 +339,7 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       if (walk?.goalProgress?.gained) onProgress();
       if (walk?.arrived) return true;
       rejected.add(dryStepKey(here, pos));
-      return walk?.trapped
+      return (takeStalledHandoff() || walk?.trapped)
         && await recoverWalkRoute(action, goals[0], visited, rejected, 'stronghold');
     };
     const fresh = goals && opened.size

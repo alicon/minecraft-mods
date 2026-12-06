@@ -66,6 +66,14 @@ class PostmortemTests(unittest.TestCase):
                 for t, revision, age, gained in samples]
         self.assertEqual(run(rows)['trapped_share'], 0)
 
+    def test_receipt_keeps_duration_and_best_distance_per_watcher_takeover(self):
+        result = {'id': 'drive-1', 'reason': 'no_progress', 'watcher_drive_seconds': 20,
+                  'watcher_progress': 0, 'goal_best_before': 14, 'goal_best_after': 14}
+        rows = [observe(0, 0),
+                {'at': at(20), 'action': 'watcher_wheel', 'state': 'resumed', **result},
+                {'at': at(25), 'action': 'watcher_wheel', 'state': 'resumed', 'seconds': 4}]
+        self.assertEqual(run(rows)['watcher_takeovers'], [result])
+
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:
             qa = Path(directory)

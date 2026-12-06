@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { dryStepKey } from './expedition-navigation.mjs';
 
 const progress = new WeakMap();
 const MIN_GAIN = 0.5;
-const STALL_MS = 20_000;
+export const STALL_MS = 20_000;
+const handoffs = new AsyncLocalStorage();
 let nextRoute = 0;
 
 export function terrainBlocked(result) {
@@ -21,6 +23,32 @@ function coordinates(position) {
 const tile = position => position.map(Math.floor);
 const distance = (from, goal) => Math.min(...goal.map(([x, y, z]) =>
   Math.hypot(x + 0.5 - from[0], y - from[1], z + 0.5 - from[2])));
+
+// The scope stays active during surveys and recovery as well as the walk itself.
+export function withWalkHandoff(rejected, run) {
+  return handoffs.run({ rejected }, run);
+}
+
+export function walkHandoff() {
+  return handoffs.getStore();
+}
+
+export function setWalkHandoffGoal(goals) {
+  const handoff = walkHandoff();
+  if (handoff && goals?.length) handoff.goals = goals;
+}
+
+export function handoffCanRetry(handoff) {
+  return handoff.failedRevision === undefined
+    || (progress.get(handoff.rejected)?.revision ?? 0) !== handoff.failedRevision;
+}
+
+export function takeStalledHandoff() {
+  const handoff = walkHandoff();
+  if (!handoff?.needsRecovery) return false;
+  handoff.needsRecovery = false;
+  return true;
+}
 
 /** One clock per final goal. Taking a local step or leaving an area does not refresh it. */
 export function observeWalk(rejected, start, result, goal, now = performance.now(), began = now, stopOnRevisit = true) {
@@ -63,12 +91,15 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
 
 export async function walkTowardGoal(action, args, rejected, start, goal) {
   const began = performance.now();
+  const handoff = walkHandoff();
+  const before = handoff?.driveMs ?? 0;
   const result = await action('go_to', args);
+  const watcherMs = (handoff?.driveMs ?? 0) - before;
   const observedAt = performance.now();
   const watched = observeWalk(rejected, start, result, goal, observedAt, began);
   if (watched?.goalProgress) {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_sample',
-      ...watched.goalProgress, elapsedMs: Math.round(observedAt - began) }));
+      ...watched.goalProgress, elapsedMs: Math.max(0, Math.round(observedAt - began - watcherMs)) }));
   }
   return watched;
 }

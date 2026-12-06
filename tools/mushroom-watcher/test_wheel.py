@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import wheel
+from walk_handoff import WalkHandoff
 
 
 class FakeBridge(BaseHTTPRequestHandler):
@@ -93,6 +94,45 @@ class WheelTests(unittest.TestCase):
 
     def test_linux_frames_keep_their_native_mime_type(self):
         self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
+
+
+class NavigationHandoffTests(unittest.TestCase):
+    def test_door_puzzle_from_a_walk_is_rejected_before_it_reaches_the_bridge(self):
+        def call(name, _args):
+            self.fail(f'Off-route tool reached the bridge: {name}')
+
+        route = WalkHandoff({'goals': [[10, 64, 0]]}, call, wheel.where)
+        for name in ('place_block', 'interact_block', 'craft', 'use_item', 'batch'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Leave other actions'):
+                route.prepare(name, {'item': 'minecraft:stone_button'})
+
+    def test_mining_requires_the_live_obstruction_and_a_real_pickaxe(self):
+        item = {'slot': 2, 'id': 'minecraft:iron_pickaxe', 'count': 1}
+        inventory = {'slots': [], 'mainHand': {}}
+        world = {'cells': [{'x': 2, 'y': 64, 'z': 0, 'b': 'minecraft:stone_bricks'}]}
+        picked = []
+
+        def call(name, args):
+            if name == 'select_slot':
+                picked.append(args['slot'])
+                inventory['mainHand'] = item
+                return {}
+            return {'structuredContent': {'observe': {'position': [1.5, 64, 0.5]},
+                                          'get_blocks': world, 'get_inventory': inventory}[name]}
+
+        route = WalkHandoff({'goals': [[10, 64, 0]]}, call, wheel.where)
+        route.observed('go_to', {'reason': 'blocked by minecraft:stone_bricks at 2,64,0 (feet)'})
+        with self.assertRaisesRegex(ValueError, 'no usable pickaxe'):
+            route.prepare('break_block', {'pos': [2, 64, 0]})
+        inventory['slots'].append(item)
+        world['cells'][0]['b'] = 'minecraft:air'
+        with self.assertRaisesRegex(ValueError, 'target changed'):
+            route.prepare('break_block', {'pos': [2, 64, 0]})
+        self.assertEqual(picked, [])
+        world['cells'][0]['b'] = 'minecraft:stone_bricks'
+        self.assertEqual(route.prepare('break_block', {'pos': [2, 64, 0], 'maxTicks': 200}),
+                         {'pos': [2, 64, 0], 'maxTicks': 30})
+        self.assertEqual(picked, [2])
 
 
 class BrainstemTests(unittest.TestCase):
