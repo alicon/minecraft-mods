@@ -426,7 +426,7 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual((candidate / 'options.txt').read_text(), 'gamma:1.0\n')
 
     def test_assisted_freeze_requires_a_matching_native_reopen(self):
-        with tempfile.TemporaryDirectory() as temp, patch('fixtures.K', 1):
+        with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             source = base / 'source' / 'restore.json'
             world = source.parent / 'world'
@@ -440,9 +440,9 @@ class FixtureTests(unittest.TestCase):
             reopen = source.with_name('restored-checkpoint.json')
             write_json(reopen, {'campaign': {**campaign, 'dog': 'different companion'}})
             with self.assertRaisesRegex(ValueError, 'matching native reopen evidence'):
-                freeze_segment(base / 'fixtures', segment, [source])
+                freeze_segment(base / 'fixtures', segment, [source], cohort_size=1)
             write_json(reopen, {'campaign': campaign})
-            frozen = freeze_segment(base / 'fixtures', segment, [source])
+            frozen = freeze_segment(base / 'fixtures', segment, [source], cohort_size=1)
             self.assertEqual(read_json(frozen / 'fixtures.json'), ['seed-1'])
             self.assertEqual(read_json(frozen / 'seed-1' / 'fixture.json')['origin'], 'assisted')
 

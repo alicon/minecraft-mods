@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from bench import run
-from fixtures import (K, add_practice_fixtures, copy_fixture, practice_cases, practice_start_summary, read_json, sha256,
+from fixtures import (K, add_practice_fixtures, freeze_segment, practice_cases, practice_start_summary, read_json, sha256,
                       verify_prepared_manifest, write_json)
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
@@ -181,6 +181,12 @@ class LadderScoreboardTests(unittest.TestCase):
             configured_holdout(self.home, 'mac', self.ladder.definitions, ladder=self.ladder)
 
     def test_publishing_prepared_archives_binds_the_sealed_restore_manifest(self):
+        self.check_prepared_archives(K)
+
+    def test_publishing_larger_prepared_archive_pairs_freezes_both_cohort_sizes(self):
+        self.check_prepared_archives(30)
+
+    def check_prepared_archives(self, size):
         rung = {'id': RUNG, 'parent': 'S3-portal', 'transition': ['portal-site', 'nether'],
                 'stage': 'prepared-portal-bank', 'milestone_pass': True, 'native_marker': 'Native prepared frame passed:',
                 'start': {'kind': 'archive', 'origin': 'assisted'}}
@@ -191,8 +197,8 @@ class LadderScoreboardTests(unittest.TestCase):
         private_root.mkdir(parents=True, mode=0o700)
         private = private_root / 'v3/fixtures' / RUNG
         for target, offset in ((public, 0), (private, 100)):
-            fixture_ids = []
-            for seed in range(offset, offset + K):
+            sources = []
+            for seed in range(offset, offset + size):
                 name = f'seed-{seed}'
                 source = self.home / 'build' / name / 'restore.json'
                 world = source.parent / 'world'
@@ -203,19 +209,24 @@ class LadderScoreboardTests(unittest.TestCase):
                 data = {'seed': str(seed), 'origin': 'assisted', 'campaign': {'stage': rung['stage'], 'phase': 'portal-site'},
                         'inventory': {'slots': [{'id': 'minecraft:white_bed'}]}}
                 write_json(source, data)
-                copy_fixture(source, target / name, data, 'assisted', {})
-                fixture_ids.append(name)
-            write_json(target / 'fixtures.json', fixture_ids)
+                write_json(source.with_name('restored-checkpoint.json'), {'campaign': data['campaign']})
+                sources.append(source)
+            freeze_segment(target.parent, rung, sources, cohort_size=size)
 
         with (patch('ladders.definition_file', return_value=catalog),
               patch('ladders.expedition_transitions', return_value={('portal-site', 'nether')})):
-            publish_prepared_roster(self.home, 'mac', 3, self.core)
+            publish_prepared_roster(self.home, 'mac', 3, self.core, cohort_size=size)
             visible = load_roster(self.home, 'mac', 3, self.core)
+            self.assertEqual(visible.cohort_size, size)
+            self.assertEqual(len(visible.starts[RUNG]), size)
+            if size != K:
+                with self.assertRaisesRegex(ValueError, 'size must match'):
+                    publish_prepared_roster(self.home, 'mac', 3, self.core, sealed=True, cohort_size=K)
             manifest = publish_prepared_roster(self.home, 'mac', 3, self.core, sealed=True)
             self.assertEqual(manifest.stat().st_mode & 0o077, 0)
             sealed = configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)
-            self.assertEqual(len(sealed.roster[RUNG]), K)
-            scoped_public = publish_prepared_roster(self.home, 'mac', 3, self.core, scope=[RUNG])
+            self.assertEqual(len(sealed.roster[RUNG]), size)
+            scoped_public = publish_prepared_roster(self.home, 'mac', 3, self.core, scope=[RUNG], cohort_size=size)
             scoped = load_roster(self.home, 'mac', 3, self.core, scope=[RUNG])
             self.assertEqual(scoped.identity['manifest'], scoped_public.name)
             self.assertNotEqual(scoped.identity, visible.identity)
@@ -224,7 +235,15 @@ class LadderScoreboardTests(unittest.TestCase):
             self.assertEqual(configured_holdout(self.home, 'mac', scoped.definitions, ladder=scoped).roster.keys(),
                              scoped.definitions.keys())
             self.assertEqual(load_roster(self.home, 'mac', 3, self.core).identity, visible.identity)
+            if size != K:
+                payload = read_json(manifest)
+                short = {**payload, 'segments': {RUNG: payload['segments'][RUNG][:-1]}}
+                write_json(manifest, short)
+                with self.assertRaisesRegex(ValueError, f'needs {size} distinct'):
+                    configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)
+                write_json(manifest, payload)
             restore = private / 'seed-100/restore.json'
+            restore.parent.chmod(0o700)
             write_json(restore, {**read_json(restore), 'inventory': {'slots': []}})
             with self.assertRaisesRegex(ValueError, 'sealed restore identity'):
                 configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)

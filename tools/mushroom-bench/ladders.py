@@ -66,6 +66,7 @@ class LadderRoster:
     starts: dict
     calibration_revision: Optional[str] = None
     manifest: str = 'roster.json'
+    cohort_size: int = K
 
     @property
     def identity(self):
@@ -169,7 +170,8 @@ def load_practice_catalog(home, host, version, core):
     return LadderRoster(root, host, version, digest, sha256(CORE), digest, definitions, {})
 
 
-def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None, scope=None):
+def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None, scope=None,
+                            cohort_size=None):
     _, rungs = rung_specs(core, version)
     if scope is not None:
         wanted = set(scope)
@@ -184,6 +186,9 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
     if sealed:
         public = load_roster(home, host, version, core, scope=scope)
         require_prepared_route(public, core, scope=scope)
+        if cohort_size is not None and cohort_size != public.cohort_size:
+            raise ValueError('The sealed roster size must match the public roster')
+        cohort_size = public.cohort_size
         from heldout import configured_holdout
 
         root = home / 'bench/held-out' / host / f'prepared-v{version}'
@@ -193,6 +198,9 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
     else:
         root = home / 'bench/ladders' / host / f'v{version}'
         fixtures = root / 'fixtures'
+        cohort_size = K if cohort_size is None else cohort_size
+    if type(cohort_size) is not int or cohort_size < K:
+        raise ValueError(f'A prepared roster requires at least {K} starts')
 
     target = root / roster_manifest(scope)
     if target.exists() or target.is_symlink():
@@ -210,7 +218,7 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
     for name, rung in rungs.items():
         definition = {**rung, 'start': {**rung['start'], 'fixture': f'{name}/fixtures.json'}}
         rows = []
-        for _, seed, fixture in cases(fixtures, definition, K):
+        for _, seed, fixture in cases(fixtures, definition, cohort_size, cohort_size=cohort_size):
             if not fixture.resolve().is_relative_to(fixtures.resolve()) or fixture.is_symlink():
                 raise ValueError(f'{name} must use fixtures under its own roster')
             manifest = read_json(fixture / 'fixture.json')
@@ -222,8 +230,8 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
                     or restore_digest != manifest['restore_sha256']):
                 raise ValueError(f'{name} has an invalid or non-disjoint fixture')
             rows.append({'seed': seed, 'sha256_of_tar': world_digest, 'restore_sha256': restore_digest})
-        if len({row['seed'] for row in rows}) != K:
-            raise ValueError(f'{name} needs {K} distinct starts')
+        if len({row['seed'] for row in rows}) != cohort_size:
+            raise ValueError(f'{name} needs {cohort_size} distinct starts')
         entries[name] = rows
 
     payload = {'version': version, 'host': host}
@@ -231,6 +239,8 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
         payload.update(public_roster=public.identity, segments=entries)
     else:
         payload.update(core_sha256=sha256(CORE), definitions_sha256=sha256(definition_file(version)), rungs=entries)
+        if cohort_size != K:
+            payload['cohort_size'] = cohort_size
         if fixture_revision:
             payload['calibration_revision'] = fixture_revision
     with TemporaryDirectory(dir=root, prefix='.roster-') as temporary:
@@ -257,6 +267,9 @@ def load_roster(qa_home, host, version, core, *, scope=None):
     if (data.get('version') != version or data.get('host') != host
             or data.get('core_sha256') != core_digest or data.get('definitions_sha256') != definitions_digest):
         raise ValueError('The ladder roster does not match the frozen rung definitions')
+    cohort_size = data.get('cohort_size', K)
+    if type(cohort_size) is not int or cohort_size < K or (version < 3 and cohort_size != K):
+        raise ValueError('Invalid frozen prepared cohort size')
     calibration = data.get('calibration_revision')
     if calibration is not None and (not isinstance(calibration, str) or not REVISION.fullmatch(calibration)):
         raise ValueError('The calibration revision must be an exact commit SHA')
@@ -273,9 +286,9 @@ def load_roster(qa_home, host, version, core, *, scope=None):
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError(f'{name} has invalid start entries')
         seeds = [row['seed'] for row in rows]
-        if (len(seeds) != K or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
-                or len(set(seeds)) != K):
-            raise ValueError(f'{name} requires {K} distinct frozen Java seeds')
+        if (len(seeds) != cohort_size or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
+                or len(set(seeds)) != cohort_size):
+            raise ValueError(f'{name} requires {cohort_size} distinct frozen Java seeds')
         if version < 3:
             profile = [(row['seed'], row.get('sha256_of_tar'), row.get('restore_sha256')) for row in rows]
             if profile != paired.setdefault(spec['parent'], profile):
@@ -288,7 +301,7 @@ def load_roster(qa_home, host, version, core, *, scope=None):
         else:
             start['fixture'] = f'{name}/fixtures.json'
         definition = native_rung(spec, start)
-        cases_for_rung = cases(root / 'fixtures', definition, K)
+        cases_for_rung = cases(root / 'fixtures', definition, cohort_size, cohort_size=cohort_size)
         for row, (_, actual_seed, fixture) in zip(rows, cases_for_rung):
             if fixture is not None:
                 hashes = ('sha256_of_tar', 'restore_sha256')
@@ -302,14 +315,14 @@ def load_roster(qa_home, host, version, core, *, scope=None):
         definitions[name] = definition
         starts[name] = cases_for_rung
     return LadderRoster(root, host, version, hash_bytes(body).hexdigest(), core_digest,
-                        definitions_digest, definitions, starts, calibration, manifest.name)
+                        definitions_digest, definitions, starts, calibration, manifest.name, cohort_size)
 
 
 def verified_trials(ladder, revision, name, trials):
     expected = {fixture_id: (seed, read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
                 for fixture_id, seed, fixture in ladder.starts[name]}
     observed = {trial['fixture']: (trial['seed'], trial.get('fixture_sha256')) for trial in trials}
-    if len(trials) != K or observed != expected:
+    if len(trials) != len(expected) or observed != expected:
         return False
     reports_root = (ladder.root / 'runs').resolve()
     criteria = ladder.definitions[name]['pass']
@@ -356,7 +369,7 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
                 continue
             summary = summarize(trials)
             if not summary['invalid'] and summary['pass_rate'] is not None:
-                newest[name] = when, {'pass': summary['pass'], 'scored': K,
+                newest[name] = when, {'pass': summary['pass'], 'scored': len(trials),
                                       'attempt': path.name, 'sha256': sha256(path),
                                       'bridge_sha256': attempt['bridge_sha256']}
     return {name: result for name, (_, result) in newest.items()}

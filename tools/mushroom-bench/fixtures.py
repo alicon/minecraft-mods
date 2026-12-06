@@ -250,15 +250,15 @@ def add_practice_fixtures(home, root, segment, sources, *, harvested=False, from
     return installed
 
 
-def freeze_segment(root, segment, sources, provenance=None):
+def freeze_segment(root, segment, sources, provenance=None, *, cohort_size=K):
     start = segment['start']
-    if start['kind'] != 'archive' or len(sources) != K:
-        raise ValueError(f'Freezing requires exactly {K} archived sources for {segment["id"]}')
+    if start['kind'] != 'archive' or len(sources) != cohort_size:
+        raise ValueError(f'Freezing requires exactly {cohort_size} archived sources for {segment["id"]}')
     target = root / segment['id']
     if target.exists():
         raise FileExistsError(f'Frozen segment already exists: {target}')
     manifests = [(path, read_json(path)) for path in sources]
-    if len({int(data['seed']) for _, data in manifests}) != K:
+    if len({int(data['seed']) for _, data in manifests}) != cohort_size:
         raise ValueError('Sources must have distinct world seeds')
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix='.freeze-') as temp:
@@ -312,7 +312,7 @@ def freeze_segment(root, segment, sources, provenance=None):
     return target
 
 
-def cases(root, segment, k):
+def cases(root, segment, k, *, cohort_size=K):
     start = segment['start']
     kind = start['kind']
     if kind == 'unavailable':
@@ -326,8 +326,8 @@ def cases(root, segment, k):
         raise ValueError(f'Unknown start kind: {kind}')
     index = root / start['fixture']
     names = read_json(index)
-    if len(set(names)) != K or len(names) != K:
-        raise ValueError(f'{index} needs exactly {K} distinct fixture IDs')
+    if len(set(names)) != cohort_size or len(names) != cohort_size:
+        raise ValueError(f'{index} needs exactly {cohort_size} distinct fixture IDs')
     fixtures = []
     for name in names[:k]:
         if Path(name).name != name or not name.startswith('seed-'):

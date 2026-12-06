@@ -1145,6 +1145,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
         metadata['full_suite'] = True
     if ladder:
         metadata['prepared_ladder'] = ladder.identity
+        metadata['prepared_cohort_size'] = ladder.cohort_size
     if information:
         metadata['information_selection'] = information
     if args.host == 'linux':
@@ -1267,7 +1268,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                                    'runtimes': {side: runtime_groups(revision, selected)
                                                 for revision, side in sides.items()}}
 
-    def measure(revision, names, *, resume_standing=True, held_out=None, k=K, resume_preview=True):
+    full_count = ladder.cohort_size if ladder else K
+
+    def measure(revision, names, *, resume_standing=True, held_out=None, k=full_count, resume_preview=True):
         combined = {'segments': {}}
         evidence = held_out.evidence if held_out else ladder.root if ladder else qa_home / 'bench'
         prior = preview_receipts[bool(held_out)]
@@ -1276,8 +1279,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
             prepare_linux_revisions(qa_home, base, runtimes)
         for runtime, scope in runtimes.items():
             scopes = None if scope == list(definitions) else scope
-            resume = list(prior[runtime]) if k == K and resume_preview else []
-            if not resume and ladder and k == K and resume_preview:
+            resume = list(prior[runtime]) if k == full_count and resume_preview else []
+            if not resume and ladder and k == full_count and resume_preview:
                 resume = prepared_resume(evidence, runtime, held_out)
             arm_jar = baritone_jar if revision == candidate else base_jar
             options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
@@ -1285,7 +1288,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not ladder and not holdout and not arm_jar,
                                          chat_debug=metadata['chat_debug'], hud_debug=gate_hud,
-                                         gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
+                                         gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < full_count,
                                          world_roster=visible_roster, world_pool=world_pool,
                                          weighted_order=scope if information else None)
             extra = {'ladder': ladder} if ladder else {}
@@ -1300,7 +1303,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                 private_attempts[revision].append(result['run_id'])
             else:
                 attempts[revision].append(result['run_id'])
-            if k < K:
+            if k < full_count:
                 prior[runtime].append(evidence / 'results' / runtime / f'{result["run_id"]}.json')
             combined = merge_gate_results(combined, result)
         return combined
@@ -1507,7 +1510,7 @@ def parse_args():
     execute = cmds.add_parser('run')
     execute.add_argument('--revision', required=True)
     execute.add_argument('--segments', type=lambda value: value.split(','))
-    execute.add_argument('--k', type=int, default=K, choices=range(1, K + 1))
+    execute.add_argument('--k', type=int, help='sample this many starts from the selected roster')
     execute.add_argument('--tick-rate', type=int, default=20, choices=range(1, 1001),
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
@@ -1549,6 +1552,7 @@ def parse_args():
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
     freeze.add_argument('--provenance', type=Path)
+    freeze.add_argument('--cohort-size', type=int, default=K, help='size of an archived prepared rung')
     freeze.add_argument('--ladder-version', type=int, help='freeze a prepared archived rung in the specified roster version')
     freeze.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     visibility = freeze.add_mutually_exclusive_group()
@@ -1557,6 +1561,7 @@ def parse_args():
     roster = cmds.add_parser('publish-prepared-roster', help='publish a completed immutable prepared route')
     roster.add_argument('--host', choices=('mac', 'windows', 'linux'), required=True)
     roster.add_argument('--ladder-version', type=int, required=True)
+    roster.add_argument('--cohort-size', type=int, help='size of each prepared rung in the frozen roster')
     roster.add_argument('--sealed', action='store_true', help='publish the private cohort after its public roster')
     roster.add_argument('--fixture-revision', help='exact public fixture harness reference for older production baselines')
     roster.add_argument('--ready-rungs', nargs='+', help='publish just the prepared rungs in this comparison')
@@ -1600,6 +1605,10 @@ def main():
         if args.command == 'run':
             ladder = (load_roster(qa_home, args.host, args.ladder_version, definitions)
                       if args.ladder_version is not None else None)
+            full_count = ladder.cohort_size if ladder else K
+            args.k = full_count if args.k is None else args.k
+            if not 1 <= args.k <= full_count:
+                raise ValueError(f'--k must be between 1 and {full_count} for the selected roster')
             run(args, qa_home, ladder.definitions if ladder else definitions, ladder=ladder)
         elif args.command == 'report':
             before, after = (read_json(result_path(bench / 'results', value))
@@ -1627,8 +1636,11 @@ def main():
             return run_gate(args, qa_home, definitions)
         elif args.command == 'publish-prepared-roster':
             print(publish_prepared_roster(qa_home, args.host, args.ladder_version, definitions,
-                                          sealed=args.sealed, fixture_revision=args.fixture_revision, scope=args.ready_rungs))
+                                          sealed=args.sealed, fixture_revision=args.fixture_revision,
+                                          scope=args.ready_rungs, cohort_size=args.cohort_size))
         else:
+            if args.cohort_size != K and (args.ladder_version is None or args.practice or args.cohort_size < K):
+                raise ValueError(f'--cohort-size needs an archived prepared rung and at least {K} starts')
             provenance = read_json(args.provenance) if args.provenance else None
             if args.ladder_version is None:
                 if args.sealed or args.practice:
@@ -1652,7 +1664,8 @@ def main():
                     root = private_root / f'v{version}'
                 else:
                     root = bench / 'ladders' / args.host / f'v{version}'
-                print(freeze_segment(root / 'fixtures', rungs[args.segment], args.manifests, provenance))
+                print(freeze_segment(root / 'fixtures', rungs[args.segment], args.manifests, provenance,
+                                     cohort_size=args.cohort_size))
     except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         message = f'Sealed fixture freeze failed ({type(error).__name__})' if getattr(args, 'sealed', False) else error
         print(f'Benchmark: {message}', file=sys.stderr)
