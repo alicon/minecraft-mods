@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
+  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recordStrongholdDrop, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
@@ -401,6 +401,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const advance = async pos => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
         rejected, player.position, movementGoals);
+      recordStrongholdDrop(rejected, here, walk);
       if (goals && walk?.goalProgress?.gained) onProgress();
       if (walk?.arrived) return true;
       rejected.add(dryStepKey(here, pos));
