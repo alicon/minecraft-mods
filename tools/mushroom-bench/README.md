@@ -155,6 +155,18 @@ the tested tick rate. Completed starts use their controller elapsed time up to
 that same limit. If a completion lacks its timing markers, the claim has
 insufficient evidence. Pass rates remain the regression guard.
 
+## Dojo controls
+
+For a Dojo result to qualify for transfer, its control runs the shared Survival
+routine on the exact production source with production parameters. Register that
+routine in the existing curriculum. Native confirmation and fixed-arm receipts
+record the routine they used. Drills with experimental local defaults can still
+run practice and annealing while their production control is wired.
+
+Begin a new transfer drill with a saved public trace that reproduces the
+production failure. Use separate starts for candidate selection and the paired
+promotion gate.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

@@ -5,6 +5,7 @@ from math import isfinite
 from pathlib import Path
 
 from bet_queue import register, rejection_reason
+from dojo_transfer import uses_production_control
 from file_violations import filing_lock, reconcile
 from fixture_adapters import prepared_comparison
 from fixtures import K, read_json, sha256
@@ -23,7 +24,6 @@ TRANSFER_TARGETS = {
     'stone-tools': ('craft-wooden-pickaxe', 'mine-cobblestone', 'craft-stone-pickaxe'),
     'smelt': ('iron-smelt',),
 }
-TRANSFER_CONTROLS = {'reach-log': {'logRoute': 'harvest'}}
 TRANSFER_FIXTURE_VARIANTS = {
     ('reach-log', 'logRoute', 'dig'): frozenset({'leaf-obstruction', 'dojo-leaf-obstruction'}),
 }
@@ -64,10 +64,7 @@ def qualifying_receipts(home, lane, pin):
                     or summary['n'] < 20 or not isfinite(gain) or gain < MIN_GAIN
                     or summary['ci95'][0] <= 0 or not 0 <= summary['p'] < 0.05):
                 continue
-            control = TRANSFER_CONTROLS.get(drill)
-            production = summary.get('production')
-            if control and (not isinstance(production, dict)
-                            or any(production.get(key) != value for key, value in control.items())):
+            if not uses_production_control(drill, summary.get('production_control'), summary.get('production')):
                 continue
             report = Path(row['report']) / 'dojo-tuning.json'
             if sha256(report) != row['sha256'] or read_json(report)['confirmations'] != [summary]:

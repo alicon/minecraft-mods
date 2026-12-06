@@ -8,6 +8,7 @@ from unittest.mock import patch
 from bet_factory import assign
 from bet_queue import register
 from dojo_dispatch import available_scopes, proposal, qualifying_receipts
+from dojo_transfer import PRODUCTION_CONTROLS
 from dojo_jobs import append_receipts, confirm_elite, confirmation_candidates, native_rows, resume_stats, run_sessions, tuning_path
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
@@ -39,12 +40,15 @@ class DojoDispatchTests(unittest.TestCase):
         self.assertEqual(prior, legacy)
         self.assertEqual((recorded['slot'], recorded['source_revision'], recorded['platform']), (None, BASE, 'mac'))
 
-    def confirmation(self, identity, gain, drill='walk', *, complete=True):
+    def confirmation(self, identity, gain, drill='log', *, complete=True, witnessed=True):
         report = self.home / 'reports' / identity
         report.mkdir(parents=True)
         summary = {'drill': drill, 'complete': complete, 'n': 24,
                    'level': 4, 'meanDiff': gain, 'p': 0.01, 'ci95': [gain - 5, gain + 5],
-                   'production': {'unstuck': 'none'}, 'champion': {'unstuck': identity}}
+                   'production': {'attempts': 8, 'logApproach': 'direct'},
+                   'champion': {'attempts': min(16, 8 + int(gain) // 4), 'logApproach': 'survey'}}
+        if witnessed and drill in PRODUCTION_CONTROLS:
+            summary['production_control'] = PRODUCTION_CONTROLS[drill]
         source = report / 'dojo-tuning.json'
         write_json(source, {'confirmations': [summary]})
         root = self.home / 'dojo/.confirmations/mac' / BASE
@@ -62,6 +66,11 @@ class DojoDispatchTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in qualifying_receipts(self.home, 'mac', BASE)], ['large'])
         self.assertEqual(list(qualifying_receipts(self.home, 'mac', 'b' * 40)), [])
 
+    def test_a_drill_local_default_cannot_be_offered_as_production(self):
+        self.confirmation('walk-default', 40, 'walk')
+        self.confirmation('unproven-log', 40, 'log', witnessed=False)
+        self.assertEqual(list(qualifying_receipts(self.home, 'mac', BASE)), [])
+
     def test_uses_weakest_applicable_ready_rung_and_moves_on_to_next_gain(self):
         self.confirmation('strongest', 36)
         self.confirmation('next', 27)
@@ -74,12 +83,13 @@ class DojoDispatchTests(unittest.TestCase):
         write_json(progress, {'version': 3, 'rungs': {'find-exposed-iron': {'rate': 0.6},
                                                     'reach-portal-room': {'rate': 0.4}}})
         with patch('dojo_dispatch.available_scopes', return_value=[ladder]), \
+                patch.dict('dojo_dispatch.TRANSFER_TARGETS', {'log': tuple(targets)}), \
                 writer(self.home / KNOWLEDGE_DATABASE) as db:
             bet, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual((evidence['id'], claim), ('strongest', 'reach-portal-room'))
             register(db, bet, 1)
             db.execute('INSERT INTO dojo_offer VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                       (1, 'mac', BASE, 'walk', 4, 36, 'strongest', 3, '[]', claim))
+                       (1, 'mac', BASE, 'log', 4, 36, 'strongest', 3, '[]', claim))
             db.execute("UPDATE candidate_bet SET state='retired' WHERE issue=1")
             _, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual((evidence['id'], claim), ('next', 'reach-portal-room'))
@@ -132,7 +142,8 @@ class DojoDispatchTests(unittest.TestCase):
                       {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 24},
                       {'level': 4, 'candidateParams': option, 'clearWin': True, 'delta': 5},
                   ]}}}
-        self.assertEqual(list(confirmation_candidates('walk', tuning)), [(4, option, 24)])
+        self.assertEqual(list(confirmation_candidates('log', tuning)), [(4, option, 24)])
+        self.assertEqual(list(confirmation_candidates('walk', tuning)), [])
 
     def test_large_short_round_can_earn_an_independent_confirmation(self):
         production = {'attempts': 8}
@@ -153,7 +164,7 @@ class DojoDispatchTests(unittest.TestCase):
         }, 'approachElites': {
             '3': {'detour': {'params': alternate, 'level': 3, 'score': 68, 'samples': 12}},
         }}
-        self.assertEqual(list(confirmation_candidates('walk', state)), [(3, alternate, 28)])
+        self.assertEqual(list(confirmation_candidates('log', state)), [(3, alternate, 28)])
 
     def test_a_small_continuation_keeps_the_stats_for_each_approach_elite(self):
         alternate = {'unstuck': 'detour'}
@@ -170,7 +181,8 @@ class DojoDispatchTests(unittest.TestCase):
         champion, production = {'attempts': 16}, {'attempts': 8}
         native = report / 'dojo-tuning.json'
         summary = {'drill': 'log', 'level': 3, 'complete': True, 'meanDiff': 25,
-                   'p': 0.01, 'ci95': [15, 35], 'champion': champion, 'production': production}
+                   'p': 0.01, 'ci95': [15, 35], 'champion': champion, 'production': production,
+                   'production_control': PRODUCTION_CONTROLS['log']}
         for lane, tries in (('mac', 48), ('linux', 40)):
             with self.subTest(lane=lane):
                 state = tuning_path(self.home, BASE, lane, 'log')
