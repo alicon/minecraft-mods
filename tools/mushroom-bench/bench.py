@@ -132,7 +132,7 @@ def without_watcher(attempt, trial):
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
-    scorable_only = baseline or expected.get('scope') == 'ladder'
+    scorable_only = baseline or expected.get('scope') == 'ladder' or bool(expected.get('ladder_roster'))
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
                   'resource_roster', 'held_out_roster', 'baritone_sha256', 'walk_driver', 'native_revision', 'hud_fps_sampled',
                   'world_pool', 'ladder_roster')
@@ -165,7 +165,7 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                         continue
                 item = reclassify_trial(path, trial, match, revision, definitions[name],
                                         verify_source=(linux_settings is not None or bool(expected.get('fixture_adapter'))
-                                                       or expected.get('scope') == 'ladder'),
+                                                       or bool(expected.get('ladder_roster')) or expected.get('scope') == 'ladder'),
                                         baritone_sha256=expected.get('baritone_sha256'))
                 if item is None or scorable_only and item['outcome'] == 'fail-harness':
                     continue
@@ -843,7 +843,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
             drain()
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
-    if ladder and sha256(ladder.root / 'roster.json') != ladder.digest:
+    if ladder and sha256(ladder.root / ladder.manifest) != ladder.digest:
         raise ValueError('The frozen ladder roster changed during the measurement')
     checkpoint(finished=True)
     if ladder and any(row['k'] != args.k or row['fail-harness'] for row in output['segments'].values()):
@@ -1228,6 +1228,21 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
     def runtime_groups(revision, names):
         return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud, chat=metadata['chat_debug'])
 
+    def prepared_resume(evidence, runtime, held_out):
+        for path in sorted((evidence / 'results' / runtime).glob('*.json'), reverse=True):
+            receipt = read_json(path)
+            if (receipt.get('ladder_roster') == ladder.identity
+                    and receipt.get('held_out_roster') == (held_out.identity if held_out else None)
+                    and receipt.get('hosts') == [args.host] and receipt.get('work_type') == 'exam'
+                    and receipt.get('watcher_enabled') is False
+                    and receipt.get('tick_rate') == args.tick_rate
+                    and receipt.get('hud_debug') == gate_hud and receipt.get('chat_debug') == metadata['chat_debug']
+                    and receipt.get('bridge_sha256') == sha256(native_bridge(qa_home, bridge_digest))
+                    and receipt.get('baritone_sha256') == baritone_sha256
+                    and receipt.get('suite_sha256') == sha256(DEFINITIONS)):
+                return [path]
+        return []
+
     if selected and gate_hud:
         metadata['hud_profile'] = {'blobs': checkout_blobs(REPO),
                                    'runtimes': {side: runtime_groups(revision, selected)
@@ -1243,6 +1258,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
         for runtime, scope in runtimes.items():
             scopes = None if scope == list(definitions) else scope
             resume = list(prior[runtime]) if k == K and resume_preview else []
+            if not resume and ladder and k == K and resume_preview:
+                resume = prepared_resume(evidence, runtime, held_out)
             arm_jar = baritone_jar if revision == candidate else base_jar
             options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
