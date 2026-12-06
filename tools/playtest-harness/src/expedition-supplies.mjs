@@ -270,7 +270,7 @@ const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0'
 let nextLightingCheck = 0;
 let lastPassageTorch;
 
-async function lightAtWaypoint() {
+async function lightAtWork(trigger) {
   if (!passageLighting || performance.now() < nextLightingCheck) return;
   nextLightingCheck = performance.now() + 1500;
   const sampleFile = join(dirname(statusFile), 'passage-light.json');
@@ -283,7 +283,8 @@ async function lightAtWaypoint() {
   if (!sample.under_cover) return;
   const spaced = lastPassageTorch?.dimension === sample.dimension
     && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) >= 9;
-  if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
+  const dark = Math.max(sample.block_light, sample.sky_light) <= 7;
+  if (!dark && (trigger === 'mine' || !spaced || sample.sky_light > 7)) return;
 
   const player = await playerAction('observe');
   if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
@@ -291,10 +292,14 @@ async function lightAtWaypoint() {
   const stock = await playerAction('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
   try {
-    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8, smelt: false });
+    const spot = await lightPassage(playerAction, {
+      anyDimension: true, reserve: trigger === 'mine' ? 0 : 8, smelt: false, darkAtFeet: dark,
+    });
     if (spot) {
       const [x, y, z] = spot;
       lastPassageTorch = { dimension: sample.dimension, x, y, z };
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'passage_torch',
+        trigger, position: spot, block_light: sample.block_light, sky_light: sample.sky_light }));
       await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
     }
   } finally {
@@ -332,6 +337,7 @@ async function action(name, args = {}) {
 
 async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (name === 'break_block') await lightAtWork('mine');
   let result = await playerAction(name, args);
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to') result = walkResult(result);
@@ -351,7 +357,7 @@ async function runAction(name, args = {}) {
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
-  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
+  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWork('walk');
   return result;
 }
 

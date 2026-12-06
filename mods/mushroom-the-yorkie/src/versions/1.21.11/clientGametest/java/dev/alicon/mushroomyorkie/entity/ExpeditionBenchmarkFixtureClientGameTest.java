@@ -118,6 +118,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 					practice = varyPracticeStart(owner, seed, start);
 				}
 				start.verify(owner, dog);
+				start.stockUndergroundTorches(owner);
 				var result = manifest(seed, start, owner, dog, fixture);
 				if (practice != null) result.add("practice", practice);
 				return result;

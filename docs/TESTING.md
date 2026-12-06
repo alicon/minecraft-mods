@@ -2129,3 +2129,11 @@ comes first, then gathering and crafting, combat, and survival habits. The
 phase changes after each skill has native baseline coverage. Higher levels
 still require mastery, and deterministic failures feed candidate work. A
 matched Dojo gain makes a candidate eligible for the separate full S0–S8 exam.
+
+Prepared iron-vein, stronghold, and End-portal starts pack a stack of torches.
+Reopening an older prepared save verifies the original state before topping
+up the disposable copy. Natural runs craft from carried ingredients while
+packing the End kit. The controller uses the native light sample to place and
+verify a torch on safe, dark walking and mining footing. The action log records
+the placement and the prior light level, and the scored receipt counts
+`passage_torches`.

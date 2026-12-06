@@ -74,6 +74,11 @@ class PostmortemTests(unittest.TestCase):
                 {'at': at(25), 'action': 'watcher_wheel', 'state': 'resumed', 'seconds': 4}]
         self.assertEqual(run(rows)['watcher_takeovers'], [result])
 
+    def test_only_verified_passage_torch_actions_count_in_the_receipt(self):
+        rows = [observe(0, 0), {'at': at(1), 'action': 'place_block', 'ok': False},
+                {'at': at(2), 'action': 'passage_torch', 'trigger': 'mine', 'position': [1, 64, 0]}]
+        self.assertEqual(run(rows)['passage_torches'], 1)
+
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:
             qa = Path(directory)

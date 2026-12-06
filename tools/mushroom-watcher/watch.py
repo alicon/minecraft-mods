@@ -66,7 +66,9 @@ digging itself into a hole. Also notice genuinely good moves.
 
 Think out loud as the player. Say what you're trying now, what you're considering next, or how
 the last move went. A quick aside or a joke to Mushroom is welcome. Use the visible situation and
-actions for context. Vary the wording, and never repeat one of the recent thoughts.
+actions for context. Treat items absent from the observed inventory as unavailable. If an item is
+missing or the inventory is unknown, suggest checking it or choose an action that does not need it.
+Vary the wording, and never repeat one of the recent thoughts.
 
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
@@ -125,6 +127,7 @@ def recent_actions(report, limit=25):
     except OSError:
         return []
     out = []
+    latest_inventory = None
     for line in lines:
         try:
             row = json.loads(line)
@@ -133,10 +136,18 @@ def recent_actions(report, limit=25):
         obs = row.get('observation') if isinstance(row.get('observation'), dict) else {}
         brief = {'action': row.get('action'), 'reason': obs.get('reason'), 'arrived': obs.get('arrived'),
                  'text': row.get('text')}
+        if row.get('action') == 'get_inventory' and isinstance(obs.get('slots'), list):
+            counts = Counter()
+            for slot in obs['slots']:
+                if slot.get('id') and type(slot.get('count')) is int:
+                    counts[slot['id']] += slot['count']
+            latest_inventory = dict(counts)
         pos = obs.get('position')
         if isinstance(pos, dict):
             brief['pos'] = [round(pos.get(k, 0), 1) for k in ('x', 'y', 'z')]
         out.append({k: v for k, v in brief.items() if v is not None})
+    if latest_inventory is not None:
+        out.append({'observed_inventory': latest_inventory})
     return out
 
 
@@ -154,7 +165,8 @@ frames from a minute ago up to now, and any plans you made before that didn't wo
 here usually explains what is wrong.
 
 Work out what's really going wrong and a different approach that gets the goal done. Prefer plans the player can do
-with the items it has. Don't repeat a plan that already failed. Walking is muscle memory: plan destinations, not steps.
+with the items it has. If an item is missing, replace the step or explicitly earn the item if the goal requires it.
+Don't repeat a plan that already failed. Walking is muscle memory: plan destinations, not steps.
 
 Reply with JSON only:
 {"diagnosis": "what is actually going wrong, one sentence",
@@ -194,9 +206,11 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
     """One slow, careful look at the whole situation. Returns the plan dict."""
     tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
     goal = objective(report)
-    context = {'goal': goal, 'why_stuck': why, 'plans_that_did_not_work': tried,
+    actions = recent_actions(report, 80)
+    inventory = actions[-1].get('observed_inventory') if actions else None
+    context = {'goal': goal, 'why_stuck': why, 'observed_inventory': inventory, 'plans_that_did_not_work': tried,
                'lessons_from_earlier_games': sleep.recall(sleep.rung_of(report), f'{goal} {" ".join(why)}', 10),
-               'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
+               'what_you_remember': memory, 'recent_actions': actions}
     skill_instructions = SKILL_PROMPT + json.dumps(skill_context) if skill_context is not None else ''
     content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + skill_instructions + '\n'
                 + json.dumps(context)[:14000]}]
@@ -219,6 +233,8 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
 def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
         skill_context=None):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if actions and 'observed_inventory' in actions[-1]:
+        context += '\nLatest observed inventory: ' + json.dumps(actions[-1]['observed_inventory'])
     if waits:
         context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
                     "don't take the wheel to fix a wait unless it has clearly gone on far too long.")
