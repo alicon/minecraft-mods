@@ -12,6 +12,7 @@ import sys
 
 from bench_mix import mix, partition
 from dojo_order import FOUNDATIONS, wave
+from dojo_transfer import PRODUCTION_CONTROLS, uses_production_control
 
 from file_violations import filing_lock
 from fixtures import read_json, write_json
@@ -184,15 +185,17 @@ def matched_drills(qa, row, candidate, directory):
     lane = row['lane']
     grades = {grade['drill']: grade for grade in board(qa / 'dojo', {lane: row['base']})}
     matches = matching(row.get('category') or row['target'])
-    ranked = sorted(matches, key=lambda drill: (grades.get(drill, {}).get('rate') is not None,
-                                               grades.get(drill, {}).get('rate') or 0, drill))
-    primary = row.get('offer_drill') or (ranked[0] if ranked else 'survive')
+    ranked = sorted((drill for drill in matches if drill in PRODUCTION_CONTROLS),
+                    key=lambda drill: (grades.get(drill, {}).get('rate') is not None,
+                                       grades.get(drill, {}).get('rate') or 0, drill))
+    primary = row.get('offer_drill') or next(iter(ranked), None)
+    if primary is None:
+        return []
+    if primary not in PRODUCTION_CONTROLS:
+        raise ValueError(f'{primary} Dojo transfer needs a shared production control')
     group = DRILLS[primary]['group']
-    related = [drill for drill in ranked[1:] if DRILLS[drill]['group'] == group]
+    related = [drill for drill in ranked if drill != primary and DRILLS[drill]['group'] == group]
     selected = [primary, *related[:1]]
-    changed = subprocess.check_output(['git', 'diff', '--name-only', row['base'], candidate], cwd=ROOT, text=True)
-    if 'expedition-agility' in changed and 'parkour' not in selected:
-        selected.append('parkour')
     seed = int(sha256(f"{row['issue']}:{candidate}:{lane}".encode()).hexdigest()[:10], 16)
     path = directory / 'dojo-transfer.json'
     if path.is_file():
@@ -200,6 +203,8 @@ def matched_drills(qa, row, candidate, directory):
         if cached['base'] != row['base'] or cached['candidate'] != candidate or cached['host'] != lane:
             raise ValueError('The Dojo transfer plan belongs to a different revision or host')
         profiles = cached['drills']
+        if not profiles.keys() <= PRODUCTION_CONTROLS.keys():
+            raise ValueError('The saved Dojo transfer plan includes a drill-local control')
     else:
         profiles = {drill: grades.get(drill, {}).get('level', 1) for drill in selected}
         if row.get('offer_level'):
@@ -386,7 +391,7 @@ def confirmation_candidates(drill, tuning):
     """Use observed improvement to spend confirmation trials on new strategies."""
     from dojo_dispatch import MIN_GAIN, TRANSFER_TARGETS
 
-    if drill not in TRANSFER_TARGETS:
+    if drill not in TRANSFER_TARGETS or drill not in PRODUCTION_CONTROLS:
         return
     minimum = MIN_GAIN / 2
     states = tuning.get('members') or {'single': tuning}
@@ -442,6 +447,8 @@ def confirm_elite(qa, plan, evidence):
     summary, = read_json(native)['confirmations']
     if (summary['drill'], summary['level']) != (drill, level):
         raise ValueError('Dojo confirmation returned a different arena level')
+    if not uses_production_control(drill, summary.get('production_control'), summary.get('production')):
+        raise ValueError('Dojo confirmation did not run the shared production control')
     attempted.mkdir(parents=True, exist_ok=True)
     receipt = {'id': identity, 'base': revision, 'lane': lane, 'seed': seed,
                'summary': summary, 'report': str(native.parent), 'sha256': file_sha256(native)}

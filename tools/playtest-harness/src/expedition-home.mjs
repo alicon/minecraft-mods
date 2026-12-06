@@ -1199,6 +1199,17 @@ export const LOG_HARVEST_DEFAULTS = Object.freeze({
   approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8, logApproach: 'direct',
 });
 
+/** Make the production log approach, cutting a reported leaf obstruction once. */
+export async function approachHarvestLog(action, { pos, approachStop, approachTicks }) {
+  const args = { pos, stopDistance: approachStop, maxTicks: approachTicks };
+  const approached = await action('go_to', args);
+  const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
+  if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
+    return action('go_to', args);
+  }
+  return approached;
+}
+
 export async function harvestReachableLog(action, camp, timberSite, options = {}) {
   const knobs = { ...LOG_HARVEST_DEFAULTS, ...options };
   const visited = [];
@@ -1268,7 +1279,6 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     const tree = candidates.shift();
     attempted.add(String(tree.pos));
     const column = `${tree.pos[0]},${tree.pos[2]}`;
-    const approach = () => action('go_to', { pos: tree.pos, stopDistance: knobs.approachStop, maxTicks: knobs.approachTicks });
     if (knobs.logApproach === 'survey' && !camp) {
       const player = await action('observe');
       if (player?.inWorld && player.onGround && !player.dead && player.health >= 8) {
@@ -1276,11 +1286,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         await stepOut(action, player, visited, tree.pos, 'surface', rejected);
       }
     }
-    let approached = await approach();
-    const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
-    if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
-      approached = await approach();
-    }
+    const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
     if (!approached?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);

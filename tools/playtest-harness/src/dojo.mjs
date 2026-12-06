@@ -43,7 +43,10 @@ const report = dirname(statusFile);
 const { drill, seed: arenaSeed, tries, level: requestedLevel, tunePairs, tuneChain } = dojoIdentity(process.env);
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
-const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
+const { max_level: levelCap, arena: arenaType, production_control: sharedControl } = curriculum.drills[drill];
+const productionControl = sharedControl
+  && Object.entries(sharedControl.params).every(([key, value]) => production[key] === value)
+  ? sharedControl : null;
 const practiceKnobs = {
   walk: ['preTurn', 'waypointSpacing', 'sprint', 'unstuck'],
   'reach-log': ['logRoute', 'approachTicks'],
@@ -56,7 +59,9 @@ const strategyAxis = approachAxis(practiceSpace);
 const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
-const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : 'production');
+const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : productionControl ? 'production' : 'practice');
+const fixedOverrides = mode === 'fixed' ? JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') : {};
+const committedProfile = mode === 'fixed' && !Object.keys(fixedOverrides).length;
 const statePath = process.env.MUSHROOM_DOJO_STATE
   ?? (tunePairs || process.env.MUSHROOM_DOJO_STATE_IN_REPORT === '1' ? join(report, 'dojo-tuning.json') : undefined);
 assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
@@ -217,7 +222,9 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     level: arena.level ?? level, mobs: arena.mobs, biome: arena.biome, rise: arena.rise, distance: arena.distance, nearestLog: arena.nearestLog,
     origin: 'assisted', session_seed: arenaSeed,
     dogVariant: Boolean(arena.dog_variant),
-    committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
+    committed_profile: committedProfile,
+    ...((committedProfile || arm === 'production') && productionControl
+      ? { production_control: productionControl } : {}),
     ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
     ...(arena.start_conditions ? { start_conditions: arena.start_conditions } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
@@ -238,7 +245,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
 }
 
 async function fixed() {
-  const params = { ...production, ...JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') };
+  const params = { ...production, ...fixedOverrides };
   for (let key = 1; attempt < tries; key++) {
     if ((await runTry(key, params, 'fixed', Math.min(levelCap, requestedLevel))) === undefined) break;
   }
@@ -324,6 +331,7 @@ async function anneal() {
 
 // Confirm: the annealed best against production on fresh paired arenas, for the promotion case.
 async function confirm() {
+  assert.ok(productionControl, 'This drill needs a shared production routine before confirmation');
   // MUSHROOM_DOJO_CHAMPION overrides the annealed best, for ablations (production plus a few knobs).
   const override = process.env.MUSHROOM_DOJO_CHAMPION;
   const saved = await readIfPresent(statePath);
@@ -347,7 +355,7 @@ async function confirm() {
     }
   }
   const summary = { at: new Date().toISOString(), drill, level, ablation: Boolean(override), production, champion,
-    sessionSeed: arenaSeed, matchedArenas,
+    sessionSeed: arenaSeed, matchedArenas, production_control: productionControl,
     ...(strategyAxis ? { approaches: { axis: strategyAxis, production: production[strategyAxis],
       champion: champion[strategyAxis] } } : {}),
     ...pairedSummary(base, challenger) };
