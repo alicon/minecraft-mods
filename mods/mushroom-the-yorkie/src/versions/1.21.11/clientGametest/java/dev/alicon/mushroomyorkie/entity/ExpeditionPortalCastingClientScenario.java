@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import com.google.gson.JsonParser;
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Difficulty;
@@ -38,6 +40,74 @@ final class ExpeditionPortalCastingClientScenario {
 			new BlockPos(0, 4, 0), new BlockPos(0, 4, 1));
 
 	private ExpeditionPortalCastingClientScenario() {
+	}
+
+	static void prepareOpenBankTerrain(ServerLevel level, BlockPos origin) {
+		for (var tile : BlockPos.betweenClosed(origin.offset(-14, -2, -14), origin.offset(14, -1, 14))) {
+			int dx = tile.getX() - origin.getX();
+			int dz = tile.getZ() - origin.getZ();
+			boolean source = tile.getY() == origin.getY() - 1 && dx >= 6 && dx <= 10 && dz >= -3 && dz <= 2;
+			level.setBlockAndUpdate(tile, source ? Blocks.LAVA.defaultBlockState() : Blocks.STONE.defaultBlockState());
+		}
+	}
+
+	static void runPreparedBank(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.portalBankRung()) {
+			throw new AssertionError("The lava bank rung needs its closed prepared save");
+		}
+		ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		await(context, status, "finished", 24_000);
+		if (start == ExpeditionBenchmarkStart.PORTAL_OBSIDIAN) {
+			server.runOnServer(minecraft -> {
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (!owner.isAlive() || owner.getInventory().countItem(Items.OBSIDIAN) < 10
+						|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+						|| !dog.isAlive() || !dog.belongsTo(owner)) {
+					throw new AssertionError("Expected enough obsidian for a portal and the original living Mushroom");
+				}
+			});
+			context.takeScreenshot("expedition-survival-" + start.id);
+			System.out.println("Expedition native prepared lava bank passed: " + start.id);
+			return;
+		}
+		var witness = JsonParser.parseString(Files.readString(status.resolveSibling("prepared-bank-goal.json"))).getAsJsonObject();
+		var xyz = witness.getAsJsonArray("position");
+		var position = new BlockPos(xyz.get(0).getAsInt(), xyz.get(1).getAsInt(), xyz.get(2).getAsInt());
+		server.runOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var level = minecraft.overworld();
+			if (!owner.isAlive() || owner.level() != level || owner.blockPosition().distSqr(position) > 150
+					|| level.getBlockState(position).is(Blocks.NETHER_PORTAL)
+					|| owner.getInventory().countItem(Items.WATER_BUCKET) != 1
+					|| !(level.getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+					|| !dog.isAlive() || !dog.belongsTo(owner)) {
+				throw new AssertionError("Expected the selected bank foothold, sole water bucket, and living Mushroom in the Overworld");
+			}
+			if (start == ExpeditionBenchmarkStart.PORTAL_SITE) {
+				if (!level.getBlockState(position).isAir() || !level.getBlockState(position.above()).isAir()
+						|| !level.getBlockState(position.below()).is(Blocks.STONE)) {
+					throw new AssertionError("Expected empty room and dry footing at the selected portal site");
+				}
+			} else {
+				Direction across = switch (witness.get("axis").getAsString()) {
+					case "x" -> Direction.EAST;
+					case "z" -> Direction.SOUTH;
+					default -> throw new AssertionError("Invalid cast portal orientation");
+				};
+				var bottom = position.below();
+				boolean complete = false;
+				for (var anchor : List.of(bottom, bottom.relative(across.getOpposite()))) {
+					complete |= FRAME.stream().allMatch(cell -> level.getBlockState(
+							anchor.relative(across, cell.getZ()).above(cell.getY())).is(Blocks.OBSIDIAN));
+				}
+				if (!complete) throw new AssertionError("Expected the complete unlit ten-block frame cast at the bank");
+			}
+		});
+		context.takeScreenshot("expedition-survival-" + start.id);
+		System.out.println("Expedition native prepared lava bank passed: " + start.id);
 	}
 
 	static void run(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status) throws IOException {
@@ -196,12 +266,7 @@ final class ExpeditionPortalCastingClientScenario {
 			var level = minecraft.overworld();
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			var origin = owner.blockPosition().above(35).immutable();
-			for (var tile : BlockPos.betweenClosed(origin.offset(-14, -2, -14), origin.offset(14, -1, 14))) {
-				int dx = tile.getX() - origin.getX();
-				int dz = tile.getZ() - origin.getZ();
-				boolean source = tile.getY() == origin.getY() - 1 && dx >= 6 && dx <= 10 && dz >= -3 && dz <= 2;
-				level.setBlockAndUpdate(tile, source ? Blocks.LAVA.defaultBlockState() : Blocks.STONE.defaultBlockState());
-			}
+			prepareOpenBankTerrain(level, origin);
 			for (int i = 0; i < 3; i++) owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
 			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
 			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));

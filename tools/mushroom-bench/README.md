@@ -95,6 +95,58 @@ headline and promotion decision.
 Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
 trial by passing its attempt JSON to `--resume`.
 
+### Prepared promotion route
+
+The prepared route follows the 20 milestones in Multiverse's `quests.py`,
+from the first spawn through the return home. There are 19 scored transitions
+and home is the finish. Each transition has exactly one prepared rung whose
+native score witnesses the next milestone. Bundled transitions also have
+independently scored skill rungs. Those scores cannot stand in for the
+milestone pass. A prepared start can supply the earlier steps in its bundle.
+Freeze each rung from ten distinct, closed, natively reopened saves with
+`bench.py freeze --host HOST --ladder-version 3 RUNG RESTORE.json ...`.
+Add `--sealed` for the private cohort and use fresh seeds. After the bed
+rung, every prepared save carries a bed. The public roster uses the ladder
+schema above. The sealed roster uses the held-out schema under
+`bench/held-out/HOST/prepared-v3` and records the exact `public_roster` identity.
+Both archive rosters pin the restore manifest and world digests.
+Once every rung is frozen, use `bench.py publish-prepared-roster --host HOST
+--ladder-version 3`. Publish the public roster first, then use the same command
+with `--sealed` for the private roster.
+For an older production pin, record the reviewed fixture harness commit with
+`--fixture-revision EXACT_SHA` when publishing the public roster. The prepared
+gate records the fixture patch digest and the exact baseline runtime tree.
+The candidate contains the recorded fixture reference and runs from its own
+exact source.
+
+Use `bench.py gate --host HOST --ladder-version 3` with the exact production
+base and candidate. Both arms play the same save for each comparison. A
+promotion requires a native verifier for every rung on both revisions, the
+complete public comparison, and a passing sealed comparison. An applicable
+subset can be published and compared with the same `--ready-rungs RUNG ...`
+on both publish commands and on `gate`. It uses its own immutable manifests
+without changing the full route roster. Standing
+dispatch resumes natural full expeditions after every prepared rung has
+recorded a native pass. Until that point it dispatches prepared practice.
+Practice weights eligible active rungs by one minus their win rate over the
+last ten scored attempts. An untried rung starts at full weight. A rung parks
+at eight wins out of ten and unparks below six. Parked rungs get one
+maintenance dispatch per nineteen other rung dispatches when possible, or a
+lane heartbeat when there is no active work. A rung can occupy up to one third of the configured
+seats, rounded up. Dispatch chooses a random eligible start and keeps
+simultaneous starts on the same rung on different seeds.
+
+For live practice, use `ladder_version: 3`, `practice_pools: true`,
+`information_value: true`, and a single group with `segments: ["all"]` and an
+exact supported source on each enabled lane. This uses the public practice
+archives as they arrive. Generate them with the native fixture client and
+`MUSHROOM_BENCH_FIXTURE_PRACTICE=1` to vary weather, time and spare food.
+Import the reopened saves with `bench.py freeze --practice --host HOST
+--ladder-version 3 RUNG RESTORE.json ...`. Successful milestone runs can also
+contribute a save for the next rung when its native start checks accept the
+player, companion and world state. Practice growth keeps the frozen visible
+comparison and sealed held-out roster intact.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

@@ -2519,7 +2519,7 @@ async function selectBreakingTool(action, block) {
   return Boolean(await action('select_slot', { slot }));
 }
 
-async function aimAtBlock(action, aim) {
+export async function aimAtBlock(action, aim) {
   await action('look', aim);
   await setTimeout(80);
   return (await action('observe'))?.crosshair;

@@ -101,6 +101,15 @@ def benchmark_host_receipts(path, revision):
     return hosts
 
 
+ROSTER_NAME = re.compile(r"roster(?:-[a-f0-9]{16})?\.json\Z")
+
+
+def prepared_roster_version(ladder_root):
+    return max((int(file.parent.name[1:]) for file in ladder_root.glob("v*/roster*.json")
+                if ROSTER_NAME.fullmatch(file.name) and re.fullmatch(r"v[1-9][0-9]*", file.parent.name)),
+               default=0)
+
+
 def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
@@ -117,17 +126,41 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
     roster = qa_home / "bench" / "held-out" / host / "roster.json"
-    if base is not None and (roster.parent.exists() or roster.parent.is_symlink()):
-        paths = receipt.get("changed_paths", [])
-        exempt = receipt.get("scope") == [] and (
-            (receipt.get("reason") == "no measurable effect"
-             and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
-            or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+    paths = receipt.get("changed_paths", [])
+    exempt = receipt.get("scope") == [] and (
+        (receipt.get("reason") == "no measurable effect"
+         and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
+        or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+    ladder_root = qa_home / "bench" / "ladders" / host
+    installed = prepared_roster_version(ladder_root)
+    prepared = receipt.get("prepared_ladder")
+    if prepared is not None and not isinstance(prepared, dict):
+        raise RuntimeError("The prepared gate has an invalid roster identity.")
+    if base is not None and installed >= 2 and not exempt and (prepared or {}).get("version") != installed:
+        raise RuntimeError("A new promotion requires the current prepared rung gate.")
+    if prepared is not None:
+        version = prepared.get("version")
+        if type(version) is not int or version < 3:
+            raise RuntimeError("The prepared gate has an invalid roster version.")
+        manifest = prepared.get("manifest", "roster.json")
+        if not isinstance(manifest, str) or not ROSTER_NAME.fullmatch(manifest):
+            raise RuntimeError("The prepared gate has an invalid roster name.")
+        public = ladder_root / f"v{version}" / manifest
+        body = public.read_bytes() if public.is_file() else b""
+        scope = set(receipt.get("scope") or ())
+        if (not body or hashlib.sha256(body).hexdigest() != prepared.get("sha256")
+                or not receipt.get("full_suite") or not scope
+                or scope != set(receipt.get("measured_scope") or ())
+                or scope != set(json.loads(body).get("rungs") or ())):
+            raise RuntimeError("The prepared gate needs the complete current public comparison.")
+        roster = roster.parent / f"prepared-v{version}" / manifest
+    if prepared or (base is not None and (roster.parent.exists() or roster.parent.is_symlink())):
         if not exempt:
             cohort = receipt.get("held_out", {})
             identity = receipt.get("held_out_roster", {})
             scope = receipt.get("scope") or []
-            if (roster.parent.is_symlink() or not roster.is_file() or roster.is_symlink()
+            if (roster.parent.is_symlink() or roster.parent.parent.is_symlink()
+                    or not roster.is_file() or roster.is_symlink()
                     or roster.parent.stat().st_mode & 0o077 or roster.stat().st_mode & 0o077
                     or not scope or cohort.get("verdict") != "PASS"
                     or set(cohort.get("segments", ())) != set(scope) or receipt.get("overfit_suspect") != []

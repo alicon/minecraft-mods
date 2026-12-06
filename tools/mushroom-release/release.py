@@ -270,6 +270,9 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise RuntimeError('The native package changed after staging.')
         walking_profile = {}
         selected_digest = sha(baritone_jar) if owner_cutover and baritone_jar else None
+        prepared = gate_receipt.get('prepared_ladder')
+        if prepared and lane == 'linux':
+            selected_digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
         if selected_digest:
             walking_profile = {'driver': 'baritone', 'baritone_sha256': selected_digest}
         if lane == 'mac':
@@ -278,14 +281,20 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                 digest = (gate_receipt.get('baritone_sha256') or {}).get('candidate')
                 if baritone_jar is None or not digest or sha(baritone_jar) != digest:
                     raise RuntimeError('The exact Baritone artifact from the gate is required.')
-                roster = qa_home / 'bench/held-out/mac/roster.json'
+                private = qa_home / 'bench/held-out/mac'
+                if prepared:
+                    private /= f"prepared-v{prepared['version']}"
+                manifest = prepared.get('manifest', 'roster.json') if prepared else 'roster.json'
+                if not re.fullmatch(r'roster(?:-[a-f0-9]{16})?\.json', manifest):
+                    raise RuntimeError('Invalid prepared gate roster name')
+                roster = private / manifest
                 if not roster.is_file() or (gate_receipt.get('held_out') or {}).get('verdict') != 'PASS':
                     raise RuntimeError('The promoted walking profile requires the measured private PASS.')
                 bridge = gate_receipt['bridge_sha256']
                 walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
             elif baritone_jar is not None and not selected_digest:
                 raise RuntimeError('The gate did not authorize a Baritone walk driver.')
-            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover else 'fleet-hybrid',
+            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover or prepared else 'fleet-hybrid',
                                          baritone_sha256=walking_profile.get('baritone_sha256'))
             if walking_profile:
                 digest = walking_profile['baritone_sha256']

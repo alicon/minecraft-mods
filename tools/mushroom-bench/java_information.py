@@ -67,7 +67,9 @@ def java_inputs(trial, segment, host, bridge_digest, *, observer_handoff=False):
     environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
     if observer_handoff:
         environment['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
-    if host == 'linux':
+    if host == 'linux' and 'MUSHROOM_EXPEDITION_LIVE_VIEW' not in segment.get('environment', {}):
+        environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
+    if environment.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
         environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
                'tick_rate': trial.rate, 'max_ticks': segment.get('max_ticks'), 'environment': environment}
@@ -94,7 +96,7 @@ def public_spawn_biomes(home):
 
 
 def world_identity(name, case, definition, *, home=None, revision=None, tick_rate=None):
-    identity, seed, _ = case
+    identity, seed, archive = case
     origin = definition['start']['origin']
     environment = definition.get('environment', {})
     kit = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
@@ -104,7 +106,10 @@ def world_identity(name, case, definition, *, home=None, revision=None, tick_rat
     key = canonical_digest(inputs)
     biome = public_spawn_biomes(home).get(str(seed)) if home and origin == 'natural' else None
     profile = seed_profiles().get(seed)
-    return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
+    if archive is not None:
+        practice = read_json(archive / 'fixture.json').get('practice', {})
+        biome = practice.get('biome', biome)
+    return json.dumps({'identity': key, 'fixture': identity, 'seed': seed, 'spawn_biome': biome,
                        'screened_biome': profile['biome'] if profile else None,
                        'scenario': name, 'rung': definition.get('rung'), 'revision': revision,
                        'tick_rate': tick_rate, **({'kit_id': kit} if kit else {})}, separators=(',', ':'))
@@ -196,7 +201,8 @@ def record_java_result(db, run_id, receipt_path):
 def record_native_sample(db, run_id, revision, case, finished_at):
     report = Path(case['report'])
     code = case.get('returncode')
-    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
+    source_lines = read_log(report, 'source-build.txt').splitlines()
+    exact = bool(source_lines) and source_lines[0].split(',', 1)[0] == f'Revision {revision}'
     reached_world = (report / 'status').is_file()
     outcome, kind = None, None
     if exact and reached_world:
