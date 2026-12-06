@@ -6,6 +6,10 @@ const observationRoutes = new WeakMap();
 const MIN_GAIN = 0.5;
 export const STALL_MS = 20_000;
 const handoffs = new AsyncLocalStorage();
+const walkRecovery = new AsyncLocalStorage();
+
+export const duringWalkRecovery = () => walkRecovery.getStore() === true;
+export const withWalkRecovery = run => walkRecovery.run(true, run);
 let nextRoute = 0;
 
 export function terrainBlocked(result) {
