@@ -14,6 +14,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 
 final class ExpeditionReflexCoverClientScenario {
 	record Fixture(BlockPos owner, BlockPos mine, int skeleton) {}
@@ -76,6 +77,55 @@ final class ExpeditionReflexCoverClientScenario {
 			}
 		});
 		System.out.println("Reflex visibility fixture verified both covered mining and visible defense");
+	}
+
+	static void runRanged(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		var center = server.computeOnServer(minecraft -> {
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			var level = minecraft.overworld();
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.setDayTime(18_000);
+			var origin = owner.blockPosition().above(8);
+			for (var pos : BlockPos.betweenClosed(origin.offset(-5, -1, -4), origin.offset(14, 3, 4))) {
+				level.setBlockAndUpdate(pos, (pos.getY() < origin.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			}
+			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+			return origin;
+		});
+		context.waitFor(client -> client.player.blockPosition().equals(center)
+				&& client.player.getMainHandItem().is(Items.IRON_SWORD));
+		Files.writeString(status, "ready");
+		await(context, status, "ranged-armed");
+		var targetId = server.computeOnServer(minecraft -> {
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			var level = minecraft.overworld();
+			var skeleton = Objects.requireNonNull(EntityType.SKELETON.create(level, EntitySpawnReason.TRIGGERED));
+			skeleton.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BOW));
+			skeleton.setPos(center.getX() + 9.5, center.getY(), center.getZ() + 0.5);
+			if (!level.addFreshEntity(skeleton) || !owner.hasLineOfSight(skeleton)) {
+				throw new AssertionError("Could not set up the visible archer");
+			}
+			skeleton.setTarget(owner);
+			return skeleton.getUUID();
+		});
+		for (int tick = 0; tick <= 200; tick += 2) {
+			var result = server.computeOnServer(minecraft -> {
+				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+				var archer = minecraft.overworld().getEntity(targetId);
+				if (owner.getHealth() <= 10) throw new AssertionError("The archer reduced player health to ten or less");
+				if (archer == null || !archer.isAlive()) return "defeated";
+				return owner.hasLineOfSight(archer) ? null : "out-of-sight";
+			});
+			if (result != null) {
+				Files.writeString(status.resolveSibling("ranged-combat-proof"), result + System.lineSeparator());
+				await(context, status, "finished");
+				System.out.println("Native ranged commitment verified: " + result + " at tick " + tick);
+				return;
+			}
+			context.waitTicks(2);
+		}
+		throw new AssertionError("The ranged threat still had sight after ten seconds");
 	}
 
 	private static void await(ClientGameTestContext context, Path status, String expected) throws IOException {
