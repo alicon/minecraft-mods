@@ -100,8 +100,6 @@ def restore_previous(home, candidate, work, results):
                 if release.sha(home / 'mac-runtime' / artifact) not in profile.values():
                     raise ValueError('The previous Mac artifacts could not be verified')
         pins[lane] = pin
-        release.save(work / 'automatic-rollback.json', {'from': live, 'to': previous,
-                     'stages': results, 'at': release.timestamp()})
         release.save(config, state)
         try:
             release.save(path, {**previous, 'automatic_rollback_from': candidate['revision'],
@@ -110,6 +108,8 @@ def restore_previous(home, candidate, work, results):
             pins[lane] = live['pin']
             release.save(config, state)
             raise
+        release.save(work / 'automatic-rollback.json', {'from': live, 'to': previous,
+                     'stages': results, 'at': release.timestamp()})
         return True
 
 
@@ -197,6 +197,11 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
 def compare(home, work, candidate, evidence):
     work.mkdir(parents=True, exist_ok=True)
     previous, current = candidate['based_on'], candidate['revision']
+    plan = work / 'plan.json'
+    if not plan.exists():
+        release.save(plan, {'base': previous, 'candidate': current, 'stages': evidence['stages'],
+                            'needed_per_stage': PAIR_COUNT, 'host': 'linux', 'started_at': release.timestamp()})
+        print(f'Fresh-start comparison: {previous[:8]} -> {current[:8]}', flush=True)
     scope = catalog(home)
     settings = release.load(release.pool_config(home))['linux_benchmark']
     # Leave the paused standing pool alone. This scoped post-release check uses one admitted extra seat.
@@ -248,6 +253,7 @@ def compare(home, work, candidate, evidence):
         release.save(pairs_path, pairs)
         results[name] = matched_stage(pairs)
         release.save(work / 'summary.json', results)
+        print(f"Checked {name}: {results[name]['pairs']}/{PAIR_COUNT} pairs", flush=True)
         return results
     return results
 
