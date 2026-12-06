@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.Difficulty;
@@ -64,20 +65,26 @@ final class ExpeditionPortalRoomScentClientScenario {
 				var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 				dog.tame(player);
 				BlockPos begin = null;
+				int dryCorridorCells = 0;
 				for (BlockPos cursor : BlockPos.betweenClosed(room.pos().offset(-8, -2, -8), room.pos().offset(8, 2, 8))) {
 					var pos = cursor.immutable();
 					double distance = pos.distSqr(room.pos());
 					if (distance < 25 || distance > 81 || room.room().isInside(pos)
 							|| !level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()
+							|| !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
 							|| StructureScentLocator.findPortalRoom(level, pos).filter(scent -> scent.pos().equals(room.pos())).isEmpty()) continue;
+					dryCorridorCells++;
 					dog.setPos(Vec3.atBottomCenterOf(pos));
+					dog.setOnGround(true);
 					var path = dog.getNavigation().createPath(room.pos(), 0);
 					if (path != null && path.canReach() && StructureScentTerrain.safeGroundPath(path)) {
 						begin = pos;
 						break;
 					}
 				}
-				if (begin == null) throw new AssertionError("The generated stronghold had no usable corridor to the portal doorway");
+				if (begin == null) throw new AssertionError("No native path to " + room.pos() + " from "
+						+ dryCorridorCells + " dry corridor cells, entrance=" + level.getBlockState(room.pos())
+						+ ", support=" + level.getBlockState(room.pos().below()));
 				var start = Vec3.atBottomCenterOf(begin);
 				player.teleportTo(level, start.x, start.y, start.z, Set.of(), 0, 0, false);
 				dog.setPos(start);
