@@ -32,6 +32,7 @@ test('follow a current scent prompt toward the original Mushroom and end on its 
   assert.deepEqual(poses, [[0, [7, 64, 0]]]);
   assert.deepEqual(phases.map(({ state }) => state), ['started', 'finished']);
   assert.equal(phases[1].reason, 'scent ended');
+  assert.equal(phases[1].progressBlocks, 3);
 });
 
 test('skip stale leads, unsafe travel, and dogs that are sitting', async () => {
@@ -53,4 +54,17 @@ test('yield after a blocked walk while keeping this scent phase out of the main 
   await follow(owner(0), 'original');
   assert.equal(poses.length, 1);
   assert.equal(phases[1].reason, 'no gain toward Mushroom');
+  assert.equal(phases[1].progressBlocks, 0);
+});
+
+test('report the active portal room lead and replan when the discovery changes', async () => {
+  const target = 'structure.mushroom_yorkie.stronghold_portal_room';
+  const { follow, phases } = await follower({ notices: [
+    { at: 9000, target }, { at: 9001, target: 'structure.mushroom_yorkie.trial_chambers' },
+  ] });
+  await follow(owner(0), 'original');
+  assert.equal(phases[0].target, target);
+  assert.equal(phases[1].target, target);
+  assert.equal(phases[1].steps, 1);
+  assert.equal(phases[1].progressBlocks, 3);
 });

@@ -202,17 +202,27 @@ const companionTether = createCompanionTether(
   recordPath,
 );
 let scentTravelMs = 0;
+let scentProgress = 0;
 const followScent = createScentFollower({
   action: (name, args) => playerAction(name, args),
-  advance: (player, toward, visited, rejected, stayNear) => stepOut(playerAction, player, visited, toward, 'surface',
+  advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
+    target === 'structure.mushroom_yorkie.stronghold_portal_room' ? 'stronghold'
+      : player.dimension === 'minecraft:overworld' ? 'surface' : undefined,
     rejected, undefined, undefined, 28, { stayNear }),
-  readNotice: () => readNoticeTime('scent-follow-notice'),
+  readNotice: async () => {
+    const [at, target] = (await readNotice('scent-follow-notice')).split('\n');
+    return { at: Number(at), target: target || undefined };
+  },
   report: (name, evidence) => {
-    if (evidence.state === 'finished') scentTravelMs += evidence.elapsedMs;
+    if (evidence.state === 'finished') {
+      scentTravelMs += evidence.elapsedMs;
+      scentProgress += evidence.progressBlocks;
+    }
     recordPath(name, evidence);
   },
 });
 action.scentTravelMs = () => scentTravelMs;
+action.scentProgress = () => scentProgress;
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -2773,12 +2783,15 @@ async function readScentNotice(kind) {
   return age >= 0 && age <= 20_000;
 }
 
-async function readNoticeTime(name) {
-  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
+async function readNotice(name) {
+  return readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  return Number(timestamp);
+}
+
+async function readNoticeTime(name) {
+  return Number(await readNotice(name));
 }
 
 async function awaitNativeProof(file, expected, failure) {

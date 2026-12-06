@@ -22,7 +22,10 @@ function gap(player, target) {
 
 export function createScentFollower({ action, advance, readNotice, report, now = Date.now }) {
   let nextSample = -Infinity;
-  const fresh = notice => notice > 0 && now() - notice >= 0 && now() - notice <= NOTICE_MS;
+  const fresh = notice => {
+    const at = notice?.at ?? notice;
+    return at > 0 && now() - at >= 0 && now() - at <= NOTICE_MS;
+  };
   const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 24 }))
     ?.entities?.find(dog => dog.uuid === uuid && dog.health > 8 && dog.sitting === false
       && dog.sleeping === false && !dog.recentlyHurt && dog.pos?.length === 3 && dog.pos.every(Number.isFinite));
@@ -30,7 +33,9 @@ export function createScentFollower({ action, advance, readNotice, report, now =
   return async (player, uuid) => {
     if (!uuid || !safe(player) || now() < nextSample) return player;
     nextSample = now() + 1_000;
-    if (!fresh(await readNotice())) return player;
+    const leadNotice = await readNotice();
+    if (!fresh(leadNotice)) return player;
+    const target = leadNotice?.target;
     const lead = await findDog(uuid);
     if (!lead || gap(player, lead.pos) <= 2.5) return player;
 
@@ -41,8 +46,9 @@ export function createScentFollower({ action, advance, readNotice, report, now =
       let current = player;
       let dog = lead;
       let steps = 0;
+      let progressBlocks = 0;
       let reason = 'reassess';
-      report('following_scent', { state: 'started', dog: uuid, toward: dog.pos });
+      report('following_scent', { state: 'started', dog: uuid, target, toward: dog.pos });
       try {
         while (steps < FOLLOW_STEPS) {
           const { x, y, z } = current.position;
@@ -54,19 +60,22 @@ export function createScentFollower({ action, advance, readNotice, report, now =
           visited.push([x, y, z].map(Math.floor));
           await advance(current, dog.pos.map(Math.floor), visited, rejected, {
             pos: dog.pos, distance: Math.max(4, separation), avoidWaterShortcut: true,
-          });
+          }, target);
           const after = await action('observe');
           if (after?.position) current = after;
           if (!safe(after)) {
             reason = 'unsafe';
             break;
           }
-          if (gap(after, dog.pos) >= separation - 0.25) {
+          const gained = separation - gap(after, dog.pos);
+          if (gained <= 0.25) {
             reason = 'no gain toward Mushroom';
             break;
           }
           steps++;
-          if (!fresh(await readNotice())) {
+          progressBlocks += gained;
+          const currentNotice = await readNotice();
+          if (!fresh(currentNotice) || currentNotice?.target !== target) {
             reason = 'scent ended';
             break;
           }
@@ -79,7 +88,7 @@ export function createScentFollower({ action, advance, readNotice, report, now =
         return current;
       } finally {
         nextSample = now() + 1_000;
-        report('following_scent', { state: 'finished', dog: uuid, reason, steps,
+        report('following_scent', { state: 'finished', dog: uuid, reason, steps, target, progressBlocks,
           elapsedMs: Math.round(performance.now() - start) });
       }
     });

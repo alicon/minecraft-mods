@@ -12,6 +12,7 @@ final class StructureScentNotifier {
 	private final MushroomYorkieEntity yorkie;
 	private int nextMessageTick;
 	private int nextDebugMessageTick;
+	private boolean promptedToFollow;
 
 	StructureScentNotifier(MushroomYorkieEntity yorkie) {
 		this.yorkie = yorkie;
@@ -20,16 +21,18 @@ final class StructureScentNotifier {
 	void reset() {
 		this.nextMessageTick = FOLLOW_MESSAGE_TICKS;
 		this.nextDebugMessageTick = 0;
+		this.promptedToFollow = false;
 	}
 
 	void message(MushroomStructureScentConfig config, StructureScent scent, String key, boolean immediate) {
 		if (!config.messages() || !(this.yorkie.getOwner() instanceof Player)) {
 			return;
 		}
-		if (!immediate && this.nextMessageTick-- > 0) {
-			return;
-		}
+		boolean followPrompt = key.endsWith("follow") || key.endsWith("waiting");
+		boolean firstPrompt = followPrompt && !this.promptedToFollow;
+		if (!immediate && !firstPrompt && this.nextMessageTick-- > 0) return;
 
+		this.promptedToFollow |= followPrompt;
 		this.nextMessageTick = FOLLOW_MESSAGE_TICKS;
 		if (key.endsWith("start") || key.endsWith("arrived")) {
 			MushroomOwnerNotice.send(this.yorkie, key, 0, Component.translatable(scent.target().descriptionKey()));
