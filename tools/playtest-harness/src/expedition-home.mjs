@@ -2517,27 +2517,89 @@ export async function stockCampFallback(action, player, camp) {
   return { bed };
 }
 
+async function collectVisibleChest(action, player, pos, block, useful) {
+  if (Math.hypot(pos[0] + 0.5 - player.position.x, pos[1] - player.position.y, pos[2] + 0.5 - player.position.z) >= 3.8) {
+    return null;
+  }
+  const hit = await aimAtBlock(action, { at: pos });
+  if (hit?.block !== block || String(hit.pos) !== String(pos)) return null;
+  if ((await action('interact_block', { pos }))?.screenOpened !== 'ContainerScreen') return null;
+  const items = [];
+  try {
+    const slots = (await action('get_container'))?.slots ?? [];
+    const carried = slots.filter(stack => stack.section === 'player');
+    const wanted = new Set(slots.filter(stack => stack.section === 'container' && useful(stack, carried)).map(stack => stack.id));
+    for (const item of wanted) {
+      const count = (await action('transfer_items', { to: 'player', item }))?.moved;
+      if (count > 0) items.push({ item, count });
+    }
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
+  return items;
+}
+
 async function packVisibleCampChest(action, player, chests) {
   for (const { x, y, z } of chests) {
-    if (Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;
-    const pos = [x, y, z];
-    const hit = await aimAtBlock(action, { at: pos });
-    if (hit?.block !== 'minecraft:chest' || String(hit.pos) !== String(pos)) continue;
-    if ((await action('interact_block', { pos }))?.screenOpened !== 'ContainerScreen') continue;
-    let packed = false;
-    try {
-      const chest = await action('get_container');
-      const food = new Set((chest?.slots ?? []).filter(stack => stack.section === 'container' && DOG_FOOD.includes(stack.id))
-        .map(stack => stack.id));
-      for (const item of food) {
-        if ((await action('transfer_items', { to: 'player', item }))?.moved > 0) packed = true;
-      }
-    } finally {
-      await action('stop', { closeScreen: true });
-    }
-    if (packed) return true;
+    const items = await collectVisibleChest(action, player, [x, y, z], 'minecraft:chest', stack => DOG_FOOD.includes(stack.id));
+    if (items?.length) return true;
   }
   return false;
+}
+
+const ROUTE_CHEST = /^minecraft:(?:chest|barrel)$/;
+const CHEST_VALUABLE = /^minecraft:(?:ender_pearl|ender_eye|iron_ingot|gold_ingot|raw_iron|raw_gold|diamond|golden_apple|enchanted_golden_apple|turtle_helmet|(?:leather|chainmail|golden|iron|diamond|netherite)_(?:helmet|chestplate|leggings|boots))$/;
+const CHEST_TOOL = /^minecraft:(wooden|golden|stone|iron|diamond|netherite)_(pickaxe|axe|shovel|sword|hoe)$/;
+const CHEST_TOOL_TIER = ['wooden', 'golden', 'stone', 'iron', 'diamond', 'netherite'];
+
+function usefulChestLoot(stack, carried) {
+  if (DOG_FOOD.includes(stack.id) || CHEST_VALUABLE.test(stack.id)) return true;
+  const tool = CHEST_TOOL.exec(stack.id);
+  if (!tool) return false;
+  const [, material, kind] = tool;
+  return !carried.some(existing => {
+    const current = CHEST_TOOL.exec(existing.id);
+    return current?.[2] === kind && CHEST_TOOL_TIER.indexOf(current[1]) >= CHEST_TOOL_TIER.indexOf(material);
+  });
+}
+
+const safeToLoot = player => player?.inWorld && player.onGround && !player.dead && !player.inWater
+  && !player.onFire && !player.screen && player.health >= 10 && !player.threats?.some(threat => threat.distance <= 8);
+
+export async function lootRouteChest(action, player, cells, checked, ground) {
+  if (!safeToLoot(player)) return null;
+  const from = ground === 'stronghold' ? strongholdFeet(player) : feet(player);
+  const range = ([x, y, z], observed = player) =>
+    Math.hypot(x + 0.5 - observed.position.x, y - observed.position.y, z + 0.5 - observed.position.z);
+  const chests = cells.filter(({ x, y, z, b }) => ROUTE_CHEST.test(b) && !checked.has(String([x, y, z])))
+    .map(({ x, y, z, b }) => ({ pos: [x, y, z], block: b })).filter(({ pos }) => range(pos) <= 6)
+    .sort((a, b) => range(a.pos) - range(b.pos));
+  for (const { pos, block } of chests) {
+    const items = await collectVisibleChest(action, player, pos, block, usefulChestLoot);
+    if (items) {
+      checked.add(String(pos));
+      return { chest: pos, items };
+    }
+
+    const [x, y, z] = pos;
+    const approaches = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+      .flatMap(([ax, az]) => [y, y - 1, y + 1].map(ay => [ax, ay, az]))
+      .filter(candidate => String(candidate) !== String(from));
+    let length;
+    const step = dryWaypoint(cells, from, [], undefined, ground, new Set(), undefined, approaches,
+      { plannedRoute: route => { length = route.length; } });
+    checked.add(String(pos));
+    if (!step || length > 6) continue;
+    await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 35 });
+    const after = await action('observe');
+    if (!after?.position || String(feet(after)) === String(feet(player))) return null;
+    if (!safeToLoot(after)) return { moved: true };
+    const acquired = await collectVisibleChest(action, after, pos, block, usefulChestLoot);
+    if (acquired) return { chest: pos, items: acquired, moved: true };
+    if (range(pos, after) < range(pos) - 0.5) checked.delete(String(pos));
+    return { moved: true };
+  }
+  return null;
 }
 
 export async function stockQuarryProvisions(action, options, report) {
