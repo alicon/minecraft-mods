@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { dryStepKey } from './expedition-navigation.mjs';
 
 const progress = new WeakMap();
+const observationRoutes = new WeakMap();
 const MIN_GAIN = 0.5;
 export const STALL_MS = 20_000;
 const handoffs = new AsyncLocalStorage();
@@ -21,8 +22,25 @@ function coordinates(position) {
 }
 
 const tile = position => position.map(Math.floor);
-const distance = (from, goal) => Math.min(...goal.map(([x, y, z]) =>
-  Math.hypot(x + 0.5 - from[0], y - from[1], z + 0.5 - from[2])));
+const distance = (from, goals) => Math.min(...goals.map(([x, y, z]) =>
+  Math.hypot(x - from[0], y - from[1], z - from[2])));
+
+export function movingWalkGoal(entity) {
+  const identity = entity?.uuid ?? entity?.id;
+  return identity == null ? undefined : { identity, position: entity.pos };
+}
+
+function walkGoal(goal) {
+  if (!goal) return null;
+  if (goal.identity != null) {
+    const position = coordinates(goal.position);
+    return position && { key: `entity:${goal.identity}`, points: [position], moving: true };
+  }
+  const tiles = Array.isArray(goal[0]) ? goal : [goal];
+  const points = tiles.map(coordinates);
+  if (!points.length || points.some(point => !point)) return null;
+  return { key: tiles.map(String).sort().join('|'), points: points.map(([x, y, z]) => [x + 0.5, y, z + 0.5]) };
+}
 
 // The scope stays active during surveys and recovery as well as the walk itself.
 export function withWalkHandoff(rejected, run) {
@@ -54,19 +72,26 @@ export function takeStalledHandoff() {
 export function observeWalk(rejected, start, result, goal, now = performance.now(), began = now, stopOnRevisit = true) {
   const from = coordinates(start);
   const to = coordinates(result?.position);
-  const goals = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
-  if (!from || !to || !goals.length) return walkResult(result);
-  const key = goals.map(String).sort().join('|');
+  const target = walkGoal(goal);
+  if (!from || !to || !target) return walkResult(result);
+  const { key, points, moving } = target;
+  const beganDistance = distance(from, points);
   let state = progress.get(rejected);
   const startCell = tile(from);
   const endCell = tile(to);
   if (state?.key !== key) {
-    state = { key, route: ++nextRoute, revision: 0, best: distance(from, goals), bestAt: began,
-      credited: distance(from, goals), cells: new Set([String(startCell)]), edges: new Set() };
+    state = { key, route: ++nextRoute, revision: 0, best: beganDistance, bestAt: began,
+      credited: beganDistance, cells: new Set([String(startCell)]), edges: new Set() };
     progress.set(rejected, state);
   }
-  const remaining = distance(to, goals);
-  state.best = Math.min(state.best, remaining, distance(from, goals));
+  const remaining = distance(to, points);
+  const closed = beganDistance - remaining;
+  // Motion of the target alone cannot count as progress in the player's walk.
+  if (moving) {
+    if (closed > 0.05) state.best = Math.min(state.best, remaining);
+  } else {
+    state.best = Math.min(state.best, remaining, beganDistance);
+  }
   const gained = state.best <= state.credited - MIN_GAIN;
   const reached = remaining <= MIN_GAIN && result?.arrived && !terrainBlocked(result);
   const changedCell = String(endCell) !== String(startCell);
@@ -89,19 +114,25 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   return { ...walkResult(result), ...(trapped ? { arrived: false, trapped: true } : {}), goalProgress };
 }
 
-export async function walkTowardGoal(action, args, rejected, start, goal) {
+export async function walkTowardGoal(action, args, rejected, start, goal, { observeOnly = false } = {}) {
+  let route = rejected;
+  if (observeOnly) {
+    // A paired control uses the same meter without writing to the driver's rejected edges.
+    if (!observationRoutes.has(rejected)) observationRoutes.set(rejected, new Set());
+    route = observationRoutes.get(rejected);
+  }
   const began = performance.now();
   const handoff = walkHandoff();
   const before = handoff?.driveMs ?? 0;
   const result = await action('go_to', args);
   const watcherMs = (handoff?.driveMs ?? 0) - before;
   const observedAt = performance.now();
-  const watched = observeWalk(rejected, start, result, goal, observedAt, began);
+  const watched = observeWalk(route, start, result, goal, observedAt, began);
   if (watched?.goalProgress) {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_sample',
       ...watched.goalProgress, elapsedMs: Math.max(0, Math.round(observedAt - began - watcherMs)) }));
   }
-  return watched;
+  return observeOnly ? result : watched;
 }
 
 /** Terrain changed. Allow a new plan without mistaking the change for distance gained. */

@@ -41,6 +41,47 @@ test('a switchback gets time to rejoin the route, and roaming never refills the 
   assert.equal(result.goalProgress.best, 8);
 });
 
+test('a moving target keeps the same route clock and cannot earn progress for a stationary player', async () => {
+  const { movingWalkGoal, observeWalk } = await import('./walk-progress.mjs');
+  const rejected = new Set();
+  const position = [0.25, 64, 0.25];
+  let initial;
+  let latest;
+  for (let second = 0; second <= 20; second++) {
+    const goal = movingWalkGoal({ id: 37, pos: [12.25 - second * 0.3, 64, 0.25] });
+    latest = observeWalk(rejected, position, { position }, goal, second * 1000);
+    initial ??= latest.goalProgress.route;
+    assert.equal(latest.goalProgress.route, initial);
+    assert.equal(latest.goalProgress.gained, false);
+  }
+  assert.equal(latest.goalProgress.best, 12);
+  assert.ok(Math.abs(latest.goalProgress.remaining - 6) < 0.001);
+  assert.equal(latest.trapped, true);
+  const goal = movingWalkGoal({ id: 37, pos: [6.25, 64, 0.25] });
+  const walked = observeWalk(rejected, position, { position: [1.25, 64, 0.25] }, goal, 21_000);
+  assert.equal(walked.goalProgress.best, 5);
+  assert.equal(walked.goalProgress.gained, true);
+  assert.equal(walked.goalProgress.withoutProgressMs, 0);
+
+  const secondBlaze = movingWalkGoal({ id: 38, pos: [18.2, 64, 0.25] });
+  const next = observeWalk(rejected, [1.25, 64, 0.25], { position: [1.25, 64, 0.25] }, secondBlaze, 26_000);
+  assert.notEqual(next.goalProgress.route, initial);
+  assert.equal(next.goalProgress.withoutProgressMs, 0);
+});
+
+test('a measured control keeps the original walk answers and planner edges', async () => {
+  const { walkTowardGoal } = await import('./walk-progress.mjs');
+  const rejected = new Set();
+  const goal = [8, 22, 3];
+  const a = [0.5, 22, 0.5];
+  const b = [1.5, 22, 0.5];
+  const original = { arrived: true, position: a, reason: 'blocked by minecraft:stone at 2,22,0 (feet)' };
+  const measured = (from, result) => walkTowardGoal(async () => result, {}, rejected, from, goal, { observeOnly: true });
+  await measured(a, { arrived: true, position: b });
+  assert.equal(await measured(b, original), original);
+  assert.equal(rejected.size, 0);
+});
+
 test('trapped share charges only measured walks in a stalled best-distance stretch', async () => {
   const { movementShare } = await import('./walk-progress.mjs');
   const walk = [

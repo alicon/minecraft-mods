@@ -146,24 +146,26 @@ def collect_recent(qa, since):
     return len(records)
 
 
+def trapped_share_value(trial):
+    ratio = trial.get('trapped_share', (trial.get('postmortem') or {}).get('trapped_share'))
+    return ratio if type(ratio) in (int, float) and 0 <= ratio <= 1 else None
+
+
 def matched_trapped_shares(before, after):
-    """Summarize the same paired fixtures on both arms without affecting the verdict."""
-    sides = [{(trial.get('fixture'), trial.get('seed')): trial for trial in side} for side in (before, after)]
-    paired = []
-    for key in sides[0].keys() & sides[1].keys():
-        metrics = []
-        for side in sides:
-            trial = side[key]
-            ratio = trial.get('trapped_share', (trial.get('postmortem') or {}).get('trapped_share'))
-            if type(ratio) not in (int, float) or not 0 <= ratio <= 1:
-                break
-            metrics.append(ratio)
-        if len(metrics) == 2:
-            paired.append(metrics)
-    if paired:
-        count = len(paired)
-        return {'pairs': count, 'base': fsum(row[0] for row in paired) / count,
-                'candidate': fsum(row[1] for row in paired) / count}
+    """Summarize measured movement on exact matched starts."""
+    def identity(trial):
+        return tuple(trial.get(key) for key in ('fixture', 'seed', 'origin', 'fixture_sha256'))
+
+    left, right = ({identity(trial): trial for trial in side} for side in (before, after))
+    paired = [(trapped_share_value(left[key]), trapped_share_value(right[key]))
+              for key in left.keys() & right.keys()]
+    measured = [(a, b) for a, b in paired if a is not None and b is not None]
+    if measured:
+        count = len(measured)
+        expected = len(left.keys() | right.keys())
+        return {'pairs': count, 'expected': expected, 'complete': count == expected,
+                'base': fsum(row[0] for row in measured) / count,
+                'candidate': fsum(row[1] for row in measured) / count}
 
 
 def matched_rates(before, after):

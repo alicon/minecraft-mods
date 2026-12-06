@@ -660,6 +660,26 @@ class GateTests(unittest.TestCase):
         self.assertLess(result['metric_effects']['metric:dumb-share']['mean_difference'], 0)
         self.assertLess(result['claims']['metric:dumb-share'], 0.01)
 
+    def test_trapped_share_requires_matched_measurements_half_the_time_and_no_lower_pass_rate(self):
+        claim = 'metric:trapped-share:S4-blaze'
+        for level, missing, passes, verdict in ((0.2, False, 4, 'PASS'),
+                                                (0.4, False, 4, 'REJECT'),
+                                                (0.2, True, 4, 'REJECT'),
+                                                (0.2, False, 3, 'REJECT')):
+            with self.subTest(level=level, missing=missing, passes=passes):
+                base, candidate = attempt(4), attempt(passes)
+                for row in base['segments']['S4-blaze']['runs']:
+                    row['trapped_share'] = 0.6
+                for row in candidate['segments']['S4-blaze']['runs']:
+                    if not (missing and row['seed'] == 0):
+                        row['trapped_share'] = level
+                receipt = self.evaluate(base, candidate, (claim,), change_kind='fix')
+                self.assertEqual(receipt['verdict'], verdict)
+                paired = receipt['metric_effects'][claim]['by_segment']['S4-blaze']
+                self.assertEqual(paired['complete'], not missing)
+                self.assertEqual(paired['expected'], 10)
+                self.assertEqual(paired['pairs'], 9 if missing else 10)
+
     def test_metric_claim_without_logs_is_unmet_not_a_pass(self):
         result = self.evaluate(attempt(2), attempt(2), ('metric:dumb-share',), change_kind='fix')
         self.assertEqual(result['verdict'], 'REJECT')

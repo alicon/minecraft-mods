@@ -2082,6 +2082,12 @@ stretch that goes at least 20 seconds without improving the best distance
 to the final goal by half a block. Successful advances and gaps between
 commands add no trapped time. Gate reports use the same matched starts
 for both arms. A receipt without goal samples has no ratio.
+On the fortress approach, the clock uses the surveyed fortress landmark.
+While approaching a blaze or a dropped rod, it follows the entity identity.
+An entity moving toward a stationary player does not refresh the clock.
+A `metric:trapped-share:<rung>` claim requires measurement on all matched
+starts, a reduction of at least half, and no drop in that rung's pass rate.
+Older receipts without the goal samples cannot satisfy the claim.
 
 The portal-room watcher receives the surveyed approach as its walking goal.
 The controller takes back control after 20 seconds without a new best distance
