@@ -98,7 +98,7 @@ def proposal(home, lane, pin, version, core, db):
                'novelty': 'structural' if any(type(value) is str for value in differences.values()) else 'tweak',
                'experiment': f'Confirmed at level {summary["level"]}, {effect}. Test {target} on the paired prepared gate.',
                'expected_change': 'Apply the shipped controller primitive exercised by the winning dojo profile. Parent #445.',
-               'success': f'Improve {target} without a regression on the other ready rungs.',
+               'success': f'Reduce the measured time lost to stalls on {target} while guarding completion across all ready rungs.',
                'refuted': 'The exact build does not repeat the drill win or pass the prepared gate.'}
         if not rejection_reason(db, bet):
             return bet, receipt, target, ladder
