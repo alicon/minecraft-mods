@@ -90,7 +90,8 @@ def covers_approach(ladder, rung, drill, differences):
         variants = [read_json(fixture / 'restore.json').get('fixture_variant') for _, _, fixture in starts if fixture]
     except (OSError, ValueError, TypeError):
         return False
-    return all(2 * sum(variant in eligible for variant in variants) >= len(starts) for eligible in required)
+    return all(2 * sum(isinstance(variant, str) and variant in eligible for variant in variants) >= len(starts)
+               for eligible in required)
 
 
 def proposal(home, lane, pin, version, core, db):
