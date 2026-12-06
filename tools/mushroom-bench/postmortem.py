@@ -35,7 +35,7 @@ ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
 TRAP_SECONDS = 20
-VERSION = 5
+VERSION = 6
 
 
 def instant(value):
@@ -295,6 +295,7 @@ def review(path):
     return {'version': VERSION, 'run': actions.parent.name, 'actions': len(rows),
             'idle_seconds': round(sum(f['seconds'] for f in idle_stretches(rows, IDLE_WORK_SECONDS, productive=True)), 1),
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
+            'passage_torches': sum(row['action'] == 'passage_torch' for row in rows),
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
             'findings': dedupe(hits), 'watcher_takeovers': watcher_takeovers(rows), **movement_traps(rows)}

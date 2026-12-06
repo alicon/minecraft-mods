@@ -3574,7 +3574,9 @@ export function lightOverworldShelter(action) {
   return lightPassage(action);
 }
 
-export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true, placeTorch } = {}) {
+export async function lightPassage(action, {
+  anyDimension = false, reserve = 0, smelt = true, darkAtFeet = false, placeTorch,
+} = {}) {
   const torch = 'minecraft:torch';
   const safe = player => safeToLightShelter(player, anyDimension);
   const player = await action('observe');
@@ -3583,7 +3585,7 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
     /:(?:lava|fire|soul_fire)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 2)) return;
-  const nearby = area.cells.some(({ x, y, z, b }) =>
+  const nearby = !darkAtFeet && area.cells.some(({ x, y, z, b }) =>
     /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3);
 
   let stock = await action('get_inventory');

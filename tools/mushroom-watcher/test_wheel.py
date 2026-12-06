@@ -82,10 +82,24 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(outcome, 'cozy now')
         self.assertEqual(said, ['time for a nap hole'])
         self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
-        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'set_reflexes')]
+        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'get_inventory', 'set_reflexes')]
         self.assertEqual(actions, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
         self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
         self.assertTrue(all(row['by'] == 'watcher' for row in rows))
+
+    def test_placing_a_torch_requires_the_expected_held_item(self):
+        with patch('wheel.Bridge') as connection:
+            bridge = connection.return_value
+            arguments = {'pos': [1, 64, 2], 'item': 'minecraft:torch'}
+            bridge.call.return_value = {
+                'structuredContent': {'mainHand': {'id': 'minecraft:oak_button', 'count': 1}},
+            }
+            with self.assertRaisesRegex(ValueError, 'not in the selected hand'):
+                wheel.placement_args(bridge, arguments)
+            bridge.call.return_value = {
+                'structuredContent': {'mainHand': {'id': 'minecraft:torch', 'count': 8}},
+            }
+            self.assertEqual(wheel.placement_args(bridge, arguments), {'pos': [1, 64, 2]})
 
     def test_old_runs_without_a_shared_bridge_are_left_alone(self):
         with TemporaryDirectory() as folder:

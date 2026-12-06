@@ -203,6 +203,19 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if (recovery != null) {
 					recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
+					// Provision the disposable copy after checking the recorded restore.
+					var prepared = recovery.benchmarkStart();
+					if (prepared != null) {
+						int torches = server.computeOnServer(minecraft ->
+								prepared.stockUndergroundTorches(minecraft.getPlayerList().getPlayer(ownerId)));
+						if (torches > 0) {
+							var supply = new JsonObject();
+							supply.addProperty("origin", "assisted");
+							supply.addProperty("fixture", prepared.id);
+							supply.addProperty("torches", torches);
+							Files.writeString(status.resolveSibling("underground-supplies.json"), supply.toString());
+						}
+					}
 					originalDog.set(recovery.dog());
 					var travel = recovery.readTravelEvidence(server, ownerId);
 					stayedWithGear.set(travel.crossedNether());

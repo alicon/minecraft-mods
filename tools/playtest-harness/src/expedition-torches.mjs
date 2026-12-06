@@ -1,5 +1,20 @@
 import { setTimeout } from 'node:timers/promises';
 
+export async function packTorchReserve(action, limit = 64) {
+  const stock = await action('get_inventory');
+  const count = (kind, inventory) => inventory?.slots?.reduce((total, stack) =>
+    total + (kind.test(stack.id) ? stack.count : 0), 0) ?? 0;
+  const torches = /^minecraft:torch$/;
+  const before = count(torches, stock);
+  const coal = count(/^minecraft:(?:coal|charcoal)$/, stock);
+  const sticks = count(/^minecraft:stick$/, stock) + 4 * Math.floor(count(/_planks$/, stock) / 2);
+  const planned = Math.min(coal, sticks, Math.floor(Math.max(0, limit - before) / 4));
+  for (let batch = 0; batch < planned; batch++) {
+    if (!await craftTorchBatch(action)) break;
+  }
+  return planned ? count(torches, await action('get_inventory')) : before;
+}
+
 export async function craftTorchBatch(action) {
   const planks = /_planks$/;
   const torch = 'minecraft:torch';

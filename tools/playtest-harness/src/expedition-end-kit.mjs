@@ -6,6 +6,7 @@ import { openExpeditionTable } from './expedition-gear.mjs';
 import { refillEndBucket } from './expedition-dragon-fight.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { cookExpeditionFood } from './expedition-furnace.mjs';
+import { packTorchReserve } from './expedition-torches.mjs';
 
 const ARROW = 'minecraft:arrow';
 const BOW = 'minecraft:bow';
@@ -243,6 +244,8 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
     assert.ok(count(stock, WATER) + count(stock, BUCKET) >= 2, 'Could not earn the remaining buckets for the End');
   }
   await packCombatSupplies(action, craft, uuid, report, config);
+  const torches = await packTorchReserve(action);
+  if (torches) await report('torch_reserve', { torches });
 }
 
 export async function prepareFortressCombatKit(action, craft, uuid, report = async () => {}) {

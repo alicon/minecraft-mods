@@ -282,6 +282,17 @@ enum ExpeditionBenchmarkStart {
 		return this == END_SHELTER || this == END_SURFACE;
 	}
 
+	int stockUndergroundTorches(ServerPlayer owner) {
+		if (!strongholdRung() && !endPortalRung() && !ironVeinRung()) return 0;
+		var inventory = owner.getInventory();
+		int present = inventory.countItem(Items.TORCH);
+		int missing = Math.max(0, Items.TORCH.getDefaultMaxStackSize() - present);
+		if (missing > 0) inventory.add(new ItemStack(Items.TORCH, missing));
+		int packed = inventory.countItem(Items.TORCH);
+		if (packed < present + missing) throw new AssertionError("The underground fixture needs room for its torch stack");
+		return packed;
+	}
+
 	boolean strongholdRung() {
 		return this == STRONGHOLD_FIND || this == STRONGHOLD_ROOM;
 	}

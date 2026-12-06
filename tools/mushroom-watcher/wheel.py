@@ -43,7 +43,9 @@ and ledges. Use move only for a small nudge, like a hop or a step back. Spend yo
 do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
 and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
 use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
-when a target is blocked."""
+when a target is blocked. Propose steps using your actual inventory. If a needed item is missing,
+replace that step or craft it only if needed for the goal. Make a separate place_block call with the
+intended item ID after selecting it; never put placements in a batch."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -196,10 +198,27 @@ def function_tools(tools):
     out = []
     for tool in tools:
         schema = tool.get('inputSchema') or {'type': 'object', 'properties': {}}
+        if tool['name'] == 'place_block':
+            schema = {**schema, 'properties': {**schema.get('properties', {}),
+                      'item': {'type': 'string', 'description': 'Exact item ID to place, such as minecraft:torch.'}},
+                      'required': [*schema.get('required', []), 'item']}
         out.append({'type': 'function', 'function': {'name': tool['name'],
                                                      'description': (tool.get('description') or '')[:1000],
                                                      'parameters': schema}})
     return out + EXTRA_TOOLS
+
+
+def placement_args(bridge, args):
+    item = args.get('item')
+    if not isinstance(item, str) or not item:
+        raise ValueError('Name the item to place and equip it first.')
+    reply = bridge.call('tools/call', {'name': 'get_inventory', 'arguments': {}}, timeout=5)
+    inventory = reply.get('structuredContent') or {}
+    hand = 'offHand' if args.get('hand') in ('off', 'offhand') else 'mainHand'
+    held = inventory.get(hand) or {}
+    if held.get('id') != item or held.get('count', 0) <= 0:
+        raise ValueError(f'{item} is not in the selected hand. Equip it if carried, otherwise replan.')
+    return {key: value for key, value in args.items() if key != 'item'}
 
 
 def image_part(picture):
@@ -416,17 +435,18 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         offered = bridge.call('tools/list', {}).get('tools', [])
         tools = function_tools(tool for tool in offered if not scoped or tool['name'] in walk_handoff.TOOLS)
         last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
+        stock = bridge.call('tools/call', {'name': 'get_inventory', 'arguments': {}}, timeout=5).get('structuredContent')
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
         if scoped:
-            inventory = scoped.read('get_inventory', {})
             system = ('Walk to the controller’s surveyed dry approach using the offered tools. '
                       'Track the best distance to those positions. Hand back if you cannot improve. '
                       'Only mine a verified blockage from your last walk with an available pickaxe. '
                       'Ignore doors, buttons, chests and crafting unless Rules asks for that separately. '
-                      f'Controller goal: {json.dumps(contract)}. '
-                      f'Live inventory: {json.dumps(inventory.get("slots", []))[:2500]}.')
-        elif plan:
+                      f'Controller goal: {json.dumps(contract)}.')
+        if isinstance(stock, dict):
+            system += '\n\nInventory at handoff: ' + json.dumps(stock.get('slots', []))[:3000]
+        if plan and not scoped:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
             system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
@@ -478,7 +498,11 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     try:
                         if scoped:
                             args = scoped.prepare(name, args)
-                        reply = bridge_tool(name, args)
+                        bridge_args = placement_args(bridge, args) if name == 'place_block' else args
+                        if name == 'batch' and any(step['tool'] in ('place_block', 'batch')
+                                                   for step in args.get('steps', [])):
+                            raise ValueError('Place blocks with separate calls so each held item can be checked.')
+                        reply = bridge_tool(name, bridge_args)
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
                         if scoped:
