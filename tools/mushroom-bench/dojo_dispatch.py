@@ -61,8 +61,10 @@ def qualifying_receipts(home, lane, pin):
                     or summary['n'] < 20 or not isfinite(gain) or gain < MIN_GAIN
                     or summary['ci95'][0] <= 0 or not 0 <= summary['p'] < 0.05):
                 continue
-            control = TRANSFER_CONTROLS.get(drill, {})
-            if any(summary['production'].get(key) != value for key, value in control.items()):
+            control = TRANSFER_CONTROLS.get(drill)
+            production = summary.get('production')
+            if control and (not isinstance(production, dict)
+                            or any(production.get(key) != value for key, value in control.items())):
                 continue
             report = Path(row['report']) / 'dojo-tuning.json'
             if sha256(report) != row['sha256'] or read_json(report)['confirmations'] != [summary]:

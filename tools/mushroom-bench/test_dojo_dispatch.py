@@ -96,15 +96,16 @@ class DojoDispatchTests(unittest.TestCase):
                                manifest='roster-wood.json')
 
         def set_control(route):
-            summary['production'] = {'logRoute': route}
+            summary['production'] = {'logRoute': route} if route is not None else None
             write_json(source, {'confirmations': [summary]})
             receipt['sha256'] = sha256(source)
             write_json(receipt_path, receipt)
 
         with writer(self.home / KNOWLEDGE_DATABASE) as db, \
                 patch('dojo_dispatch.available_scopes', return_value=[iron, wood]):
-            set_control('direct')
-            self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
+            for invalid in ('direct', None):
+                set_control(invalid)
+                self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
             set_control('harvest')
             _, _, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual(claim, 'gather-wood')
