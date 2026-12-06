@@ -27,7 +27,6 @@ import subprocess
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections import defaultdict
 from datetime import datetime
@@ -136,9 +135,25 @@ class GitHub:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
 
-    def search(self, words):
-        query = urllib.parse.quote(f'repo:{REPO} is:issue {words}')
-        return self.call(f'/search/issues?q={query}&per_page=5').get('items', [])
+    def open_issues(self, pages=5):
+        """Open issues (not pull requests), newest first. The search API's 30-a-minute limit is too tight to share."""
+        issues = []
+        for page in range(1, pages + 1):
+            batch = self.call(f'/repos/{REPO}/issues?state=open&per_page=100&page={page}')
+            issues += [issue for issue in batch if 'pull_request' not in issue]
+            if len(batch) < 100:
+                break
+        return issues
+
+
+def tracking(issues, key, reason):
+    """The open issue that already tracks this failure: its triage key, or the failure's phrase, in its text."""
+    words = phrase(reason).lower()
+    for issue in issues:
+        text = f"{issue.get('title', '')}\n{issue.get('body') or ''}".lower()
+        if key in text or (len(words) >= 20 and words in ' '.join(re.sub(r'[^\w\s’\']', ' ', text).split())):
+            return issue
+    return None
 
 
 def phrase(reason):
@@ -157,18 +172,16 @@ def title_for(reason, runs):
 def triage_once(github, state, now, results, dry_run=False, notify=None):
     found = patterns(failed_runs(results, now))
     filed = state.setdefault('filed', {})
+    issues = github.open_issues() if github and not dry_run and found else []
     new = 0
     actions = []
     open_mine = sum(1 for entry in filed.values() if entry.get('state') == 'open')
     for key, runs in found:
         reason = runs[0]['reason']
         entry = filed.get(key)
-        if entry is None and github and not dry_run:
-            for issue in github.search(f'"{key}" in:body') or github.search(f'"{phrase(reason)}" in:title,body is:open'):
-                entry = filed[key] = {'issue': issue['number'], 'state': issue['state'], 'counted': len(runs),
-                                      'closed_at': finished(issue.get('closed_at')) if issue.get('closed_at') else 0}
-                actions.append(f"#{issue['number']} already tracks {key}")
-                break
+        if entry is None and (issue := tracking(issues, key, reason)):
+            entry = filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs)}
+            actions.append(f"#{issue['number']} already tracks {key}")
         if entry and entry.get('state') == 'open':
             if len(runs) >= 2 * entry.get('counted', 1) and github and not dry_run:
                 github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
@@ -228,17 +241,18 @@ def main():
     args = parser.parse_args()
     github = GitHub()
     while True:
+        state = load(STATE, {})
         try:
-            state = load(STATE, {})
             if not args.dry_run:
                 refresh(github, state)
             results = list((QA_HOME / 'bench' / 'results').glob('*/*.json'))
             for line in triage_once(github, state, time.time(), results, args.dry_run, args.notify_thread):
                 print(f"{time.strftime('%H:%M:%S')} {line}", flush=True)
-            if not args.dry_run:
-                save(STATE, state)
         except Exception as error:  # one bad cycle shouldn't stop the next
             print(f'triage error: {error}', file=sys.stderr, flush=True)
+        finally:
+            if not args.dry_run:  # keep what this cycle filed even if it failed partway
+                save(STATE, state)
         if not args.every:
             return 0
         time.sleep(args.every)

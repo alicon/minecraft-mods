@@ -51,6 +51,13 @@ class TriageTest(unittest.TestCase):
             actions = triage.triage_once(None, {}, now, [result(folder, 'a', runs)], dry_run=True)
             self.assertEqual(sum(a.startswith('file:') for a in actions), triage.MAX_NEW)
 
+    def test_an_open_issue_that_names_the_failure_tracks_it(self):
+        reason = 'AssertionError [ERR_ASSERTION]: The player became unsafe while clearing the End crystals'
+        issues = [{'number': 5, 'title': 'Crystal safety', 'body': 'He keeps failing: the player became unsafe while '
+                   'clearing the End crystals, on both hosts.'}, {'number': 6, 'title': 'x', 'body': 'unrelated'}]
+        self.assertEqual(triage.tracking(issues, triage.key_of(reason), reason)['number'], 5)
+        self.assertIsNone(triage.tracking(issues[1:], triage.key_of(reason), reason))
+
 
 if __name__ == '__main__':
     unittest.main()
