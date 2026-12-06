@@ -1,11 +1,13 @@
+from io import BytesIO
 from pathlib import Path
 from subprocess import CalledProcessError
+import tarfile
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from linux_worker import collect_linux_trial
+from linux_worker import collect_linux_trial, fetch_report
 
 
 class LinuxCollectionTests(unittest.TestCase):
@@ -18,6 +20,31 @@ class LinuxCollectionTests(unittest.TestCase):
             fetch.assert_called_once_with(worker, 'linux-fixture', root)
             self.assertEqual(result['outcome'], 'fail-harness')
             self.assertEqual(result['report'], str(root))
+
+    @patch('linux_worker.time.sleep')
+    def test_report_export_retries_transient_tar_failure_from_an_empty_stream(self, pause):
+        worker = Mock()
+        worker.root = Path('/bench')
+        attempts = []
+
+        def export(*_args, stdout, **_options):
+            attempts.append(stdout.tell())
+            if len(attempts) == 1:
+                stdout.write(b'incomplete first archive')
+                raise CalledProcessError(1, ['tar'])
+            with tarfile.open(fileobj=stdout, mode='w') as archive:
+                content = b'closed receipt'
+                report = tarfile.TarInfo('scored.json')
+                report.size = len(content)
+                archive.addfile(report, BytesIO(content))
+
+        worker.command.side_effect = export
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            fetch_report(worker, 'linux-fixture', root)
+            self.assertEqual((root / 'scored.json').read_bytes(), b'closed receipt')
+        self.assertEqual(attempts, [0, 0])
+        pause.assert_called_once()
 
     def test_interrupted_trial_collects_evidence_without_stopping_the_removed_unit(self):
         worker = Mock()

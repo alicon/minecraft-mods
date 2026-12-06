@@ -17,6 +17,7 @@ BOT_ERROR = re.compile(
     r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath)(?: \[\w+\])?:\s*\S',
 )
 NATIVE_ERROR = re.compile(r'(?:java\.lang\.(?:AssertionError|IllegalStateException)|Caused by:|^Error:)')
+UNDEFINED_SYMBOL = re.compile(r'^ReferenceError: [\w$]+ is not defined$', re.MULTILINE)
 TRANSPORT = re.compile(
     r'ECONNREFUSED|ECONNRESET|ETIMEDOUT|EADDRINUSE|ENOTFOUND|socket hang up|'
     r'fetch failed|bridge .*unavailable|could not connect|connect.*refused',
@@ -240,6 +241,7 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         terminal_errors = bot_errors or reported_errors
         matched = list(chain(bot_errors, reported_errors, native_errors))
         transport_error = next((line for line in reversed(matched) if TRANSPORT.search(line)), None)
+        missing_binding = UNDEFINED_SYMBOL.search(controller)
         starting_dimension = next((line for line in bot_errors
                                    if line.endswith('The controller was not in its expected starting dimension')), None)
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
@@ -258,6 +260,8 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
             outcome, error = 'fail-harness', transport_error
         elif starting_dimension:
             outcome, error = 'fail-harness', starting_dimension
+        elif missing_binding:
+            outcome, error = 'fail-harness', missing_binding.group()
         elif status in ('ready', 'resuming', 'held', 'failed') and terminal_errors:
             outcome, error = 'fail-bot', terminal_errors[-1]
         elif status == 'ready' and any(message in game for message in NATIVE_DEADLINES):
