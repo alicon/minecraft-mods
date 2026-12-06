@@ -433,7 +433,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const tryVisibleOpening = async () => {
       if (!goals) return false;
       const opening = planStrongholdOpening(room.cells, here, visited, rejected, tried, goals, measured?.goalProgress?.best);
-      if (opening) {
+      const edge = opening && `opening:${dryStepKey(here, opening.step)}`;
+      if (opening && !tried.has(edge)) {
+        tried.add(edge);
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
           from: here, toward: opening.opening, step: opening.step }));
         if (await advance(opening.step)) return true;
