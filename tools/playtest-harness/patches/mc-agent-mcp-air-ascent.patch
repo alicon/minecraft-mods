@@ -1,0 +1,142 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+index 3fbd0a6..e347004 100644
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -33,0 +34 @@ import net.minecraft.world.item.equipment.Equippable;
++import net.minecraft.world.level.ClipContext;
+@@ -34,0 +36 @@ import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
+@@ -76,0 +79,3 @@ public final class Reflexes {
++	private static final int ASCENT_CHECK_TICKS = 8;
++	private static final double ASCENT_PROGRESS = 0.22;
++	private static final Direction[] ASCENT_SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+@@ -96,0 +102,4 @@ public final class Reflexes {
++	private double ascentY;
++	private int ascentTicks;
++	private int stalledAscents;
++	private BlockPos breathingObstruction;
+@@ -120,0 +130,2 @@ public final class Reflexes {
++			if (mc.gameMode != null) stopBreathingDig(mc);
++			hazard = null;
+@@ -127,0 +139 @@ public final class Reflexes {
++			breathingObstruction = null;
+@@ -135,0 +148 @@ public final class Reflexes {
++			stopBreathingDig(mc);
+@@ -140 +153,5 @@ public final class Reflexes {
+-		if (mc.screen != null) return;
++		if (mc.screen != null) {
++			stopBreathingDig(mc);
++			if (hazard == Hazard.AIR) hazard = null;
++			return;
++		}
+@@ -141,0 +159 @@ public final class Reflexes {
++		stopBreathingDig(mc);
+@@ -284,2 +301,0 @@ public final class Reflexes {
+-		String status = System.getenv("MUSHROOM_EXPEDITION_STATUS");
+-		if (status == null || status.isBlank()) return;
+@@ -287 +302,0 @@ public final class Reflexes {
+-		row.addProperty("at", Instant.now().toString());
+@@ -291,0 +307,7 @@ public final class Reflexes {
++		recordNativeReflex(row);
++	}
++
++	private static void recordNativeReflex(JsonObject row) {
++		String status = System.getenv("MUSHROOM_EXPEDITION_STATUS");
++		if (status == null || status.isBlank()) return;
++		row.addProperty("at", Instant.now().toString());
+@@ -296 +318 @@ public final class Reflexes {
+-			System.err.println("Could not record the native pressure reflex: " + failure.getMessage());
++			System.err.println("Could not record the native reflex: " + failure.getMessage());
+@@ -521,0 +544 @@ public final class Reflexes {
++			stopBreathingDig(mc);
+@@ -526 +549 @@ public final class Reflexes {
+-			return applyHazard(mc, Hazard.AIR, SWIM_UP);
++			return surfaceByProgress(mc, p);
+@@ -527,0 +551 @@ public final class Reflexes {
++		stopBreathingDig(mc);
+@@ -534,0 +559,85 @@ public final class Reflexes {
++	private boolean surfaceByProgress(Minecraft mc, LocalPlayer p) {
++		if (hazard != Hazard.AIR || p.getY() >= ascentY + ASCENT_PROGRESS) {
++			ascentY = p.getY();
++			ascentTicks = stalledAscents = 0;
++			stopBreathingDig(mc);
++		} else if (stalledAscents <= ASCENT_SIDES.length && ++ascentTicks >= ASCENT_CHECK_TICKS) {
++			ascentTicks = 0;
++			stalledAscents++;
++			if (stalledAscents <= ASCENT_SIDES.length) recordAscentStep(p, ASCENT_SIDES[stalledAscents - 1]);
++		}
++		if (stalledAscents == 0) return applyHazard(mc, Hazard.AIR, SWIM_UP);
++		if (stalledAscents <= ASCENT_SIDES.length) {
++			return applyHazard(mc, Hazard.AIR, stepInput(p, ASCENT_SIDES[stalledAscents - 1], true));
++		}
++		applyHazard(mc, Hazard.AIR, SWIM_UP);
++		if (!breakOverhead(mc, p)) {
++			stopBreathingDig(mc);
++			stalledAscents = 0;
++			ascentTicks = 0;
++			ascentY = p.getY();
++		}
++		return true;
++	}
++
++	private void recordAscentStep(LocalPlayer player, Direction side) {
++		String felt = "swam up without rising";
++		events.add("reflex", "brainstem", felt + "; trying " + side.getName());
++		JsonObject row = new JsonObject();
++		row.addProperty("by", "brainstem");
++		row.addProperty("action", "try-swim-direction");
++		row.addProperty("direction", side.getName());
++		row.addProperty("felt", felt);
++		row.addProperty("air", player.getAirSupply());
++		recordNativeReflex(row);
++	}
++
++	private boolean breakOverhead(Minecraft mc, LocalPlayer p) {
++		if (!allowed("break_block", ToolCategory.INTERACTION)) return false;
++		var eye = p.getEyePosition();
++		var hit = p.level().clip(new ClipContext(eye, eye.add(0, p.blockInteractionRange(), 0),
++				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
++		if (hit.getType() != HitResult.Type.BLOCK || hit.getDirection() != Direction.DOWN) return false;
++		BlockPos position = hit.getBlockPos();
++		var block = p.level().getBlockState(position);
++		if (block.getDestroySpeed(p.level(), position) < 0) return false;
++		if (position.equals(breathingObstruction)) {
++			mc.gameMode.continueDestroyBlock(position, hit.getDirection());
++			return true;
++		}
++		stopBreathingDig(mc);
++		selectMiningTool(p, block);
++		if (!mc.gameMode.startDestroyBlock(position, hit.getDirection())) return false;
++		breathingObstruction = position;
++		p.swing(InteractionHand.MAIN_HAND);
++		events.add("reflex", "brainstem", "digging through the obstruction overhead for air");
++		JsonObject row = new JsonObject();
++		row.addProperty("by", "brainstem");
++		row.addProperty("action", "break-overhead");
++		row.addProperty("block", position.toShortString());
++		row.addProperty("air", p.getAirSupply());
++		recordNativeReflex(row);
++		return true;
++	}
++
++	private void selectMiningTool(LocalPlayer p, BlockState block) {
++		if (!allowed("select_slot", ToolCategory.INVENTORY)) return;
++		Inventory inventory = p.getInventory();
++		int best = inventory.getSelectedSlot();
++		float speed = inventory.getItem(best).getDestroySpeed(block);
++		for (int slot = 0; slot < 9; slot++) {
++			float candidate = inventory.getItem(slot).getDestroySpeed(block);
++			if (candidate > speed) {
++				best = slot;
++				speed = candidate;
++			}
++		}
++		inventory.setSelectedSlot(best);
++	}
++
++	private void stopBreathingDig(Minecraft mc) {
++		if (breathingObstruction == null) return;
++		breathingObstruction = null;
++		mc.gameMode.stopDestroyBlock();
++	}
++

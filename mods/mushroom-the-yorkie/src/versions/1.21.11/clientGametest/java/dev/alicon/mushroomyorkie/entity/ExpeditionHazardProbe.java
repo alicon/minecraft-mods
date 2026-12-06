@@ -13,9 +13,12 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -56,6 +59,10 @@ final class ExpeditionHazardProbe {
 			}
 			System.out.println("Native hazard reflex | surfaced from six blocks without drowning");
 
+			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_CEILING_PROBE"))) {
+				probeCeiling(context, server, ownerId, origin.west(7), status.resolveSibling("native-reflexes.jsonl"));
+			}
+
 			startHazard(server, ownerId, origin.east(7), Blocks.LAVA);
 			context.waitFor(client -> client.player.isInLava());
 			context.waitFor(client -> !client.player.isInLava()
@@ -73,6 +80,48 @@ final class ExpeditionHazardProbe {
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
+	}
+
+	private static void probeCeiling(ClientGameTestContext context, TestServerContext server,
+			UUID ownerId, BlockPos chamber, Path trace) throws IOException {
+		server.runOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			basin(owner, chamber, Blocks.WATER, 3);
+			for (var block : BlockPos.betweenClosed(chamber.offset(-2, 3, -2), chamber.offset(2, 3, 2))) {
+				owner.level().setBlockAndUpdate(block, Blocks.DIRT.defaultBlockState());
+			}
+			owner.setHealth(owner.getMaxHealth());
+			owner.getInventory().setSelectedSlot(0);
+			owner.getInventory().setItem(1, new ItemStack(Items.IRON_SHOVEL));
+			owner.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			teleport(owner, chamber);
+			owner.setAirSupply(145);
+		});
+		context.waitFor(client -> client.player.isUnderWater() && client.player.getAirSupply() <= 145);
+		context.waitFor(client -> !client.player.isUnderWater() && client.player.getAirSupply() > 145, 145);
+		if (context.computeOnClient(client -> client.player.getHealth() < client.player.getMaxHealth())) {
+			throw new AssertionError("The submerged owner took damage before escaping the ceiling");
+		}
+		boolean triedAnotherDirection = false;
+		boolean openedOverhead = false;
+		for (String line : Files.readAllLines(trace)) {
+			var row = JsonParser.parseString(line).getAsJsonObject();
+			if (!"brainstem".equals(row.get("by").getAsString())) continue;
+			String action = row.get("action").getAsString();
+			if ("try-swim-direction".equals(action) && row.has("felt")) triedAnotherDirection = true;
+			if ("break-overhead".equals(action) && triedAnotherDirection) openedOverhead = true;
+		}
+		boolean roofOpened = server.computeOnServer(mc -> {
+			var level = mc.getPlayerList().getPlayer(ownerId).level();
+			for (var block : BlockPos.betweenClosed(chamber.offset(-2, 3, -2), chamber.offset(2, 3, 2))) {
+				if (!level.getBlockState(block).is(Blocks.DIRT)) return true;
+			}
+			return false;
+		});
+		if (!triedAnotherDirection || !openedOverhead || !roofOpened) {
+			throw new AssertionError("Expected a felt stall, a side attempt, and an opening in the ceiling");
+		}
+		System.out.println("Native hazard reflex | escaped a submerged ceiling without drowning damage");
 	}
 
 	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
