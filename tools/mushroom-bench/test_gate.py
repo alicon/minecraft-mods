@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, import_trials, main,
                    import_standing_trials, parse_args, reclassify_trial)
 from fixtures import read_json, sha256, write_json
 from fixture_adapters import git as fixture_git, prepared_comparison
@@ -69,6 +69,24 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'did not verify the Baritone profile'):
                 reclassify_trial(report, trial, ('seed-1', 1, None), revision, definition,
                                  verify_source=True, baritone_sha256=driver)
+
+    def test_prepared_resume_requeues_a_failed_launch_before_baritone_attestation(self):
+        with tempfile.TemporaryDirectory() as location:
+            root = Path(location)
+            report = root / 'failed-launch'
+            report.mkdir()
+            definition = {'pass': {}, 'stage': 'stone', 'start': {'origin': 'assisted'}}
+            revision, baritone = 'a' * 40, 'b' * 64
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'game.log').write_text('Client launcher exited before world creation\n')
+            receipt = {'revision': revision, 'tick_rate': 20, 'scope': 'ladder', 'hosts': ['mac'],
+                       'baritone_sha256': baritone, 'baritone_overlay': {'renderGoal': True, 'renderPath': True}}
+            trial = {'host': 'mac', 'fixture': 'seed-1', 'seed': 1, 'report': str(report), 'outcome': 'fail-harness',
+                     'returncode': 1, 'baritone_sha256': baritone, 'walk_driver': 'baritone'}
+            attempt = root / 'attempt.json'
+            write_json(attempt, {**receipt, 'segments': {'iron': {'runs': [trial]}}})
+            self.assertEqual(import_trials([attempt], receipt, {'iron': [('seed-1', 1, None)]},
+                                           {'iron': definition}), {})
 
     def test_fixture_runtime_keeps_the_different_walking_code_in_each_arm(self):
         with tempfile.TemporaryDirectory() as location:

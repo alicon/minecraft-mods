@@ -169,8 +169,13 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                 if expected.get('watcher_enabled') is False and not without_watcher(previous, trial):
                     continue
                 revision = case_revision(expected, name)
-                if scorable_only and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
-                    continue
+                if scorable_only and trial['outcome'] == 'fail-harness':
+                    report = Path(trial['report'])
+                    # A failed launch occupies no scored slot. A native stage deadline
+                    # can still be reclassified once its build and profile are verified.
+                    if (not (report / 'source-build.txt').is_file()
+                            or not asserted_native_deadline(read_log(report, 'game.log'))):
+                        continue
                 if linux_settings:
                     if (trial.get('revision') != revision or trial.get('host') != 'linux'
                             or trial['outcome'] == 'fail-harness'
