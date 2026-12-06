@@ -461,8 +461,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       if (recovering) continue;
     }
     if (goals) {
-      await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
+      const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
+      if (moved) continue;
+      // A failed dry move leaves the next local survey nearly identical.
+      await setTimeout(400);
     }
   }
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
