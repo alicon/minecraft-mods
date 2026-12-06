@@ -8,7 +8,7 @@ from unittest.mock import patch
 from bet_factory import assign
 from bet_queue import register
 from dojo_dispatch import available_scopes, proposal, qualifying_receipts
-from dojo_jobs import append_receipts, confirm_elite, confirmation_candidates, native_rows, run_sessions, tuning_path
+from dojo_jobs import append_receipts, confirm_elite, confirmation_candidates, native_rows, resume_stats, run_sessions, tuning_path
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 
@@ -106,6 +106,25 @@ class DojoDispatchTests(unittest.TestCase):
             proposal,
         ]}
         self.assertEqual(list(confirmation_candidates('log', state)), [(3, {'attempts': 16}, 29.5)])
+
+    def test_an_alternate_approach_elite_can_earn_a_paired_confirmation(self):
+        production = {'unstuck': 'none'}
+        alternate = {'unstuck': 'detour'}
+        state = {'production': {'params': production}, 'stats': {
+            'base': {'params': production, 'level': 3, 'n': 12, 'sum': 480},
+        }, 'approachElites': {
+            '3': {'detour': {'params': alternate, 'level': 3, 'score': 68, 'samples': 12}},
+        }}
+        self.assertEqual(list(confirmation_candidates('walk', state)), [(3, alternate, 28)])
+
+    def test_a_small_continuation_keeps_the_stats_for_each_approach_elite(self):
+        alternate = {'unstuck': 'detour'}
+        state = {'level': 3, 'stats': {
+            'base': {'params': {'unstuck': 'none'}, 'level': 3, 'n': 12},
+            'detour': {'params': alternate, 'level': 3, 'n': 2},
+            'higher-level': {'params': alternate, 'level': 4, 'n': 200},
+        }, 'approachElites': {'3': {'detour': {'params': alternate}}}}
+        self.assertEqual(list(resume_stats(state, limit=1)), ['detour'])
 
     def test_native_confirmation_is_saved_with_a_verified_file_digest(self):
         report = self.home / 'native-report'

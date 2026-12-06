@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, applyHotStart, belt, discardRetiredScores, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, approachAxis, applyHotStart, belt, discardRetiredScores, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_LOG, LOG_SPACE, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
@@ -52,6 +52,7 @@ const practiceKnobs = {
 const practiceSpace = Object.fromEntries((practiceKnobs[drill] ?? Object.keys(space)).map(key =>
   [key, { ...space[key], structural: space[key].type === 'enum' }]));
 if (drill === 'walk') practiceSpace.unstuck.values = ['none', 'jump', 'detour', 'step_or_dig'];
+const strategyAxis = approachAxis(practiceSpace);
 const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
@@ -141,7 +142,7 @@ function strategy(params, baseline = production) {
   const labels = { pillar: 'pillar up', dig: 'dig a step', reroute: 'reroute', stairs: 'cut a staircase',
     detour: 'take a detour', jump: 'jump when stuck', direct: 'take the direct route',
     'step_or_dig': 'step up or dig', 'eat-in-window': 'eat at the first safe opening',
-    defend: 'stand and defend', alternating: 'dig an alternating shaft' };
+    defend: 'stand and defend', alternating: 'dig an alternating shaft', survey: 'survey a dry approach' };
   if (changed.length) return changed.map(([key, value]) => labels[value]
     ?? `${key.replace(/([A-Z])/g, ' $1').toLowerCase()} ${typeof value === 'boolean' ? (value ? 'on' : 'off') : value}`).join(', ');
   return 'current strategy';
@@ -217,6 +218,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     origin: 'assisted', session_seed: arenaSeed,
     dogVariant: Boolean(arena.dog_variant),
     committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
+    ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
@@ -333,15 +335,20 @@ async function confirm() {
   const level = Math.min(levelCap, Number(process.env.MUSHROOM_DOJO_LEVEL ?? state.best.level ?? 1));
   const base = [];
   const challenger = [];
+  const matchedArenas = [];
   // Fresh arena keys well past anything the search has seen.
   for (let key = 1_000_000 + state.nextArena; attempt + 2 <= tries; key++) {
     const [a, b] = await runPair(key, production, 'production', champion, 'champion', level, key % 2 === 1);
     if (a && b) {
       base.push(a.score);
       challenger.push(b.score);
+      matchedArenas.push(key);
     }
   }
   const summary = { at: new Date().toISOString(), drill, level, ablation: Boolean(override), production, champion,
+    sessionSeed: arenaSeed, matchedArenas,
+    ...(strategyAxis ? { approaches: { axis: strategyAxis, production: production[strategyAxis],
+      champion: champion[strategyAxis] } } : {}),
     ...pairedSummary(base, challenger) };
   state.confirmations ??= [];
   state.confirmations.push(summary);

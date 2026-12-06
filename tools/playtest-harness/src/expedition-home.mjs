@@ -1196,7 +1196,7 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
 export const LOG_HARVEST_DEFAULTS = Object.freeze({
   scanRadius: 12, wideRadius: 32, eyeWindow: 4, maxScouting: 32, searchLimit: 8,
-  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8,
+  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8, logApproach: 'direct',
 });
 
 export async function harvestReachableLog(action, camp, timberSite, options = {}) {
@@ -1269,6 +1269,13 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     attempted.add(String(tree.pos));
     const column = `${tree.pos[0]},${tree.pos[2]}`;
     const approach = () => action('go_to', { pos: tree.pos, stopDistance: knobs.approachStop, maxTicks: knobs.approachTicks });
+    if (knobs.logApproach === 'survey' && !camp) {
+      const player = await action('observe');
+      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8) {
+        visited.push(feet(player));
+        await stepOut(action, player, visited, tree.pos, 'surface', rejected);
+      }
+    }
     let approached = await approach();
     const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {

@@ -27,6 +27,15 @@ from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # n
 SCHEDULES = ('fast-cool', 'slow-cool', 'high-reheat')
 
 
+def resume_stats(state, limit=36):
+    level = state.get('level')
+    elites = [profile['params'] for profile in
+              (state.get('approachElites') or {}).get(str(level), {}).values()]
+    records = ((key, record) for key, record in (state.get('stats') or {}).items()
+               if record['level'] == level)
+    return dict(sorted(records, key=lambda row: (row[1]['params'] not in elites, -row[1]['n']))[:limit])
+
+
 def installed(revision):
     paths = ['tools/playtest-harness/src/dojo-curriculum.json', 'tools/mushroom-dojo/curriculum.json']
     return bool(subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', revision, '--', *paths],
@@ -118,9 +127,7 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                     state = state.get('members', {}).get(member, {})
                 compact = {key: value for key, value in state.items() if key not in ('history', 'stats')}
                 # Carry the current level's observations across short sessions. Bound the request size.
-                records = ((key, value) for key, value in (state.get('stats') or {}).items()
-                           if value['level'] == state.get('level'))
-                compact['stats'] = dict(sorted(records, key=lambda row: -row[1]['n'])[:36])
+                compact['stats'] = resume_stats(state)
                 if state:
                     segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
         reject = (transfer_rejects or {}).get(profile['drill'])
@@ -392,7 +399,9 @@ def confirmation_candidates(drill, tuning):
                 round.get('accepted') and len(round.get('arenas', ())) >= 4 and gain >= MIN_GAIN)
             if knobs and knobs != production and promising and gain >= minimum:
                 yield round['level'], knobs, gain
-        for elite in state.get('elites', {}).values():
+        approach_elites = (elite for profiles in state.get('approachElites', {}).values()
+                           for elite in profiles.values())
+        for elite in (*state.get('elites', {}).values(), *approach_elites):
             level, knobs = elite['level'], elite['params']
             if knobs == production or elite.get('score') is None or elite.get('samples', 0) < MINIMUM:
                 continue

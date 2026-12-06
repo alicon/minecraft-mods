@@ -2063,6 +2063,13 @@ and companion drills. The existing Dojo runner accepts the catalogue IDs through
 level. The new lessons measure server-side outcomes through the same Survival
 inputs that the bot uses. Rehearsal starts are assisted.
 
+Drills with distinct approaches use a categorical setting alongside their numeric
+settings. Hot search samples unmeasured approaches and keeps the best observed
+profile for each approach at each level. Each native try records the approach,
+session seed and arena key. Confirm a saved alternative with `--mode confirm`
+and `--champion` JSON. The confirmation records both approach labels and the
+keys of the arenas that matched in both arms.
+
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and
 lane. The existing hourly factory scheduler can offer one bounded practice batch
