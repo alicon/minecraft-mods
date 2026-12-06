@@ -102,7 +102,7 @@ def start_workers(home, repo, *, dojo_only=False):
             if private_roster(home, lane).is_file():
                 held_out_ready.add(lane)
             continue
-        if available_scopes(home, lane, version, core):
+        if available_scopes(home, lane, version, core, pin):
             scoped_pins[lane] = pin
             held_out_ready.add(lane)
             if not any((row['lane'] == lane and row['state'] in ('building', 'gating', 'passed'))

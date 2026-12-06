@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from bet_factory import assign
 from bet_queue import register
-from dojo_dispatch import proposal, qualifying_receipts
+from dojo_dispatch import available_scopes, proposal, qualifying_receipts
 from dojo_jobs import confirmation_candidates, run_sessions
 from fixtures import sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
@@ -91,6 +91,21 @@ class DojoDispatchTests(unittest.TestCase):
         options = run.call_args.args[0]
         self.assertEqual(options.baritone_jar, artifact)
         self.assertEqual(options.bridge_sha256, profile['bridge_sha256'])
+
+    def test_a_sealed_roster_needs_a_fixture_reference_that_applies_to_the_pin(self):
+        scope = ('reach-portal-room',)
+        from ladders import roster_manifest
+
+        directory = self.home / 'bench/ladders/mac/v3'
+        directory.mkdir(parents=True)
+        write_json(directory / roster_manifest(scope), {'rungs': list(scope)})
+        ladder = SimpleNamespace(calibration_revision='b' * 40, definitions={scope[0]: {}})
+        with patch('dojo_dispatch.load_roster', return_value=ladder), \
+                patch('dojo_dispatch.require_prepared_route'), \
+                patch('dojo_dispatch.configured_holdout', return_value=True), \
+                patch('dojo_dispatch.prepared_comparison', side_effect=ValueError('invalid reference')) as adapter:
+            self.assertEqual(available_scopes(self.home, 'mac', 3, {}, BASE), [])
+        self.assertEqual(adapter.call_args.args[1:], (BASE, BASE, ladder.calibration_revision, scope))
 
     def test_scoped_slots_prefer_strongest_fresh_candidate(self):
         with writer(self.home / KNOWLEDGE_DATABASE) as db:

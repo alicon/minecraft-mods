@@ -6,6 +6,7 @@ from pathlib import Path
 
 from bet_queue import register, rejection_reason
 from file_violations import filing_lock, reconcile
+from fixture_adapters import prepared_comparison
 from fixtures import K, read_json, sha256
 from heldout import configured_holdout
 from ladders import load_roster, require_prepared_route, roster_manifest
@@ -21,7 +22,7 @@ TRANSFER_TARGETS = {
 }
 
 
-def available_scopes(home, lane, version, core):
+def available_scopes(home, lane, version, core, pin):
     if version is None:
         return []
     public = home / 'bench/ladders' / lane / f'v{version}'
@@ -33,6 +34,8 @@ def available_scopes(home, lane, version, core):
                 continue
             ladder = load_roster(home, lane, version, core, scope=scope)
             require_prepared_route(ladder, core, scope=scope)
+            repo = Path(__file__).resolve().parents[2]
+            prepared_comparison(repo, pin, pin, ladder.calibration_revision, scope)
             if configured_holdout(home, lane, ladder.definitions, ladder=ladder):
                 choices.append(ladder)
         except (OSError, ValueError, KeyError, TypeError):
@@ -62,7 +65,7 @@ def qualifying_receipts(home, lane, pin):
 
 
 def proposal(home, lane, pin, version, core, db):
-    ladders = available_scopes(home, lane, version, core)
+    ladders = available_scopes(home, lane, version, core, pin)
     if not ladders:
         return None
     progress = home / 'bench/ladders' / f'progress-{lane}.json'
