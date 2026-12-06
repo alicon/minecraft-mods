@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { canHopToward } from './expedition-unstuck.mjs';
 import { observeWalk } from './walk-progress.mjs';
 
@@ -20,7 +21,7 @@ export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARI
   };
 }
 
-const ROCK_OR_SOIL = /\bblocked by minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|sand|red_sand|gravel|clay|stone|cobblestone|andesite|diorite|granite|deepslate) at /;
+const ROCK_OR_SOIL = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|sand|red_sand|gravel|clay|stone|cobblestone|andesite|diorite|granite|deepslate)$/;
 
 function safe(player) {
   return player?.inWorld && player.dimension === 'minecraft:overworld' && !player.dead
@@ -32,7 +33,8 @@ function safe(player) {
 export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
   return async (args, walked) => {
-    if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
+    const obstructionMaterial = /\bblocked by (minecraft:[a-z0-9_]+) at /.exec(walked?.reason ?? '')?.[1];
+    if (!canHopToward(walked) || !(ROCK_OR_SOIL.test(obstructionMaterial) || STRONGHOLD_MASONRY.test(obstructionMaterial))
         || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
     const player = await action('observe');

@@ -38,6 +38,32 @@ test('a confirmed rock blockage hands off once and checks ordinary arrival after
   assert.equal(events[2][1].status.inputsHeld, false);
 });
 
+test('confirmed stronghold masonry takes the same lease as a rock blockage', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const first = { pos: [504, -2, -1382], stopDistance: 0.3, maxTicks: 45 };
+  const outcomes = [
+    'blocked by minecraft:mossy_stone_bricks at 503,-2,-1379 (feet); break it or go around',
+    'blocked by minecraft:cracked_stone_bricks at 499,-1,-1379 (head); break it or go around',
+    'blocked by minecraft:stone_bricks at 1407,25,-776 (feet); break it or go around',
+  ];
+  const pathCalls = [];
+  const recover = blockedWalkRecovery(async (name, args) => {
+    if (name === 'observe') return ready;
+    if (name === 'stop') return;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args, { ...first, maxTicks: 20 });
+    return { arrived: true };
+  }, async (name, request) => {
+    assert.equal(name, '/path_to');
+    pathCalls.push(request);
+    return { state: 'arrived', inputsHeld: false };
+  });
+  for (const reason of outcomes) {
+    assert.deepEqual(await recover(first, { arrived: false, reason }), { arrived: true });
+  }
+  assert.equal(pathCalls.length, outcomes.length);
+});
+
 test('a successful walk, an unverified blockage or a hazard does not take a path lease', async () => {
   const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
   const recover = blockedWalkRecovery(() => assert.fail('walk recovery should not run'), () => assert.fail('no path lease'));
