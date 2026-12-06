@@ -62,6 +62,7 @@ import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
+import { clearSoftWalkObstruction } from './soft-walk-recovery.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -328,10 +329,11 @@ async function action(name, args = {}) {
 async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
-  if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
+  if (name === 'go_to' && !result?.arrived) {
     recoveringWalk = true;
     try {
-      result = await recoverBlockedWalk(args, result);
+      result = await clearSoftWalkObstruction(playerAction, args, result, recordPath);
+      if (recoverBlockedWalk && !result?.arrived) result = await recoverBlockedWalk(args, result);
     } finally {
       recoveringWalk = false;
     }
