@@ -414,7 +414,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion);
+  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion, recordPath);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
