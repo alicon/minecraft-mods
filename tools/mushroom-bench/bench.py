@@ -1420,9 +1420,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
             # comparison can grant permission to promote.
             decision = early
         else:
+            completion_max_ticks = ({name: definitions[name]['max_ticks'] for name in selected}
+                             if any(claim.startswith('metric:completion-seconds') for claim in args.claims) else None)
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
                                  category_evidence=category_evidence, require_postmortem=True,
-                                 **({'claim_groups': claim_groups} if claim_groups else {}))
+                                 **({'claim_groups': claim_groups} if claim_groups else {}),
+                                 **({'max_ticks': completion_max_ticks} if completion_max_ticks else {}))
             try:
                 decision = first_look(results, comparison) if not ladder and getattr(args, 'sequential', False) else None
                 if decision is None:
@@ -1610,8 +1613,13 @@ def main():
             if not segments or any(set(result['segments']) != set(segments) or not result.get('finished_at')
                                    for result in (base, candidate, held_base, held_candidate)):
                 raise ValueError('Visible and held-out receipts must finish the same segment scope')
+            completion_max_ticks = None
+            if any(claim.startswith('metric:completion-seconds') for claim in args.claim):
+                ladder = base.get('ladder_roster')
+                _, specs = rung_specs(definitions, ladder['version']) if ladder else (None, definitions)
+                completion_max_ticks = {name: specs[name]['max_ticks'] for name in segments}
             decision = compare_gate(base, candidate, segments, args.claim, change_kind=args.change_kind,
-                                    held_out=(held_base, held_candidate))
+                                    held_out=(held_base, held_candidate), max_ticks=completion_max_ticks)
             print('Holdout comparison (diagnostic)')
             print(gate_table(decision))
             return int(decision['verdict'] != 'PASS')

@@ -147,6 +147,14 @@ contribute a save for the next rung when its native start checks accept the
 player, companion and world state. Practice growth keeps the frozen visible
 comparison and sealed held-out roster intact.
 
+## Measure completion times
+
+Use `--claim metric:completion-seconds:gather-wood` to compare time to verified
+completion over all matched starts. Failed starts take the rung's tick limit at
+the tested tick rate. Completed starts use their controller elapsed time up to
+that same limit. If a completion lacks its timing markers, the claim has
+insufficient evidence. Pass rates remain the regression guard.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation
