@@ -21,8 +21,8 @@ export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARI
 
 const ROCK_OR_SOIL = /\bblocked by minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|sand|red_sand|gravel|clay|stone|cobblestone|andesite|diorite|granite|deepslate) at /;
 
-function safe(player) {
-  return player?.inWorld && player.dimension === 'minecraft:overworld' && !player.dead
+function safe(player, dimension = 'minecraft:overworld') {
+  return player?.inWorld && player.dimension === dimension && !player.dead
     && !player.inWater && !player.onFire && player.health >= 8
     && !player.threats?.some(threat => threat.distance <= 16);
 }
@@ -80,11 +80,14 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
 /** Hold the path lease while Baritone updates its target from the live entity. */
 export async function followMovingEntity(action, bridge, record, uuid, player, sampleTarget,
   { radius = 3, linger = 0, now = () => performance.now(), wait = sleep } = {}) {
-  if (!safe(player) || !player.onGround || player.screen || !player.position) return { player, fallback: false };
+  const dimension = player?.dimension;
+  if (!safe(player, dimension) || !player.onGround || player.screen || !player.position) return { player, fallback: false };
   await action('stop');
   let status;
   let reason = 'follow deadline';
   let progressBlocks = 0;
+  let closestGap;
+  let widestGap = 0;
   try {
     try {
       status = await bridge('/follow_entity', { uuid, radius, maxTicks: 300 });
@@ -100,7 +103,7 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
     while (status.state === 'pathing' && now() < deadline) {
       await wait(350);
       player = await action('observe');
-      if (!safe(player) || player.screen || !player.position) {
+      if (!safe(player, dimension) || player.screen || !player.position) {
         reason = 'unsafe';
         return { player, fallback: false, progressBlocks };
       }
@@ -111,6 +114,8 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
       }
       const current = [player.position.x, player.position.y, player.position.z];
       const gap = Math.hypot(...current.map((value, axis) => value - target[axis]));
+      closestGap = Math.min(closestGap ?? gap, gap);
+      widestGap = Math.max(widestGap, gap);
       if (gap <= radius) {
         closeAt ??= now();
         progressAt = now();
@@ -142,6 +147,6 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
       status = stopped ?? status;
     }
     if (status) assert.ok(!status.inputsHeld && status.state !== 'pathing', 'Baritone still owns follow movement');
-    record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks });
+    record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks, closestGap, widestGap });
   }
 }
