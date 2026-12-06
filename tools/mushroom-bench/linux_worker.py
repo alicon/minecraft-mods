@@ -5,15 +5,18 @@ from contextlib import suppress
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
 
 from fixtures import read_json, write_json
+from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from linux_job import fixture_key
 from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
 from worker import LinuxBenchmark, clean_source_build
+from linux_release import record as record_collected, release_due  # noqa: E402
 
 
 def publish_owner_view(worker, job_id, root, view, last_request):
@@ -38,7 +41,8 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 def fetch_report(worker, job_id, root):
     with tempfile.TemporaryFile() as payload:
-        worker.command('tar', '-cf', '-', '--exclude=fixture-world', '--exclude=work', '--exclude=session.lock',
+        worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
+                       '--exclude=session.lock',
                        '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
         payload.seek(0)
         with tarfile.open(fileobj=payload) as archive:
@@ -136,6 +140,11 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
         return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
                 'category': 'Linux benchmark produced no scored native receipt', 'report': str(root)}
     result = read_json(root / 'scored.json')
+    record_collected(live_root.parent, job_id, root)
+    try:  # free Linux copies the Mac already holds; never let this fail the trial
+        release_due(worker, live_root.parent)
+    except Exception as error:  # noqa: BLE001
+        print(f'Linux report release skipped: {error}', file=sys.stderr)
     if result != state['receipt'] or any(result.get(key) != value for key, value in request.items()):
         raise ValueError('Linux benchmark returned a receipt for different native inputs')
     local = (root / result['report']).resolve()
@@ -146,6 +155,14 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
     collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
                  'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
+    if request.get('baritone_sha256'):
+        settings = local / 'baritone-settings.json'
+        observed = read_json(settings) if settings.is_file() else {}
+        collected['baritone_settings'] = observed or None
+        if (result['outcome'] != 'fail-harness'
+                and (not isinstance(observed, dict)
+                     or any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()))):
+            collected.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
     return record_creative_kit(collected, local, request['stage'], request.get('environment', {}))
 
 

@@ -1,91 +1,99 @@
 package dev.alicon.mushroomyorkie.entity;
 
-import com.mojang.datafixers.util.Pair;
 import dev.alicon.mushroomyorkie.MushroomStructureScentConfig;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 
 final class StructureScentLocator {
 	private StructureScentLocator() {
 	}
 
 	static Optional<StructureScent> findNearest(ServerLevel level, BlockPos origin, MushroomStructureScentConfig config) {
-		int searchChunkRadius = Math.max(1, config.maxDistanceBlocks() / 16);
+		Optional<? extends HolderGetter<Structure>> registry = level.registryAccess().lookup(Registries.STRUCTURE);
+		if (registry.isEmpty()) return Optional.empty();
 		double minDistanceSqr = square(config.minDistanceBlocks());
-		double maxDistanceSqr = square(config.maxDistanceBlocks());
+		double nearestDistanceSqr = square(config.maxDistanceBlocks());
 		StructureScent nearest = null;
-		double nearestDistanceSqr = Double.MAX_VALUE;
 
 		for (StructureScentTarget target : StructureScentTarget.fromConfig(config.targets())) {
-			if (!target.supportsDimension(level.dimension())) {
-				continue;
-			}
-			BlockPos pos = findTarget(level, origin, searchChunkRadius, target, maxDistanceSqr);
-			if (pos == null) {
-				continue;
-			}
+			if (target.isPortalRoom() || !target.supportsDimension(level.dimension())) continue;
+			HolderSet<Structure> structures = candidates(registry.get(), target);
+			if (structures == null || structures.size() == 0) continue;
 
-			double distanceSqr = distanceSqr(origin, pos);
-			if (distanceSqr >= minDistanceSqr && distanceSqr <= maxDistanceSqr && distanceSqr < nearestDistanceSqr) {
+			int searchChunkRadius = Math.max(1, (int) Math.ceil(Math.sqrt(nearestDistanceSqr) / 16));
+			var located = level.getChunkSource().getGenerator()
+					.findNearestMapStructure(level, structures, origin, searchChunkRadius, false);
+			if (located == null || horizontalDistanceSqr(origin, located.getFirst()) > nearestDistanceSqr) continue;
+
+			BlockPos pos = target.usesGeneratedHeight()
+					? generatedPosition(level, located.getFirst(), located.getSecond().value()) : located.getFirst();
+			if (pos == null) continue;
+			double distanceSqr = horizontalDistanceSqr(origin, pos)
+					+ (target.usesGeneratedHeight() ? square(origin.getY() - pos.getY()) : 0);
+			if (distanceSqr >= minDistanceSqr && distanceSqr <= nearestDistanceSqr) {
 				nearest = new StructureScent(target, pos.immutable());
 				nearestDistanceSqr = distanceSqr;
 			}
 		}
-
 		return Optional.ofNullable(nearest);
 	}
 
-	private static BlockPos findTarget(ServerLevel level, BlockPos origin, int searchChunkRadius,
-			StructureScentTarget target, double maxDistanceSqr) {
-		if (target.tag() != null) {
-			return level.findNearestMapStructure(target.tag(), origin, searchChunkRadius, false);
-		}
-
-		return findStructureKey(level, origin, searchChunkRadius, target, maxDistanceSqr);
+	static Optional<StructureScent> findPortalRoom(ServerLevel level, BlockPos origin) {
+		if (!Level.OVERWORLD.equals(level.dimension())) return Optional.empty();
+		var stronghold = level.registryAccess().lookup(Registries.STRUCTURE)
+				.flatMap(registry -> registry.get(BuiltinStructures.STRONGHOLD));
+		if (stronghold.isEmpty()) return Optional.empty();
+		var start = level.structureManager().getStructureWithPieceAt(origin, stronghold.get().value());
+		if (!start.isValid()) return Optional.empty();
+		return start.getPieces().stream()
+				.filter(piece -> piece.getType() == StructurePieceType.STRONGHOLD_PORTAL_ROOM)
+				.findFirst()
+				.map(piece -> new StructureScent(StructureScentTarget.STRONGHOLD_PORTAL_ROOM,
+						portalRoomEntrance(piece), piece.getBoundingBox()));
 	}
 
-	private static BlockPos findStructureKey(ServerLevel level, BlockPos origin, int searchChunkRadius,
-			StructureScentTarget target, double maxDistanceSqr) {
-		ResourceKey<Structure> key = target.structureKey();
-		Optional<? extends HolderGetter<Structure>> lookup = level.registryAccess().lookup(Registries.STRUCTURE);
-		Optional<Holder.Reference<Structure>> holder = lookup.flatMap(getter -> getter.get(key));
-		if (holder.isEmpty()) {
-			return null;
-		}
+	static BlockPos portalRoomEntrance(StructurePiece piece) {
+		BoundingBox box = piece.getBoundingBox();
+		Direction direction = piece.getOrientation();
+		// PortalRoom generates its doorway at local z=0. One block inside keeps the
+		// destination away from the side lava channels and leaves the doorway clear.
+		int x = box.minX() + (box.maxX() - box.minX()) / 2;
+		int z = box.minZ() + (box.maxZ() - box.minZ()) / 2;
+		if (direction == Direction.EAST) x = box.minX() + 1;
+		if (direction == Direction.WEST) x = box.maxX() - 1;
+		if (direction == Direction.SOUTH) z = box.minZ() + 1;
+		if (direction == Direction.NORTH) z = box.maxZ() - 1;
+		return new BlockPos(x, box.minY() + 1, z);
+	}
 
-		Pair<BlockPos, Holder<Structure>> result = level.getChunkSource().getGenerator()
-				.findNearestMapStructure(level, HolderSet.direct(holder.get()), origin, searchChunkRadius, false);
-		if (result == null || target != StructureScentTarget.FORTRESS) {
-			return result == null ? null : result.getFirst();
-		}
-		// The map locator supplies a chunk position with a nominal Y. Use generated fortress
-		// geometry so a route above or below the fortress cannot count as an arrival.
-		BlockPos located = result.getFirst();
-		if (distanceSqr(origin, new BlockPos(located.getX(), origin.getY(), located.getZ())) > maxDistanceSqr) {
-			return null;
-		}
-		ChunkPos chunkPos = new ChunkPos(located);
-		var chunk = level.getChunk(chunkPos.x, chunkPos.z, ChunkStatus.STRUCTURE_STARTS);
-		var start = level.structureManager().getStartForStructure(
-				SectionPos.of(located), result.getSecond().value(), chunk);
+	private static HolderSet<Structure> candidates(HolderGetter<Structure> registry, StructureScentTarget target) {
+		if (target.tag() != null) return registry.get(target.tag()).orElse(null);
+		return registry.get(target.structureKey()).<HolderSet<Structure>>map(HolderSet::direct).orElse(null);
+	}
+
+	private static BlockPos generatedPosition(ServerLevel level, BlockPos located, Structure structure) {
+		ChunkPos chunk = new ChunkPos(located);
+		var starts = level.getChunk(chunk.x, chunk.z, ChunkStatus.STRUCTURE_STARTS);
+		var start = level.structureManager().getStartForStructure(SectionPos.of(located), structure, starts);
 		return start == null || !start.isValid() ? null : start.getPieces().getFirst().getLocatorPosition();
 	}
 
-	private static double distanceSqr(BlockPos first, BlockPos second) {
-		double dx = first.getX() - second.getX();
-		double dy = first.getY() - second.getY();
-		double dz = first.getZ() - second.getZ();
-		return dx * dx + dy * dy + dz * dz;
+	static double horizontalDistanceSqr(BlockPos first, BlockPos second) {
+		return square(first.getX() - second.getX()) + square(first.getZ() - second.getZ());
 	}
 
 	private static double square(int value) {

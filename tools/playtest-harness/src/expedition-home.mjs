@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
+import { hasCompanionWalkRoute } from './expedition-companion-tether.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
@@ -1470,8 +1471,19 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
 export const LOG_HARVEST_DEFAULTS = Object.freeze({
   scanRadius: 12, wideRadius: 32, eyeWindow: 4, maxScouting: 32, searchLimit: 8,
-  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8,
+  approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8, logApproach: 'direct',
 });
+
+/** Make the production log approach, cutting a reported leaf obstruction once. */
+export async function approachHarvestLog(action, { pos, approachStop, approachTicks }) {
+  const args = { pos, stopDistance: approachStop, maxTicks: approachTicks };
+  const approached = await action('go_to', args);
+  const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
+  if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
+    return action('go_to', args);
+  }
+  return approached;
+}
 
 export async function harvestReachableLog(action, camp, timberSite, options = {}) {
   const knobs = { ...LOG_HARVEST_DEFAULTS, ...options };
@@ -1542,12 +1554,14 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     const tree = candidates.shift();
     attempted.add(String(tree.pos));
     const column = `${tree.pos[0]},${tree.pos[2]}`;
-    const approach = () => action('go_to', { pos: tree.pos, stopDistance: knobs.approachStop, maxTicks: knobs.approachTicks });
-    let approached = await approach();
-    const leaves = approached?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
-    if (leaves && (await action('break_block', { pos: leaves.slice(1).map(Number), maxTicks: 30 }))?.broken) {
-      approached = await approach();
+    if (knobs.logApproach === 'survey' && !camp) {
+      const player = await action('observe');
+      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8) {
+        visited.push(feet(player));
+        await stepOut(action, player, visited, tree.pos, 'surface', rejected);
+      }
     }
+    const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
     if (!approached?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);
@@ -2793,7 +2807,7 @@ async function selectBreakingTool(action, block, requirePickaxe = false) {
   return Boolean(await action('select_slot', { slot }));
 }
 
-async function aimAtBlock(action, aim) {
+export async function aimAtBlock(action, aim) {
   await action('look', aim);
   await setTimeout(80);
   return (await action('observe'))?.crosshair;
@@ -4040,7 +4054,7 @@ async function widenSwimmerBank(action, player, dog) {
 }
 
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
-    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false } = {}) {
+    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false, confirmWalkable = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -4106,13 +4120,16 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // A dog taking cover can remain there when visibly nearby. Get within his
     // native release range once the owner and the original dog are safe.
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
-    const closeEnoughToRelease = target => !confirmRetreat
-      || target.distance <= 1.8 && Math.abs(target.pos[1] - player.position.y) <= 1;
-    if (close && !swimmingDuringRegroup && closeEnoughToRelease(dog)) return dog;
-    if (close && nearbyFooting === false && closeEnoughToRelease(dog) && await waitForForagingCompanion(action, player, dog, 6,
+    const closeEnoughToRelease = async (target, pose) => (!confirmRetreat
+      || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
+      && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target));
+    if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) return dog;
+    if (close && nearbyFooting === false && await closeEnoughToRelease(dog, player) && await waitForForagingCompanion(action, player, dog, 6,
       { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+      const pose = confirmWalkable ? await action('observe') : player;
       const recovered = await findDog();
-      if (recovered && closeEnoughToRelease(recovered) && await companionWaterAtFeet(action, recovered.pos) === false) return recovered;
+      if (recovered && pose?.position && await closeEnoughToRelease(recovered, pose)
+          && await companionWaterAtFeet(action, recovered.pos) === false) return recovered;
       continue;
     }
     if (close && swimmingDuringRegroup && nearbyFooting === undefined && shoreWaits.length
@@ -4354,7 +4371,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const ledgeDrop = here[1] - dogTile[1];
       const localRouteFailed = blocked >= 2 || scoutingDetour(visited);
       const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral <= 24
-        && ledgeDrop >= 2 && ledgeDrop <= 18 && localRouteFailed;
+        && ledgeDrop >= 2 && ledgeDrop <= 18 && (localRouteFailed || confirmWalkable);
       const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
         && Math.abs(rise) < 2 && localRouteFailed;
       if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
@@ -4365,7 +4382,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
           const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
             'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
-          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile };
+          wideSurvey = { volume: observed, nearDog: levelDetour || (isolatedLowerTile && !confirmWalkable),
+            allowTwoBlockDrop: lowerLedgeDetour };
         } else {
           wideSurvey = false;
         }
@@ -4378,7 +4396,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
           .map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
         if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
-          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true })) {
+          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true,
+            allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
           blocked = 0;
           approach--;
           continue;

@@ -12,9 +12,11 @@ import sys
 
 from bench_mix import mix, partition
 from dojo_order import FOUNDATIONS, wave
+from dojo_transfer import PRODUCTION_CONTROLS, uses_production_control
 
 from file_violations import filing_lock
 from fixtures import read_json, write_json
+from fixtures import sha256 as file_sha256
 from world_variety import seed_case
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +26,15 @@ from dojo_highlights import import_native_clips, prune_old_clips, read_clip, ree
 from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # noqa: E402
 
 SCHEDULES = ('fast-cool', 'slow-cool', 'high-reheat')
+
+
+def resume_stats(state, limit=36):
+    level = state.get('level')
+    elites = [profile['params'] for profile in
+              (state.get('approachElites') or {}).get(str(level), {}).values()]
+    records = ((key, record) for key, record in (state.get('stats') or {}).items()
+               if record['level'] == level)
+    return dict(sorted(records, key=lambda row: (row[1]['params'] not in elites, -row[1]['n']))[:limit])
 
 
 def installed(revision):
@@ -59,13 +70,21 @@ def rejected_transfers(db, lane, revision):
 
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None,
                  resume_tuning=False, transfer_rejects=None, on_native_receipt=None, sample_fps=False, watch_frames=False):
-    from bench import production_pin, run
+    from bench import installed_walk_profile, production_pin, run, walking_profile
     from gate_runtime import prepare_linux_revisions
 
     if not installed(revision):
         raise ValueError('The revision does not contain the curriculum runtime')
+    walking = installed_walk_profile(qa, lane)
+    baritone = None
     if lane == 'linux':
         prepare_linux_revisions(qa, bridge_source or production_pin(qa, lane), [revision])
+    elif walking.get('driver') == 'baritone':
+        expected = walking['baritone_sha256']
+        artifact = qa / 'mac-runtime' / f'baritone-{expected}.jar'
+        baritone, actual = walking_profile(artifact, lane)
+        if actual != expected:
+            raise ValueError('The Dojo walking artifact differs from the production profile')
     if tune_pairs is not None and not (2 <= tune_pairs and 2 * tune_pairs <= count and count % 2 == 0):
         raise ValueError('A tuning session must contain one or more complete pairs of arms')
     segments = {}
@@ -109,9 +128,7 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                     state = state.get('members', {}).get(member, {})
                 compact = {key: value for key, value in state.items() if key not in ('history', 'stats')}
                 # Carry the current level's observations across short sessions. Bound the request size.
-                records = ((key, value) for key, value in (state.get('stats') or {}).items()
-                           if value['level'] == state.get('level'))
-                compact['stats'] = dict(sorted(records, key=lambda row: -row[1]['n'])[:36])
+                compact['stats'] = resume_stats(state)
                 if state:
                     segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
         reject = (transfer_rejects or {}).get(profile['drill'])
@@ -120,7 +137,8 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         roster[name] = [seed_case(seed) for seed in profile['seeds']]
     return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
                          baseline=False, tick_rate=20, slot_wait=3600 if priority or tune_pairs else 600,
-                         hud_debug=None, chat_debug=True, baritone_jar=None, gate_preview=True,
+                         hud_debug=None, chat_debug=True, baritone_jar=baritone,
+                         bridge_sha256=walking.get('bridge_sha256'), gate_preview=True,
                          gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
                          resume=[], reattach=[], reattach_mac=[], on_native_receipt=on_native_receipt,
                          sample_hud_fps=sample_fps, watch=watch_frames and lane == 'linux'), qa, segments)
@@ -138,7 +156,7 @@ def native_rows(result, item, drill, level, count):
     for row in rows:
         row.update(source_revision=result['revision'], platform=item['host'], fps_cap=item.get('fps_cap', 120),
                    tick_rate=20, bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'], chat_debug=result['chat_debug'],
-                   origin='assisted', report=str(report), slot=item['slot'])
+                   origin='assisted', report=str(report), slot=item.get('slot'))
     return rows
 
 
@@ -167,15 +185,17 @@ def matched_drills(qa, row, candidate, directory):
     lane = row['lane']
     grades = {grade['drill']: grade for grade in board(qa / 'dojo', {lane: row['base']})}
     matches = matching(row.get('category') or row['target'])
-    ranked = sorted(matches, key=lambda drill: (grades.get(drill, {}).get('rate') is not None,
-                                               grades.get(drill, {}).get('rate') or 0, drill))
-    primary = ranked[0] if ranked else 'survive'
+    ranked = sorted((drill for drill in matches if drill in PRODUCTION_CONTROLS),
+                    key=lambda drill: (grades.get(drill, {}).get('rate') is not None,
+                                       grades.get(drill, {}).get('rate') or 0, drill))
+    primary = row.get('offer_drill') or next(iter(ranked), None)
+    if primary is None:
+        return []
+    if primary not in PRODUCTION_CONTROLS:
+        raise ValueError(f'{primary} Dojo transfer needs a shared production control')
     group = DRILLS[primary]['group']
-    related = [drill for drill in ranked[1:] if DRILLS[drill]['group'] == group]
+    related = [drill for drill in ranked if drill != primary and DRILLS[drill]['group'] == group]
     selected = [primary, *related[:1]]
-    changed = subprocess.check_output(['git', 'diff', '--name-only', row['base'], candidate], cwd=ROOT, text=True)
-    if 'expedition-agility' in changed and 'parkour' not in selected:
-        selected.append('parkour')
     seed = int(sha256(f"{row['issue']}:{candidate}:{lane}".encode()).hexdigest()[:10], 16)
     path = directory / 'dojo-transfer.json'
     if path.is_file():
@@ -183,8 +203,12 @@ def matched_drills(qa, row, candidate, directory):
         if cached['base'] != row['base'] or cached['candidate'] != candidate or cached['host'] != lane:
             raise ValueError('The Dojo transfer plan belongs to a different revision or host')
         profiles = cached['drills']
+        if not profiles.keys() <= PRODUCTION_CONTROLS.keys():
+            raise ValueError('The saved Dojo transfer plan includes a drill-local control')
     else:
         profiles = {drill: grades.get(drill, {}).get('level', 1) for drill in selected}
+        if row.get('offer_level'):
+            profiles[primary] = row['offer_level']
         write_json(path, {'base': row['base'], 'candidate': candidate, 'host': lane, 'drills': profiles})
     args = []
     for drill, level in profiles.items():
@@ -245,7 +269,7 @@ def store_portfolio(qa, plan, drill, learned):
                           'updated_at': datetime.now(timezone.utc).isoformat(), 'preview': plan['preview']})
 
 
-def queue_practice(qa, pins, busy, db, as_of):
+def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
     config = read_json(qa / 'dads-beast' / 'pool-config.json')
     for lane, revision in pins.items():
         allocation = mix(config, lane)
@@ -255,6 +279,10 @@ def queue_practice(qa, pins, busy, db, as_of):
         known = {row['drill']: row for row in ratings}
         hour = int(as_of.timestamp() // 3600)
         focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,))]
+        transfer = lane in transfer_lanes and lane not in busy
+        drills = ('walk', 'log') if transfer else FOUNDATIONS
+        if transfer:
+            focus = list(dict.fromkeys([*drills, *focus]))
         slots = partition(config['bench_slots'][lane], allocation).count('dojo') if allocation else 1
         count = 4
         sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour)
@@ -263,11 +291,11 @@ def queue_practice(qa, pins, busy, db, as_of):
         supports_tuning = (
             subprocess.run(['git', 'grep', '-q', 'reheatFromTransfer', revision, '--', 'tools/playtest-harness/src/dojo.mjs'],
                            cwd=ROOT, check=False).returncode == 0
-            and all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in FOUNDATIONS)
+            and all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in drills)
         )
-        tuning = allocation and slots >= len(FOUNDATIONS) and hour % 2 == 1 and supports_tuning
+        tuning = allocation and supports_tuning and slots >= len(drills) and (transfer or hour % 2 == 1)
         if tuning:
-            sessions = [(drill, known[drill]['level']) for drill in FOUNDATIONS]
+            sessions = [(drill, known[drill]['level']) for drill in drills]
             count = 44
         if not sessions:
             continue
@@ -294,8 +322,9 @@ def queue_practice(qa, pins, busy, db, as_of):
 def append_receipts(target, rows):
     target.parent.mkdir(parents=True, exist_ok=True)
     with filing_lock(target.with_suffix('.lock')):
-        key = lambda row: (row['source_revision'], row['platform'], row['session_seed'], row['arena'])
-        existing = {key(row) for row in rows_in(target)}
+        fields = ('source_revision', 'platform', 'session_seed', 'arena')
+        key = lambda row: tuple(row[field] for field in fields)
+        existing = {key(row) for row in rows_in(target) if all(field in row for field in fields)}
         with target.open('a', encoding='utf-8') as evidence:
             for row in rows:
                 if key(row) not in existing:
@@ -357,6 +386,76 @@ def import_sessions(qa, directory, plan, profiles, result):
     return evidence
 
 
+
+def confirmation_candidates(drill, tuning):
+    """Use observed improvement to spend confirmation trials on new strategies."""
+    from dojo_dispatch import MIN_GAIN, TRANSFER_TARGETS
+
+    if drill not in TRANSFER_TARGETS or drill not in PRODUCTION_CONTROLS:
+        return
+    minimum = MIN_GAIN / 2
+    states = tuning.get('members') or {'single': tuning}
+    for state in states.values():
+        production = state['production']['params']
+        for round in state.get('history', []):
+            knobs = round.get('candidateParams')
+            gain = round['delta']
+            promising = round.get('clearWin') or (
+                round.get('accepted') and len(round.get('arenas', ())) >= 4 and gain >= MIN_GAIN)
+            if knobs and knobs != production and promising and gain >= minimum:
+                yield round['level'], knobs, gain
+        approach_elites = (elite for profiles in state.get('approachElites', {}).values()
+                           for elite in profiles.values())
+        for elite in (*state.get('elites', {}).values(), *approach_elites):
+            level, knobs = elite['level'], elite['params']
+            if knobs == production or elite.get('score') is None or elite.get('samples', 0) < MINIMUM:
+                continue
+            baseline = next((record for record in state.get('stats', {}).values()
+                             if record['level'] == level and record['params'] == production
+                             and record['n'] >= 3), None)
+            if baseline is not None:
+                gain = elite['score'] - baseline['sum'] / baseline['n']
+                if gain >= minimum:
+                    yield level, knobs, gain
+
+
+def confirm_elite(qa, plan, evidence):
+    """Confirm the strongest new drill improvement on fresh paired arenas."""
+    lane, revision = plan['lane'], plan['revision']
+    attempted = qa / 'dojo' / '.confirmations' / lane / revision
+    offers = []
+    for drill in sorted({item['drill'] for item in evidence if item.get('tries')}):
+        tuning = read_json(tuning_path(qa, revision, lane, drill))
+        for level, knobs, gain in confirmation_candidates(drill, tuning):
+            encoded = json.dumps([drill, level, knobs], sort_keys=True, separators=(',', ':'))
+            identity = sha256(encoded.encode()).hexdigest()
+            if not (attempted / f'{identity}.json').is_file():
+                offers.append((gain, identity, drill, level, knobs))
+    if not offers:
+        return None
+    _, identity, drill, level, knobs = max(offers, key=lambda offer: (offer[0], offer[1]))
+    seed = int(identity[:12], 16)
+    name = f'dojo-{drill}-confirm'
+    profile = {'drill': drill, 'level': level, 'champion': knobs, 'watch': False, 'variety': True, 'seeds': [seed]}
+    # Linux's smaller heap exhausted after 40 arena tries. That still supplies 20 matched pairs.
+    tries = 40 if lane == 'linux' else 48
+    result = run_sessions(qa, revision, lane, {name: profile}, tries)
+    run, = result['segments'][name]['runs']
+    if run['outcome'] != 'pass':
+        return None
+    native = Path(run['report']) / 'dojo-tuning.json'
+    summary, = read_json(native)['confirmations']
+    if (summary['drill'], summary['level']) != (drill, level):
+        raise ValueError('Dojo confirmation returned a different arena level')
+    if not uses_production_control(drill, summary.get('production_control'), summary.get('production')):
+        raise ValueError('Dojo confirmation did not run the shared production control')
+    attempted.mkdir(parents=True, exist_ok=True)
+    receipt = {'id': identity, 'base': revision, 'lane': lane, 'seed': seed,
+               'summary': summary, 'report': str(native.parent), 'sha256': file_sha256(native)}
+    write_json(attempted / f'{identity}.json', receipt)
+    return identity
+
+
 def following_wave(qa, lane, revision, plan, index):
     from kb import KNOWLEDGE_DATABASE
 
@@ -413,7 +512,21 @@ def cohort(qa, directory):
                     or production_pin(qa, lane) != revision):
                 break
             profiles = following_wave(qa, lane, revision, plan, index + 1)
-        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history})
+        confirmation = None
+        if plan.get('tune_pairs') and not preview and production_pin(qa, lane) == revision:
+            try:
+                confirmation = confirm_elite(qa, plan, history)
+            except (OSError, ValueError, KeyError) as error:
+                print(f'Dojo elite confirmation is pending: {error}', file=sys.stderr)
+        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history,
+                          **({'confirmation': confirmation} if confirmation else {})})
+    if confirmation:
+        from bet_factory import start_workers
+        from converge import settings
+
+        config = settings(qa)
+        if config['autonomous_selection'] or config['dojo_selection']:
+            start_workers(qa, ROOT, dojo_only=not config['autonomous_selection'])
 
 
 def practice(qa, directory, lane, revision, drill, level, seed):

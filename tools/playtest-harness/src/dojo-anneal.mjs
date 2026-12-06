@@ -92,6 +92,10 @@ export function applyHotStart(state) {
   state.hotStart = true;
 }
 
+export function approachAxis(space) {
+  return Object.keys(space).find(key => space[key].type === 'enum');
+}
+
 export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, seed = 301, batch = 6, optimizer }) {
   return {
     drill, seed, batch, ...(optimizer ? { optimizer, elites: {}, hotStart: schedules.every(schedule => schedule.start === 1) } : {}), round: 0, nextArena: 1, level: 1, stats: {},
@@ -105,8 +109,31 @@ export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, see
   };
 }
 
+function statsKey(level, params) {
+  return `${level}|${JSON.stringify(params)}`;
+}
+
+function restoreImplicitApproach(state, production, axis) {
+  if (!axis || !Object.hasOwn(production, axis) || Object.hasOwn(state.production?.params ?? {}, axis)) return;
+  const withDefault = params => params && !Object.hasOwn(params, axis) ? { ...params, [axis]: production[axis] } : params;
+  const restore = record => {
+    if (record) record.params = withDefault(record.params);
+  };
+  state.stats = Object.fromEntries(Object.values(state.stats ?? {}).map(record => {
+    restore(record);
+    return [statsKey(record.level, record.params), record];
+  }));
+  for (const record of Object.values(state.elites ?? {})) restore(record);
+  restore(state.best);
+  restore(state.provisional);
+  for (const chain of state.chains) chain.incumbent = withDefault(chain.incumbent);
+  for (const round of state.history ?? []) round.candidateParams = withDefault(round.candidateParams);
+}
+
 /** Forget scores earned with parameters the current drill cannot execute. */
 export function discardRetiredScores(state, production, space) {
+  const axis = approachAxis(space);
+  restoreImplicitApproach(state, production, axis);
   const current = params => params && typeof params === 'object'
     && Object.keys(production).every(key => Object.hasOwn(params, key))
     && Object.entries(params).every(([key, value]) => {
@@ -125,6 +152,13 @@ export function discardRetiredScores(state, production, space) {
   state.stats = stats;
   state.production = { ...state.production, params: production };
   if (state.optimizer === 'portfolio' || state.elites) state.elites = elites;
+  if (state.approachElites) {
+    const previous = state.approachElites;
+    state.approachElites = state.approachAxis === axis
+      ? Object.fromEntries(Object.entries(previous).map(([level, records]) => [level, keep(records)])) : {};
+    const count = levels => Object.values(levels).reduce((sum, items) => sum + Object.keys(items).length, 0);
+    removed += count(previous) - count(state.approachElites);
+  }
   if (state.provisional && !current(state.provisional.params)) {
     delete state.provisional;
     removed++;
@@ -175,13 +209,19 @@ export function planRound(state, space, availablePairs = Infinity) {
   const keys = hot ? structural : numeric;
   const mutationSpace = state.optimizer === 'portfolio' && keys.length
     ? Object.fromEntries(keys.map(key => [key, space[key]])) : space;
-  const candidate = propose(chain.incumbent, mutationSpace, chain.temperature, random,
-    state.singleKnob || state.optimizer === 'portfolio');
+  const axis = state.optimizer === 'portfolio' ? approachAxis(space) : undefined;
+  const seen = new Set(axis && hot ? Object.values(state.stats ?? {})
+    .filter(record => record.level === state.level).map(record => record.params[axis]) : []);
+  const unseen = axis && hot ? space[axis].values.filter(value => value !== chain.incumbent[axis] && !seen.has(value)) : [];
+  const candidate = unseen.length
+    ? { ...chain.incumbent, [axis]: unseen[Math.floor(random() * unseen.length)] }
+    : propose(chain.incumbent, mutationSpace, chain.temperature, random, state.singleKnob || state.optimizer === 'portfolio');
   const pairs = state.optimizer === 'portfolio'
     ? Math.min(availablePairs, Math.max(2, Math.round((chain.batchScale ?? 1) * state.batch))) : state.batch;
   const arenas = Array.from({ length: pairs }, (_, i) => state.nextArena + i);
   return { round: state.round, chain: index, incumbent: chain.incumbent, candidate, arenas,
-    mutation: state.optimizer === 'portfolio' && hot ? 'structural' : 'parameter' };
+    mutation: state.optimizer === 'portfolio' && hot ? 'structural' : 'parameter',
+    ...(axis ? { approachAxis: axis } : {}) };
 }
 
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -230,7 +270,7 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   // Every parameter set keeps a running record at the current level; the best needs MIN_SAMPLES tries.
   state.stats ??= {};
   for (const [params, scores] of [[plan.incumbent, incumbentScores], [plan.candidate, candidateScores]]) {
-    const key = `${state.level ?? 1}|${JSON.stringify(params)}`;
+    const key = statsKey(state.level ?? 1, params);
     const record = state.stats[key] ??= { params, level: state.level ?? 1, n: 0, sum: 0, sumSq: 0 };
     for (const score of scores) {
       record.n++;
@@ -242,6 +282,23 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
     level: record.level, chain: chain.name });
   const ranked = Object.values(state.stats).filter(record => record.level === (state.level ?? 1))
     .sort((a, b) => b.sum / b.n - a.sum / a.n);
+  const axis = plan.approachAxis;
+  if (axis) {
+    if (state.approachAxis !== axis) state.approachElites = {};
+    state.approachAxis = axis;
+    state.approachElites ??= {};
+    const approaches = new Map();
+    for (const record of ranked) {
+      const value = record.params[axis];
+      const prior = approaches.get(value);
+      if (typeof value === 'string' && (!prior || (prior.n < MIN_SAMPLES && record.n >= MIN_SAMPLES))) {
+        approaches.set(value, record);
+      }
+    }
+    // Keep profiles from under-sampled approaches available for later rounds, without calling them confirmed wins.
+    const profiles = Object.fromEntries([...approaches].map(([value, record]) => [value, score(record)]));
+    state.approachElites[state.level] = { ...state.approachElites[state.level], ...profiles };
+  }
   if (state.optimizer === 'portfolio') state.provisional = score(ranked[0]);
   const qualified = ranked.find(record => record.n >= MIN_SAMPLES);
   if (state.singleKnob) {
@@ -262,6 +319,7 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
     round: plan.round, chain: chain.name, temperatureBefore: Math.round(before * 1000) / 1000,
     temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted, clearWin,
     arenas: plan.arenas, level: state.level, mutation: plan.mutation, candidateParams: plan.candidate, ...(evidence ? { evidence } : {}),
+    ...(axis ? { approachAxis: axis, incumbentApproach: plan.incumbent[axis], candidateApproach: plan.candidate[axis] } : {}),
   });
   state.round++;
   state.nextArena += plan.arenas.length;

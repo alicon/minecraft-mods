@@ -1,12 +1,12 @@
 import { steerToward } from './expedition-agility.mjs';
-import { swimToDryGround } from './expedition-home.mjs';
+import { approachHarvestLog, LOG_HARVEST_DEFAULTS, swimToDryGround } from './expedition-home.mjs';
 
 const center = ([x, y, z]) => ({ x: x + 0.5, y, z: z + 0.5 });
 
-export const REACH_LOG_DEFAULTS = { logRoute: 'direct', approachTicks: 28 };
+export const REACH_LOG_DEFAULTS = { logRoute: 'harvest', approachTicks: LOG_HARVEST_DEFAULTS.approachTicks };
 export const REACH_LOG_SPACE = {
-  logRoute: { type: 'enum', values: ['direct', 'step', 'dig', 'reroute'] },
-  approachTicks: { type: 'int', min: 12, max: 44 },
+  logRoute: { type: 'enum', values: ['harvest', 'direct', 'step', 'dig', 'reroute'] },
+  approachTicks: { type: 'int', min: 12, max: 75 },
 };
 
 export async function reachLog(action, arena, player, params, memory) {
@@ -18,6 +18,11 @@ export async function reachLog(action, arena, player, params, memory) {
         await steerToward(action, player, center(bank), { sprint: true, jump: true, ticks: 8 });
       }
     } else await steerToward(action, player, center(arena.target), { ticks: 5 });
+    return;
+  }
+  if (params.logRoute === 'harvest') {
+    await approachHarvestLog(action, { pos: arena.target, approachStop: LOG_HARVEST_DEFAULTS.approachStop,
+      approachTicks: params.approachTicks });
     return;
   }
   if (params.logRoute === 'reroute' && !memory.bypass) {

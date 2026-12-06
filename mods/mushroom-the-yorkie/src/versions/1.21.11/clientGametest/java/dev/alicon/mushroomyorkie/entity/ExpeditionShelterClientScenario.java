@@ -27,6 +27,41 @@ final class ExpeditionShelterClientScenario {
 	private ExpeditionShelterClientScenario() {
 	}
 
+	static void runPreparedAdoption(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		if (recovery == null || recovery.benchmarkStart() != ExpeditionBenchmarkStart.ADOPT) {
+			throw new AssertionError("Adoption requires its prepared pre-adoption save");
+		}
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 4000; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					var inventory = owner.getInventory();
+					var stats = owner.getStats();
+					var dogs = minecraft.overworld().getEntities(EntityTypeTest.forClass(MushroomYorkieEntity.class),
+							dog -> dog.isAlive() && dog.belongsTo(owner));
+					int meals = inventory.countItem(Items.MUTTON) + inventory.countItem(Items.COOKED_MUTTON);
+					int eaten = stats.getValue(Stats.ITEM_USED.get(Items.MUTTON))
+							+ stats.getValue(Stats.ITEM_USED.get(Items.COOKED_MUTTON));
+					if (!owner.isAlive() || dogs.size() != 1 || inventory.countItem(ModItems.FIELD_GUIDE) == 0
+							|| meals != 8 || eaten != 0) {
+						throw new AssertionError("Expected one adopted Mushroom, his Field Guide, and one meal fed to him");
+					}
+				});
+				context.takeScreenshot("expedition-survival-prepared-adoption");
+				System.out.println("Expedition native prepared adoption passed: Mushroom adopted and fed");
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared adoption rung did not finish");
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		BlockPos door = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();

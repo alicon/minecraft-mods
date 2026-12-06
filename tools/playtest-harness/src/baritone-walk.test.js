@@ -64,3 +64,17 @@ test('a threat cancels Baritone before Rules can move again', async () => {
   assert.equal(await recover(move, blocked), blocked);
   assert.deepEqual(calls, ['/path_to', '/path_cancel']);
 });
+
+test('the companion guard releases the path lease before starting recovery', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  const recover = blockedWalkRecovery(async () => ready, async path => {
+    calls.push(path);
+    return path === '/path_to' ? { state: 'pathing', inputsHeld: true } : { state: 'idle', inputsHeld: false };
+  }, undefined, {
+    pause: async () => true,
+    afterPause: async () => { calls.push('regroup'); },
+  });
+  assert.equal(await recover(move, blocked), blocked);
+  assert.deepEqual(calls, ['/path_to', '/path_cancel', 'regroup']);
+});

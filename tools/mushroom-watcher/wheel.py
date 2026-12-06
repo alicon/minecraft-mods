@@ -7,6 +7,8 @@ calls hand_back. Each call is appended to actions.jsonl with "by": "watcher".
 """
 import base64
 import json
+
+import budget
 import math
 import threading
 import time
@@ -38,7 +40,9 @@ Walking is muscle memory, not something to think about. To travel anywhere, pick
 once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
 and ledges. Use move only for a small nudge, like a hop or a step back. Spend your thinking on where to go and what to
 do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
-and only then throw the next."""
+and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
+use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
+when a target is blocked."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -83,10 +87,11 @@ SKILL_TOOLS = [
     skill_tool('start_skill', 'Request one Rules skill without pausing the controller.',
                {'name': {'type': 'string', 'enum': [
                    'go_to', 'eat', 'shoot_at', 'strike', 'flee_to_cover', 'pillar_up', 'bridge_across',
-                   'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water']},
+                   'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water', 'can_reach', 'throw']},
                 'args': {'type': 'object', 'description': (
                     'x,y,z for go_to, mine_block, mine_vein, and the support for place_water and waterfall. '
-                    'entity_id for shoot_at or strike. height for pillar_up. direction and length for bridge_across. '
+                    'entity_id for shoot_at or strike. can_reach and throw accept entity_id or x,y,z and projectile item ID. '
+                    'height for pillar_up. direction and length for bridge_across. '
                     'For flee_to_cover give x,y,z or {} to find cover. {} for eat and escape_water.')}},
                ['name', 'args']),
     skill_tool('skill_status', 'Check a skill handle from this run.', {'handle': {'type': 'string'}}, ['handle']),
@@ -203,13 +208,10 @@ def image_part(picture):
 
 
 def chat(model, key, messages, tools, effort='minimal'):
-    body = {'model': model, 'messages': messages, 'tools': tools}
+    body = {'model': model, 'messages': budget.only_latest_screens(messages), 'tools': tools}
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.load(response)['choices'][0]['message']
+    return budget.call(body, key, 120, 'drive')['choices'][0]['message']
 
 
 def ask_for_wheel(report, intent):
@@ -444,6 +446,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
                     felt = efference(args, last_seen, where(result)) if name == 'move' else None
+                    if isinstance(result, dict) and result.get('status') == 'blocked' and result.get('blockedAt'):
+                        blocker = ','.join(map(str, result['blockedAt']))
+                        felt = f'target line hit terrain at {blocker}'
                     last_seen = where(result) or last_seen
                     if felt and isinstance(result, dict):
                         result = {**result, 'felt': felt}

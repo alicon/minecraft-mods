@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+import budget
 import cortisol  # noqa: E402
 import hippocampus  # noqa: E402
 import sleep  # noqa: E402
@@ -212,10 +213,7 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
     offer_skills(body, skill_context)
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = 'medium'
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=180) as response:
-        return skill_reply(json.load(response)['choices'][0]['message'])
+    return skill_reply(budget.call(body, key, 180, 'deep')['choices'][0]['message'])
 
 
 def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
@@ -242,11 +240,8 @@ def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', le
             'response_format': {'type': 'json_object'},
             **({'reasoning_effort': 'minimal'} if model.startswith('gpt-5') else {})}
     offer_skills(body, skill_context)
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(), headers={
-        'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
     started = time.monotonic()
-    with urllib.request.urlopen(request, timeout=60) as response:
-        reply = json.load(response)
+    reply = budget.call(body, key, 60, 'look')
     return skill_reply(reply['choices'][0]['message']), round(time.monotonic() - started, 1)
 
 
@@ -275,7 +270,7 @@ def main():
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
     deep = {'thread': None, 'plan': None, 'at': -1e9}
-    memory = hippocampus.Hippocampus()
+    memory = hippocampus.Hippocampus(report)
     skills = wheel.SkillMailbox(report)
 
     def speak(line, kinds=frozenset()):
@@ -305,7 +300,7 @@ def main():
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
         if (stress >= cortisol.DEEP_AT and mode == 'settled' and frames and deep['thread'] is None
-                and time.monotonic() - deep['at'] >= args.deep_cooldown):
+                and time.monotonic() - deep['at'] >= args.deep_cooldown and budget.allows('deep')):
             deep['at'] = time.monotonic()
             speak('Okay, stop. Let me actually think.', frozenset({'deep'}))
             snapshot = list(frames)
@@ -362,6 +357,10 @@ def main():
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(5)
                 continue
+            except budget.OverBudget as error:  # today's money is spent: check back in a minute
+                print(f'watcher paused: {error}', file=sys.stderr, flush=True)
+                time.sleep(60)
+                continue
             except Exception as error:  # keep watching through a bad reply or a network blip
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(2)
@@ -379,7 +378,7 @@ def main():
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
                     and not thinking and not skill_requested and not skills.active() and mode != 'danger'
-                    and not patient):
+                    and not patient and budget.allows('drive')):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:

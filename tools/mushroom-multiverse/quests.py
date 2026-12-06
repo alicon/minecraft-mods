@@ -112,14 +112,19 @@ def benchmark_quest(segment, stage):
     return describe({"stage": stage})
 
 
+def checkpoint_milestone(campaign):
+    phase = campaign.get("phase")
+    if phase == "iron" and (campaign.get("earnedIronPickaxe") is True or campaign.get("hasWaterBucket") is True):
+        return "filled-bucket" if campaign.get("hasWaterBucket") is True else "iron-pickaxe"
+    if phase == "iron" and campaign.get("firstIronHome") is True:
+        return "iron-home"
+    return phase
+
+
 def milestone(campaign):
     if not isinstance(campaign, dict) or campaign.get("stage") != "expedition":
         return None
-    phase = campaign.get("phase")
-    if phase == "iron" and (campaign.get("earnedIronPickaxe") is True or campaign.get("hasWaterBucket") is True):
-        return INDEX["filled-bucket" if campaign.get("hasWaterBucket") is True else "iron-pickaxe"]
-    if phase == "iron" and campaign.get("firstIronHome") is True:
-        return INDEX["iron-home"]
+    phase = checkpoint_milestone(campaign)
     # A controller's home value alone cannot verify the final return.
     return INDEX.get(phase) if phase != "home" else None
 

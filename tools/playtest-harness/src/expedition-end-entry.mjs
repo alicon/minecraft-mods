@@ -500,7 +500,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
 
-export async function crossEndPortal(action, craft, uuid, observedRing) {
+export async function openEndPortal(action, craft, uuid, observedRing) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   const area = observedRing ? null : await action('get_blocks', { center: feet(player), size: [19, 11, 19], format: 'json' });
   const ring = observedRing ?? (area && findEndRing(area.cells, player.position));
@@ -510,6 +510,11 @@ export async function crossEndPortal(action, craft, uuid, observedRing) {
     await fillEndRing(action, ring);
   }
   assert.ok(await litPortal(action, ring.center), 'Native Use did not open the complete End portal');
+  return ring;
+}
+
+export async function crossEndPortal(action, craft, uuid, observedRing) {
+  const ring = await openEndPortal(action, craft, uuid, observedRing);
   for (const stance of ring.approaches.filter(stance => stance[1] >= ring.center[1])) {
     if (!await approach(action, stance)) continue;
     const { position } = await action('observe');

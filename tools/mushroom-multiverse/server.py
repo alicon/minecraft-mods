@@ -25,6 +25,7 @@ from poke_delivery import run_delivery
 from quests import ladder_progress
 from threading import Event, Thread
 from qa_reports import agent_credit, report_bug, report_fix
+from fleet_status import fleet_status
 from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
@@ -32,7 +33,7 @@ from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
-          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js", "fleet.js":"fleet.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
@@ -176,6 +177,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         if not route.startswith("api/"):
             self.json({"error":"Route unavailable"},404)
+            return
+        if route == "api/fleet-status":
+            self.json(fleet_status(QA_HOME))
             return
         if route == "api/live-views":
             self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME), "health": fleet_health(QA_HOME)})

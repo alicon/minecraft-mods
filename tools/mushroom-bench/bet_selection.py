@@ -10,20 +10,22 @@ import sys
 
 from fixtures import cases, read_json, sha256, unpack
 from kb import KNOWLEDGE_DATABASE, writer
-from worker import admit_workers, launch_trial, snapshot
-from pool_supervisor import benchmark_host_receipts, require_benchmark_pass
+from linux_worker import launch_linux_trial
+from worker import admit_workers, clean_source_build, launch_trial, snapshot
+from pool_supervisor import ROSTER_NAME, benchmark_host_receipts, prepared_roster_version, require_benchmark_pass
 
 
-def mac_canary(home, root, revision, gate, definition, profile_path=None):
+def exact_java_canary(home, root, lane, revision, gate, definition, profile_path=None):
     runtime = home / 'mac-runtime'
     bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
     if bridge is None:
-        raise ValueError('The exact bridge from the Mac gate is unavailable for the canary')
+        raise ValueError('The exact bridge from the gate is unavailable for the canary')
     archive, digest = snapshot(revision, home / 'bench/snapshots')
     case, = cases(home / 'bench/fixtures', definition, 1)
     definition = {**definition, 'environment': {**definition.get('environment', {}),
-                                                'MUSHROOM_EXPEDITION_POLICY': 'fleet-hybrid',
-                                                'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'}}
+                                                'MUSHROOM_EXPEDITION_POLICY': 'rules' if gate.get('prepared_ladder') else 'fleet-hybrid',
+                                                'MUSHROOM_EXPEDITION_LIVE_VIEW': '0',
+                                                'MUSHROOM_EXPEDITION_WATCHER': '0'}}
     if profile_path:
         profile_digest = gate['baritone_sha256']['candidate']
         if sha256(profile_path) != profile_digest:
@@ -32,50 +34,80 @@ def mac_canary(home, root, revision, gate, definition, profile_path=None):
         definition['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(profile_path),
                                           MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
                                           MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
-    with TemporaryDirectory(prefix='mushroom-release-canary-', dir='/private/tmp') as source:
-        work = Path(source)
-        unpack(archive, digest, work, revision)
-        (slot, lease), = admit_workers(home / 'dads-beast', 1, 3600, 'mac', defer_to_gate=True)
-        with lease:
-            result = launch_trial(runtime, bridge, revision, work, root, definition, case, slot, 20, Event())
+    pool = home / 'dads-beast'
+    if lane == 'linux':
+        from gate_runtime import prepare_linux_revisions
+
+        prepare_linux_revisions(home, gate['base'], [revision])
+    (slot, lease), = admit_workers(pool, 1, 3600, lane, defer_to_gate=True)
+    with lease:
+        if lane == 'linux':
+            result = launch_linux_trial(pool, digest, gate['bridge_sha256'], revision, root, definition, case, slot, 20,
+                                        Event())
+        else:
+            with TemporaryDirectory(prefix='mushroom-release-canary-', dir='/private/tmp') as source:
+                work = Path(source)
+                unpack(archive, digest, work, revision)
+                result = launch_trial(runtime, bridge, revision, work, root, definition, case, slot, lease, 20, Event())
     if result['outcome'] != 'pass':
         raise RuntimeError(f'The release canary needs a scored native pass. Evidence {result["report"]}')
     return Path(result['report'])
 
 
-def linux_canary(home, revision, gate):
+def gate_canary(home, lane, revision, gate):
+    prepared = gate.get('prepared_ladder')
+    results = (home / 'bench/ladders' / lane / f"v{prepared['version']}" / 'results' if prepared
+               else home / 'bench/results')
+    profile = (gate.get('baritone_sha256') or {}).get('candidate')
+    origin = 'assisted' if prepared else 'natural'
     for attempt in gate['attempts'].get(revision, []):
-        for path in (home / 'bench/results').glob(f'*/{attempt}.json'):
+        for path in results.glob(f'*/{attempt}.json'):
             receipt = read_json(path)
-            if (receipt.get('revision') != revision or receipt.get('hosts') != ['linux']
-                    or receipt.get('bridge_sha256') != gate['bridge_sha256']):
+            if (receipt.get('revision') != revision or receipt.get('hosts') != [lane]
+                    or receipt.get('bridge_sha256') != gate['bridge_sha256']
+                    or prepared and receipt.get('ladder_roster') != prepared):
                 continue
             for segment in receipt.get('segments', {}).values():
                 for case in segment.get('runs', []):
-                    if (case.get('origin') != 'natural' or case.get('outcome') != 'pass'
+                    if (case.get('origin') != origin or case.get('outcome') != 'pass'
                             or case.get('returncode') != 0):
                         continue
                     report = Path(case['report'])
-                    if (report / 'source-build.txt').read_text().strip() == f'Revision {revision}':
+                    if clean_source_build(report, revision, profile):
                         return report
-    raise RuntimeError('The Linux pass needs an exact natural Survival canary from the same bridge')
+    raise RuntimeError(f'The {lane} pass needs an exact {origin} public canary from the same bridge')
+
+
+def linux_canary(home, revision, gate):
+    return gate_canary(home, 'linux', revision, gate)
 
 
 
-def private_roster(home, lane):
-    return home / 'bench' / 'held-out' / lane / 'roster.json'
+def prepared_version(home, lane):
+    version = prepared_roster_version(home / 'bench/ladders' / lane)
+    return version if version >= 2 else None
+
+
+def private_roster(home, lane, version=None, manifest='roster.json'):
+    if not isinstance(manifest, str) or not ROSTER_NAME.fullmatch(manifest):
+        raise ValueError('Invalid prepared gate roster name')
+    location = home / 'bench' / 'held-out' / lane
+    version = version if version is not None else prepared_version(home, lane)
+    return (location / f'prepared-v{version}' if version is not None else location) / manifest
 
 
 def needs_private_recheck(home, row):
-    roster = private_roster(home, row['lane'])
+    version = prepared_version(home, row['lane'])
     path = home / 'bench' / 'gates' / f'{row["candidate"]}.json'
     gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
-    return (gate.get('held_out', {}).get('verdict') != 'PASS'
+    prepared = gate.get('prepared_ladder') or {}
+    roster = private_roster(home, row['lane'], version, prepared.get('manifest', 'roster.json'))
+    return (not roster.is_file() or prepared.get('version') != version or gate.get('held_out', {}).get('verdict') != 'PASS'
             or gate.get('held_out_roster', {}).get('sha256') != sha256(roster))
 
 
 def confirmed_pass(home, row):
-    if not private_roster(home, row['lane']).is_file() or needs_private_recheck(home, row):
+    if needs_private_recheck(home, row):
         raise ValueError('Autonomous release requires a PASS on the currently installed private roster')
     gate = require_benchmark_pass(home, row['candidate'], host=row['lane'], base=row['base'])
     digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -123,7 +155,27 @@ def deploy(home, repo, directory, row, definitions):
                                     '--issue', f'#{row["issue"]}')
         if read_json(existing)['status'] in ('queued', 'staging', 'staging-failed'):
             coordinate('stage', release_id)
-        if lane == 'mac':
+        if gate.get('prepared_ladder'):
+            digest = (gate.get('baritone_sha256') or {}).get('candidate')
+            profile = (Path(row['profile_path']) if row.get('profile_path') else
+                       home / 'mac-runtime' / f'baritone-{digest}.jar')
+            profile_args = ['--baritone-jar', str(profile)] if lane == 'mac' and digest else []
+            adapter = gate.get('fixture_adapter', {})
+            if adapter.get('runtime_revisions', {}).get('candidate', revision) == revision:
+                report = gate_canary(home, lane, revision, gate)
+            else:
+                # The fixture overlay never enters the release. Exercise the
+                # original commit with the same native bridge before installing it.
+                for attempt in range(1, 3):
+                    canary = directory / f'{lane}-exact-release-canary-{attempt}'
+                    if canary.exists():
+                        continue
+                    report = exact_java_canary(home, canary, lane, revision, gate, definitions['S1-stone'],
+                                               profile if profile_args else None)
+                    break
+                else:
+                    raise RuntimeError('Exact release canary retries exhausted')
+        elif lane == 'mac':
             attempt = next((index for index in range(1, 3)
                             if not (directory / f'native-canary-{index}').exists()), None)
             if attempt is None:
@@ -133,8 +185,8 @@ def deploy(home, repo, directory, row, definitions):
             if digest:
                 profile = (Path(row['profile_path']) if row.get('profile_path') else
                            home / 'mac-runtime' / f'baritone-{digest}.jar')
-            report = mac_canary(home, directory / f'native-canary-{attempt}', revision, gate,
-                                definitions['S0-adopt'], profile)
+            report = exact_java_canary(home, directory / f'native-canary-{attempt}', lane, revision, gate,
+                                       definitions['S0-adopt'], profile)
             profile_args = ['--baritone-jar', str(profile)] if profile else []
         else:
             report = linux_canary(home, revision, gate)
@@ -158,6 +210,9 @@ def rebaseline(home, repo, row):
     from bench import installed_walk_profile, production_pin
 
     lane, revision = row['lane'], row['candidate']
+    if prepared_version(home, lane) is not None:
+        # The measured public prepared runs are already the new scoreboard baseline.
+        return
     start = 'linux-' if lane == 'linux' else ''
     path = home / 'bench/results' / f'baseline-{start}{revision}.json'
     if path.is_file() or production_pin(home, lane) != revision:
