@@ -43,6 +43,25 @@ export async function runNativeReachProbe(action, report) {
     assert.ok(Number.isFinite(result.aim.pitch));
     profiles[tool] = result.flightTicks;
   }
+  // Put a block in the path after the game has started to draw, then check that no arrow left.
+  const closingShot = action('use_item', { ...clearDirection, ticks: 32 });
+  let drawing = false;
+  try {
+    for (let poll = 0; poll < 8; poll++) {
+      if ((await action('observe'))?.agent?.useTicksLeft > 15) {
+        drawing = true;
+        break;
+      }
+      await setTimeout(40);
+    }
+    assert.ok(drawing, 'No native bow draw started');
+    await writeFile(join(report, 'reach-probe-close'), '');
+    const cancelled = await closingShot;
+    assert.equal(cancelled?.status, 'blocked', JSON.stringify(cancelled));
+    assert.equal(await arrowCount(), before - 1);
+  } finally {
+    await closingShot;
+  }
   const distant = await action('can_reach', { ...point, z: z + 500, item });
   assert.equal(distant.status, 'out_of_range');
   await writeFile(join(report, 'native-reachability.json'), JSON.stringify({

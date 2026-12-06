@@ -59,7 +59,15 @@ final class ExpeditionReachProbe {
 					&& client.player.getMainHandItem().is(Items.BOW) && client.player.onGround());
 			Files.writeString(status.resolveSibling("reach-probe.json"), fixture.toString());
 			Files.writeString(status, "ready");
+			boolean closed = false;
 			for (int tick = 0; tick < 1200; tick++) {
+				if (!closed && Files.exists(status.resolveSibling("reach-probe-close"))) {
+					world.getServer().runOnServer(mc -> {
+						var owner = Objects.requireNonNull(mc.getPlayerList().getPlayer(ownerId));
+						owner.level().setBlockAndUpdate(owner.blockPosition().offset(0, 1, -1), Blocks.STONE.defaultBlockState());
+					});
+					closed = true;
+				}
 				String state = Files.readString(status);
 				if ("failed".equals(state)) throw new AssertionError("The native reachability probe failed");
 				if ("finished".equals(state)) {

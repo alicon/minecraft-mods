@@ -44,7 +44,7 @@ export async function findClearTarget(action, args, { allowStep = true, allowPil
     }
     if (!placed?.placed) return reach;
   } else {
-    const moved = await action('go_to', { pos: reposition, stopDistance: 0.5, maxTicks: 40 });
+    const moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
     if (!moved?.arrived) return reach;
   }
   reach = await action('can_reach', args);
@@ -64,6 +64,7 @@ export async function fireAtTarget(action, target, item, options = {}) {
   const shot = { ...target, highArc: options.highArc };
   const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
   if (!reach?.ok) return reach;
+  if (reach.aim) await action('look', reach.aim);
   const result = await action('use_item', { ...shot, ticks });
   if (result?.status !== 'uncharged') return result;
   if (!(await action('use_item', { ticks: 30 }))?.completed) return result;

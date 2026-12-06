@@ -193,10 +193,10 @@ index 0b7951d..d7d3fb9 100644
 -	}
 diff --git a/src/client/java/com/mcagent/mcp/client/tools/ReachTool.java b/src/client/java/com/mcagent/mcp/client/tools/ReachTool.java
 new file mode 100644
-index 0000000..0df5039
+index 0000000..f88ef77
 --- /dev/null
 +++ b/src/client/java/com/mcagent/mcp/client/tools/ReachTool.java
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,417 @@
 +package com.mcagent.mcp.client.tools;
 +
 +import com.google.gson.JsonObject;
@@ -356,7 +356,8 @@ index 0000000..0df5039
 +			Vec3 point = new Vec3(Args.getDouble(args, "x", Double.NaN), Args.getDouble(args, "y", Double.NaN),
 +					Args.getDouble(args, "z", Double.NaN));
 +			if (!valid(point)) return failure("missing_target", null, null);
-+			target = new Target(null, null, point, kind, face, highArc);
++			BlockPos cell = kind.equals("block") || kind.equals("place") ? BlockPos.containing(point) : null;
++			target = new Target(null, cell, cell == null ? point : Vec3.atCenterOf(cell), kind, face, highArc);
 +		}
 +		Vec3 eyes = p.getEyePosition();
 +		Check first = check(p, eyes, target, projectile, false);
@@ -376,6 +377,13 @@ index 0000000..0df5039
 +		for (var entry : nearby(p, target.point)) {
 +			BlockPos at = entry.pos;
 +			Vec3 feet = Vec3.atBottomCenterOf(at);
++			if (!entry.pillar) {
++				// go_to may stop a little before the requested center. Check that near edge too.
++				Vec3 approach = new Vec3(p.getX() - feet.x, 0, p.getZ() - feet.z);
++				if (approach.lengthSqr() > 0.01) {
++					feet = feet.add(approach.normalize().scale(Math.min(.32, approach.length())));
++				}
++			}
 +			Vec3 shifted = eyes.add(feet.subtract(p.position()));
 +			if (check(p, shifted, target, projectile, true).ok()) {
 +				return new Check(first.status, first.blockedAt, first.point, null, null, at, entry.pillar);
@@ -439,8 +447,10 @@ index 0000000..0df5039
 +		}
 +		for (Vec3 point : targets) {
 +			Check line = line(p, eye, point, block, ClipContext.Block.OUTLINE);
-+			if (line.ok() && line.hit != null && eye.distanceTo(line.point) <= p.blockInteractionRange()
-+					&& (face == null || face == line.hit.getDirection())) return line;
++			if (line.ok() && line.hit != null && eye.distanceTo(line.point) <= p.blockInteractionRange()) {
++				if (face == null || face == line.hit.getDirection()) return line;
++				result = failure("blocked", point, block);
++			}
 +			if (line.blockedAt != null) result = line;
 +		}
 +		return result;
