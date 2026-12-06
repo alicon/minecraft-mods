@@ -201,10 +201,13 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
-  for (const { flooded, unconfirmed } of [{}, { flooded: true }, { unconfirmed: true }]) {
+  for (const { flooded, unconfirmed, ledge, blocked } of [
+    {}, { flooded: true }, { unconfirmed: true }, { ledge: true }, { ledge: true, blocked: true },
+  ]) {
+    const height = ledge ? 20 : 21;
     const cells = [
-      { x: 1, y: 20, z: 0, b: stone },
-      { x: 1, y: 23, z: 0, b: stone },
+      { x: 1, y: height - 1, z: 0, b: stone },
+      ...(!ledge || blocked ? [{ x: 1, y: 23, z: 0, b: stone }] : []),
       ...(!unconfirmed ? [{ x: 0, y: 21, z: 1, b: stone }] : []),
       ...(flooded ? [{ x: 2, y: 21, z: 0, b: 'minecraft:lava' }] : []),
     ];
@@ -241,12 +244,12 @@ test('stronghold recovery cuts a downhill stair where the level tunnel has no fl
     const goals = [[2, 20, 1]];
     const rejected = new Set();
     if (!unconfirmed) assert.equal(await recoverWalkRoute(action, goals, [], rejected, 'stronghold'), false);
-    const shouldDescend = !flooded && !unconfirmed;
+    const shouldDescend = !flooded && !unconfirmed && !blocked;
     const recovered = await recoverWalkRoute(action, goals, [], rejected, 'stronghold');
     assert.equal(recovered, shouldDescend);
-    assert.equal(walkNeedsStair(rejected, [1, 21, 0]), shouldDescend);
-    assert.deepEqual(cuts, shouldDescend ? [[1, 23, 0]] : []);
-    assert.deepEqual(walks, [...(!unconfirmed ? [[0, 22, 1]] : []), ...(shouldDescend ? [[1, 21, 0]] : [])]);
+    assert.equal(walkNeedsStair(rejected, [1, height, 0]), shouldDescend);
+    assert.deepEqual(cuts, shouldDescend && !ledge ? [[1, 23, 0]] : []);
+    assert.deepEqual(walks, [...(!unconfirmed ? [[0, 22, 1]] : []), ...(shouldDescend ? [[1, height, 0]] : [])]);
   }
 });
 

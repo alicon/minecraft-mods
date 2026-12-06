@@ -388,7 +388,7 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   const descending = masonry && drop >= 1;
   const across = Math.hypot(x + 0.5 - (player?.position?.x ?? x), z + 0.5 - (player?.position?.z ?? z));
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
-      || (descending ? drop > 1 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
+      || (descending ? drop > 2 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
   const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
     /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
@@ -443,7 +443,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     // Continue level until the native walker refuses an unsafe drop.
-    const drops = masonry && destination[1] < y && walkNeedsStair(rejected, center) ? [0, 1] : [0];
+    const drops = masonry && destination[1] < y && walkNeedsStair(rejected, center) ? [0, 1, 2] : [0];
     const candidates = sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
       .filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
       .filter(pos => pos[1] === y || across(pos) < across(center))
@@ -455,7 +455,9 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         const clear = Array.from({ length: y - ty + 2 }, (_, offset) => [tx, y + 1 - offset, tz])
           .filter(pos => !air(blocks.get(String(pos))));
         return { landing, clear };
-      });
+      })
+      // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
+      .filter(({ landing, clear }) => y - landing[1] < 2 || !clear.length);
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
         const walked = await walkOpening(landing);
