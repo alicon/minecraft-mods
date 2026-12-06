@@ -195,6 +195,8 @@ let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
 let scentTravelMs = 0;
 let scentProgress = 0;
+// Feature-scoped walker smokes can exercise a route without companion waypoints.
+const followScentEnabled = process.env.MUSHROOM_EXPEDITION_FOLLOW_SCENT !== '0';
 const followScent = createScentFollower({
   action: (name, args) => playerAction(name, args),
   advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
@@ -373,7 +375,7 @@ async function runAction(name, args = {}) {
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   // A surveyed recovery step has to finish from the stance it was planned from.
-  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore()
+  if (followScentEnabled && name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore()
       && !practicingCampRecall && !duringWalkRecovery()) {
     result = await followScent(result, companion);
   }
