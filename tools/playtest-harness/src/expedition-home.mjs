@@ -411,7 +411,7 @@ export function walkNeedsStair(rejected, position) {
 }
 
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
-export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround) {
+export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround, allowReposition = true) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
       || player.threats?.some(threat => threat.distance <= 6)) return false;
@@ -426,7 +426,8 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
     && !hazard(id);
-  const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
+  const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
+  const sides = adjacent(center);
   const support = masonry ? hasStrongholdSupport : hasDrySupport;
   const walkOpening = async landing => {
     const walked = await takeWalkOpening(action, landing, preferredGround, () => {
@@ -445,10 +446,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     // Continue level until the native walker refuses an unsafe drop.
     const drops = masonry && destination[1] < y && walkNeedsStair(rejected, center) ? [0, 1, 2] : [0];
-    const candidates = sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
-      .filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
-      .filter(pos => pos[1] === y || across(pos) < across(center))
-      .filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
+    const inspectLandings = landings => landings.filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
         && !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
           && cell.y >= ty - 1 && cell.y <= y + 2 && hazard(cell.b)))
       .map(landing => {
@@ -459,6 +457,9 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       })
       // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
       .filter(({ landing, clear }) => y - landing[1] < 2 || !clear.length);
+    const candidates = inspectLandings(sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
+      .filter(pos => distance(pos) < distance(center) && (pos[1] === y || across(pos) < across(center)))
+      .sort((a, b) => distance(a) - distance(b)));
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
         const walked = await walkOpening(landing);
@@ -522,6 +523,33 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       // The walk may have changed our position. The caller must resurvey
       // before attempting another cut from the original stance.
       return traversed;
+    }
+    if (masonry && allowReposition) {
+      // Reposition only when an observed opening or safe cut will advance the leg.
+      // A nearby iron door can otherwise pin the search one tile from a usable route.
+      const stance = inspectLandings(sides).find(({ landing, clear }) => {
+        const edge = dryStepKey(center, landing);
+        return !clear.length && !rejected.has(edge)
+          && inspectLandings(adjacent(landing)).some(exit => distance(exit.landing) < distance(center)
+            && exit.clear.every(pos => terrain(blocks.get(String(pos)))));
+      });
+      if (stance) {
+        const edge = dryStepKey(center, stance.landing);
+        rejected.add(edge);
+        if (await walkOpening(stance.landing)) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'reposition', from: center, toward: stance.landing, traversed: true }));
+          const back = dryStepKey(stance.landing, center);
+          const wasRejected = rejected.has(back);
+          rejected.add(back);
+          try {
+            await recoverWalkRoute(action, goal, visited, rejected, preferredGround, false);
+          } finally {
+            if (!wasRejected) rejected.delete(back);
+          }
+          return true;
+        }
+      }
     }
   }
   // Prefer a surveyed dry change of height before placing support underfoot.
