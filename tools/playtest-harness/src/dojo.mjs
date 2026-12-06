@@ -219,6 +219,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     dogVariant: Boolean(arena.dog_variant),
     committed_profile: mode === 'fixed' && !Object.keys(JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}')).length,
     ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
+    ...(arena.start_conditions ? { start_conditions: arena.start_conditions } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
   };
@@ -233,7 +234,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
   }
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
   await writeFile(donePath, 'done');
-  return { ...outcome, fingerprint: arena.fingerprint ?? null, start: arena.start };
+  return { ...outcome, fingerprint: arena.fingerprint ?? null, start: arena.start, conditions: arena.start_conditions };
 }
 
 async function fixed() {
@@ -376,8 +377,9 @@ async function runPair(key, firstParams, firstArm, secondParams, secondArm, leve
   }
   const [a, b] = [results[firstArm], results[secondArm]];
   if (!a || !b) return [null, null];
-  if (!a.fingerprint || a.fingerprint !== b.fingerprint || String(a.start) !== String(b.start)) {
-    await say(`Dropped pair on arena ${key}: the two arms saw different terrain`);
+  if (!a.fingerprint || a.fingerprint !== b.fingerprint || String(a.start) !== String(b.start)
+      || JSON.stringify(a.conditions) !== JSON.stringify(b.conditions)) {
+    await say(`Dropped pair on arena ${key}: the two arms saw different starts`);
     return [null, null];
   }
   return [a, b];

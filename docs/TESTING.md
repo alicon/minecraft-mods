@@ -2070,6 +2070,13 @@ session seed and arena key. Confirm a saved alternative with `--mode confirm`
 and `--champion` JSON. The confirmation records both approach labels and the
 keys of the arenas that matched in both arms.
 
+Public sessions with `MUSHROOM_DOJO_VARIETY=1` draw start conditions from the
+session seed, arena key and level. Applied conditions appear in each try's
+`start_conditions` receipt and in the Multiverse Dojo's recent-try filters.
+The receipt keeps the recipe seed for replays. Both arms must match the
+start conditions as well as the arena fingerprint. The drill keeps its
+required kit and scripted objectives. The private gate uses its sealed starts.
+
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and
 lane. The existing hourly factory scheduler can offer one bounded practice batch
