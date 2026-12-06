@@ -16,7 +16,8 @@ from tempfile import TemporaryDirectory
 
 from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
-from linux_storage import discard_job_workspace, discard_passed_world, linux_disk_has_room, storage_lock
+from linux_storage import (discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
+                           release_verified, storage_lock, sweep)
 from results import classify, record_native_proof, wall_timeout_seconds
 
 
@@ -89,7 +90,7 @@ def run_job(bench, job_id):
     if display not in ('nvidia', 'xvfb') or (display == 'nvidia' and not os.environ.get('DISPLAY')):
         raise ValueError('The requested Linux display is unavailable')
     with storage_lock(bench):
-        if not linux_disk_has_room(bench):
+        if not linux_disk_has_room(bench) and not reclaim(bench):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
         work, client = stage_workspace(bench, job, revision)
     reports = job / 'reports'
@@ -244,7 +245,7 @@ def owner_frame(bench, job_id):
 
 def stage_job(bench, job_id, request):
     with storage_lock(bench):
-        if not linux_disk_has_room(bench):
+        if not linux_disk_has_room(bench) and not reclaim(bench):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
         directory = bench / 'jobs' / job_id
         directory.mkdir(exist_ok=True)
@@ -295,7 +296,7 @@ def install_fixture(bench, key, stream):
     destination = fixtures / key
     if destination.is_dir():
         return
-    if not linux_disk_has_room(bench):
+    if not linux_disk_has_room(bench) and not sweep(bench):
         raise ValueError('Linux benchmark admission is paused at 85% disk usage')
     with TemporaryDirectory(dir=fixtures, prefix='.incoming-') as incoming:
         temporary = Path(incoming)
@@ -336,6 +337,9 @@ if __name__ == '__main__':
         frame = owner_frame(bench, argv.job)
         if frame:
             sys.stdout.buffer.write(frame)
+    elif argv.operation == 'release' and argv.job and JOB_ID.fullmatch(argv.job):
+        with storage_lock(bench):
+            print(json.dumps(release_verified(bench, argv.job, json.load(sys.stdin))))
     elif argv.operation in ('stage', 'inspect') and argv.job and JOB_ID.fullmatch(argv.job):
         result = (stage_job(bench, argv.job, json.load(sys.stdin)) if argv.operation == 'stage'
                   else inspect_job(bench, argv.job))
