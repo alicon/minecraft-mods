@@ -221,7 +221,8 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
     ...(arena.start_conditions ? { start_conditions: arena.start_conditions } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
-    fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params, ...outcome,
+    fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params,
+    trapped_share: null, ...outcome,
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
   if (event) await queueVoice(event, captionFor(event, attempt), row.at);

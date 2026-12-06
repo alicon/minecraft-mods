@@ -2077,6 +2077,29 @@ The receipt keeps the recipe seed for replays. Both arms must match the
 start conditions as well as the arena fingerprint. The drill keeps its
 required kit and scripted objectives. The private gate uses its sealed starts.
 
+`trapped_share` is the fraction of measured route-walking time in a
+stretch that goes at least 20 seconds without improving the best distance
+to the final goal by half a block. Successful advances and gaps between
+commands add no trapped time. Gate reports use the same matched starts
+for both arms. A receipt without goal samples has no ratio.
+On the fortress approach, the clock uses the surveyed fortress landmark.
+While approaching a blaze or a dropped rod, it follows the entity identity.
+An entity moving toward a stationary player does not refresh the clock.
+A `metric:trapped-share:<rung>` claim requires measurement on all matched
+starts, a reduction of at least half, and no drop in that rung's pass rate.
+Older receipts without the goal samples cannot satisfy the claim.
+
+Before a portal ring is observed, the controller keeps a surveyed dry
+endpoint as its goal across intermediate steps. It picks a fresh endpoint
+after reaching that stance or exhausting its safe routes.
+The portal-room watcher receives that same walking goal.
+The controller takes back control after 20 seconds without a new best distance
+and runs route recovery before granting the same route again. The scoped
+watcher can clear a block its walk actually hit after checking the current
+block, nearby hazards and the pickaxe in its inventory. Postmortem receipts
+list each measured takeover with its duration, best distance gained and
+handback reason.
+
 Curriculum progress requires at least 12 distinct, fixed production courses at a
 level and at least 90% completion. Progress and belts are tracked per skill and
 lane. The existing hourly factory scheduler can offer one bounded practice batch

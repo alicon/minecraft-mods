@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from idle_score import CAP as IDLE_PENALTY_CAP
 from postmortem import review as postmortem_review
 from results import fisher_exact, read_log, summarize
-from postmortem_metrics import matched_rates
+from postmortem_metrics import matched_rates, matched_trapped_shares, trapped_share_value
 
 
 SIGNIFICANCE = 0.10
@@ -24,7 +24,7 @@ DECISIVE_RATE_CHANGE = 0.60
 # no-regression guard; a declared improvement can instead be shown as less time spent idle, looping or
 # arriving without acting (postmortem.py), which ten trials per side can actually resolve.
 METRIC_PREFIX = 'metric:'
-METRICS = {'dumb-share'}
+METRICS = {'dumb-share', 'trapped-share'}
 PERMUTATION_SAMPLES = 20000
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
@@ -209,6 +209,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
+        if ratio := matched_trapped_shares(a_runs, b_runs):
+            row['trapped_share'] = ratio
         if claim_groups:
             pairs = paired_differences(base, candidate, [name], lambda trial: int(trial['outcome'] == 'pass'))
             regression, improvement = sign_flip_p(pairs, 'less'), sign_flip_p(pairs, 'greater')
@@ -253,13 +255,23 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     for claim in dict.fromkeys(claims):
         count_decreased = True
         if claim.startswith(METRIC_PREFIX):
-            _, names = parse_metric(claim, segments, claim_groups)
+            metric, names = parse_metric(claim, segments, claim_groups)
             names = [name for name in names if name not in invalid]
-            differences = paired_differences(base, candidate, names, lambda trial: dumb_share(trial, cache))
+            measure = trapped_share_value if metric == 'trapped-share' else lambda trial: dumb_share(trial, cache)
+            differences = paired_differences(base, candidate, names, measure)
             p_value = sign_flip_p(differences, 'less')
             mean = sum(differences) / len(differences) if differences else None
-            metric_effects[claim] = {'pairs': len(differences), 'mean_difference': mean}
+            effect = {'pairs': len(differences), 'mean_difference': mean}
+            metric_effects[claim] = effect
             count_decreased = mean is not None and mean < 0
+            if metric == 'trapped-share':
+                ratios = {name: rows[name].get('trapped_share') for name in names}
+                effect['by_segment'] = ratios
+                count_decreased = bool(ratios) and all(
+                    ratio and ratio['complete'] and ratio['base'] > 0
+                    and ratio['candidate'] <= ratio['base'] / 2
+                    and rows[name]['candidate_rate'] >= rows[name]['base_rate']
+                    for name, ratio in ratios.items())
         elif claim.startswith('category:') and claim[9:]:
             key = claim[9:]
             a, b = (counts[key] for counts in categories)
@@ -389,6 +401,9 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        if ratio := segment.get('trapped_share'):
+            rows.append(f'\n{name} trapped movement {ratio["base"]:.1%} → {ratio["candidate"]:.1%} '
+                        f'across {ratio["pairs"]}/{ratio["expected"]} matched starts.')
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '
@@ -407,6 +422,9 @@ def cohort_table(decision):
         counts_text = f'count {counts["base"]} → {counts["candidate"]}, ' if counts is not None else ''
         status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
         rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
+        for name, ratio in decision.get('metric_effects', {}).get(claim, {}).get('by_segment', {}).items():
+            if ratio is None:
+                rows.append(f'\n{name} has no matched trapped-movement observations.')
     return rows
 
 

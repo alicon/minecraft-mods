@@ -1,6 +1,7 @@
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { handoffCanRetry, observeWalk, STALL_MS } from './walk-progress.mjs';
 
 export const requestName = 'watcher-wheel.json';
 export const grantName = 'watcher-wheel-granted.json';
@@ -24,28 +25,93 @@ async function current(path, now) {
   }
 }
 
-/**
- * The rules are muscle memory; the live watcher (tools/mushroom-watcher) is the prefrontal cortex. Whenever it
- * asks for the wheel, the controller yields between actions until handback, a stale heartbeat, or the time limit. The watcher drives with the same bridge tools as the controller, with no restrictions.
- */
-export function watcherWheel(report, { now = Date.now, wait = sleep, log = row => console.log(JSON.stringify(row)) } = {}) {
+/** The controller owns the lease and measures a scoped takeover independently of the watcher. */
+export function watcherWheel(report, {
+  now = Date.now, monotonic = () => performance.now(), wait = sleep, log = row => console.log(JSON.stringify(row)),
+} = {}) {
   const request = join(report, requestName);
   const grant = join(report, grantName);
-  return async function yieldIfAsked() {
-    let asked = await current(request, now);
-    if (!asked) return false;
-    const started = now();
-    await writeFile(grant, JSON.stringify({ at: new Date(started).toISOString(), id: asked.id ?? null }), { mode: 0o600 });
-    log({ at: new Date(started).toISOString(), action: 'watcher_wheel', state: 'yielded',
-      intent: String(asked.intent ?? '').slice(0, 300) });
-    while (asked && now() - started < MAX_WHEEL_MS) {
-      await wait(500);
-      asked = await current(request, now);
+  let handled;
+  const record = (state, fields) => log({ at: new Date(now()).toISOString(), action: 'watcher_wheel', state, ...fields });
+  return async function yieldIfAsked(handoff, bridge) {
+    const asked = await current(request, now);
+    if (!asked || (handled !== undefined && asked.id === handled)) return false;
+    const id = asked.id ?? null;
+    handled = asked.id;
+    const deny = async reason => {
+      await writeFile(grant, JSON.stringify({ id, denied: reason }), { mode: 0o600 });
+      await unlink(request).catch(() => {});
+      return false;
+    };
+    if (handoff && asked.walk_contract !== 1) return false;
+    if (handoff && (!handoff.goals || !handoffCanRetry(handoff))) {
+      return deny(handoff.goals ? 'Rules is recovering this route' : 'The approach is not surveyed yet');
     }
+    const observe = async () => {
+      const player = await bridge('observe', 800).catch(() => null);
+      return player?.inWorld && !player.dead ? player : null;
+    };
+    let player = handoff ? await observe() : null;
+    if (handoff && !player?.position) return deny('The controller could not verify the current footing');
+    const started = now();
+    const sample = previous => observeWalk(handoff.rejected, previous.position, { position: player.position },
+      handoff.goals, monotonic(), monotonic(), false)?.goalProgress;
+    let measured = handoff ? sample(player) : null;
+    if (handoff && !measured) return deny('The controller could not measure the approach');
+    let lastGain = started;
+    const initialBest = measured?.best;
+    const initialRevision = measured?.revision;
+    const contract = measured ? { kind: 'walk', goals: handoff.goals, position: player.position,
+      best: initialBest, stalledAfterSeconds: STALL_MS / 1000 } : undefined;
+    await writeFile(grant, JSON.stringify({ at: new Date(started).toISOString(), id, contract }), { mode: 0o600 });
+    record('yielded', { id, intent: String(asked.intent ?? '').slice(0, 300), ...(contract && { contract }) });
+    let reason = 'hand_back';
+    for (;;) {
+      const live = await current(request, now);
+      if (!live || (live.id ?? null) !== id) break;
+      const elapsed = now() - started;
+      if (elapsed >= MAX_WHEEL_MS || (contract && now() - lastGain >= STALL_MS)) {
+        reason = elapsed >= MAX_WHEEL_MS ? 'time_limit' : 'no_progress';
+        break;
+      }
+      await wait(500);
+      if (contract && now() - lastGain < STALL_MS) {
+        const observed = await observe();
+        if (!observed?.position) continue;
+        const before = player;
+        player = observed;
+        measured = sample(before) ?? measured;
+        if (measured.gained) lastGain = now();
+        if (measured.remaining <= 0.5 && player.onGround) {
+          reason = 'goal_reached';
+          break;
+        }
+      }
+    }
+    const ended = now();
     await unlink(grant).catch(() => {});
-    await unlink(request).catch(() => {});
-    log({ at: new Date(now()).toISOString(), action: 'watcher_wheel', state: 'resumed',
-      seconds: Math.round((now() - started) / 1000), ...(asked ? { reason: 'time_limit' } : {}) });
+    if (contract && reason === 'hand_back') {
+      const observed = await observe();
+      if (observed?.position) {
+        const before = player;
+        player = observed;
+        measured = sample(before) ?? measured;
+      }
+    }
+    if (contract && reason !== 'hand_back') await bridge('stop', 2_000).catch(() => {});
+    if ((await current(request, now))?.id === asked.id) await unlink(request).catch(() => {});
+    const seconds = (ended - started) / 1000;
+    if (contract) {
+      handoff.driveMs = (handoff.driveMs ?? 0) + ended - started;
+      if (reason !== 'goal_reached' && (reason === 'no_progress' || measured.revision === initialRevision)) {
+        handoff.failedRevision = measured.revision;
+        handoff.needsRecovery = true;
+      }
+    }
+    record('resumed', { id, seconds, reason, ...(contract && {
+      watcher_drive_seconds: seconds, watcher_progress: Math.max(0, initialBest - measured.best),
+      goal_best_before: initialBest, goal_best_after: measured.best,
+    }) });
     return true;
   };
 }

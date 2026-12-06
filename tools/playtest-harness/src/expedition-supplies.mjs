@@ -3,8 +3,10 @@ import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
+import { walkHandoff } from './walk-progress.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
+import { walkResult } from './walk-progress.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -16,7 +18,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  aimAtBlock, approachExposedBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -229,7 +231,7 @@ const milestoneObjectives = {
   'quarry-care': 'Feed the original Mushroom below the quarry entrance and bring him back to camp.',
 };
 
-async function rpc(method, params) {
+async function rpc(method, params, timeout = 20_000) {
   const headers = {
     Authorization: `Bearer ${config.authToken}`,
     'Content-Type': 'application/json',
@@ -240,7 +242,7 @@ async function rpc(method, params) {
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     redirect: 'error',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(timeout),
   });
   assert.ok(response.ok, `Local controller returned HTTP ${response.status}`);
   session = response.headers.get('Mcp-Session-Id') ?? session;
@@ -332,6 +334,7 @@ async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
   result = await retryTargetedAction(playerAction, name, args, result);
+  if (name === 'go_to') result = walkResult(result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
@@ -436,8 +439,17 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
       && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
 }) : sendPlayerAction;
 
+async function watchBridgeAction(name, timeout) {
+  const result = await rpc('tools/call', { name, arguments: {} }, timeout);
+  return result.isError ? null : result.structuredContent;
+}
+
 async function sendPlayerAction(name, args = {}) {
-  if (!recoveringWalk) await yieldToWatcher();
+  if (!recoveringWalk) {
+    const handoff = walkHandoff();
+    await yieldToWatcher(handoff, watchBridgeAction);
+    if (handoff?.needsRecovery && name === 'go_to') return null;
+  }
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
@@ -627,11 +639,8 @@ try {
     const iron = new Set(['minecraft:iron_ore']);
     if (rung === 'find-exposed-iron') {
       await narrate('Objective', 'Find a reachable, exposed iron vein.');
-      const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
-      const positions = scan?.matches.find(match => iron.has(match.name))?.positions ?? [];
-      const target = positions[0];
-      assert.ok(target && await walk(target, 3), 'Could not approach a nearby iron vein');
-      assert.ok(iron.has((await aimAtBlock(action, { at: target }))?.block), 'No iron ore in the crosshair');
+      assert.ok(await approachExposedBlock(action, iron, target => walk(target, 3, { allowAlternate: true })),
+        'Could not reach an exposed iron vein in the crosshair');
     } else {
       await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
       const mined = new Set();

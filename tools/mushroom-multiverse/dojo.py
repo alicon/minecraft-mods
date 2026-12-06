@@ -41,7 +41,7 @@ def _tail(path, limit):
 def _try_row(row):
     public = {key: row.get(key) for key in (
         'at', 'try', 'arm', 'score', 'reached', 'collected', 'survived', 'completed', 'cleared', 'total', 'falls', 'ticks', 'dogVariant', 'dog_cleared', 'dog_falls', 'dog_regrouped', 'biome', 'level',
-        'facingError', 'mobs', 'reason') if row.get(key) is not None}
+        'facingError', 'mobs', 'reason', 'trapped_share') if row.get(key) is not None}
     if conditions := row.get('start_conditions'):
         public['start_conditions'] = {key: conditions[key] for key in START_AXES if key in conditions}
     return public

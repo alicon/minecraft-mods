@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { canHopToward } from './expedition-unstuck.mjs';
+import { observeWalk } from './walk-progress.mjs';
 
 /** Connect to the disposable world's local path bridge. */
 export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
@@ -27,7 +28,7 @@ function safe(player) {
     && !player.threats?.some(threat => threat.distance <= 16);
 }
 
-/** Let Baritone try one blocked route, then return control to the ordinary mover. */
+/** Hand off a blocked route. Renew a native lease only when it made progress. */
 export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
   return async (args, walked) => {
@@ -46,21 +47,46 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
     const maxTicks = Math.min(360, 2 * args.maxTicks);
-    const deadline = performance.now() + 4000 + 125 * maxTicks;
+    const target = [x, y, z];
+    const route = new Set();
+    let position = stopped.position;
+    let startedAt = performance.now();
     let status;
-    try {
-      status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
-      record('path-started', { status, target: [x, y, z], reason: walked.reason });
-      while (status.state === 'pathing' && performance.now() < deadline) {
-        const observed = await action('observe');
-        if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
-        status = await bridge('/path_status', {});
-        if (status.state === 'pathing') await sleep(125);
+    for (;;) {
+      const deadline = performance.now() + 4000 + 125 * maxTicks;
+      let gained = false;
+      let stalled = false;
+      let best;
+      status = undefined;
+      try {
+        status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
+        record('path-started', { status, target, reason: walked.reason });
+        while (status.state === 'pathing' && performance.now() < deadline) {
+          const observed = await action('observe');
+          if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
+          const observedAt = performance.now();
+          const progress = observeWalk(route, position, { position: observed.position }, target,
+            observedAt, startedAt, false);
+          position = observed.position;
+          startedAt = observedAt;
+          if (progress?.goalProgress) {
+            gained ||= progress.goalProgress.gained;
+            best = progress.goalProgress.best;
+          }
+          if (progress?.trapped) {
+            stalled = true;
+            break;
+          }
+          status = await bridge('/path_status', {});
+          if (status.state === 'pathing') await sleep(125);
+        }
+      } finally {
+        if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
+        assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
+        record('path-terminal', { status, target });
       }
-    } finally {
-      if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
-      assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
-      record('path-terminal', { status, target: [x, y, z] });
+      if (status.state !== 'failed' || status.reason !== 'tick_timeout' || !gained || stalled) break;
+      record('path-lease-renewed', { target, best });
     }
     if (status.state !== 'arrived') return walked;
     const arrived = await action('observe');

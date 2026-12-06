@@ -19,8 +19,11 @@ CREATE TABLE IF NOT EXISTS run_postmortem (
     span_seconds REAL NOT NULL, dumb_seconds REAL NOT NULL, kinds TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS postmortem_finished ON run_postmortem(finished_at);
+CREATE TABLE IF NOT EXISTS run_trapped_movement (
+    report TEXT PRIMARY KEY, movement_seconds REAL NOT NULL, trapped_seconds REAL NOT NULL
+);
 """
-DOJO_DRILLS = {'idle': 'survive', 'cycle': 'walk', 'hollow-arrival': 'log'}
+DOJO_DRILLS = {'idle': 'survive', 'cycle': 'walk', 'hollow-arrival': 'log', 'trapped': 'walk'}
 
 
 def inspect_trial(trial, *, archive=False):
@@ -43,8 +46,11 @@ def inspect_trial(trial, *, archive=False):
             write_json(cached, data)
     if not data['span_seconds'] or trial.get('outcome') == 'fail-harness':
         return None
-    return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'],
-            'kinds': dict(Counter(item['kind'] for item in data['findings']))}
+    kinds = Counter(item['kind'] for item in data['findings'])
+    if data['trapped_episodes']:
+        kinds['trapped'] = len(data['trapped_episodes'])
+    return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'], 'kinds': dict(kinds),
+            **{key: data[key] for key in ('movement_seconds', 'trapped_seconds', 'trapped_share', 'watcher_takeovers')}}
 
 
 def record_trial(qa, revision, segment, trial, finished, *, private=False):
@@ -53,6 +59,7 @@ def record_trial(qa, revision, segment, trial, finished, *, private=False):
         if result is None:
             return
         trial['postmortem'] = result
+        trial['trapped_share'] = result['trapped_share']
         if not private:
             from kb import KNOWLEDGE_DATABASE, writer
             with writer(qa / KNOWLEDGE_DATABASE, timeout=1) as db:
@@ -68,6 +75,11 @@ def store(db, report, revision, host, segment, finished, metric):
                     span_seconds=excluded.span_seconds, dumb_seconds=excluded.dumb_seconds, kinds=excluded.kinds""",
                (str(report.resolve()), revision, host, segment, finished, metric['span_seconds'],
                 metric['dumb_seconds'], json.dumps(metric['kinds'], sort_keys=True)))
+    if 'movement_seconds' in metric:
+        db.execute("""INSERT INTO run_trapped_movement VALUES (?, ?, ?)
+                    ON CONFLICT(report) DO UPDATE SET movement_seconds=excluded.movement_seconds,
+                        trapped_seconds=excluded.trapped_seconds""",
+                   (str(report.resolve()), metric['movement_seconds'], metric['trapped_seconds']))
 
 
 def mac_campaign_receipts(qa, since):
@@ -111,7 +123,7 @@ def collect_recent(qa, since):
     existing = set()
     with suppress(sqlite3.OperationalError):
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
-            existing.update(report for report, in db.execute('SELECT report FROM run_postmortem'))
+            existing.update(report for report, in db.execute('SELECT report FROM run_trapped_movement'))
     records = {}
     for revision, segment, trial, finished in chain(mac_campaign_receipts(qa, since), bench_receipts(qa, since)):
         try:
@@ -132,6 +144,28 @@ def collect_recent(qa, since):
             for report, fields in records.items():
                 store(db, report, *fields)
     return len(records)
+
+
+def trapped_share_value(trial):
+    ratio = trial.get('trapped_share', (trial.get('postmortem') or {}).get('trapped_share'))
+    return ratio if type(ratio) in (int, float) and 0 <= ratio <= 1 else None
+
+
+def matched_trapped_shares(before, after):
+    """Summarize measured movement on exact matched starts."""
+    def identity(trial):
+        return tuple(trial.get(key) for key in ('fixture', 'seed', 'origin', 'fixture_sha256'))
+
+    left, right = ({identity(trial): trial for trial in side} for side in (before, after))
+    paired = [(trapped_share_value(left[key]), trapped_share_value(right[key]))
+              for key in left.keys() & right.keys()]
+    measured = [(a, b) for a, b in paired if a is not None and b is not None]
+    if measured:
+        count = len(measured)
+        expected = len(left.keys() | right.keys())
+        return {'pairs': count, 'expected': expected, 'complete': count == expected,
+                'base': fsum(row[0] for row in measured) / count,
+                'candidate': fsum(row[1] for row in measured) / count}
 
 
 def matched_rates(before, after):

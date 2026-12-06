@@ -43,6 +43,37 @@ def kinds(report):
 
 
 class PostmortemTests(unittest.TestCase):
+    def test_uninstrumented_walk_has_no_goal_trap_ratio(self):
+        rows = [{**go_to(t, (0, 64, 0), 0), 'elapsedMs': 1000} for t in (1, 5, 40, 41)]
+        self.assertIsNone(run(rows)['trapped_share'])
+
+    def test_goal_stall_covers_corridor_walks_without_charging_the_advances(self):
+        samples = [(1, 1, 0, True), (6, 1, 5000, False), (11, 1, 10000, False),
+                   (16, 1, 15000, False), (21, 1, 20000, False), (25, 2, 0, True)]
+        rows = [{'at': at(t), 'action': 'walk_goal_sample', 'route': 1, 'revision': revision,
+                 'elapsedMs': 1000, 'withoutProgressMs': age, 'gained': gained}
+                for t, revision, age, gained in samples]
+        result = run(rows)
+        self.assertEqual(result['movement_seconds'], 6)
+        self.assertEqual(result['trapped_seconds'], 4)
+        self.assertAlmostEqual(result['trapped_share'], 4 / 6, places=5)
+        self.assertEqual(len(result['trapped_episodes']), 1)
+
+    def test_gaining_distance_restarts_the_stall_clock(self):
+        samples = [(1, 1, 0, True), (18, 1, 17000, False), (19, 2, 0, True), (36, 2, 17000, False)]
+        rows = [{'at': at(t), 'action': 'walk_goal_sample', 'route': 1, 'revision': revision,
+                 'elapsedMs': 1000, 'withoutProgressMs': age, 'gained': gained}
+                for t, revision, age, gained in samples]
+        self.assertEqual(run(rows)['trapped_share'], 0)
+
+    def test_receipt_keeps_duration_and_best_distance_per_watcher_takeover(self):
+        result = {'id': 'drive-1', 'reason': 'no_progress', 'watcher_drive_seconds': 20,
+                  'watcher_progress': 0, 'goal_best_before': 14, 'goal_best_after': 14}
+        rows = [observe(0, 0),
+                {'at': at(20), 'action': 'watcher_wheel', 'state': 'resumed', **result},
+                {'at': at(25), 'action': 'watcher_wheel', 'state': 'resumed', 'seconds': 4}]
+        self.assertEqual(run(rows)['watcher_takeovers'], [result])
+
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:
             qa = Path(directory)

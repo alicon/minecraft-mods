@@ -203,8 +203,15 @@ def fleet_health(qa_home):
             rows = db.execute("""SELECT host, sum(dumb_seconds), sum(span_seconds), count(*)
                 FROM run_postmortem WHERE julianday(finished_at) >= julianday('now', '-1 hour')
                     AND (segment GLOB 'S[0-8]-*' OR segment='expedition') GROUP BY host""")
-            return [{'host': host, 'dumb_seconds_per_hour': round(3600 * dumb / span), 'runs': runs}
-                    for host, dumb, span, runs in rows if span]
+            health = {host: {'host': host, 'dumb_seconds_per_hour': round(3600 * dumb / span), 'runs': runs}
+                      for host, dumb, span, runs in rows if span}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_trapped_movement'").fetchone():
+                for host, trapped, movement in db.execute("""SELECT p.host, sum(t.trapped_seconds), sum(t.movement_seconds)
+                       FROM run_postmortem p JOIN run_trapped_movement t USING(report)
+                       WHERE julianday(p.finished_at) >= julianday('now', '-1 hour') GROUP BY p.host"""):
+                    if movement:
+                        health.setdefault(host, {'host': host})['trapped_share'] = trapped / movement
+            return list(health.values())
     except sqlite3.Error:
         return []
 

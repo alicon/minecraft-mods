@@ -5,6 +5,7 @@ import { fireAtTarget } from './expedition-target-reach.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
+import { movingWalkGoal, walkTowardGoal } from './walk-progress.mjs';
 
 const ROD = 'minecraft:blaze_rod';
 const POWDER = 'minecraft:blaze_powder';
@@ -118,6 +119,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   const visited = [];
   const rejected = new Set();
   const trail = [exit.landing];
+  let fortressGoal = first;
   let nextMeal = 0;
   let blocked = 0;
   let regroupChecks = 0;
@@ -155,6 +157,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const meal = FOOD.find(item => hasItem(stock, item));
     if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
     const fortress = await observedFortress(action, here);
+    fortressGoal ??= fortress;
     if (fortress && distance(fortress, here) <= 17) {
       const ground = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });
       const shelter = ground && nearestCover(ground.cells, here);
@@ -164,8 +167,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
-    if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected)) blocked = 0;
+    if (await stepOut(action, player, visited, fortress ?? fortressGoal ?? (scentLead ? lastDogPosition : undefined),
+      undefined, rejected, undefined, undefined, 90,
+      { guardProgress: true, finalGoal: fortressGoal ?? (scentLead ? movingWalkGoal(dog) : undefined) })) blocked = 0;
     else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
@@ -214,7 +218,7 @@ export async function careForFortressCompanion(action, uuid, shelter) {
 
 export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScent = async () => false) {
   if (rods(await action('get_inventory')) >= wanted) return;
-  const { shelter, trail } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
+  const { shelter, trail, fortress: fortressGoal } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
   const { mat, dog: shelteredDog } = await parkCompanion(action, uuid, exit.opening, shelter);
   const visited = [];
   const rejected = new Set();
@@ -239,7 +243,8 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
     const drop = drops?.entities.find(entity => entity.item?.id === ROD && Math.abs(entity.pos[1] - here[1]) <= 2);
     if (drop?.distance <= 6) {
       if (await clearOfPiglins(action, drop.pos)) {
-        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 });
+        await walkTowardGoal(action, { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 },
+          rejected, player.position, movingWalkGoal(drop));
         if (rods(await action('get_inventory')) > rods(stock)) continue;
       }
     }
@@ -266,9 +271,12 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
     const awayFromCamp = distance(here, shelter);
     if (awayFromCamp > 36 && !blaze) break;
     const scout = await action('observe');
-    const target = drop?.pos ?? blaze?.pos ?? fortress;
+    const contact = drop ?? blaze;
+    const target = contact?.pos ?? fortress ?? fortressGoal;
     const onward = target && !await clearOfPiglins(action, target) ? shelter : target;
-    await stepOut(action, scout, visited, onward, undefined, rejected);
+    const finalGoal = onward === shelter ? shelter : movingWalkGoal(contact) ?? fortressGoal ?? onward;
+    await stepOut(action, scout, visited, onward, undefined, rejected, undefined, undefined, 90,
+      { guardProgress: true, finalGoal });
   }
   await returnToShelter(action, shelter);
   await careForFortressCompanion(action, uuid, shelter);
