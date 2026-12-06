@@ -128,7 +128,8 @@
         "log shortage",
         "tree"
       ],
-      "arena": "log"
+      "arena": "log",
+      "production_control": { "routine": "harvestReachableLog", "params": {} }
     },
     "reach-log": {
       "title": "Reach a log",
@@ -139,7 +140,8 @@
         "log shortage",
         "tree"
       ],
-      "arena": "lesson"
+      "arena": "lesson",
+      "production_control": { "routine": "approachHarvestLog", "params": { "logRoute": "harvest" } }
     },
     "tree": {
       "title": "Fell a whole tree",

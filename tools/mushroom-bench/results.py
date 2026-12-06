@@ -4,7 +4,7 @@ from collections import Counter
 from itertools import chain
 import json
 from pathlib import Path
-from math import comb, sqrt
+from math import comb, isfinite, sqrt
 import re
 
 from idle_score import idle_score
@@ -58,16 +58,39 @@ def record_chat_condition(result, requested):
     return {**result, 'outcome': 'fail-harness', 'category': 'Native launcher set a different chat condition'}
 
 
+def native_combat_damage(report):
+    lines = read_log(report, 'combat-damage.jsonl').splitlines()
+    if not lines:
+        return {}
+    totals = dict.fromkeys(('damage_dealt', 'damage_taken_from_mobs'), 0.0)
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return {}
+        if not isinstance(record, dict):
+            return {}
+        for name in totals:
+            amount = record.get(name)
+            if type(amount) not in (int, float) or not isfinite(amount) or amount < 0:
+                return {}
+            totals[name] += amount
+    return totals
+
+
 def native_scenario_score(report, stage):
     key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition',
            'forest-fire': 'forest_fire', 'deep-dive': 'deep_dive'}.get(stage)
+    metrics = native_combat_damage(report)
     if not key:
-        return {}
+        return metrics
     try:
         score = json.loads(read_log(report, f'{stage}-native.json'))
     except ValueError:
-        return {}
-    return {key: score} if isinstance(score, dict) else {}
+        return metrics
+    if isinstance(score, dict):
+        metrics[key] = score
+    return metrics
 
 
 def deep_dive_failure(report):

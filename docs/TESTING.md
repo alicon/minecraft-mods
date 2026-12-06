@@ -72,6 +72,13 @@ generated fortress and a prepared roofed approach. The test checks that seated
 Mushroom stays quiet, the client sees the scent notice after he starts
 following, and the same living dog advances toward the fortress under the roof.
 
+Prefix the Java command with `MUSHROOM_EXPEDITION_PORTAL_ROOM_SCENT_ONLY=1`
+to exercise a generated stronghold and its End portal room on the public
+`ljeYBC` seed. The fixture checks that the portal room scent stays quiet while
+Mushroom is sitting or his owner is far away, the client sees his follow
+prompt, and the same living dog reaches the real portal room. It checks for the
+arrival message after his owner catches up inside.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
@@ -715,6 +722,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-pressure.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-air-ascent.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-target-reach.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -1019,6 +1027,10 @@ Set `MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY=1` with the same stage and the
 patched bridge to test a skeleton inside melee reach behind a solid wall.
 Mining must succeed with the wall in place. Once the fixture removes the
 wall, the same skeleton must interrupt mining.
+Set `MUSHROOM_EXPEDITION_DEFENSE_RANGED=1` to spawn a visible archer nine
+blocks away after the reflex is armed. The player keeps issuing short
+movement requests while the native reflex fights or gets out of sight.
+The verifier requires resolution within 200 ticks with more than ten health.
 Set `MUSHROOM_EXPEDITION_DEFENSE_DISTANT=1` to stage a stationary zombie
 fourteen blocks from the player and near Mushroom, who starts at nine
 health without a recent hit. The first interrupt must move toward the zombie. The native

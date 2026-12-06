@@ -30,6 +30,10 @@ final class ExpeditionCompanionClientScenario {
 			ExpeditionReflexCoverClientScenario.runCreeperEvade(context, server, ownerId, status);
 			return;
 		}
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_RANGED"))) {
+			ExpeditionReflexCoverClientScenario.runRanged(context, server, ownerId, status);
+			return;
+		}
 		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY"))) {
 			ExpeditionReflexCoverClientScenario.run(context, server, ownerId, status);
 			return;

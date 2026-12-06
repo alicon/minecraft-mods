@@ -42,6 +42,8 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 				trailWarning(context);
 			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_FORTRESS_SCENT_ONLY"))) {
 				ExpeditionFortressScentClientScenario.verify(context);
+			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_PORTAL_ROOM_SCENT_ONLY"))) {
+				ExpeditionPortalRoomScentClientScenario.verify(context);
 			} else {
 				travelAndReopen(context);
 			}

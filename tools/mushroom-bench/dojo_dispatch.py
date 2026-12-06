@@ -5,6 +5,7 @@ from math import isfinite
 from pathlib import Path
 
 from bet_queue import register, rejection_reason
+from dojo_transfer import uses_production_control
 from file_violations import filing_lock, reconcile
 from fixture_adapters import prepared_comparison
 from fixtures import K, read_json, sha256
@@ -15,10 +16,16 @@ from ladders import load_roster, require_prepared_route, roster_manifest
 # Two outcomes in a full rung cohort is a meaningful minimum on the dojo's 0–100 scale.
 MIN_GAIN = 200 / K
 TRAVERSAL = {'walk', 'parkour', 'climb', 'ledge', 'hole', 'gap', 'safe-descent', 'tunnel'}
-RESOURCES = {'log', 'reach-log', 'nearest-tree', 'tree', 'vein', 'strip-branch', 'stone-tools', 'smelt'}
+WOOD_GATHERING = {'log', 'reach-log', 'nearest-tree', 'tree'}
 TRANSFER_TARGETS = {
     **dict.fromkeys(TRAVERSAL, ('find-exposed-iron', 'reach-portal-room')),
-    **dict.fromkeys(RESOURCES, ('find-exposed-iron',)),
+    **dict.fromkeys(WOOD_GATHERING, ('gather-wood',)),
+    'vein': ('mine-three-iron',),
+    'stone-tools': ('craft-wooden-pickaxe', 'mine-cobblestone', 'craft-stone-pickaxe'),
+    'smelt': ('iron-smelt',),
+}
+TRANSFER_FIXTURE_VARIANTS = {
+    ('reach-log', 'logRoute', 'dig'): frozenset({'leaf-obstruction', 'dojo-leaf-obstruction'}),
 }
 
 
@@ -52,9 +59,12 @@ def qualifying_receipts(home, lane, pin):
             if (row['base'], row['lane'], row['id']) != (pin, lane, path.stem):
                 continue
             gain = summary['meanDiff']
-            if (summary['drill'] not in TRANSFER_TARGETS or summary['complete'] is not True
+            drill = summary['drill']
+            if (drill not in TRANSFER_TARGETS or summary['complete'] is not True
                     or summary['n'] < 20 or not isfinite(gain) or gain < MIN_GAIN
                     or summary['ci95'][0] <= 0 or not 0 <= summary['p'] < 0.05):
+                continue
+            if not uses_production_control(drill, summary.get('production_control'), summary.get('production')):
                 continue
             report = Path(row['report']) / 'dojo-tuning.json'
             if sha256(report) != row['sha256'] or read_json(report)['confirmations'] != [summary]:
@@ -62,6 +72,23 @@ def qualifying_receipts(home, lane, pin):
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             continue
         yield row
+
+
+def covers_approach(ladder, rung, drill, differences):
+    required = [TRANSFER_FIXTURE_VARIANTS[drill, key, value] for key, value in differences.items()
+                if isinstance(value, str) and (drill, key, value) in TRANSFER_FIXTURE_VARIANTS]
+    if not required:
+        return True
+    starts = ladder.starts.get(rung, ())
+    if not starts:
+        return False
+    try:
+        # Keep the claim on a public cohort that repeatedly exercises the proposed mechanism.
+        variants = [read_json(fixture / 'restore.json').get('fixture_variant') for _, _, fixture in starts if fixture]
+    except (OSError, ValueError, TypeError):
+        return False
+    return all(2 * sum(isinstance(variant, str) and variant in eligible for variant in variants) >= len(starts)
+               for eligible in required)
 
 
 def proposal(home, lane, pin, version, core, db):
@@ -84,7 +111,7 @@ def proposal(home, lane, pin, version, core, db):
         if not differences:
             continue
         scopes = [(rung, ladder) for ladder in ladders for rung in TRANSFER_TARGETS[drill]
-                  if rung in ladder.definitions]
+                  if rung in ladder.definitions and covers_approach(ladder, rung, drill, differences)]
         if not scopes:
             continue
         target, ladder = min(scopes, key=lambda item: (

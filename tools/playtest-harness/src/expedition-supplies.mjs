@@ -33,6 +33,8 @@ import {
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
+import { createCompanionTether } from './expedition-companion-tether.mjs';
+import { createScentFollower, isFollowingScent } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -83,9 +85,11 @@ assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS 
 const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
 const defenseCreeperEvade = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE === '1';
+const defenseRanged = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+  && process.env.MUSHROOM_EXPEDITION_DEFENSE_RANGED === '1';
 const defenseVisibility = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY === '1';
-const blockedStrike = !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+const blockedStrike = !defenseCreeperEvade && !defenseRanged && !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_BLOCKER === '1';
 const startingStatus = blockedStrike ? 'defense-config' : 'ready';
 let nativeStatus = await readFile(statusFile, 'utf8');
@@ -175,7 +179,11 @@ const avatarSkillContext = new AsyncLocalStorage();
 let actionCalls = 0;
 let avatarSkillBoundary;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath, {
+    pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
+      && companionTether.pausePath(player, companion),
+    afterPause: player => companionTether.beforeTravel(player, companion),
+  })
   : null;
 recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
 let recoveringWalk = false;
@@ -191,6 +199,34 @@ let campaignSavedAt = 0;
 let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
+let lastRulesTravelObservation;
+const companionTether = createCompanionTether(
+  (name, args) => playerAction(name, args),
+  (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
+  recordPath,
+);
+let scentTravelMs = 0;
+let scentProgress = 0;
+const followScent = createScentFollower({
+  action: (name, args) => playerAction(name, args),
+  advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
+    target === 'structure.mushroom_yorkie.stronghold_portal_room' ? 'stronghold'
+      : player.dimension === 'minecraft:overworld' ? 'surface' : undefined,
+    rejected, undefined, undefined, 28, { stayNear }),
+  readNotice: async () => {
+    const [at, target] = (await readNotice('scent-follow-notice')).split('\n');
+    return { at: Number(at), target: target || undefined };
+  },
+  report: (name, evidence) => {
+    if (evidence.state === 'finished') {
+      scentTravelMs += evidence.elapsedMs;
+      scentProgress += evidence.progressBlocks;
+    }
+    recordPath(name, evidence);
+  },
+});
+action.scentTravelMs = () => scentTravelMs;
+action.scentProgress = () => scentProgress;
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -331,7 +367,14 @@ async function action(name, args = {}) {
 }
 
 async function runAction(name, args = {}) {
+  const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
+    && (name === 'go_to' || name === 'move');
+  if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (rulesTravel) {
+    await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
+    lastRulesTravelObservation = lastPlayer;
+  }
   let result = await playerAction(name, args);
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
@@ -349,6 +392,9 @@ async function runAction(name, args = {}) {
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
+  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore() && !practicingCampRecall) {
+    result = await followScent(result, companion);
+  }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
@@ -457,7 +503,8 @@ async function sendPlayerAction(name, args = {}) {
         observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: name,
+      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args, observation,
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
@@ -578,6 +625,7 @@ try {
   }
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (defenseCreeperEvade) await runCreeperEvade();
+  else if (defenseRanged) await runDefenseRanged(start);
   else if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
@@ -1165,6 +1213,21 @@ async function runCreeperEvade() {
     await setTimeout(125);
   }
   throw new Error('The native game did not verify a safe creeper evade');
+}
+
+async function runDefenseRanged(start) {
+  const reflexes = await action('set_reflexes', { autoDefend: true, chargeRanged: true });
+  assert.ok(reflexes?.autoDefend && reflexes.chargeRanged, 'Ranged reflexes did not arm');
+  const { x, y, z } = start.position;
+  const waypoints = [z - 2, z + 2].map(next => [Math.floor(x), Math.floor(y), Math.floor(next)]);
+  const proof = join(dirname(statusFile), 'ranged-combat-proof');
+  await reportStatus('ranged-armed');
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (await readFile(proof, 'utf8').catch(() => '')) return;
+    await action('go_to', { pos: waypoints[attempt % waypoints.length], maxTicks: 4, stopDistance: 0.3 });
+    await setTimeout(100);
+  }
+  throw new Error('The native ranged response did not resolve');
 }
 
 async function runDefenseVisibility() {
@@ -2757,12 +2820,15 @@ async function readScentNotice(kind) {
   return age >= 0 && age <= 20_000;
 }
 
-async function readNoticeTime(name) {
-  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
+async function readNotice(name) {
+  return readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  return Number(timestamp);
+}
+
+async function readNoticeTime(name) {
+  return Number(await readNotice(name));
 }
 
 async function awaitNativeProof(file, expected, failure) {
