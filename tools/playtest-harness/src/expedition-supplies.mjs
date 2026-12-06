@@ -385,8 +385,8 @@ async function recoverRulesWalk(args, result, options) {
 }
 
 if (recoverBlockedWalk) {
-  action.recoverSurveyedRoute = pos => recoverRulesWalk({ pos, stopDistance: 0.3, maxTicks: 125 },
-    { arrived: false }, { surveyedGoal: true });
+  action.recoverSurveyedRoute = (pos, canContinue) => recoverRulesWalk({ pos, stopDistance: 0.3, maxTicks: 125 },
+    { arrived: false }, { surveyedGoal: true, canContinue });
 }
 action.idleCompanion = () => companion;
 action.idleObserve = idleHands.observe;

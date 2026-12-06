@@ -32,7 +32,7 @@ function safe(player) {
 /** Hand off a blocked route. Renew a native lease only when it made progress. */
 export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
-  return async (args, walked, { surveyedGoal = false } = {}) => {
+  return async (args, walked, { surveyedGoal = false, canContinue } = {}) => {
     if (!surveyedGoal) {
       const obstructionMaterial = /\bblocked by (minecraft:[a-z0-9_]+) at /.exec(walked?.reason ?? '')?.[1];
       if (!canHopToward(walked) || !(ROCK_OR_SOIL.test(obstructionMaterial) || STRONGHOLD_MASONRY.test(obstructionMaterial))) return walked;
@@ -42,6 +42,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
     const reason = surveyedGoal ? 'surveyed route goal' : walked.reason;
     const player = await action('observe');
     if (!safe(player) || !player.onGround) return walked;
+    if (canContinue && !await canContinue(player)) return { ...walked, interrupted: true };
     const [x, y, z] = args.pos.map(Math.floor);
     const from = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     const obstruction = `${from}:${x},${y},${z}:${reason}`;
@@ -81,6 +82,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
             gained ||= progress.goalProgress.gained;
             best = progress.goalProgress.best;
           }
+          if (canContinue && !await canContinue(observed)) return { ...walked, interrupted: true, advanced: gained };
           if (progress?.trapped) {
             stalled = true;
             break;

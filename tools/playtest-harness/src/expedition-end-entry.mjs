@@ -20,6 +20,7 @@ const RING = SIDES.flatMap(([dx, dz]) => [-1, 0, 1].map(offset => [2 * dx + offs
 const INTERIOR = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]));
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const COMPANION_ROUTE_RANGE = 16;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const distance = (pos, player) => Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
@@ -293,7 +294,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       nextCare = player.gameTime + 240;
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      if (!dog || dog.distance > 16) {
+      if (!dog || dog.distance > COMPANION_ROUTE_RANGE) {
         lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
         continue;
       }
@@ -445,8 +446,23 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
         && !triedSurveyedRoutes.has(`${here[1]}:${pos[1]}`))
       .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
     if (surveyedGoal) {
-      triedSurveyedRoutes.add(`${here[1]}:${surveyedGoal[1]}`);
-      await action.recoverSurveyedRoute(surveyedGoal);
+      const route = `${here[1]}:${surveyedGoal[1]}`;
+      triedSurveyedRoutes.add(route);
+      let nextCompanionSample = 0;
+      const result = await action.recoverSurveyedRoute(surveyedGoal, async ({ gameTime }) => {
+        if (gameTime < nextCompanionSample) return true;
+        nextCompanionSample = gameTime + 10;
+        const dogs = await action('get_entities', { type: DOG, radius: 24 });
+        const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+        if (dog) lastDog = dog.pos;
+        return dog?.health > 8 && dog.distance <= COMPANION_ROUTE_RANGE;
+      });
+      if (result?.interrupted) {
+        nextCare = 0;
+        // Resume after regrouping if the lease advanced or never took control.
+        if (result.advanced !== false) triedSurveyedRoutes.delete(route);
+        await report('portal_route_regroup', { toward: surveyedGoal, advanced: result.advanced ?? false });
+      }
       // Even a failed lease can change the player position or open a route.
       continue;
     }
