@@ -328,9 +328,10 @@ test('stronghold recovery selects a supported stair toward an aligned goal below
   const landing = [1, 21, 0];
   const floor = [1, 20, 0];
   const cell = ([x, y, z], b = stone) => ({ x, y, z, b });
-  for (const condition of ['stone', 'lava', 'unsupported']) {
+  for (const condition of ['stone', 'lava', 'unsupported', 'only-uphill']) {
     const cells = [cell([0, 21, 0]), ...[21, 22, 23].map(y => cell([1, y, 0]))];
-    if (condition !== 'unsupported') cells.push(cell(floor));
+    if (condition === 'stone' || condition === 'lava') cells.push(cell(floor));
+    if (condition === 'only-uphill') cells.push(cell([0, 22, 1]));
     if (condition === 'lava') cells.push(cell([2, 21, 0], 'minecraft:lava'));
     let position = { x: 0.5, y: 22, z: 0.5 };
     let aimed;
