@@ -12,12 +12,14 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -36,6 +38,10 @@ final class ExpeditionBaritoneBridgeScenario {
 
 	void run(TestSingleplayerContext world) {
 		String mode = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_BARITONE_HEADING_PROBE", "default");
+		if ("follow".equals(mode)) {
+			verifyMovingFollowOnIce(world);
+			return;
+		}
 		boolean freeLook = switch (mode) {
 			case "silent", "default" -> true;
 			case "visible" -> false;
@@ -48,6 +54,63 @@ final class ExpeditionBaritoneBridgeScenario {
 		} finally {
 			context.runOnClient(client -> ExpeditionBaritoneClientGameTest.setFreeLook(previous));
 		}
+	}
+
+	private void verifyMovingFollowOnIce(TestSingleplayerContext world) {
+		var ownerId = context.computeOnClient(client -> client.player.getUUID());
+		BlockPos start = context.computeOnClient(client -> client.player.blockPosition().above(10));
+		var dog = world.getServer().computeOnServer(server -> {
+			var owner = server.getPlayerList().getPlayer(ownerId);
+			var level = owner.level();
+			for (int x = -2; x <= 22; x++) {
+				for (int z = -3; z <= 3; z++) {
+					level.setBlockAndUpdate(start.offset(x, -1, z), Blocks.PACKED_ICE.defaultBlockState());
+					level.setBlockAndUpdate(start.offset(x, 0, z), Blocks.AIR.defaultBlockState());
+					level.setBlockAndUpdate(start.offset(x, 1, z), Blocks.AIR.defaultBlockState());
+				}
+			}
+			var lead = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
+			lead.claimFor(owner);
+			lead.setNoAi(true);
+			Vec3 target = Vec3.atBottomCenterOf(start.east(4));
+			lead.setPos(target.x, target.y, target.z);
+			level.addFreshEntity(lead);
+			Vec3 spawn = Vec3.atBottomCenterOf(start);
+			owner.teleportTo(spawn.x, spawn.y, spawn.z);
+			return lead;
+		});
+		context.waitTicks(10);
+		var request = payload();
+		request.addProperty("uuid", dog.getUUID().toString());
+		request.addProperty("radius", 3);
+		requireState(post("/follow_entity", request, 200), "pathing", "accepted");
+		double widestGap = 0;
+		try {
+			for (int distance = 4; distance <= 12; distance += 2) {
+				Vec3 target = Vec3.atBottomCenterOf(start.east(distance));
+				world.getServer().runOnServer(server -> dog.teleportTo(target.x, target.y, target.z));
+				boolean reached = false;
+				for (int ticks = 0; ticks < 50; ticks += 2) {
+					context.waitTicks(2);
+					Vec3 player = context.computeOnClient(client -> client.player.position());
+					double gap = player.distanceTo(target);
+					widestGap = Math.max(widestGap, gap);
+					if (gap <= 3.5) {
+						reached = true;
+						break;
+					}
+				}
+				if (!reached) throw new AssertionError("Moving UUID did not regain the follow radius at " + target
+						+ ": " + call("/path_status"));
+			}
+		} finally {
+			var stopped = call("/follow_stop");
+			requireState(stopped, "idle", "cancelled");
+			if (stopped.get("inputsHeld").getAsBoolean()) throw new AssertionError("Follow left movement held");
+		}
+		if (widestGap > 6.0) throw new AssertionError("Mushroom got more than six blocks ahead: " + widestGap);
+		System.out.println("Expedition Baritone follow smoke passed | packed ice | moving Mushroom UUID | widest gap "
+				+ widestGap + " | movement released");
 	}
 
 	private void runRouteAndQuarry(TestSingleplayerContext world, String headingMode) {

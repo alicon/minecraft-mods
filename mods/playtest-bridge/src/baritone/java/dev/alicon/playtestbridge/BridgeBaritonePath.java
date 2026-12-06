@@ -89,12 +89,18 @@ public final class BridgeBaritonePath implements Runnable {
 					resultLevel = client.level;
 				}
 				boolean startsJob = switch (request.action()) {
-					case PATH, MINE -> {
+					case PATH, MINE, FOLLOW -> {
 						start(request);
 						yield true;
 					}
 					case CANCEL -> {
 						if (active != null) finish("idle", "cancelled");
+						yield false;
+					}
+					case FOLLOW_STOP -> {
+						if (active != null && active.request().action() == BridgePathRequest.Action.FOLLOW) {
+							finish("idle", "cancelled");
+						}
 						yield false;
 					}
 					case STATUS -> false;
@@ -114,8 +120,12 @@ public final class BridgeBaritonePath implements Runnable {
 		if (client.player.isDeadOrDying()) throw new IllegalStateException("path commands require a living player");
 		IBaritone baritone = BaritoneAPI.getProvider().getPrimaryBaritone();
 		LocalPlayer player = client.player;
-		Work work = request.action() == BridgePathRequest.Action.PATH
-				? pathWork(baritone, player, request.position()) : mineWork(baritone, player, request);
+		Work work = switch (request.action()) {
+			case PATH -> pathWork(baritone, player, request.position());
+			case MINE -> mineWork(baritone, player, request);
+			case FOLLOW -> followWork(baritone, request);
+			default -> throw new IllegalArgumentException("request does not start a path");
+		};
 		active = new Job(baritone, player, request, work);
 		ticks = 0;
 		pickupDeadline = -1;
@@ -138,6 +148,12 @@ public final class BridgeBaritonePath implements Runnable {
 		var process = baritone.getCustomGoalProcess();
 		var goal = new GoalBlock(position);
 		return new Work(() -> process.setGoalAndPath(goal), () -> goal.isInGoal(player.blockPosition()), process::isActive);
+	}
+
+	private Work followWork(IBaritone baritone, BridgePathRequest request) {
+		var process = baritone.getFollowProcess();
+		return new Work(() -> process.follow(entity -> entity.getUUID().equals(request.target())),
+				() -> false, process::isActive);
 	}
 
 	private Work mineWork(IBaritone baritone, LocalPlayer player, BridgePathRequest request) {
@@ -210,6 +226,7 @@ public final class BridgeBaritonePath implements Runnable {
 	private void releaseBaritone(Job job) {
 		if (job == null || settings == null) return;
 		try {
+			if (job.request().action() == BridgePathRequest.Action.FOLLOW) job.baritone().getFollowProcess().cancel();
 			job.baritone().getPathingBehavior().forceCancel();
 		} finally {
 			try {
@@ -247,12 +264,13 @@ public final class BridgeBaritonePath implements Runnable {
 
 	private record SettingsSnapshot(boolean allowBreak, List<Block> allowBreakAnyway, boolean allowPlace,
 			boolean allowSprint, boolean chatDebug, boolean freeLook, boolean smoothLook, int smoothLookTicks,
-			Consumer<Component> logger) {
+			int followRadius, double followOffset, Consumer<Component> logger) {
 		static SettingsSnapshot apply(BridgePathRequest request) {
 			Settings config = BaritoneAPI.getSettings();
 			var prior = new SettingsSnapshot(config.allowBreak.value, config.allowBreakAnyway.value,
 					config.allowPlace.value, config.allowSprint.value, config.chatDebug.value, config.freeLook.value,
-					config.smoothLook.value, config.smoothLookTicks.value, config.logger.value);
+					config.smoothLook.value, config.smoothLookTicks.value, config.followRadius.value,
+						config.followOffsetDistance.value, config.logger.value);
 			config.allowBreak.value = request.allowBreak();
 			config.allowBreakAnyway.value = List.of();
 			config.allowPlace.value = request.allowPlace();
@@ -261,6 +279,10 @@ public final class BridgeBaritonePath implements Runnable {
 			config.freeLook.value = PATH_FREE_LOOK;
 			config.smoothLook.value = true;
 			config.smoothLookTicks.value = 6;
+			if (request.action() == BridgePathRequest.Action.FOLLOW) {
+				config.followRadius.value = request.radius();
+				config.followOffsetDistance.value = 0.0;
+			}
 			config.logger.value = message -> PlaytestBridge.LOGGER.info("Expedition pathfinder: {}", message.getString());
 			return prior;
 		}
@@ -275,6 +297,8 @@ public final class BridgeBaritonePath implements Runnable {
 			config.freeLook.value = freeLook;
 			config.smoothLook.value = smoothLook;
 			config.smoothLookTicks.value = smoothLookTicks;
+			config.followRadius.value = followRadius;
+			config.followOffsetDistance.value = followOffset;
 			config.logger.value = logger;
 		}
 	}

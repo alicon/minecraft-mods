@@ -4224,6 +4224,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let nextShieldAttempt = -Infinity;
   let triedRest = false;
   let triedRecallFood = false;
+  let triedMovingFollow = false;
   let lastCompanionFooting;
   let swimmingDuringRegroup = false;
   const shoreWaits = [];
@@ -4324,6 +4325,16 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           continue;
         }
       }
+    }
+    if (!triedMovingFollow && action.followMovingCompanion && nearbyFooting !== true
+        && safeCompanionWait(player) && dog?.health >= 9 && dog.sitting === false
+        && dog.sleeping === false && !dog.recentlyHurt && dog.distance >= 3 && dog.distance <= 24) {
+      triedMovingFollow = true;
+      await action.followMovingCompanion(uuid, player, async () => {
+        const target = await findDog();
+        return target?.health >= 9 && !target.sitting && !target.sleeping && !target.recentlyHurt ? target.pos : undefined;
+      }, { radius: confirmRetreat ? 2 : 3 });
+      continue;
     }
     if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14

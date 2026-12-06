@@ -6,7 +6,7 @@ import { createIdleController, waitForIdleReply } from './expedition-idle-contro
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
-import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
+import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -181,13 +181,24 @@ const runAvatarSkill = watchRun ? await openSkillMailbox(dirname(statusFile), re
 const avatarSkillContext = new AsyncLocalStorage();
 let actionCalls = 0;
 let avatarSkillBoundary;
-const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath, {
+const walkBridge = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
+  ? baritoneClient('Codex Expedition Survival') : null;
+const recoverBlockedWalk = walkBridge
+  ? blockedWalkRecovery((name, args) => playerAction(name, args), walkBridge, recordPath, {
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
   })
   : null;
+const followMoving = walkBridge ? async (uuid, player, sampleTarget, options) => {
+  const wasRecovering = recoveringWalk;
+  recoveringWalk = true;
+  try {
+    return await followMovingEntity(playerAction, walkBridge, recordPath, uuid, player, sampleTarget, options);
+  } finally {
+    recoveringWalk = wasRecovering;
+  }
+} : null;
 recordPath('path-profile', { walkDriver: recoverBlockedWalk ? 'baritone-on-blockage' : 'rules' });
 let recoveringWalk = false;
 let lastScentSample = -Infinity;
@@ -211,6 +222,7 @@ const companionTether = createCompanionTether(
 let scentTravelMs = 0;
 let scentProgress = 0;
 const followScent = createScentFollower({
+  followMoving,
   action: (name, args) => playerAction(name, args),
   advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
     target === 'structure.mushroom_yorkie.stronghold_portal_room' ? 'stronghold'
@@ -430,6 +442,7 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.followMovingCompanion = followMoving;
 action.idleCompanion = () => companion;
 action.idleObserve = idleHands.observe;
 action.idleRestart = idleHands.restart;
