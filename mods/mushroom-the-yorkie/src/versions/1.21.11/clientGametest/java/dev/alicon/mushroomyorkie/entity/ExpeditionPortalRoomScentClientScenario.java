@@ -37,7 +37,10 @@ final class ExpeditionPortalRoomScentClientScenario {
 			if (!overlay || !(message.getContents() instanceof TranslatableContents notice)) return;
 			boolean identifiesRoom = Arrays.stream(notice.getArgs()).anyMatch(arg -> arg instanceof Component subject
 					&& subject.getContents() instanceof TranslatableContents name && name.getKey().equals(ROOM_NAME));
-			if (identifiesRoom && notice.getKey().equals("message.mushroom_yorkie.scent_start")) started.set(true);
+			if (notice.getKey().equals("message.mushroom_yorkie.scent_start")) {
+				System.out.println("Portal scent smoke saw start: " + message.getString());
+				if (identifiesRoom) started.set(true);
+			}
 			if (started.get() && (notice.getKey().equals("message.mushroom_yorkie.scent_follow")
 					|| notice.getKey().equals("message.mushroom_yorkie.scent_waiting"))) following.set(true);
 			if (identifiesRoom && notice.getKey().equals("message.mushroom_yorkie.scent_arrived")) arrived.set(true);
@@ -50,6 +53,8 @@ final class ExpeditionPortalRoomScentClientScenario {
 			var fixture = server.computeOnServer(minecraft -> {
 				var level = minecraft.overworld();
 				level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+				level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
+				level.setDayTime(6_000);
 				var center = new ChunkPos(RING);
 				for (int dx = -1; dx <= 1; dx++) {
 					for (int dz = -1; dz <= 1; dz++) level.getChunk(center.x + dx, center.z + dz);
@@ -114,17 +119,34 @@ final class ExpeditionPortalRoomScentClientScenario {
 				// While the owner stood on the surface, vanilla follow-owner may have teleported Mushroom up to him.
 				// Bring him back to the corridor too, so the lead starts where the room is in scent range.
 				var dog = (MushroomYorkieEntity) level.getEntity(fixture.dogId());
-				dog.setPos(start);
+				dog.snapTo(start.x, start.y, start.z, dog.getYRot(), dog.getXRot());
+				dog.setDeltaMovement(Vec3.ZERO);
+				dog.setOrderedToSit(true);
+				dog.setInSittingPose(true);
 				dog.getNavigation().stop();
 				dog.setOnGround(true);
 			});
 
+			// The away phase can start another scent after vanilla teleports the dog. Give
+			// that goal a server tick to stop before testing a new lead in the corridor.
+			context.waitTicks(5);
+			server.runOnServer(minecraft -> {
+				var dog = (MushroomYorkieEntity) minecraft.overworld().getEntity(fixture.dogId());
+				dog.setOrderedToSit(false);
+				dog.setInSittingPose(false);
+			});
 			for (int tick = 0; tick < 240 && !following.get(); tick++) context.waitTick();
 			if (!following.get()) {
 				String dogState = server.computeOnServer(minecraft -> {
 					var level = minecraft.overworld();
 					var dog = (MushroomYorkieEntity) level.getEntity(fixture.dogId());
-					return dog == null ? "dog missing" : "position=" + dog.blockPosition() + " health=" + dog.getHealth()
+					var owner = minecraft.getPlayerList().getPlayers().getFirst();
+					return dog == null ? "dog missing" : "position=" + dog.blockPosition()
+							+ " expectedStart=" + fixture.begin() + " entrance=" + fixture.room().pos()
+							+ " owner=" + owner.blockPosition() + " ownerDistance=" + dog.distanceTo(owner)
+							+ " roomEnabled=" + MushroomTheYorkie.structureScentConfig().targets().contains("stronghold_portal_room")
+							+ " notices=" + MushroomTheYorkie.structureScentConfig().messages()
+							+ " dayTime=" + level.getDayTime() + " health=" + dog.getHealth()
 							+ " sitting=" + dog.isOrderedToSit() + " hasRoom="
 							+ StructureScentLocator.findPortalRoom(level, dog.blockPosition()).isPresent()
 							+ " eligible=" + StructureScentEligibility.canSniff(level, dog, MushroomTheYorkie.structureScentConfig());
