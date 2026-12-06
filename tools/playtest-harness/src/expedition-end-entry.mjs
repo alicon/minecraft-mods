@@ -7,7 +7,7 @@ import {
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
-import { observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
+import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
 const PORTAL = 'minecraft:end_portal';
@@ -302,6 +302,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   const tried = new Set();
   let lastDog;
   let nextCare = 0;
+  let creditedScent = action.scentProgress?.() ?? 0;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -378,6 +379,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     const movementGoals = goals ?? (scoutTarget && [scoutTarget]);
     setWalkHandoffGoal(movementGoals);
     const clock = performance.now() - (action.scentTravelMs?.() ?? 0);
+    const scentProgress = action.scentProgress?.() ?? 0;
+    if (scentProgress >= creditedScent + 0.5) {
+      creditedScent = scentProgress;
+      creditScentTravel(rejected, clock);
+      spent = 0;
+    }
     const measured = goals && observeWalk(rejected, player.position, { position: player.position }, goals, clock);
     if (measured?.goalProgress?.gained) spent = 0;
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));

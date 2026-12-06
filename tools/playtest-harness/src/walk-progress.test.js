@@ -126,6 +126,20 @@ test('changing the surveyed goal clears only the previous goal’s failed watche
   });
 });
 
+test('a verified scent lead resets the stall clock without inventing distance toward the room', async () => {
+  const { creditScentTravel, observeWalk } = await import('./walk-progress.mjs');
+  const route = new Set();
+  const player = [1, 26, 1];
+  const goals = [[8, 26, 6]];
+  const previous = observeWalk(route, player, { position: player }, goals, 1_000);
+  assert.equal(observeWalk(route, player, { position: player }, goals, 22_000).trapped, true);
+  creditScentTravel(route, 22_000);
+  const after = observeWalk(route, player, { position: player }, goals, 23_000);
+  assert.equal(after.trapped, undefined);
+  assert.equal(after.goalProgress.withoutProgressMs, 1_000);
+  assert.equal(after.goalProgress.best, previous.goalProgress.best);
+});
+
 test('trapped share charges only measured walks in a stalled best-distance stretch', async () => {
   const { movementShare } = await import('./walk-progress.mjs');
   const walk = [

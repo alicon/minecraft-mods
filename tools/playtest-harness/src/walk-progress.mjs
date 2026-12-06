@@ -143,6 +143,19 @@ export async function walkTowardGoal(action, args, rejected, start, goal, { obse
   return observeOnly ? result : watched;
 }
 
+/** Following a real scent is route progress without changing the measured distance to the final goal. */
+export function creditScentTravel(rejected, now = performance.now()) {
+  const state = progress.get(rejected);
+  if (!state) return;
+  state.bestAt = now;
+  state.replannedAt = undefined;
+  state.revision++;
+  state.cells.clear();
+  state.edges.clear();
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_scent_progress',
+    route: state.route, revision: state.revision, best: state.best }));
+}
+
 /** A verified opening allows one new plan until another real gain is measured. */
 export function resetWalkProgress(rejected, { terrainChanged = false, now = performance.now() } = {}) {
   const state = progress.get(rejected);
