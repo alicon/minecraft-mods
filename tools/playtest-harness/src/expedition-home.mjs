@@ -4103,7 +4103,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
           const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
             'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
-          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile };
+          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile,
+            allowTwoBlockDrop: lowerLedgeDetour };
         } else {
           wideSurvey = false;
         }
@@ -4116,7 +4117,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
           .map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
         if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
-          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true })) {
+          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true,
+            allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
           blocked = 0;
           approach--;
           continue;
