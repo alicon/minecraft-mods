@@ -270,10 +270,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   const visited = [];
   const rejectedWalls = new Set();
   const surveyedLevels = new Set();
-  const triedVerticalRoutes = new Set();
+  const triedSurveyedRoutes = new Set();
   const opened = new Map();
   let previousRoom;
   let knownRing;
+  let remoteRing;
+  let scanCenter;
   let scoutTarget;
   const tried = new Set();
   let lastDog;
@@ -319,6 +321,24 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
           surveyedLevels.add(level);
           const expanded = findEndRing(deep.cells, player.position);
           if (String(expanded?.center) === level) ring = expanded;
+        }
+      }
+    }
+    // Recheck the loaded neighborhood only after crossing a chunk's width.
+    if (!ring && !knownRing && room.origin
+        && (!scanCenter || Math.max(...here.map((value, axis) => Math.abs(value - scanCenter[axis]))) >= 16)) {
+      scanCenter = here;
+      const scan = await action('scan_blocks', { blocks: ['end_portal_frame'], center: here, radius: 32, max: 12 });
+      const frame = scan?.matches?.find(match => match.name === FRAME)?.positions?.[0];
+      if (frame) {
+        const observed = await action('get_blocks', { center: frame, size: [11, 13, 11], format: 'json' });
+        if (observed?.cells && !observed.stats?.unloadedChunks) {
+          const candidate = findEndRing(observed.cells, player.position);
+          if (candidate?.frame.some(pos => String(pos) === String(frame))) {
+            ring = candidate;
+            remoteRing = String(ring.center);
+            await report('portal_survey', { frame, center: ring.center, from: here });
+          }
         }
       }
     }
@@ -419,12 +439,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       continue;
     }
-    const verticalGoal = action.recoverSurveyedRoute && goals
-      ?.filter(pos => Math.abs(pos[1] - here[1]) >= 2 && !triedVerticalRoutes.has(`${here[1]}:${pos[1]}`))
+    const remoteGoal = remoteRing && remoteRing === String(knownRing?.center);
+    const surveyedGoal = action.recoverSurveyedRoute && goals
+      ?.filter(pos => (remoteGoal || Math.abs(pos[1] - here[1]) >= 2)
+        && !triedSurveyedRoutes.has(`${here[1]}:${pos[1]}`))
       .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
-    if (verticalGoal) {
-      triedVerticalRoutes.add(`${here[1]}:${verticalGoal[1]}`);
-      await action.recoverSurveyedRoute(verticalGoal);
+    if (surveyedGoal) {
+      triedSurveyedRoutes.add(`${here[1]}:${surveyedGoal[1]}`);
+      await action.recoverSurveyedRoute(surveyedGoal);
       // Even a failed lease can change the player position or open a route.
       continue;
     }

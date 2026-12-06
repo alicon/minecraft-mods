@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { canHopToward } from './expedition-unstuck.mjs';
-import { observeWalk } from './walk-progress.mjs';
+import { observeWalk, walkProgressSample } from './walk-progress.mjs';
 
 /** Connect to the disposable world's local path bridge. */
 export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
@@ -39,7 +39,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
     }
     if (!Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
-    const reason = surveyedGoal ? 'surveyed vertical goal' : walked.reason;
+    const reason = surveyedGoal ? 'surveyed route goal' : walked.reason;
     const player = await action('observe');
     if (!safe(player) || !player.onGround) return walked;
     const [x, y, z] = args.pos.map(Math.floor);
@@ -72,6 +72,9 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
           const observedAt = performance.now();
           const progress = observeWalk(route, position, { position: observed.position }, target,
             observedAt, startedAt, false);
+          // A normal recovery is already measured by the Rules walk that called it.
+          const sample = surveyedGoal && walkProgressSample(progress, observedAt - startedAt);
+          if (sample) record('walk_goal_sample', sample);
           position = observed.position;
           startedAt = observedAt;
           if (progress?.goalProgress) {

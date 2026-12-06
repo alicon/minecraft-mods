@@ -143,3 +143,32 @@ test('a surveyed lower goal uses the existing lease with placement disabled', as
     body: { pos: { x: 500, y: -10, z: -1383 }, maxTicks: 250, allowBreak: true, allowPlace: false } }]);
   assert.deepEqual(events, ['path-surveyed', 'path-started', 'path-terminal']);
 });
+
+test('a standalone surveyed route counts its own movement without double-counting a normal handoff', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const surveyedGoal of [false, true]) {
+    const samples = [];
+    let pathing = false;
+    const recover = blockedWalkRecovery(async (name) => {
+      if (name === 'stop') return;
+      if (name === 'go_to') return { arrived: true };
+      assert.equal(name, 'observe');
+      return pathing ? { ...ready, position: { x: 4.5, y: 61, z: 2.5 } } : ready;
+    }, async (route) => {
+      if (route === '/path_to') {
+        pathing = true;
+        return { state: 'pathing', inputsHeld: true };
+      }
+      assert.equal(route, '/path_status');
+      return { state: 'arrived', inputsHeld: false };
+    }, (label, detail) => {
+      if (label === 'walk_goal_sample') samples.push(detail);
+    });
+    assert.deepEqual(await recover(move, blocked, { surveyedGoal }), { arrived: true });
+    assert.equal(samples.length, surveyedGoal ? 1 : 0);
+    if (surveyedGoal) {
+      assert.ok(samples[0].gained);
+      assert.ok(samples[0].elapsedMs >= 0);
+    }
+  }
+});

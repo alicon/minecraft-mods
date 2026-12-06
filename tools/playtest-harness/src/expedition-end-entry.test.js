@@ -1046,3 +1046,60 @@ test('a clipped portal survey extends below the platform and hands off the expos
   ]);
   assert.deepEqual(final, [{ kind: 'portal_room', center, from: lower }]);
 });
+
+test('a frame beyond the walking survey is verified before recovery gets its dry same-level goal', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const start = [-893, 20, -1242];
+  const ringCenter = [-899, 22, -1272];
+  const landing = [-896, 20, -1271];
+  const remoteFrame = frame.map(({ x, y, z }) => cell(ringCenter[0] + x,
+    ringCenter[1] + y - center[1], ringCenter[2] + z, 'end_portal_frame'));
+  const hit = [remoteFrame[0].x, remoteFrame[0].y, remoteFrame[0].z];
+  const terrain = [...remoteFrame, cell(landing[0], landing[1] - 1, landing[2], 'stone_bricks'),
+    cell(start[0], start[1] - 1, start[2], 'stone_bricks')];
+  const location = ([x, y, z]) => ({ x: x + 0.5, y, z: z + 0.5 });
+  let position = location(start);
+  for (const complete of [true, false]) {
+    const scans = [];
+    const surveys = [];
+    const paths = [];
+    const reports = [];
+    const nextSurvey = new Error('continued local scouting without a complete ring');
+    position = location(start);
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        return { inWorld: true, dimension: 'minecraft:overworld', position, onGround: true, health: 20, gameTime: 20 };
+      }
+      if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+      if (name === 'scan_blocks') {
+        scans.push(args);
+        return { matches: [{ name: 'minecraft:end_portal_frame', positions: [hit] }] };
+      }
+      if (name === 'get_blocks') {
+        surveys.push(args);
+        if (surveys.length === 3 && String(args.center) === String(start)) throw nextSurvey;
+        const origin = args.center.map((coord, axis) => coord - Math.floor(args.size[axis] / 2));
+        const cells = (complete ? terrain : terrain.filter(entry => entry !== remoteFrame[1])).filter(entry =>
+          [entry.x, entry.y, entry.z].every((value, axis) => value >= origin[axis] && value < origin[axis] + args.size[axis]));
+        return { cells, origin, size: args.size, stats: { unloadedChunks: 0 } };
+      }
+      assert.fail(name);
+    };
+    action.recoverSurveyedRoute = async pos => {
+      paths.push(pos);
+      position = location(pos);
+      return { arrived: true };
+    };
+    const outcome = findStrongholdPortalRoom(action, 'original', (kind, detail) => reports.push({ kind, ...detail }));
+    if (complete) {
+      assert.deepEqual((await outcome).center, ringCenter);
+      assert.deepEqual(paths, [landing]);
+      assert.deepEqual(reports.at(-1), { kind: 'portal_room', center: ringCenter, from: landing });
+    } else {
+      await assert.rejects(outcome, error => error === nextSurvey);
+      assert.deepEqual(paths, []);
+    }
+    assert.deepEqual(scans, [{ blocks: ['end_portal_frame'], center: start, radius: 32, max: 12 }]);
+    assert.deepEqual(surveys[1], { center: hit, size: [11, 13, 11], format: 'json' });
+  }
+});
