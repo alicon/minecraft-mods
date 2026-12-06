@@ -297,6 +297,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   let previousRoom;
   let knownRing;
   let lastSurvey;
+  let recovering = false;
   let scoutTarget;
   const tried = new Set();
   let lastDog;
@@ -333,7 +334,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
         && (!lastSurvey || Math.max(...here.map((axis, index) => Math.abs(axis - lastSurvey[index]))) >= 16)) {
       lastSurvey = here;
       ring = await surveyPortalRoom(action, here, player.position);
-      if (ring) await report('portal_survey', { center: ring.center, from: here });
+      if (ring) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_room_surveyed',
+          center: ring.center, from: here }));
+        await report('portal_survey', { center: ring.center, from: here });
+      }
     }
     if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
@@ -374,6 +379,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     setWalkHandoffGoal(movementGoals);
     const clock = performance.now() - (action.scentTravelMs?.() ?? 0);
     const measured = goals && observeWalk(rejected, player.position, { position: player.position }, goals, clock);
+    if (measured?.goalProgress?.gained) spent = 0;
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));
     if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
@@ -448,7 +454,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       continue;
     }
-    if (goals && needsRecovery && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
+    if (goals && (needsRecovery || recovering)) {
+      // Continue a verified recovery while each cut or passage still advances it.
+      recovering = await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
+      if (recovering) continue;
+    }
     if (goals) {
       await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
