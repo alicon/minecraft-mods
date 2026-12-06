@@ -35,9 +35,9 @@ the exact revision itself or sits beside its native `source-build.txt`.
 The scheduled comparison worker uses eight fresh matched starts per declared stage. It runs the
 shared Java gameplay comparison on Linux, retains both receipts for every start and alternates arm
 order. A clear drop requires at least four net losses, a pass-rate drop of 25 percentage points or
-more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored pairs do not support
-rollback. The coordinator restores only a still-current regressing pin after validating its saved
-predecessor.
+more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored pairs stay outside
+the score. The coordinator records clear drops in the release receipt as fix-forward follow-ups.
+Java pins advance through the same qualification path for those fixes.
 
 The separate #301 comparison and other research gates record evidence for their hypotheses. Use
 `--claims` to pass a comma-separated list of claimed improvements, or repeat

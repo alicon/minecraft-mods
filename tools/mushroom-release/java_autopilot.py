@@ -57,60 +57,12 @@ def promote(home, candidate, work, evidence):
         release.save(work / 'release.json', candidate)
     if production.get('revision') != candidate['based_on']:
         raise ValueError('The qualified release must be based on the current runtime')
-    release.save(work / 'production-before.json', production)
     baritone = home / 'mac-runtime' / f"baritone-{evidence['baritone_sha256']}.jar"
     bridge = home / 'mac-runtime' / f"mc-agent-mcp-{evidence['bridge_sha256']}.jar"
     lane = release.java_lane(candidate['target'])
     release.promote_java(candidate, work, home, path, Path(evidence['smoke']['log']).parent,
                          lane, baritone_jar=baritone, native_bridge_jar=bridge if lane == 'mac' else None,
                          qualification=evidence)
-
-
-def restore_previous(home, candidate, work, results):
-    if not any(row['clear_drop'] for row in results.values()):
-        return False
-    lane = release.java_lane(candidate['target'])
-    path = production_path(home, candidate)
-    config = release.pool_config(home)
-    with release.lock(config.with_name('pool-supervisor.lock')):
-        live = release.load(path)
-        state = release.load(config)
-        pins = state['fleet_campaign_rollout']
-        if live['revision'] != candidate['revision'] or pins.get(lane) != live['pin']:
-            return False
-        previous = release.load(work / 'production-before.json')
-        if previous['pin'] != live['previous_pin']:
-            raise ValueError('The rollback target differs from the saved production pin')
-        pin = previous['pin']
-        revision = previous['revision']
-        if lane == 'linux':
-            runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', revision)
-            profile = pin['walking_profile']
-            if (not runtime or runtime['bridge_sha256'] != profile['bridge_sha256']
-                    or runtime['baritone_sha256'] != profile['baritone_sha256']):
-                raise ValueError('The previous Linux runtime could not be verified')
-        else:
-            record = release.load(home / 'releases' / previous['candidate'] / 'release.json')
-            archive = home / 'mac-runtime' / record['artifact']
-            if release.sha(archive) != record['sha256']:
-                raise ValueError('The previous Mac archive could not be verified')
-            profile = pin['walking_profile']
-            for artifact in (f"baritone-{profile['baritone_sha256']}.jar",
-                             f"mc-agent-mcp-{profile['bridge_sha256']}.jar"):
-                if release.sha(home / 'mac-runtime' / artifact) not in profile.values():
-                    raise ValueError('The previous Mac artifacts could not be verified')
-        pins[lane] = pin
-        release.save(config, state)
-        try:
-            release.save(path, {**previous, 'automatic_rollback_from': candidate['revision'],
-                                'at': release.timestamp()})
-        except BaseException:
-            pins[lane] = live['pin']
-            release.save(config, state)
-            raise
-        release.save(work / 'automatic-rollback.json', {'from': live, 'to': previous,
-                     'stages': results, 'at': release.timestamp()})
-        return True
 
 
 def catalog(home):
@@ -292,6 +244,16 @@ def sync_serial_mac(home):
     release.atomic(pid_file, f'{proc.pid}\n'.encode())
 
 
+def finish_comparison(receipt, check, stages, results):
+    if not all(results.get(stage, {}).get('complete') for stage in stages):
+        return
+    follow_up = [stage for stage in stages if results[stage]['clear_drop']]
+    release.save(receipt, {'comparison': str(check), 'results': results, 'fix_forward': follow_up,
+                           'at': release.timestamp()})
+    if follow_up:
+        print(f"Fix forward: {', '.join(follow_up)}. See {receipt}", flush=True)
+
+
 def reconcile(home, mode):
     queue = home / 'releases'
     qualified_jobs = []
@@ -329,14 +291,7 @@ def reconcile(home, mode):
                 with release.lock(check / 'comparison.lock'):
                     compared[check] = compare(home, check, candidate, evidence)
             results = compared[check]
-            if any(row['clear_drop'] for row in results.values()) or all(
-                    results.get(stage, {}).get('complete') for stage in evidence['stages']):
-                with release.lock(queue / 'release.lock'):
-                    if restore_previous(home, candidate, work, results):
-                        candidate.update(status='rolled-back', updated_at=release.timestamp())
-                        release.save(work / 'release.json', candidate)
-                    release.save(receipt, {'comparison': str(check), 'results': results,
-                                          'status': candidate['status'], 'at': release.timestamp()})
+            finish_comparison(receipt, check, evidence['stages'], results)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             release.save(work / 'comparison-error.json', {'error': str(error), 'at': release.timestamp()})
             print(f"{candidate['id']} comparison: {error}", file=sys.stderr)

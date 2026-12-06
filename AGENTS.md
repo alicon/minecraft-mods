@@ -102,8 +102,8 @@ This section overrides any slower rule below. The owner wrote it into force on 2
 
 - **Stakes.** This is a home project played by the owner, his daughter and a few neighbor kids.
   The QA machines do nothing else. There are no customers. Tolerate maximum entropy: break things,
-  fix them, ship them. Automatically restore the previous Java pin only when a matched fresh-start
-  comparison shows a clear stage regression. Fix forward for other findings.
+  fix them, ship them. Keep Java pins forward-only. Record regressions from matched fresh starts
+  as follow-ups for the next fix.
 - **Authority.** Claude Code is chief of staff and lead engineer for #191. It has the owner's full
   authority to change anything in scope: the harness, bot behavior, strategy, gates, infra on the QA
   hosts and this file. It merges its own PRs when tests pass. Sol has the same authority for #191

@@ -11,7 +11,7 @@ class JavaPolicyTest(unittest.TestCase):
         return [{'fixture_sha256': f'{i:064x}', 'base': base, 'candidate': candidate}
                 for i, (base, candidate) in enumerate(outcomes)]
 
-    def test_only_clear_paired_regression_rolls_back(self):
+    def test_only_clear_paired_regression_is_flagged(self):
         loss = ('pass', 'fail-bot')
         tie = ('pass', 'pass')
         self.assertTrue(matched_stage(self.pairs([loss] * 5 + [tie] * 3))['clear_drop'])
@@ -36,31 +36,21 @@ class JavaPolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed'):
                 qualified(candidate, evidence, sha)
 
-    def test_regression_restores_only_its_still_current_pin(self):
-        from unittest.mock import patch
-
-        from java_autopilot import restore_previous
+    def test_clear_drop_records_fix_forward_without_changing_production(self):
+        from java_autopilot import finish_comparison
         import release
 
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            config = release.pool_config(home)
-            staged = home / 'release'
-            staged.mkdir()
-            rollback, candidate = 'a' * 40, 'b' * 40
-            profile = {'bridge_sha256': 'c' * 64, 'baritone_sha256': 'd' * 64}
-            old = {'exact_revision': rollback, 'walking_profile': profile}
-            new = {'exact_revision': candidate, 'walking_profile': profile}
-            mac = {'exact_revision': 'e' * 40}
-            path = home / 'releases' / 'production-linux-java.json'
-            case = {'target': 'linux-java', 'revision': candidate}
-            release.save(config, {'fleet_campaign_rollout': {'linux': new, 'mac': mac}, 'linux_benchmark': {}})
-            release.save(path, {'revision': candidate, 'pin': new, 'previous_pin': old})
-            release.save(staged / 'production-before.json', {'revision': rollback, 'pin': old})
-            self.assertFalse(restore_previous(home, case, staged, {'stage': {'clear_drop': False}}))
-            with patch('java_autopilot.LinuxBenchmark') as worker:
-                worker.return_value.worker.return_value = profile
-                self.assertTrue(restore_previous(home, case, staged, {'stage': {'clear_drop': True}}))
-                self.assertFalse(restore_previous(home, case, staged, {'stage': {'clear_drop': True}}))
-            self.assertEqual(release.load(config)['fleet_campaign_rollout'], {'linux': old, 'mac': mac})
-            self.assertEqual(release.load(path)['automatic_rollback_from'], candidate)
+            root = Path(directory)
+            production = root / 'production-linux-java.json'
+            report = root / 'post-release.json'
+            revision = 'b' * 40
+            release.save(production, {'revision': revision})
+            stages = ['reach-portal-room', 'locate-stronghold']
+            results = {'reach-portal-room': {'clear_drop': True, 'complete': True}}
+            finish_comparison(report, root, stages, results)
+            self.assertFalse(report.exists())
+            results['locate-stronghold'] = {'clear_drop': False, 'complete': True}
+            finish_comparison(report, root, stages, results)
+            self.assertEqual(release.load(report)['fix_forward'], ['reach-portal-room'])
+            self.assertEqual(release.load(production)['revision'], revision)
