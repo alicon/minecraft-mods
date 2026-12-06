@@ -474,7 +474,9 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
     const levels = [0];
     if (ascend) levels.push(1);
-    if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
+    // A player digs a diagonal staircase: step down whenever the room is below, not only once lined up.
+    if (masonry && rise <= -2 && across(center) >= 3) levels.push(-1);
+    else if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
     // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
     if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
     if (alignedStair && rise <= -3) levels.push(-3);
