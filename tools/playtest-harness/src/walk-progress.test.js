@@ -201,10 +201,11 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
-  for (const { flooded, distant } of [{}, { flooded: true }, { distant: true }]) {
+  for (const { flooded, unconfirmed } of [{}, { flooded: true }, { unconfirmed: true }]) {
     const cells = [
       { x: 1, y: 20, z: 0, b: stone },
       { x: 1, y: 23, z: 0, b: stone },
+      ...(!unconfirmed ? [{ x: 0, y: 21, z: 1, b: stone }] : []),
       ...(flooded ? [{ x: 2, y: 21, z: 0, b: 'minecraft:lava' }] : []),
     ];
     let position = { x: 0.5, y: 22, z: 0.5 };
@@ -214,7 +215,10 @@ test('stronghold recovery cuts a downhill stair where the level tunnel has no fl
     const action = async (name, args) => {
       if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
         crosshair: aimed && { pos: aimed, block: stone } };
-      if (name === 'get_blocks') return { cells };
+      if (name === 'get_blocks') {
+        return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+          Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      }
       if (name === 'look') { aimed = args.at; return {}; }
       if (name === 'get_inventory') {
         const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
@@ -228,17 +232,20 @@ test('stronghold recovery cuts a downhill stair where the level tunnel has no fl
       if (name === 'go_to') {
         walks.push(args.pos);
         const [x, y, z] = args.pos;
+        if (z === 1) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
         position = { x: x + 0.5, y, z: z + 0.5 };
         return { arrived: true };
       }
       assert.fail(name);
     };
-    const goal = distant ? [8, 20, 0] : [2, 20, 0];
-    const shouldDescend = !flooded && !distant;
-    const recovered = await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold');
+    const goals = [[2, 20, 1]];
+    const rejected = new Set();
+    if (!unconfirmed) assert.equal(await recoverWalkRoute(action, goals, [], rejected, 'stronghold'), false);
+    const shouldDescend = !flooded && !unconfirmed;
+    const recovered = await recoverWalkRoute(action, goals, [], rejected, 'stronghold');
     assert.equal(recovered, shouldDescend);
     assert.deepEqual(cuts, shouldDescend ? [[1, 23, 0]] : []);
-    assert.deepEqual(walks, shouldDescend ? [[1, 21, 0]] : []);
+    assert.deepEqual(walks, [...(!unconfirmed ? [[0, 22, 1]] : []), ...(shouldDescend ? [[1, 21, 0]] : [])]);
   }
 });
 

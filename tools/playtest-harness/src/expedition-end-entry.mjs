@@ -251,6 +251,7 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
       if (!dry(...near) || !dry(...far)) continue;
       const range = point => Math.min(...targets.map(target =>
         Math.hypot(...point.map((axis, index) => axis - target[index]))));
+      if (opened && range(far) >= range(here)) continue;
       if (!opened && !operable && range(wall) >= range(near)) continue;
       candidates.push({ near, far, wall, ...(operable ? { open: wall } : {}),
         clear: opened || operable ? [] : free(upper) ? [wall] : [[x, y + 1, z], wall] });

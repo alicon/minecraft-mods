@@ -380,7 +380,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 }
 
 /** Take the new passage before the local planner can send us back down the old route. */
-export async function takeWalkOpening(action, landing, preferredGround) {
+export async function takeWalkOpening(action, landing, preferredGround, onDeepDrop) {
   const [x, y, z] = landing;
   const player = await action('observe');
   const drop = player?.position?.y - y;
@@ -399,6 +399,7 @@ export async function takeWalkOpening(action, landing, preferredGround) {
       && !/:(?:air|cave_air|void_air|torch|wall_torch)$/.test(cell.b))) return false;
   if (descending) return reachQuarryLanding(action, landing, drop, true);
   const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
+  if (outcome?.reason?.includes('drop of more than 3 blocks')) onDeepDrop?.();
   return Boolean(outcome?.arrived && await settleOnDryStep(action, landing));
 }
 
@@ -420,18 +421,27 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     && !hazard(id);
   const sides = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   const support = masonry ? hasStrongholdSupport : hasDrySupport;
+  const stair = pos => `walk_stair:${pos}`;
+  const walkOpening = async landing => {
+    const walked = await takeWalkOpening(action, landing, preferredGround, () => {
+      rejected.add(stair(center));
+      rejected.add(stair(landing));
+    });
+    if (walked && landing[1] < y) rejected.add(stair(landing));
+    return walked;
+  };
   const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
   const distanceTo = (position, target) => Math.hypot(...position.map((value, axis) => value - target[axis]));
   const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
   const destination = targets.reduce((nearest, target) =>
     !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
   if (destination) {
-    const below = y - destination[1];
-    const across = Math.hypot(x - destination[0], z - destination[2]);
-    // Keep approaching at the current level until height is the main remaining obstacle.
-    const drops = masonry && below > 0 && below >= across ? [0, 1] : [0];
+    const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
+    // Continue level until the native walker refuses an unsafe drop.
+    const drops = masonry && destination[1] < y && rejected.has(stair(center)) ? [0, 1] : [0];
     const candidates = sides.flatMap(([sx, , sz]) => drops.map(drop => [sx, y - drop, sz]))
       .filter(pos => distance(pos) < distance(center)).sort((a, b) => distance(a) - distance(b))
+      .filter(pos => pos[1] === y || across(pos) < across(center))
       .filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
         && !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
           && cell.y >= ty - 1 && cell.y <= y + 2 && hazard(cell.b)))
@@ -443,7 +453,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       });
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
-        const walked = await takeWalkOpening(action, landing, preferredGround);
+        const walked = await walkOpening(landing);
         if (walked) return true;
         rejected.add(dryStepKey(center, landing));
         return false;
@@ -492,7 +502,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         cleared++;
       }
       if (cleared < clear.length) continue;
-      const traversed = await takeWalkOpening(action, landing, preferredGround);
+      const traversed = await walkOpening(landing);
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
         method: 'tunnel', from: center, toward: landing, traversed }));
       if (traversed) {
