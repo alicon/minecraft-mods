@@ -112,6 +112,8 @@ def start_workers(home, repo, *, dojo_only=False):
                     submit_winner(home, lane, pin, version, core)
                 except (OSError, ValueError, sqlite3.Error) as error:
                     print(f'Dojo candidate filing for {lane} is pending: {error}', file=sys.stderr)
+        if lane not in gated_pins:
+            continue
         try:
             ladder = load_roster(home, lane, version, core)
             require_prepared_route(ladder, core)
@@ -259,6 +261,8 @@ def current(home, issue):
 
 
 def claims(row, *, prepared=False):
+    if row['offer_scope']:
+        return ['--claim', f'metric:dumb-share:{row["offer_claim"]}']
     valid = {item['id'] for item in read_json(DEFINITIONS)}
     if row['segment'] not in valid:
         raise ValueError('The bet needs a measured segment claim before it can run')
@@ -296,8 +300,7 @@ def worker(home, repo, issue):
         try:
             if row['offer_scope']:
                 scope = json.loads(row['offer_scope'])
-                declared = ['--ladder-version', str(row['offer_version']), '--ready-rungs', *scope,
-                            '--claim', row['offer_claim'], '--claim', f'metric:dumb-share:{row["offer_claim"]}']
+                declared = ['--ladder-version', str(row['offer_version']), '--ready-rungs', *scope, *claims(row)]
             else:
                 declared = claims(row, prepared=prepared_version(home, row['lane']) is not None)
             if production_pin(home, row['lane']) != row['base']:
