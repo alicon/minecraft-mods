@@ -212,7 +212,8 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
   }
 });
 
-test('a closed iron door can be bypassed from an observed dry side stance', async () => {
+test('a confirmed flank can reuse a safe step rejected as an aimless revisit', async () => {
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const bricks = 'minecraft:stone_bricks';
   const cells = [[0, 21, 0], [-1, 21, 0], [0, 21, -1], [-1, 21, -1],
@@ -247,7 +248,9 @@ test('a closed iron door can be bypassed from an observed dry side stance', asyn
     }
     assert.fail(name);
   };
-  assert.equal(await recoverWalkRoute(action, [[-8, 22, 2]], [], new Set(), 'stronghold'), true);
+  const rejected = new Set([dryStepKey([0, 22, 0], [0, 22, -1])]);
+  assert.equal(await recoverWalkRoute(action, [[-8, 22, 2]], [], rejected, 'stronghold'), true);
+  assert.ok(rejected.has('flank:0,22,0>0,22,-1'));
   assert.deepEqual(walks, [[0, 22, -1], [-1, 22, -1]]);
   assert.deepEqual(cuts, [[-1, 23, -1], [-1, 22, -1]]);
 });

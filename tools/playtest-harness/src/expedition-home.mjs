@@ -528,14 +528,14 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       // Reposition only when an observed opening or safe cut will advance the leg.
       // A nearby iron door can otherwise pin the search one tile from a usable route.
       const stance = inspectLandings(sides).find(({ landing, clear }) => {
-        const edge = dryStepKey(center, landing);
-        return !clear.length && !rejected.has(edge)
+        return !clear.length && !rejected.has(`flank:${center}>${landing}`)
           && inspectLandings(adjacent(landing)).some(exit => distance(exit.landing) < distance(center)
             && exit.clear.every(pos => terrain(blocks.get(String(pos)))));
       });
       if (stance) {
-        const edge = dryStepKey(center, stance.landing);
-        rejected.add(edge);
+        // The walk guard may have rejected this safe tile as an aimless revisit.
+        // Try it once as part of the newly verified route around the obstruction.
+        rejected.add(`flank:${center}>${stance.landing}`);
         if (await walkOpening(stance.landing)) {
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
             method: 'reposition', from: center, toward: stance.landing, traversed: true }));
