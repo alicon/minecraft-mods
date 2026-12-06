@@ -4,7 +4,7 @@ import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, takeWalkOpening,
 } from './expedition-home.mjs';
-import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
@@ -272,11 +272,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
   const opened = new Map();
   let previousRoom;
   let knownRing;
+  let scoutTarget;
+  const tried = new Set();
   let lastDog;
   let nextCare = 0;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && player.dimension === OVERWORLD && player.health >= 8,
+    if (!player?.position) continue;
+    assert.ok(player.inWorld && !player.dead && player.dimension === OVERWORLD && player.health >= 8,
       'The stronghold route became unsafe');
     if (!player.onGround) {
       await setTimeout(150);
@@ -301,10 +304,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const ring = findEndRing(room.cells, player.position);
-    if (ring && String(ring.center) !== String(knownRing?.center)) {
-      knownRing = ring;
-      setWalkHandoffGoal(ring.approaches);
-    }
+    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -330,17 +330,36 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     }
     visited.push(here);
     const goals = knownRing?.approaches;
-    if (goals && takeStalledHandoff() && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
+    const frame = goals ? undefined : room.cells.find(cell => cell.b === FRAME);
+    const frameTarget = frame && [frame.x, frame.y, frame.z];
+    const scout = goals || room.stats?.unloadedChunks ? undefined
+      : planStrongholdScout(room.cells, here, visited, rejected, tried, scoutTarget, frameTarget);
+    scoutTarget = scout?.target;
+    if (scoutTarget) tried.add(String(scoutTarget));
+    const movementGoals = goals ?? (scoutTarget && [scoutTarget]);
+    setWalkHandoffGoal(movementGoals);
+    const needsRecovery = movementGoals && takeStalledHandoff();
+    if (needsRecovery && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
     const advance = async pos => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
-        rejected, player.position, goals);
-      if (walk?.goalProgress?.gained) onProgress();
+        rejected, player.position, movementGoals);
+      if (goals && walk?.goalProgress?.gained) onProgress();
       if (walk?.arrived) return true;
       rejected.add(dryStepKey(here, pos));
       return (takeStalledHandoff() || walk?.trapped)
-        && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
+        && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
+    if (scout?.step) {
+      await advance(scout.step);
+      continue;
+    }
+    if (scoutTarget) {
+      if (!needsRecovery && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
+      // Keep the failed endpoint in the tried set when the next survey replans.
+      scoutTarget = undefined;
+      setWalkHandoffGoal(undefined);
+    }
     const fresh = goals && opened.size
       && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values());
     if (fresh?.segment) {
@@ -378,13 +397,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       continue;
     }
-    const frame = goals ? undefined : room.cells.find(cell => cell.b === FRAME);
-    const frameTarget = frame && [frame.x, frame.y, frame.z];
-    const target = goals?.[0] ?? frameTarget;
-    const moved = await stepOut(action, player, visited, target, 'stronghold', rejected, undefined, undefined, 45,
-      { guardProgress: true, finalGoal: goals ?? frameTarget, onProgress });
+    const moved = goals && await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
+      { guardProgress: true, finalGoal: goals, onProgress });
     if (moved && spent % 4 !== 3) continue;
-    const position = (await action('observe')).position;
+    const current = await action('observe');
+    if (!current?.position) continue;
+    const { position } = current;
     for (const { x, y, z, b } of room.cells.filter(cell => DOORWAY_OBSTRUCTION.test(cell.b))) {
       const pos = [x, y, z];
       if (distance(pos, position) > 3.6) continue;

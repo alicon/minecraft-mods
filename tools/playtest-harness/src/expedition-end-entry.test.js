@@ -82,6 +82,49 @@ test('generated portal rooms expose lower interaction stances and a raised entry
   assert.deepEqual(findEndRing([...frame, ...platform], player).approaches, [[0, 62, 3], [-3, 65, 0]]);
 });
 
+test('stronghold scouting holds the same surveyed target across walks and avoids exhausted endpoints', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 7 }, (_, x) => cell(x, 63, 0, 'stone_bricks'));
+  const visited = [0, 1, 2, 3].map(x => [x, 64, 0]);
+  const tried = new Set(['6,64,0']);
+  const rejected = new Set();
+  const from = [3, 64, 0];
+  const plan = planStrongholdScout(cells, from, visited, rejected, tried);
+  assert.deepEqual(plan.target, [5, 64, 0]);
+  assert.ok(plan.step[0] > from[0]);
+  tried.add(String(plan.target));
+
+  const afterOneStep = [4, 64, 0];
+  assert.deepEqual(planStrongholdScout(cells, afterOneStep, [...visited, afterOneStep], rejected, tried, plan.target),
+    { target: plan.target, step: plan.target });
+  const exhausted = planStrongholdScout(cells, plan.target, [...visited, afterOneStep, plan.target], rejected, tried,
+    plan.target);
+  assert.equal(exhausted.target, undefined);
+  assert.equal(exhausted.step, null);
+});
+
+test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  let observations = 0;
+  let surveys = 0;
+  const reports = [];
+  const action = async name => {
+    if (name === 'observe') {
+      observations++;
+      if (observations === 2 || observations === 3) return null;
+      return { position: player, onGround: true, inWorld: true, health: 20,
+        dimension: 'minecraft:overworld', gameTime: 0 };
+    }
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+    if (name === 'get_blocks') return { cells: ++surveys === 1 ? [] : [...frame, ...dryFloor] };
+    assert.fail(name);
+  };
+  const ring = await findStrongholdPortalRoom(action, 'original', label => reports.push(label));
+  assert.deepEqual(ring.center, center);
+  assert.deepEqual(reports, ['portal_room']);
+  assert.equal(observations, 5);
+});
+
 test('End entry requires all nine vanilla portal blocks when deciding if it can cross', async () => {
   const { findEndRing } = await import('./expedition-end-entry.mjs');
   const portal = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => cell(x, 64, z, 'end_portal')));

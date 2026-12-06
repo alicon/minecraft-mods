@@ -514,7 +514,7 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, knownAir } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
@@ -677,6 +677,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           continue;
         }
         if (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange) continue;
+        if (acceptEndpoint && !acceptEndpoint(step)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
@@ -744,4 +745,20 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     }
   }
   return next;
+}
+
+// Until the ring is observable, give the walk meter a real surveyed stance
+// to advance toward. Routes may reuse junctions but must end on new ground.
+export function planStrongholdScout(cells, here, visited, rejected, tried, target, hint) {
+  if (target && String(target) !== String(here)) {
+    const step = dryWaypoint(cells, here, visited, undefined, 'stronghold', rejected, undefined, [target]);
+    return { target, step };
+  }
+  const seen = new Set(visited.map(String));
+  let next;
+  const step = dryWaypoint(cells, here, visited, hint, 'stronghold', rejected, undefined, undefined, {
+    acceptEndpoint: tile => !tried.has(String(tile)) && !seen.has(String(tile)),
+    plannedRoute: path => { next = path.at(-1); },
+  });
+  return { target: next, step };
 }

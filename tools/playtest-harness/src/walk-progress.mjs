@@ -31,7 +31,7 @@ export function movingWalkGoal(entity) {
 }
 
 function walkGoal(goal) {
-  if (!goal) return null;
+  if (!goal || Array.isArray(goal) && !goal.length) return null;
   if (goal.identity != null) {
     const position = coordinates(goal.position);
     return position && { key: `entity:${goal.identity}`, points: [position], moving: true };
@@ -53,7 +53,12 @@ export function walkHandoff() {
 
 export function setWalkHandoffGoal(goals) {
   const handoff = walkHandoff();
-  if (handoff && goals?.length) handoff.goals = goals;
+  if (!handoff) return;
+  if (walkGoal(goals)?.key !== walkGoal(handoff.goals)?.key) {
+    handoff.failedRevision = undefined;
+    handoff.needsRecovery = false;
+  }
+  handoff.goals = goals?.length ? goals : undefined;
 }
 
 export function handoffCanRetry(handoff) {

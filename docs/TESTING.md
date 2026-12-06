@@ -2089,7 +2089,10 @@ A `metric:trapped-share:<rung>` claim requires measurement on all matched
 starts, a reduction of at least half, and no drop in that rung's pass rate.
 Older receipts without the goal samples cannot satisfy the claim.
 
-The portal-room watcher receives the surveyed approach as its walking goal.
+Before a portal ring is observed, the controller keeps a surveyed dry
+endpoint as its goal across intermediate steps. It picks a fresh endpoint
+after reaching that stance or exhausting its safe routes.
+The portal-room watcher receives that same walking goal.
 The controller takes back control after 20 seconds without a new best distance
 and runs route recovery before granting the same route again. The scoped
 watcher can clear a block its walk actually hit after checking the current

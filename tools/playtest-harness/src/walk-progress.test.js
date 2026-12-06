@@ -82,6 +82,26 @@ test('a measured control keeps the original walk answers and planner edges', asy
   assert.equal(rejected.size, 0);
 });
 
+test('changing the surveyed goal clears only the previous goal’s failed watcher handoff', async () => {
+  const { handoffCanRetry, observeWalk, setWalkHandoffGoal, walkHandoff, withWalkHandoff } =
+    await import('./walk-progress.mjs');
+  const rejected = new Set();
+  withWalkHandoff(rejected, () => {
+    const goals = [[5, 70, 1], [5, 70, 2]];
+    setWalkHandoffGoal(goals);
+    const observed = observeWalk(rejected, [0.5, 70, 1.5], { position: [0.5, 70, 1.5] }, goals);
+    const handoff = walkHandoff();
+    handoff.failedRevision = observed.goalProgress.revision;
+    handoff.needsRecovery = true;
+    setWalkHandoffGoal([...goals].reverse());
+    assert.equal(handoffCanRetry(handoff), false);
+    assert.equal(handoff.needsRecovery, true);
+    setWalkHandoffGoal([[6, 70, 1]]);
+    assert.equal(handoffCanRetry(handoff), true);
+    assert.equal(handoff.needsRecovery, false);
+  });
+});
+
 test('trapped share charges only measured walks in a stalled best-distance stretch', async () => {
   const { movementShare } = await import('./walk-progress.mjs');
   const walk = [
