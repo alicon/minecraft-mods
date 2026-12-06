@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, takeWalkOpening,
+  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, takeWalkOpening,
 } from './expedition-home.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -318,14 +318,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
     }
     previousRoom = room.stats?.unloadedChunks ? undefined : room.cells;
-    if (ring?.approaches.some(stance => distance(stance, player.position) < 2.5)) {
+    const landing = ring?.approaches.find(stance => String(stance) === String(here));
+    if (landing) {
+      setWalkHandoffGoal(undefined);
       const spawner = room.cells.find(cell => cell.b === 'minecraft:spawner'
         && distance([cell.x, cell.y, cell.z], player.position) < 4);
       if (spawner && (await breakVisible(action, [spawner.x, spawner.y, spawner.z]))?.broken) {
         await report('disabled_spawner', { position: [spawner.x, spawner.y, spawner.z] });
       }
       await withCompanion(action, OVERWORLD, uuid);
-      await report('portal_room', { center: ring.center, from: here });
+      if (!await settleOnDryStep(action, landing, setTimeout, true)) continue;
+      await report('portal_room', { center: ring.center, from: landing });
       return ring;
     }
     visited.push(here);
