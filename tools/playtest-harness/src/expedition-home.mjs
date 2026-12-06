@@ -450,7 +450,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         method: 'tunnel', from: center, toward: landing, traversed }));
       if (traversed) {
         rejected.delete(dryStepKey(center, landing));
-        resetWalkProgress(rejected);
+        resetWalkProgress(rejected, { terrainChanged: true });
       } else {
         rejected.add(dryStepKey(center, landing));
       }
@@ -476,7 +476,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       .filter(pos => !rejected.has(dryStepKey(center, pos))).sort((a, b) => distance(a) - distance(b));
     for (const pos of higher) {
       if (await raiseQuarryStance(action, player, pos)) {
-        resetWalkProgress(rejected);
+        resetWalkProgress(rejected, { terrainChanged: true });
         return true;
       }
     }
