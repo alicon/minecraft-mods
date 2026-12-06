@@ -4694,7 +4694,7 @@ test('regrouping routes to feeding range when a nearby lower dog tile is isolate
   const floor = [
     cell(0, 69, 0), cell(0, 69, 1), cell(0, 63, 3),
     ...Array.from({ length: 12 }, (_, x) => cell(x + 1, 69, 0)),
-    ...Array.from({ length: 7 }, (_, z) => cell(12, 68 - Math.min(5, z), z + 1)),
+    ...Array.from({ length: 7 }, (_, z) => cell(12, 67 - Math.min(4, z), z + 1)),
     ...Array.from({ length: 12 }, (_, x) => cell(x, 63, 7)),
   ];
   let owner = [0, 70, 0];
