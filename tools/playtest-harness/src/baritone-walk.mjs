@@ -32,19 +32,22 @@ function safe(player) {
 /** Hand off a blocked route. Renew a native lease only when it made progress. */
 export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
-  return async (args, walked) => {
-    const obstructionMaterial = /\bblocked by (minecraft:[a-z0-9_]+) at /.exec(walked?.reason ?? '')?.[1];
-    if (!canHopToward(walked) || !(ROCK_OR_SOIL.test(obstructionMaterial) || STRONGHOLD_MASONRY.test(obstructionMaterial))
-        || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
+  return async (args, walked, { surveyedGoal = false } = {}) => {
+    if (!surveyedGoal) {
+      const obstructionMaterial = /\bblocked by (minecraft:[a-z0-9_]+) at /.exec(walked?.reason ?? '')?.[1];
+      if (!canHopToward(walked) || !(ROCK_OR_SOIL.test(obstructionMaterial) || STRONGHOLD_MASONRY.test(obstructionMaterial))) return walked;
+    }
+    if (!Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
+    const reason = surveyedGoal ? 'surveyed vertical goal' : walked.reason;
     const player = await action('observe');
     if (!safe(player) || !player.onGround) return walked;
     const [x, y, z] = args.pos.map(Math.floor);
     const from = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-    const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
+    const obstruction = `${from}:${x},${y},${z}:${reason}`;
     if (obstruction === lastObstruction) return walked;
     lastObstruction = obstruction;
-    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
+    record(surveyedGoal ? 'path-surveyed' : 'path-blocked', { from, target: [x, y, z], reason });
     await action('stop');
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
@@ -61,8 +64,8 @@ export function blockedWalkRecovery(action, bridge, record = () => {}) {
       let best;
       status = undefined;
       try {
-        status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
-        record('path-started', { status, target, reason: walked.reason });
+        status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: !surveyedGoal });
+        record('path-started', { status, target, reason });
         while (status.state === 'pathing' && performance.now() < deadline) {
           const observed = await action('observe');
           if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;

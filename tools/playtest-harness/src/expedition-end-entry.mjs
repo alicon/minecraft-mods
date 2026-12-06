@@ -269,6 +269,8 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}) 
 async function followPortalRoomRoute(action, uuid, report, rejected) {
   const visited = [];
   const rejectedWalls = new Set();
+  const surveyedLevels = new Set();
+  const triedVerticalRoutes = new Set();
   const opened = new Map();
   let previousRoom;
   let knownRing;
@@ -303,8 +305,25 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     const here = feet(player);
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
-    const ring = findEndRing(room.cells, player.position);
-    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    let ring = findEndRing(room.cells, player.position);
+    if (ring && !room.stats?.unloadedChunks && room.origin && room.size) {
+      const [ , frameY] = ring.center;
+      const level = String(ring.center);
+      if (frameY - room.origin[1] < 3 && !surveyedLevels.has(level)) {
+        const bottom = frameY - 5;
+        const height = room.origin[1] + room.size[1] - bottom;
+        const deep = await action('get_blocks', {
+          center: [here[0], bottom + Math.floor(height / 2), here[2]], size: [room.size[0], height, room.size[2]], format: 'json',
+        });
+        if (deep?.cells && !deep.stats?.unloadedChunks) {
+          surveyedLevels.add(level);
+          const expanded = findEndRing(deep.cells, player.position);
+          if (String(expanded?.center) === level) ring = expanded;
+        }
+      }
+    }
+    if (ring && (String(ring.center) !== String(knownRing?.center)
+        || ring.approaches.length > knownRing.approaches.length)) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -398,6 +417,15 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
         resetWalkProgress(rejected);
         await report('opened_passage', { wall: passage.wall, toward: passage.far, traversed });
       }
+      continue;
+    }
+    const verticalGoal = action.recoverSurveyedRoute && goals
+      ?.filter(pos => Math.abs(pos[1] - here[1]) >= 2 && !triedVerticalRoutes.has(`${here[1]}:${pos[1]}`))
+      .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
+    if (verticalGoal) {
+      triedVerticalRoutes.add(`${here[1]}:${verticalGoal[1]}`);
+      await action.recoverSurveyedRoute(verticalGoal);
+      // Even a failed lease can change the player position or open a route.
       continue;
     }
     const moved = goals && await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
