@@ -68,3 +68,15 @@ test('report the active portal room lead and replan when the discovery changes',
   assert.equal(phases[1].steps, 1);
   assert.equal(phases[1].progressBlocks, 3);
 });
+
+test('a committed route follows scents for its own objective', async () => {
+  const { withScentTargets } = await import('./expedition-scent-follow.mjs');
+  const portal = 'structure.mushroom_yorkie.stronghold_portal_room';
+  for (const target of ['structure.mushroom_yorkie.mineshaft', portal]) {
+    const { follow, phases, poses } = await follower({ notices: [{ at: 9000, target }] });
+    const result = await withScentTargets([portal], () => follow(owner(0), 'original'));
+    assert.equal(poses.length, target === portal ? 1 : 0);
+    assert.equal(phases.length, target === portal ? 2 : 0);
+    assert.equal(result.position.x, target === portal ? 3 : 0);
+  }
+});

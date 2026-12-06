@@ -1,3 +1,4 @@
+import { withScentTargets } from './expedition-scent-follow.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
@@ -288,7 +289,8 @@ export async function surveyPortalRoom(action, here, player) {
 
 export function findStrongholdPortalRoom(action, uuid, report = async () => {}, { surfaceFix } = {}) {
   const rejected = new Set();
-  return withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected, surfaceFix));
+  return withScentTargets(['structure.mushroom_yorkie.stronghold_portal_room'], () =>
+    withWalkHandoff(rejected, () => followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)));
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
