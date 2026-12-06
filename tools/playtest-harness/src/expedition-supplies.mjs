@@ -1,4 +1,5 @@
 import { recordSurveys } from './expedition-survey-trace.mjs';
+import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
@@ -394,7 +395,9 @@ async function runAction(name, args = {}) {
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
-  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore() && !practicingCampRecall) {
+  // A surveyed recovery step has to finish from the stance it was planned from.
+  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore()
+      && !practicingCampRecall && !duringWalkRecovery()) {
     result = await followScent(result, companion);
   }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);

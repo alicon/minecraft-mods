@@ -24,7 +24,9 @@ final class ExpeditionSound {
 			if (ticks[0]++ % CHECK_EVERY_TICKS != 0) return;
 			boolean wanted = Files.exists(flag);
 			if (muted[0] != null && muted[0] == wanted) return;
-			client.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(wanted ? 0.0 : 1.0);
+			var volume = client.options.getSoundSourceOptionInstance(SoundSource.MASTER);
+			volume.set(wanted ? 0.0 : 1.0);
+			System.out.println("Expedition test-game master volume: " + volume.get());
 			muted[0] = wanted;
 		});
 	}
