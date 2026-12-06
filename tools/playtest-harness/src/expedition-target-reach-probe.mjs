@@ -28,6 +28,13 @@ export async function runNativeReachProbe(action, report) {
     const answer = await action(name, args);
     assert.equal(answer?.status, 'blocked', name);
   }
+  await action('select_slot', { slot: 3 });
+  const mat = { pos: [x + 1, y, z - 1], face: 'up' };
+  const matReach = await action('can_reach', { ...mat, operation: 'block' });
+  assert.equal(matReach?.ok, true, JSON.stringify(matReach));
+  const matInteraction = await action('interact_block', mat);
+  assert.equal(matInteraction?.success, true, JSON.stringify(matInteraction));
+
   await action('select_slot', { slot: 0 });
   const open = await fireAtTarget(action, point, item);
   assert.equal(open?.completed, true, JSON.stringify(open));
@@ -65,6 +72,6 @@ export async function runNativeReachProbe(action, report) {
   const distant = await action('can_reach', { ...point, z: z + 500, item });
   assert.equal(distant.status, 'out_of_range');
   await writeFile(join(report, 'native-reachability.json'), JSON.stringify({
-    blocked, open, profiles, arrows: { before, after: await arrowCount() },
+    blocked, open, matReach, matInteraction, profiles, arrows: { before, after: await arrowCount() },
   }, null, 2));
 }
