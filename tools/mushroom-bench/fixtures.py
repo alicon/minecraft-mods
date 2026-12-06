@@ -43,6 +43,15 @@ def write_json(path, data):
             pending.unlink(missing_ok=True)
 
 
+def set_qa_brightness(game_directory):
+    """Seed the disposable client's gamma before either pinned arm starts."""
+    options = game_directory / 'options.txt'
+    options.parent.mkdir(parents=True, exist_ok=True)
+    lines = options.read_text(encoding='utf-8').splitlines() if options.exists() else []
+    lines = [line for line in lines if not line.startswith('gamma:')]
+    options.write_text('\n'.join([*lines, 'gamma:1.0', '']), encoding='utf-8')
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with path.open('rb') as file:

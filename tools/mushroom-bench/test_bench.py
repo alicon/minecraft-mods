@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
-from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from fixtures import freeze_segment, now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
@@ -399,6 +399,17 @@ class StatisticsTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_both_pinned_arms_get_bright_without_losing_other_options(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base, candidate = Path(temp) / 'base', Path(temp) / 'candidate'
+            base.mkdir()
+            base_options = base / 'options.txt'
+            base_options.write_text('renderDistance:5\ngamma:0.5\n')
+            set_qa_brightness(base)
+            set_qa_brightness(candidate)
+            self.assertEqual(base_options.read_text(), 'renderDistance:5\ngamma:1.0\n')
+            self.assertEqual((candidate / 'options.txt').read_text(), 'gamma:1.0\n')
+
     def test_assisted_freeze_requires_a_matching_native_reopen(self):
         with tempfile.TemporaryDirectory() as temp, patch('fixtures.K', 1):
             base = Path(temp)

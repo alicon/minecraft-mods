@@ -92,6 +92,7 @@ final class ExpeditionClientLifecycle {
 			// The test's integrated server tick follows the client frame loop.
 			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
 			client.options.framerateLimit().set(framerate);
+			client.options.gamma().set(1.0);
 			ExpeditionDebugHud.install(report, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));
 			ExpeditionSound.install(report);
 		});
