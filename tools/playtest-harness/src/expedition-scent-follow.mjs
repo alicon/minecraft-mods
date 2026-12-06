@@ -23,7 +23,7 @@ function gap(player, target) {
   return Math.hypot(x - target[0], y - target[1], z - target[2]);
 }
 
-export function createScentFollower({ action, advance, readNotice, report, now = Date.now }) {
+export function createScentFollower({ action, advance, followMoving, readNotice, report, now = Date.now }) {
   let nextSample = -Infinity;
   const fresh = notice => {
     const at = notice?.at ?? notice;
@@ -55,6 +55,24 @@ export function createScentFollower({ action, advance, readNotice, report, now =
       let reason = 'reassess';
       report('following_scent', { state: 'started', dog: uuid, target, toward: dog.pos });
       try {
+        if (followMoving) {
+          const followed = await followMoving(uuid, current, async () => {
+            const notice = await readNotice();
+            if (!fresh(notice) || notice?.target !== target) return undefined;
+            return (await findDog(uuid))?.pos;
+          }, { linger: 2_000 });
+          current = followed.player ?? current;
+          progressBlocks += followed.progressBlocks ?? 0;
+          if (!followed.fallback || !safe(current)) {
+            reason = 'live follow ended';
+            return current;
+          }
+          dog = await findDog(uuid);
+          if (!dog) {
+            reason = 'Mushroom stopped leading';
+            return current;
+          }
+        }
         while (steps < FOLLOW_STEPS) {
           const { x, y, z } = current.position;
           const separation = gap(current, dog.pos);

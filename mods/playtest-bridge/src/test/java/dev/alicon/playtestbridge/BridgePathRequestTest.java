@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
@@ -48,6 +49,21 @@ class BridgePathRequestTest {
 				{"blocks":["diamond_ore","minecraft:diamond_ore"],"count":1,"maxTicks":10}
 				""");
 		assertThrows(IllegalArgumentException.class, () -> BridgePathRequest.parse("/mine", repeated));
+	}
+
+	@Test
+	void followUsesTheEntityUuidAndOwnsOnlyAnExplicitFollowLease() {
+		var body = new JsonObject();
+		body.addProperty("uuid", "ec2d9a68-58a3-4010-9a0d-d89bdc5b9770");
+		var follow = BridgePathRequest.parse("/follow_entity", body);
+		assertEquals(BridgePathRequest.Action.FOLLOW, follow.action());
+		assertEquals(UUID.fromString(body.get("uuid").getAsString()), follow.target());
+		assertEquals(3, follow.radius());
+		assertFalse(follow.allowBreak());
+		assertFalse(follow.allowPlace());
+		assertEquals(BridgePathRequest.Action.FOLLOW_STOP, BridgePathRequest.parse("/follow_stop", new JsonObject()).action());
+		body.addProperty("uuid", "1-1-1-1-1");
+		assertThrows(IllegalArgumentException.class, () -> BridgePathRequest.parse("/follow_entity", body));
 	}
 
 	private static JsonObject json(String source) {
