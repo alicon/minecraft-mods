@@ -2769,6 +2769,38 @@ test('the stone kit retrieves cobblestone one step below through observed dry he
   assert.deepEqual(cut, [stone, dirt]);
 });
 
+test('the iron search tries the prepared vein before higher scan hits and requires the native crosshair', async () => {
+  const { approachExposedBlock } = await import('./expedition-home.mjs');
+  // Archived scan from JguSZM. The first three coordinates were ten blocks above the start.
+  const positions = [
+    [-99, 88, 365], [-100, 89, 365], [-99, 89, 365],
+    [-91, 78, 376], [-91, 78, 377], [-91, 78, 378],
+  ];
+  const planned = [];
+  const visible = positions[3];
+  let aimed;
+  let position = { x: -97.5, y: 78, z: 377.5 };
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') {
+      assert.deepEqual(args.blocks, ['iron_ore']);
+      return { matches: [{ name: 'minecraft:iron_ore', positions }] };
+    }
+    if (name === 'look') { aimed = args.at; return {}; }
+    if (name === 'observe') {
+      const block = aimed === visible && position.z === visible[2] + 0.5 ? 'minecraft:iron_ore' : 'minecraft:stone';
+      return { inWorld: true, health: 20, position, crosshair: { block } };
+    }
+    assert.fail(name);
+  };
+  const reached = await approachExposedBlock(action, new Set(['minecraft:iron_ore']), async pos => {
+    planned.push(pos);
+    position = { x: pos[0] - 2.5, y: pos[1], z: pos[2] + 0.5 };
+    return true;
+  });
+  assert.equal(reached, true);
+  assert.deepEqual(planned, [positions[4], positions[3]], 'one arrived walk still aimed at stone');
+});
+
 test('the miner takes reachable iron at the actual crosshair when it lands on a neighboring block', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const ore = [5, 34, 83];

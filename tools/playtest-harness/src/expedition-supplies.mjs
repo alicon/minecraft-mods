@@ -18,7 +18,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  aimAtBlock, approachExposedBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -639,11 +639,8 @@ try {
     const iron = new Set(['minecraft:iron_ore']);
     if (rung === 'find-exposed-iron') {
       await narrate('Objective', 'Find a reachable, exposed iron vein.');
-      const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
-      const positions = scan?.matches.find(match => iron.has(match.name))?.positions ?? [];
-      const target = positions[0];
-      assert.ok(target && await walk(target, 3), 'Could not approach a nearby iron vein');
-      assert.ok(iron.has((await aimAtBlock(action, { at: target }))?.block), 'No iron ore in the crosshair');
+      assert.ok(await approachExposedBlock(action, iron, target => walk(target, 3, { allowAlternate: true })),
+        'Could not reach an exposed iron vein in the crosshair');
     } else {
       await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
       const mined = new Set();

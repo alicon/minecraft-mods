@@ -2652,6 +2652,26 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
+export async function approachExposedBlock(action, wanted, approach) {
+  const blocks = [...wanted].map(id => id.replace(/^minecraft:/, ''));
+  const scan = await action('scan_blocks', { blocks, radius: 12, max: 24 });
+  const targets = (scan?.matches ?? []).filter(match => wanted.has(match.name)).flatMap(match => match.positions);
+  const isVisible = async pos => wanted.has((await aimAtBlock(action, { at: pos }))?.block);
+  while (targets.length) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.position || player.health < 8
+        || player.inWater || player.onFire) return false;
+    const { x, y, z } = player.position;
+    const distance = ([bx, by, bz]) => Math.hypot(bx + 0.5 - x, by + 0.5 - y - 1.62, bz + 0.5 - z);
+    // The native scan enumerates coordinates. Its first match may be on a different ledge.
+    targets.sort((a, b) => distance(a) - distance(b));
+    const target = targets.shift();
+    if (distance(target) <= 4.15 && await isVisible(target)) return true;
+    if (await approach(target) && await isVisible(target)) return true;
+  }
+  return false;
+}
+
 export async function breakVisible(action, pos, aim = { at: pos }, {
   allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false,
 } = {}) {
