@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, takeWalkOpening, walkNeedsStair,
+  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
@@ -328,7 +328,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         continue;
       }
     }
-    const here = feet(player);
+    const here = strongholdFeet(player);
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     let ring = findEndRing(room.cells, player.position);
@@ -365,7 +365,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         await report('disabled_spawner', { position: [spawner.x, spawner.y, spawner.z] });
       }
       await withCompanion(action, OVERWORLD, uuid);
-      if (!await settleOnDryStep(action, landing, setTimeout, true)) continue;
+      if (!await settleOnDryStep(action, landing, setTimeout, true, 8, strongholdFeet)) continue;
       await report('portal_room', { center: ring.center, from: landing });
       return ring;
     }
