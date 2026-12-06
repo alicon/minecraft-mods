@@ -137,6 +137,28 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
         self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
 
+    def test_public_practice_receipt_keeps_its_host_and_stays_out_of_benchmark_rates(self):
+        manifest = self.root / 'practice.json'
+        runs = [
+            {'fixture': 'seed-1', 'outcome': 'fail-bot', 'category': 'Practice route stalled',
+             'report': 'practice/mac', 'host': 'mac'},
+            {'fixture': 'seed-2', 'outcome': 'pass', 'report': 'practice/linux', 'host': 'linux'},
+        ]
+        doc = {'run_id': 'practice-one', 'revision': 'a' * 40, 'finished_at': self.at,
+               'tick_rate': 20, 'standing_backlog': 'owner-deep-dive',
+               'segments': {'reach-portal-room': {'runs': runs}}}
+        manifest.write_text(json.dumps(doc))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['practice-mac']['inserted'], 1)
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['practice-linux']['duplicates'], 1)
+        self.assertIn('| Practice route stalled | 1 |', categories(self.database, 'practice', 15))
+        self.assertNotIn('Practice route stalled', categories(self.database, 'bench', 15))
+        self.assertIn('No completed benchmark attempt', brief(self.database))
+
+        doc['scope'] = 'held-out'
+        manifest.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError, 'public standing runs'):
+            list(benchmark_runs(manifest))
+
     def test_linux_benchmarks_stay_out_of_the_existing_benchmark_cohort(self):
         manifest = self.root / 'result.json'
         run = {'fixture': 'seed-1', 'outcome': 'fail-bot', 'category': 'Linux failure',

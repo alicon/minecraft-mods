@@ -29,6 +29,7 @@ KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
 SCENARIO_CATALOG = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 BENCHMARK_SOURCES = ('bench', 'bench-linux')
+PRACTICE_SOURCES = ('practice-mac', 'practice-linux', 'practice-windows')
 
 from postmortem_metrics import SCHEMA as POSTMORTEM_SCHEMA, inspect_trial, store
 
@@ -147,11 +148,19 @@ def benchmark_runs(path):
     if not finished:
         raise ValueError(f'Benchmark attempt is incomplete: {path}')
     native_linux = result.get('platform') == 'linux' or result.get('hosts') == ['linux']
-    source = 'bench-linux' if native_linux else 'bench'
+    practice = bool(result.get('standing_backlog'))
+    if practice and (result.get('scope') or result.get('scenario')):
+        raise ValueError(f'Practice receipts must describe public standing runs: {path}')
     for segment, summary in result['segments'].items():
         for row in summary['runs']:
-            if (row.get('host') == 'linux') != native_linux:
-                raise ValueError(f'Linux benchmark rows require a separate Linux attempt: {path}')
+            if practice:
+                source = f'practice-{row.get("host")}'
+                if source not in PRACTICE_SOURCES:
+                    raise ValueError(f'A practice run needs an explicit supported host: {path}')
+            else:
+                source = 'bench-linux' if native_linux else 'bench'
+                if (row.get('host') == 'linux') != native_linux:
+                    raise ValueError(f'Linux benchmark rows require a separate Linux attempt: {path}')
             fixture = row['fixture']
             outcome = row['outcome']
             if outcome not in OUTCOMES:
@@ -177,7 +186,10 @@ def insert_run(db, run):
     if run.report and run.finished_at and run.outcome != 'fail-harness':
         report = Path(run.report)
         if (report / 'postmortem.json').is_file():
-            host = 'linux' if run.source == 'bench-linux' else 'windows' if '.win-' in report.name else 'mac'
+            if run.source in PRACTICE_SOURCES:
+                host = run.source.removeprefix('practice-')
+            else:
+                host = 'linux' if run.source == 'bench-linux' else 'windows' if '.win-' in report.name else 'mac'
             try:
                 metric = inspect_trial({'report': str(report)})
                 if metric:
@@ -309,8 +321,8 @@ def category_replay(database, category, *, checkpoint_path=None, use_seed=False,
 
 def categories(database, source, limit):
     scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
-              'bench-linux': ('bench-linux',),
-              'all': ('pool', 'manual', 'bench', 'creative', 'scheduled-qa')}
+              'bench-linux': ('bench-linux',), 'practice': PRACTICE_SOURCES,
+              'all': ('pool', 'manual', 'bench', 'creative', 'scheduled-qa', *PRACTICE_SOURCES)}
     selected = scopes[source]
     placeholders = ','.join('?' for _ in selected)
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -472,8 +484,8 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     reports = commands.add_parser('ingest-reports', help='ingest Mac reports and a Windows snapshot')
     reports.add_argument('paths', type=Path, nargs='+')
-    benchmark = commands.add_parser('ingest-bench', help='ingest a completed benchmark result')
-    benchmark.add_argument('path', type=Path)
+    benchmark = commands.add_parser('ingest-bench', help='ingest completed benchmark or standing practice receipts')
+    benchmark.add_argument('paths', type=Path, nargs='+')
     benchmark.add_argument('--refresh-classification', action='store_true',
                            help='replace scores for the same already-ingested native reports')
     creative = commands.add_parser('ingest-creative', help='attach completed native reports to a creative scenario')
@@ -481,7 +493,7 @@ def main():
     creative.add_argument('reports', type=Path, nargs='+')
     commands.add_parser('creative-findings', help='print creative scenario outcomes by kind')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
-    query.add_argument('--source', choices=('historical', *BENCHMARK_SOURCES, 'all'), default='historical')
+    query.add_argument('--source', choices=('historical', *BENCHMARK_SOURCES, 'practice', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
     commands.add_parser('bets', help='print the durable candidate queue and exact gate decisions')
     brief_cmd = commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
@@ -571,7 +583,7 @@ def main():
             if args.command == 'ingest-reports':
                 records = [record for path in args.paths for record in historical_reports(path)]
             else:
-                records = list(benchmark_runs(args.path))
+                records = [record for path in args.paths for record in benchmark_runs(path)]
             counts = ingest(database, records, refresh=getattr(args, 'refresh_classification', False))
             for category in sorted({run.category for _, run in records if run is not None and run.category}):
                 try:
