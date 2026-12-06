@@ -11,6 +11,8 @@ seconds ago. This keeps, for the last few minutes:
     bumping, even when the screen is murky.
 No model calls: just bookkeeping on the action log and the frames the watcher already grabs.
 """
+import gzip
+import json
 import math
 from collections import deque
 
@@ -26,7 +28,8 @@ EVERY = 5         # seconds between routine samples
 
 
 class Hippocampus:
-    def __init__(self):
+    def __init__(self, report=None):
+        self.surveys = report / 'surveys.jsonl.gz' if report is not None else None
         self.trail = deque()    # (time, place, state dict)
         self.felt = deque()     # (time, what was felt)
         self.film = deque()     # (time, frame)
@@ -65,6 +68,17 @@ class Hippocampus:
 
     def _map(self, row, at):
         obs = row.get('observation') if isinstance(row.get('observation'), dict) else {}
+        survey = obs.get('survey')
+        if survey and self.surveys is not None:
+            try:
+                with self.surveys.open('rb') as stream:
+                    stream.seek(survey['offset'])
+                    record = json.loads(gzip.decompress(stream.read(survey['length'])))
+                if record['sha256'] != survey['sha256']:
+                    return
+                obs = record['observation']
+            except (OSError, EOFError, ValueError, KeyError):
+                return
         origin, size, cells = obs.get('origin'), obs.get('size'), obs.get('cells')
         if not (isinstance(origin, list) and isinstance(size, list) and isinstance(cells, list)):
             return

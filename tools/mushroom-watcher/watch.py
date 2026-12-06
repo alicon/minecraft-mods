@@ -270,7 +270,7 @@ def main():
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
     deep = {'thread': None, 'plan': None, 'at': -1e9}
-    memory = hippocampus.Hippocampus()
+    memory = hippocampus.Hippocampus(report)
     skills = wheel.SkillMailbox(report)
 
     def speak(line, kinds=frozenset()):
