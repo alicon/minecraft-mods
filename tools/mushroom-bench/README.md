@@ -205,6 +205,7 @@ hashes. Live capture, routing and the 20-good/20-bad calibration are separate
 acceptance checks.
 
 Disposable Mac runs can use `bench.py run --observer-thread THREAD_UUID`.
+Include `--watch` for a public prepared ladder practice run.
 A Mac standing plan accepts the same implementer UUID in
 `mac_observer_thread`. The observer starts when the launcher has a native
 viewport and the controller has opened its safe-stop inbox. It checks the

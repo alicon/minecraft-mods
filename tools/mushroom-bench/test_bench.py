@@ -13,10 +13,12 @@ import tempfile
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
+from uuid import UUID
 
 from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from heldout import HeldOut
+from ladders import LadderRoster
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
@@ -492,6 +494,52 @@ class MacWorkerTests(unittest.TestCase):
             self.assertEqual(read_json(root / 'observer-launch.json')['pid'], 1002)
             self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
             self.assertTrue(result['observer_handoff'])
+
+    def test_visible_public_prepared_run_forwards_observer_to_native_launcher(self):
+        owner = UUID('01a23e7c-70c8-79e0-bb49-9ffc8f88685e')
+        name = 'reach-portal-room'
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            qa = Path(temp)
+            roster = qa / 'bench/ladders/mac/v3'
+            write_json(roster / 'roster.json', {'fixture': 'seed-1'})
+            bridge = qa / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            args = Namespace(revision='a' * 40, segments=[name], k=1, tick_rate=20, baseline=False,
+                             host='mac', slot_wait=10, resume=[], reattach=[], reattach_mac=[],
+                             hud_debug=True, watch=True, observer_thread=owner)
+            definitions = {name: {'id': name, 'stage': 'prepared-stronghold', 'native_marker': 'Native witness',
+                                  'start': {'kind': 'prepared', 'origin': 'assisted'},
+                                  'max_ticks': 20, 'pass': PASS}}
+            starts = {name: [('seed-1', 1, roster / 'fixture.tar.gz')]}
+            ladder = LadderRoster(roster, 'mac', 3, sha256(roster / 'roster.json'), 'b' * 64, 'c' * 64,
+                                  definitions, starts)
+
+            def play(_runtime, _jar, _revision, _source, root, definition, case, *_, observer_thread):
+                self.assertEqual(observer_thread, owner)
+                self.assertNotEqual(definition['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW'), '0')
+                root.mkdir(parents=True)
+                (root / 'game.log').write_text('Expedition debug HUD setting: on\n')
+                return {'host': 'mac', 'fixture': case[0], 'seed': case[1], 'outcome': 'fail-bot',
+                        'category': 'wtf:looping', 'report': str(root), 'observer_handoff': True}
+
+            with patch('bench.git', return_value=args.revision), patch('bench.display_runtime', return_value=args.revision), \
+                    patch('bench.hud_supported', return_value=True), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True), \
+                    patch('bench.admit_workers', return_value=[(0, Mock())]), \
+                    patch('bench.launch_trial', side_effect=play) as launch, patch('bench.discard_mac_fixture_copy'):
+                result = run_benchmark(args, qa, definitions, ladder=ladder)
+                with self.assertRaisesRegex(ValueError, 'visible disposable trial'):
+                    run_benchmark(Namespace(**(vars(args) | {'watch': False})), qa, definitions, ladder=ladder)
+                with self.assertRaisesRegex(ValueError, 'outside the promotion gate'):
+                    run_benchmark(Namespace(**(vars(args) | {'gate_priority': True})), qa, definitions, ladder=ladder)
+                held_out = HeldOut(qa / 'held-out/prepared-v3', 3, 'd' * 64, starts)
+                with self.assertRaisesRegex(ValueError, 'public Mac or Linux practice trial'):
+                    run_benchmark(args, qa, definitions, ladder=ladder, held_out=held_out)
+                self.assertEqual(launch.call_count, 1)
+            self.assertTrue(result['observer_handoff'])
+            self.assertTrue(result['segments'][name]['runs'][0]['observer_handoff'])
 
     def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
         with tempfile.TemporaryDirectory() as temp:

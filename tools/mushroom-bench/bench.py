@@ -376,7 +376,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
-    if ladder and (resource or replay_case or args.baseline or observer_thread
+    if ladder and (resource or replay_case or args.baseline
                    or resume_standing or args.host != ladder.host or args.tick_rate != 20
                    or requested_hud is not True or not chat_debug or getattr(args, 'sample_hud_fps', False)
                    or args.reattach or getattr(args, 'reattach_mac', ())):
@@ -403,6 +403,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                  and (not ladder or watch) and not getattr(args, 'gate_private_view', False))
     if not live_view and observer_thread:
         raise ValueError('Observer handoff requires a visible disposable trial')
+    observer_options = {'observer_thread': observer_thread} if observer_thread else {}
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -720,7 +721,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                         assisted_source.mkdir()
                         unpack(adapted_archive, adapted_digest, assisted_source, adapted_revision)
                     result = launch_trial(runtime, jar, native_source, assisted_source if adapted else source, case_root, selected[name],
-                                          case, slot, handle, args.tick_rate, stop)
+                                          case, slot, handle, args.tick_rate, stop, **observer_options)
                 result = record_hud_condition(result, hud_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
