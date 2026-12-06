@@ -82,6 +82,136 @@ test('generated portal rooms expose lower interaction stances and a raised entry
   assert.deepEqual(findEndRing([...frame, ...platform], player).approaches, [[0, 62, 3], [-3, 65, 0]]);
 });
 
+test('stronghold scouting holds the same surveyed target across walks and avoids exhausted endpoints', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 7 }, (_, x) => cell(x, 63, 0, 'stone_bricks'));
+  const visited = [0, 1, 2, 3].map(x => [x, 64, 0]);
+  const tried = new Set(['6,64,0']);
+  const rejected = new Set();
+  const from = [3, 64, 0];
+  const plan = planStrongholdScout(cells, from, visited, rejected, tried);
+  assert.deepEqual(plan.target, [5, 64, 0]);
+  assert.ok(plan.step[0] > from[0]);
+  tried.add(String(plan.target));
+
+  const afterOneStep = [4, 64, 0];
+  assert.deepEqual(planStrongholdScout(cells, afterOneStep, [...visited, afterOneStep], rejected, tried, plan.target),
+    { target: plan.target, step: plan.target });
+  const exhausted = planStrongholdScout(cells, plan.target, [...visited, afterOneStep, plan.target], rejected, tried,
+    plan.target);
+  assert.equal(exhausted.target, undefined);
+  assert.equal(exhausted.step, null);
+});
+
+test('stronghold scouting uses the Eye fix as a horizontal bias among unexplored corridors', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 13 }, (_, x) => cell(x - 6, 63, 0, 'stone_bricks'));
+  const here = [0, 64, 0];
+  const rejected = new Set();
+  const tried = new Set();
+  const east = planStrongholdScout(cells, here, [here], rejected, tried, undefined, { surfaceFix: [90, 108, 0] });
+  const west = planStrongholdScout(cells, here, [here], rejected, tried, undefined, { surfaceFix: [-90, 108, 0] });
+  assert.deepEqual(east.target, [6, 64, 0]);
+  assert.deepEqual(west.target, [-6, 64, 0]);
+
+  const visited = [here, ...[1, 2, 3, 4, 5, 6].map(x => [x, 64, 0])];
+  const next = planStrongholdScout(cells, here, visited, rejected, tried, undefined, { surfaceFix: [90, 108, 0] });
+  assert.ok(next.target[0] < 0);
+  assert.deepEqual(next.target.slice(1), [64, 0]);
+});
+
+test('stronghold scouting prefers a connected frontier, with nearby torchlight as a tie-break', async () => {
+  const { planStrongholdScout } = await import('./expedition-navigation.mjs');
+  const cells = Array.from({ length: 7 }, (_, x) => cell(x - 3, 63, 0, 'stone_bricks'));
+  const here = [0, 64, 0];
+  const tried = new Set(['3,64,-1', '3,64,1', '-3,64,-1', '-3,64,1']);
+  for (const x of [-3, 3]) {
+    const open = planStrongholdScout([...cells, cell(x, 63, -1, 'stone_bricks'), cell(x, 63, 1, 'stone_bricks')],
+      here, [here], new Set(), tried);
+    assert.deepEqual(open.target, [x, 64, 0]);
+    const lit = planStrongholdScout([...cells, cell(x, 65, 1, 'wall_torch')], here, [here], new Set(), tried);
+    assert.deepEqual(lit.target, [x, 64, 0]);
+  }
+});
+
+test('portal-room search uses the saved Eye fix while the frame is out of view', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = Array.from({ length: 13 }, (_, x) => cell(x - 6, 63, 0, 'stone_bricks'));
+  const stop = new Error('captured the first scouting move');
+  const go = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 0.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      go.push(args.pos);
+      throw stop;
+    }
+    assert.fail(name);
+  };
+  for (const x of [-90, 90]) {
+    await assert.rejects(findStrongholdPortalRoom(action, 'original', undefined, { surfaceFix: [x, 120, 0] }), stop);
+    const waypoint = go.shift();
+    assert.equal(Math.sign(waypoint[0]), Math.sign(x));
+    assert.deepEqual(waypoint.slice(1), [64, 0]);
+  }
+  assert.deepEqual(go, []);
+});
+
+test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  let observations = 0;
+  let surveys = 0;
+  const reports = [];
+  const action = async name => {
+    if (name === 'observe') {
+      observations++;
+      if (observations === 2 || observations === 3) return null;
+      return { position: { ...player, z: 3.5 }, onGround: true, inWorld: true, health: 20,
+        dimension: 'minecraft:overworld', gameTime: 0 };
+    }
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+    if (name === 'get_blocks') return { cells: ++surveys === 1 ? [] : [...frame, ...dryFloor] };
+    assert.fail(name);
+  };
+  const ring = await findStrongholdPortalRoom(action, 'original', label => reports.push(label));
+  assert.deepEqual(ring.center, center);
+  assert.deepEqual(reports, ['portal_room']);
+  assert.equal(observations, 7);
+});
+
+test('portal-room completion rechecks the surveyed landing after syncing with Mushroom', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const landing = [0, 64, 3];
+  const settled = { x: 0.5, y: 64, z: 3.5 };
+  let position = settled;
+  let dogChecks = 0;
+  const walks = [];
+  const reports = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, onGround: true, inWorld: true, health: 20,
+      dimension: 'minecraft:overworld', gameTime: 0 };
+    if (name === 'get_entities') {
+      // The live recorder saw a takeover move the player off the landing
+      // while Rules was checking that the original dog was with them.
+      if (++dogChecks === 2) position = { x: 0.5, y: 64, z: 4.5 };
+      return { entities: [{ uuid: 'original', health: 20, distance: 2 }] };
+    }
+    if (name === 'get_blocks') return { cells: [...frame, ...dryFloor, cell(0, 63, 4, 'stone_bricks')] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      position = settled;
+      return { arrived: true, position: [position.x, position.y, position.z] };
+    }
+    assert.fail(name);
+  };
+  const room = await findStrongholdPortalRoom(action, 'original', (kind, result) => reports.push({ kind, ...result }));
+  assert.deepEqual(room.center, center);
+  assert.deepEqual(walks, [landing]);
+  assert.deepEqual(reports, [{ kind: 'portal_room', center, from: landing }]);
+});
+
 test('End entry requires all nine vanilla portal blocks when deciding if it can cross', async () => {
   const { findEndRing } = await import('./expedition-end-entry.mjs');
   const portal = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => cell(x, 64, z, 'end_portal')));
@@ -899,6 +1029,50 @@ test('a solid corridor wall is opened only if it connects two dry routes to the 
   assert.deepEqual(passage.clear, [[0, 65, 1], [0, 64, 1]]);
   assert.equal(plan([...floor, ...wall, cell(0, 64, 2, 'lava')]), null);
   assert.equal(plan([...floor.slice(0, 3), ...wall]), null);
+
+  // The current scan can already show the wall cleared by another driver.
+  const opened = cells => strongholdPassage(cells, from, wanted, new Set(), new Set(), [wall[0]]);
+  assert.deepEqual(opened(floor), { near: from, far: [0, 64, 2], wall: [0, 64, 1], clear: [], segment: null });
+  assert.equal(opened([...floor, wall[1]]), null);
+  assert.equal(opened([...floor, cell(0, 64, 2, 'lava')]), null);
+});
+
+test('an operable door takes priority over a nearer cut, while iron doors are left intact', async () => {
+  const { strongholdPassage } = await import('./expedition-end-entry.mjs');
+  const from = [0, 64, 0];
+  const goals = [[0, 64, 3]];
+  const floor = [0, 1, 2, 3].flatMap(z => [0, 1, 2].map(x => cell(x, 63, z, 'stone_bricks')));
+  const barrier = type => [
+    cell(0, 64, 1, 'stone_bricks'), cell(0, 65, 1, 'stone_bricks'),
+    cell(1, 64, 1, 'stone_bricks'), cell(1, 65, 1, 'stone_bricks'),
+    cell(2, 64, 1, type), cell(2, 65, 1, type),
+  ];
+  const passage = type => strongholdPassage([...floor, ...barrier(type)], from, goals, new Set(), new Set());
+  assert.deepEqual(passage('oak_door').open, [2, 64, 1]);
+  assert.deepEqual(passage('iron_door').wall, [0, 64, 1]);
+});
+
+test('survey the loaded neighborhood when local stronghold walking cannot see a portal frame', async () => {
+  const { surveyPortalRoom } = await import('./expedition-end-entry.mjs');
+  const calls = [];
+  const from = [0, 64, 0];
+  const center = [36, 64, 0];
+  const cells = [];
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    for (const offset of [-1, 0, 1]) {
+      cells.push(cell(center[0] + dx * 2 + offset * dz, 64, dz * 2 + offset * dx, 'end_portal_frame'));
+    }
+  }
+  cells.push(cell(center[0] + 3, 63, 0, 'stone_bricks'));
+  const action = async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    return { matches: args.center[0] + args.radius >= center[0]
+      ? [{ name: 'minecraft:end_portal_frame', positions: [[34, 64, 0]] }] : [] };
+  };
+  const ring = await surveyPortalRoom(action, from, { x: 0.5, y: 64, z: 0.5 });
+  assert.deepEqual(ring.center, center);
+  assert.ok(calls.some(call => call.name === 'scan_blocks' && call.args.center[0] > 0));
 });
 
 test('a timber return abandons a two-block shelf loop while Mushroom waits below', async () => {
