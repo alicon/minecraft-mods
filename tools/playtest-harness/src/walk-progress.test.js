@@ -636,3 +636,31 @@ test('a room several blocks ahead and below gets a diagonal staircase, not a lev
   assert.equal(await recoverWalkRoute(action, [[10, 17, 0]], [], new Set(), 'stronghold'), true);
   assert.deepEqual(walks.at(-1), [1, 21, 0]);
 });
+
+test('#525: a wall with a doorway off to the side is walked around, not dug through', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone_bricks';
+  const cells = [];
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) cells.push({ x, y: 21, z, b: stone });
+  for (let z = -3; z <= 1; z++) for (const y of [22, 23]) cells.push({ x: 1, y, z, b: stone });
+  let position = { x: 0.5, y: 22, z: 0.5 };
+  const walks = [];
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+    if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+      [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'break_block') { cuts.push(args.pos); return { broken: false }; }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+      return { arrived: true };
+    }
+    return {};
+  };
+  assert.equal(await recoverWalkRoute(action, [[10, 22, 0]], [], new Set(), 'stronghold'), true);
+  assert.deepEqual(cuts, []);
+  // Past the wall via the doorway; the native pathfinder walks the detour.
+  assert.ok(walks.at(-1)[0] >= 2, String(walks.at(-1)));
+});

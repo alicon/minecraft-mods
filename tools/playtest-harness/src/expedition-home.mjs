@@ -533,6 +533,45 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       }
       return false;
     }
+    // #525: before cutting anything, look for an opening a player would notice: any standable, two-high
+    // gap in the survey (doorway, gap between bars, corridor mouth) that is closer to the goal, preferring
+    // places not yet visited. Walk there with the native pathfinder.
+    const seen = (visited || []).filter(Array.isArray);
+    const novelty = pos => (seen.some(([vx, vy, vz]) => Math.abs(vx - pos[0]) <= 1 && Math.abs(vy - pos[1]) <= 1
+      && Math.abs(vz - pos[2]) <= 1) ? 2 : 0);
+    const standable = pos => air(blocks.get(String(pos))) && air(blocks.get(String([pos[0], pos[1] + 1, pos[2]])))
+      && support(blocks.get(String([pos[0], pos[1] - 1, pos[2]])))
+      && !volume.cells.some(cell => Math.abs(cell.x - pos[0]) <= 1 && Math.abs(cell.z - pos[2]) <= 1
+        && cell.y >= pos[1] - 1 && cell.y <= pos[1] + 1 && hazard(cell.b));
+    // Spatial awareness: flood-fill the floor the player can walk from here (one-block steps, no gaps).
+    const reach = new Map([[String(center), center]]);
+    for (const queue = [center]; queue.length;) {
+      const [qx, qy, qz] = queue.shift();
+      for (const [sx, , sz] of adjacent([qx, qy, qz])) {
+        if (Math.abs(sx - x) > 3 || Math.abs(sz - z) > 3) continue;
+        for (const sy of [qy, qy + 1, qy - 1]) {
+          const next = [sx, sy, sz];
+          if (reach.has(String(next)) || Math.abs(sy - y) > 3 || !standable(next)) continue;
+          if (sy > qy && !air(blocks.get(String([qx, qy + 2, qz])))) continue;
+          reach.set(String(next), next);
+          queue.push(next);
+          break;
+        }
+      }
+    }
+    const openings = [...reach.values()]
+      .filter(pos => Math.abs(pos[0] - x) + Math.abs(pos[2] - z) >= 2
+        && distance(pos) < distance(center) - 1 && !rejected.has(`opening:${pos}`))
+      .map(pos => ({ pos, score: distance(pos) + novelty(pos) }));
+    openings.sort((a, b) => a.score - b.score);
+    for (const { pos } of openings.slice(0, 2)) {
+      rejected.add(`opening:${pos}`);
+      const result = walkResult(await action('go_to', { pos, stopDistance: 0.3, maxTicks: 80 }));
+      const arrived = Boolean(result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, footing));
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_opening',
+        from: center, toward: pos, goal: destination, arrived }));
+      if (arrived) return true;
+    }
     const repairs = masonry ? inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true) : [];
     let supportMaterial;
     const usableCut = ({ clear }) => clear.every(pos => terrain(blocks.get(String(pos))));
