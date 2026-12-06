@@ -120,7 +120,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				}
 				start.verify(owner, dog);
 				var result = manifest(seed, start, owner, dog, fixture);
-				if (practice != null) result.add("practice", practice);
+				if (practice != null) {
+					if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) practice.addProperty("approach", "concealed-long");
+					result.add("practice", practice);
+				}
 				return result;
 			});
 		}
@@ -287,7 +290,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			return new Fixture(camp, arena.dogId(), arena.dogRuntimeId());
 		}
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
-			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false);
+			boolean longApproach = "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PRACTICE"));
+			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false, longApproach);
 			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
 			return new Fixture(camp, approach.dogId(), approach.runtimeId());
 		}
