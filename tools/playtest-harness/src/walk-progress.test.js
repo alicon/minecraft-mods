@@ -501,3 +501,31 @@ test('b9hgJL rejects the fourth wall-hop arrival at the stronghold portal', asyn
   assert.deepEqual(results.map(result => result.arrived), [true, true, true, false]);
   assert.equal(results.at(-1).trapped, true);
 });
+
+test('aligned over a room with no stair footing, recovery drops onto surveyed support up to three blocks down', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone';
+  const goal = [0, 16, 0];
+  const cell = ([x, y, z], b = stone) => ({ x, y, z, b });
+  for (const [depth, expectLanding] of [[2, [1, 20, 0]], [3, [1, 19, 0]], [4, null]]) {
+    // Standing at y=22 on stone, a cave opens beside: open air down to a floor `depth` blocks below.
+    const cells = [cell([0, 21, 0]), cell([1, 22 - depth - 1, 0])];
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+      if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+        [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      }
+      return {};
+    };
+    const success = await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold');
+    assert.equal(success, Boolean(expectLanding), `depth ${depth}`);
+    if (expectLanding) assert.deepEqual(walks.at(-1), expectLanding, `depth ${depth}`);
+  }
+});
