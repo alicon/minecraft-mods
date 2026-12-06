@@ -107,6 +107,16 @@ class DojoDispatchTests(unittest.TestCase):
         ]}
         self.assertEqual(list(confirmation_candidates('log', state)), [(3, {'attempts': 16}, 29.5)])
 
+    def test_an_alternate_approach_elite_can_earn_a_paired_confirmation(self):
+        production = {'unstuck': 'none'}
+        alternate = {'unstuck': 'detour'}
+        state = {'production': {'params': production}, 'stats': {
+            'base': {'params': production, 'level': 3, 'n': 12, 'sum': 480},
+        }, 'approachElites': {
+            '3': {'detour': {'params': alternate, 'level': 3, 'score': 68, 'samples': 12}},
+        }}
+        self.assertEqual(list(confirmation_candidates('walk', state)), [(3, alternate, 28)])
+
     def test_native_confirmation_is_saved_with_a_verified_file_digest(self):
         report = self.home / 'native-report'
         report.mkdir()

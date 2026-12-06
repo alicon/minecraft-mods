@@ -392,7 +392,9 @@ def confirmation_candidates(drill, tuning):
                 round.get('accepted') and len(round.get('arenas', ())) >= 4 and gain >= MIN_GAIN)
             if knobs and knobs != production and promising and gain >= minimum:
                 yield round['level'], knobs, gain
-        for elite in state.get('elites', {}).values():
+        approach_elites = (elite for profiles in state.get('approachElites', {}).values()
+                           for elite in profiles.values())
+        for elite in (*state.get('elites', {}).values(), *approach_elites):
             level, knobs = elite['level'], elite['params']
             if knobs == production or elite.get('score') is None or elite.get('samples', 0) < MINIMUM:
                 continue
