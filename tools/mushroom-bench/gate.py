@@ -1,6 +1,7 @@
 """Evaluate comparable native benchmark runs for promotion."""
 
 from collections import Counter
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -120,6 +121,13 @@ def completion_seconds(trial, cache):
     return cache[report]
 
 
+def capped_completion_seconds(trial, cache, limit):
+    if trial['outcome'] != 'pass':
+        return limit
+    elapsed = completion_seconds(trial, cache)
+    return min(elapsed, limit) if elapsed is not None else None
+
+
 def paired_differences(base, candidate, names, measure):
     """Candidate minus base per matched fixture, skipping trials either side could not measure."""
     differences = []
@@ -161,7 +169,7 @@ def sign_flip_p(differences, alternative='less'):
 
 
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False,
-                   require_postmortem=False, claim_groups=None):
+                   require_postmortem=False, claim_groups=None, max_ticks=None):
     if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
         raise ValueError('Promotion requires evidence without observer intervention')
     if any(arm.get('watcher_enabled') is True for arm in (base, candidate)):
@@ -276,11 +284,25 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         if claim.startswith(METRIC_PREFIX):
             metric, names = parse_metric(claim, segments, claim_groups)
             names = [name for name in names if name not in invalid]
-            score = dumb_share if metric == 'dumb-share' else completion_seconds
-            differences = paired_differences(base, candidate, names, lambda trial: score(trial, metric_cache[metric]))
-            p_value = sign_flip_p(differences, 'less')
-            mean = sum(differences) / len(differences) if differences else None
-            metric_effects[claim] = {'pairs': len(differences), 'mean_difference': mean}
+            cache = metric_cache[metric]
+            effect = {}
+            if metric == 'completion-seconds':
+                if any(type((max_ticks or {}).get(name)) is not int or max_ticks[name] <= 0 for name in names):
+                    raise ValueError('A completion-time claim needs the native tick limit of every measured rung')
+                limits = {name: max_ticks[name] / base['tick_rate'] for name in names}
+                differences = []
+                for name, limit in limits.items():
+                    score = partial(capped_completion_seconds, cache=cache, limit=limit)
+                    differences.extend(paired_differences(base, candidate, [name], score))
+                expected = sum(rows[name]['base_counts']['trials'] for name in names)
+                effect.update(limits_seconds=limits, expected_pairs=expected)
+                complete = len(differences) == expected
+            else:
+                differences = paired_differences(base, candidate, names, partial(dumb_share, cache=cache))
+                complete = True
+            p_value = sign_flip_p(differences, 'less') if complete else None
+            mean = sum(differences) / len(differences) if differences and complete else None
+            metric_effects[claim] = {**effect, 'pairs': len(differences), 'mean_difference': mean}
             count_decreased = mean is not None and mean < 0
         elif claim.startswith('category:') and claim[9:]:
             key = claim[9:]
@@ -351,16 +373,16 @@ def measured_gains(decision):
 
 
 def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None,
-                 held_out=None, require_postmortem=False, claim_groups=None):
+                 held_out=None, require_postmortem=False, claim_groups=None, max_ticks=None):
     """Apply promotion rules to matched visible and, when supplied, held-out evidence."""
     decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence,
-                              require_postmortem=require_postmortem, claim_groups=claim_groups)
+                              require_postmortem=require_postmortem, claim_groups=claim_groups, max_ticks=max_ticks)
     if held_out is None:
         return decision
     held_out_base, held_out_candidate = held_out
     validate_held_out((base, candidate), (held_out_base, held_out_candidate), segments)
     blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence,
-                           private=True, require_postmortem=require_postmortem, claim_groups=claim_groups)
+                           private=True, require_postmortem=require_postmortem, claim_groups=claim_groups, max_ticks=max_ticks)
     decision['held_out'] = blind
     if decision['invalid_segments'] or blind['invalid_segments']:
         decision['overfit_suspect'] = []
@@ -430,7 +452,14 @@ def cohort_table(decision):
         status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
         rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
         effect = decision.get('metric_effects', {}).get(claim, {})
-        if claim.startswith('metric:completion-seconds') and effect.get('mean_difference') is not None:
+        if effect.get('limits_seconds'):
+            if effect.get('mean_difference') is None:
+                rows.append(f'Timing evidence covered {effect["pairs"]}/{effect["expected_pairs"]} matched starts.')
+            else:
+                rows.append(f'Across {effect["pairs"]} matched starts, the candidate took '
+                            f'{effect["mean_difference"]:+.2f} seconds relative to control, '
+                            'with failures charged at the rung limit.')
+        elif claim.startswith('metric:completion-seconds') and effect.get('mean_difference') is not None:
             rows.append(f'Across {effect["pairs"]} matched completions, the candidate took '
                         f'{effect["mean_difference"]:+.2f} seconds relative to control.')
     return rows

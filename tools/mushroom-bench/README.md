@@ -149,10 +149,11 @@ comparison and sealed held-out roster intact.
 
 ## Measure completion times
 
-Use `--claim metric:completion-seconds:gather-wood` to measure the time from
-controller start to completed stage on matched native passes. The pass rates
-remain the regression guard. The timing claim requires both native completions
-and their start and finish markers.
+Use `--claim metric:completion-seconds:gather-wood` to compare time to verified
+completion over all matched starts. Failed starts take the rung's tick limit at
+the tested tick rate. Completed starts use their controller elapsed time up to
+that same limit. If a completion lacks its timing markers, the claim has
+insufficient evidence. Pass rates remain the regression guard.
 
 ## Profile resource-poor starts
 

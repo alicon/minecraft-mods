@@ -674,11 +674,41 @@ class GateTests(unittest.TestCase):
                         'The game test is checking the outcome.\n')
                     trial['report'] = str(report)
             claim = 'metric:completion-seconds:S4-blaze'
-            result = self.evaluate(base, candidate, (claim,), change_kind='fix')
+            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
         self.assertEqual(result['verdict'], 'PASS')
-        self.assertEqual(result['metric_effects'][claim], {'pairs': 10, 'mean_difference': -15.0})
+        self.assertEqual(result['metric_effects'][claim],
+                         {'pairs': 10, 'expected_pairs': 10, 'mean_difference': -15.0,
+                          'limits_seconds': {'S4-blaze': 120.0}})
         self.assertEqual(result['segments']['S4-blaze']['base_counts']['passes'], 10)
         self.assertEqual(result['segments']['S4-blaze']['candidate_counts']['passes'], 10)
+
+    def test_completion_seconds_includes_failed_starts(self):
+        base, candidate = attempt(10), attempt(9)
+        for arm, elapsed in ((base, 40), (candidate, 35)):
+            for trial in arm['segments']['S4-blaze']['runs']:
+                trial['elapsed'] = elapsed
+        claim = 'metric:completion-seconds:S4-blaze'
+        with patch('gate.completion_seconds', side_effect=lambda trial, cache: (
+                trial['elapsed'] if trial['outcome'] == 'pass' else None)):
+            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['segments']['S4-blaze']['candidate_counts']['passes'], 9)
+        self.assertEqual(result['metric_effects'][claim]['pairs'], 10)
+        self.assertEqual(result['metric_effects'][claim]['mean_difference'], 3.5)
+
+    def test_completion_seconds_requires_timing_for_every_native_pass(self):
+        base, candidate = attempt(10), attempt(10)
+        for arm, elapsed in ((base, 40), (candidate, 30)):
+            for trial in arm['segments']['S4-blaze']['runs']:
+                trial['elapsed'] = elapsed
+        candidate['segments']['S4-blaze']['runs'][-1]['elapsed'] = None
+        claim = 'metric:completion-seconds:S4-blaze'
+        with patch('gate.completion_seconds', side_effect=lambda trial, cache: trial['elapsed']):
+            result = self.evaluate(base, candidate, (claim,), change_kind='fix', max_ticks={'S4-blaze': 2400})
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['metric_effects'][claim]['pairs'], 9)
+        self.assertEqual(result['metric_effects'][claim]['expected_pairs'], 10)
+        self.assertIsNone(result['claims'][claim])
 
     def test_metric_claim_without_logs_is_unmet_not_a_pass(self):
         result = self.evaluate(attempt(2), attempt(2), ('metric:dumb-share',), change_kind='fix')
