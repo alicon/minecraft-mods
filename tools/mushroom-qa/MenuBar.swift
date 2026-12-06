@@ -177,6 +177,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         row("QA loop · \(qa?.statusLabel ?? "Checking status")")
         row(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop",
             command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
+        let mute = row("Mute Test Games", command: "mute-toggle")
+        mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -196,6 +198,9 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         row("Settings…", command: "settings")
     }
 
+    static let muteFlag = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/mute-games")
+
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
         run(command)
@@ -209,6 +214,14 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 NSWorkspace.shared.open(url)
             }
         case "settings": showSettings()
+        case "mute-toggle":
+            // Each test game checks this file about once a second and sets its master volume.
+            if FileManager.default.fileExists(atPath: Self.muteFlag.path) {
+                try? FileManager.default.removeItem(at: Self.muteFlag)
+            } else {
+                FileManager.default.createFile(atPath: Self.muteFlag.path, contents: Data("1".utf8))
+            }
+            render()
         default: update(command)
         }
     }

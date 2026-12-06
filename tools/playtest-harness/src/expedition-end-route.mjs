@@ -114,6 +114,14 @@ async function walkStair(action, tile) {
     `The player did not reach the supported End stair at ${tile}: ${moved?.reason ?? moved?.error ?? 'landing unverified'}`);
 }
 
+export async function placeBridgeStep(action, { next, place }, material) {
+  for (const pos of place) {
+    const placed = await action('place_block', { pos });
+    assert.equal(placed?.blockAtPos, material, `Could not place End bridge block at ${pos}`);
+  }
+  await walkStair(action, next);
+}
+
 export async function reachEndIslandSurface(action, camp, report, trail = [], recordStep = async () => {}) {
   const player = await action('observe');
   assert.ok(player?.dimension === END && player.onGround && player.health >= 12, 'End route needs a living, grounded player');
@@ -140,13 +148,9 @@ export async function reachEndIslandSurface(action, camp, report, trail = [], re
       await recordStep();
     }
     await hold(action, material);
-    for (const { next, place } of bridge.steps) {
-      for (const pos of place) {
-        const placed = await action('place_block', { pos });
-        assert.equal(placed?.blockAtPos, material, `Could not place End bridge block at ${pos}`);
-      }
-      await walkStair(action, next);
-      trail.push(next);
+    for (const step of bridge.steps) {
+      await placeBridgeStep(action, step, material);
+      trail.push(step.next);
       await recordStep();
     }
     await walkStair(action, bridge.landing);

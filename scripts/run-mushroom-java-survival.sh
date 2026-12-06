@@ -182,7 +182,8 @@ done
 expedition_controller=0
 expedition_debug_view=
 expedition_chat=
-if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
+# The hazard probe verifies the client reflex without sending any controller actions.
+if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE:-0}" != 1 ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
