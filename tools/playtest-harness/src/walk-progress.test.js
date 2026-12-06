@@ -198,6 +198,48 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
   }
 });
 
+test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone_bricks';
+  for (const flooded of [false, true]) {
+    const cells = [
+      { x: 1, y: 20, z: 0, b: stone },
+      { x: 1, y: 23, z: 0, b: stone },
+      ...(flooded ? [{ x: 2, y: 21, z: 0, b: 'minecraft:lava' }] : []),
+    ];
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    let aimed;
+    const cuts = [];
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
+        crosshair: aimed && { pos: aimed, block: stone } };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') { aimed = args.at; return {}; }
+      if (name === 'get_inventory') {
+        const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
+        return { slots: [tool], mainHand: tool };
+      }
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells.splice(cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos)), 1);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    const recovered = await recoverWalkRoute(action, [[4, 20, 0]], [], new Set(), 'stronghold');
+    assert.equal(recovered, !flooded);
+    assert.deepEqual(cuts, flooded ? [] : [[1, 23, 0]]);
+    assert.deepEqual(walks, flooded ? [] : [[1, 21, 0]]);
+  }
+});
+
 test('b9hgJL rejects the fourth wall-hop arrival at the stronghold portal', async () => {
   const { observeWalk } = await import('./walk-progress.mjs');
   const approaches = [
