@@ -6,13 +6,15 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute } from './expedition-companion-tether.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
+import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
+
+import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal } from './walk-progress.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -25,6 +27,7 @@ const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
+const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
 const COBBLESTONE = 'minecraft:cobblestone';
@@ -378,13 +381,272 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   return false;
 }
 
+export function strongholdFeet(player) {
+  const position = feet(player);
+  if (player.onGround) position[1] = Math.ceil(player.position.y);
+  return position;
+}
+
+
+/** Take the new passage before the local planner can send us back down the old route. */
+export async function takeWalkOpening(action, landing, preferredGround, onDeepDrop) {
+  const [x, y, z] = landing;
+  const player = await action('observe');
+  const drop = player?.position?.y - y;
+  const masonry = preferredGround === 'stronghold';
+  const descending = masonry && drop >= 1;
+  const across = Math.hypot(x + 0.5 - (player?.position?.x ?? x), z + 0.5 - (player?.position?.z ?? z));
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
+      || (descending ? drop > 3 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
+  const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
+    /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
+  const column = area.cells.filter(cell => cell.x === x && cell.z === z);
+  const floor = column.find(cell => cell.y === y - 1)?.b;
+  const support = masonry ? hasStrongholdSupport : hasDrySupport;
+  if (!support(floor) || column.some(cell => (cell.y === y || cell.y === y + 1)
+      && !/:(?:air|cave_air|void_air|torch|wall_torch)$/.test(cell.b))) return false;
+  if (descending) return reachQuarryLanding(action, landing, drop, true);
+  const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
+  if (outcome?.reason?.includes('drop of more than 3 blocks')) onDeepDrop?.();
+  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing,
+    setTimeout, false, 8, masonry ? strongholdFeet : feet));
+}
+
+const walkStair = pos => `walk_stair:${pos}`;
+
+export function walkNeedsStair(rejected, position) {
+  return rejected.has(walkStair(position));
+}
+
+export function needsVerticalStair(from, goal) {
+  return Math.hypot(from[0] - goal[0], from[2] - goal[2]) <= 1 && Math.abs(from[1] - goal[1]) > 1;
+}
+
+export function recordStrongholdDrop(rejected, from, result) {
+  if (!result?.reason?.includes('drop of more than 3 blocks')) return;
+  rejected.add(walkStair(from));
+  if (Array.isArray(result.position)) {
+    const [x, y, z] = result.position;
+    const pose = { position: { x, y, z }, onGround: result.player?.onGround };
+    rejected.add(walkStair(strongholdFeet(pose)));
+  }
+}
+
+/** Open one supported, inspected column toward the destination, then let the planner reassess. */
+export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround, allowReposition = true) {
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
+      || player.threats?.some(threat => threat.distance <= 6)) return false;
+  const masonry = preferredGround === 'stronghold';
+  const footing = masonry ? strongholdFeet : feet;
+  const center = footing(player);
+  const [x, y, z] = center;
+  const volume = await action('get_blocks', { center, size: [7, 9, 7], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
+  const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
+  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || id === 'minecraft:iron_bars'
+    || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/.test(id))
+    && !hazard(id);
+  const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
+  const sides = adjacent(center);
+  const support = masonry ? hasStrongholdSupport : hasDrySupport;
+  const walkOpening = async landing => {
+    const walked = await takeWalkOpening(action, landing, preferredGround, () => {
+      rejected.add(walkStair(center));
+      rejected.add(walkStair(landing));
+    });
+    if (walked && landing[1] < y) rejected.add(walkStair(landing));
+    return walked;
+  };
+  const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
+  const distanceTo = (position, target) => Math.hypot(...position.map((value, axis) => value - target[axis]));
+  const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
+  const destination = targets.reduce((nearest, target) =>
+    !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
+  const alignedStair = masonry && destination && needsVerticalStair(center, destination);
+  if (destination) {
+    const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
+    const rise = destination[1] - y;
+    const ascend = masonry && rise >= 2 && across(center) < rise;
+    const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
+    const levels = [0];
+    if (ascend) levels.push(1);
+    if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
+    // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
+    if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
+    if (alignedStair && rise <= -3) levels.push(-3);
+    const inspectLandings = (landings, repair = false) => landings
+      .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
+        && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
+        && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
+      .flatMap(landing => {
+        const [tx, ty, tz] = landing;
+        const floor = [tx, ty - 1, tz];
+        const currentSupport = blocks.get(String(floor));
+        if (repair ? !air(currentSupport) : !support(currentSupport)) return [];
+        const top = Math.max(y, ty) + 1;
+        const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
+        if (ty > y) clearance.unshift([x, y + 2, z]);
+        const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
+        // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
+        if (y - ty >= 2 && clear.length) return [];
+        if (!repair) return [{ landing, clear }];
+        // The placement face must survive the cut. The bridge checks whether it is reachable.
+        const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
+        if (!anchors.some(pos => support(blocks.get(String(pos)))
+            && !clear.some(cut => String(cut) === String(pos)))) return [];
+        return [{ landing, clear, placement: floor }];
+      });
+    const landings = sides.flatMap(([sx, , sz]) => levels.map(change => [sx, y + change, sz]))
+      .filter(pos => distance(pos) < distance(center) && (alignedStair || pos[1] >= y || across(pos) < across(center)))
+      .sort((a, b) => distance(a) - distance(b));
+    const candidates = inspectLandings(landings);
+    for (const { landing, clear } of candidates) {
+      if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
+        const walked = await walkOpening(landing);
+        if (walked) return true;
+        rejected.add(dryStepKey(center, landing));
+        return false;
+      }
+    }
+    for (const { landing, clear } of candidates) {
+      if (landing[1] !== y || !clear.length || !clear.every(pos => canOpenPassage(blocks.get(String(pos))))) continue;
+      const key = `door:${center}>${landing}`;
+      if (rejected.has(key)) continue;
+      rejected.add(key);
+      const walk = async () => {
+        const result = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
+        return Boolean(result?.arrived && await settleOnDryStep(action, landing, setTimeout, false, 8, footing));
+      };
+      if (await walk()) return true;
+      if (await useShelterDoor(action, clear.at(-1))) {
+        const traversed = await walk();
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+          method: 'open', from: center, toward: landing, traversed }));
+        if (traversed) resetWalkProgress(rejected, { terrainChanged: true });
+        return traversed;
+      }
+      return false;
+    }
+    const repairs = masonry ? inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true) : [];
+    let supportMaterial;
+    for (const { landing, clear, placement } of [...candidates, ...repairs]) {
+      const [tx, ty, tz] = landing;
+      const cut = placement ? `support:${center}>${placement}`
+        : `tunnel:${center}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
+      if (rejected.has(cut) || (!clear.length && !placement) || !clear.every(pos => terrain(blocks.get(String(pos))))) continue;
+      if (placement && !supportMaterial) {
+        const stock = await action('get_inventory');
+        supportMaterial = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt']
+          .find(item => count(stock, item));
+        if (!supportMaterial) break;
+      }
+      rejected.add(cut);
+      const covered = [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
+        || !air(blocks.get(String([x, y + height, z]))));
+      if (covered) {
+        await lightPassage(action, { anyDimension: true, smelt: false });
+      }
+      // Clear the head first. If even that block is occluded, try a different stance.
+      const strategy = ty > y ? 'stair-up' : ty < y ? 'stair-down' : 'tunnel';
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
+        strategy, from: center, toward: landing, goal: destination, ...(placement && { support: placement }) }));
+      let cleared = 0;
+      for (const pos of clear) {
+        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+        if (!observed?.cells || observed.stats?.unloadedChunks) break;
+        const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
+        // A compounded obstruction such as a door can lose both halves on the first break.
+        if (!air(block) && (!terrain(block) || !(await breakVisible(action, pos, undefined,
+          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) break;
+        cleared++;
+      }
+      if (cleared < clear.length) continue;
+      if (placement) {
+        if (!await hold(action, supportMaterial, { allowConsumed: true })) break;
+        const placed = await action('place_block', { pos: placement });
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_support',
+          pos: placement, placed: placed?.placed === true, reason: placed?.reason }));
+        if (!placed?.placed || placed.blockAtPos !== supportMaterial) continue;
+      }
+      const traversed = await walkOpening(landing);
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+        method: strategy, from: center, toward: landing, traversed }));
+      if (traversed) {
+        rejected.delete(dryStepKey(center, landing));
+        resetWalkProgress(rejected, { terrainChanged: true });
+      } else {
+        rejected.add(dryStepKey(center, landing));
+      }
+      // The walk may have changed our position. The caller must resurvey
+      // before attempting another cut from the original stance.
+      return traversed;
+    }
+    if (masonry && allowReposition) {
+      // Reposition only when an observed opening or safe cut will advance the leg.
+      // A nearby iron door can otherwise pin the search one tile from a usable route.
+      const stance = inspectLandings(sides).find(({ landing, clear }) => {
+        return !clear.length && !rejected.has(`flank:${center}>${landing}`)
+          && inspectLandings(adjacent(landing)).some(exit => distance(exit.landing) < distance(center)
+            && exit.clear.every(pos => terrain(blocks.get(String(pos)))));
+      });
+      if (stance) {
+        // The walk guard may have rejected this safe tile as an aimless revisit.
+        // Try it once as part of the newly verified route around the obstruction.
+        rejected.add(`flank:${center}>${stance.landing}`);
+        if (await walkOpening(stance.landing)) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'reposition', from: center, toward: stance.landing, traversed: true }));
+          const back = dryStepKey(stance.landing, center);
+          const wasRejected = rejected.has(back);
+          rejected.add(back);
+          try {
+            await recoverWalkRoute(action, goal, visited, rejected, preferredGround, false);
+          } finally {
+            if (!wasRejected) rejected.delete(back);
+          }
+          return true;
+        }
+      }
+    }
+  }
+  // Prefer a surveyed dry change of height before placing support underfoot.
+  const heights = alignedStair ? [y + Math.sign(destination[1] - y)] : [y - 1, y + 1];
+  const landings = sides.flatMap(([sx, , sz]) => heights.map(height => [sx, height, sz]));
+  const step = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejected,
+    undefined, landings, { searchSteps: 2 });
+  if (step) {
+    const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 30 });
+    if (moved?.arrived && !terrainBlocked(moved) && await settleOnDryStep(action, step, setTimeout, false, 8, footing)) {
+      resetWalkProgress(rejected);
+      return true;
+    }
+    rejected.add(dryStepKey(center, step));
+  }
+  if (destination?.[1] > y) {
+    const higher = sides.map(([sx, , sz]) => [sx, y + 2, sz])
+      .filter(pos => !rejected.has(dryStepKey(center, pos))).sort((a, b) => distance(a) - distance(b));
+    for (const pos of higher) {
+      if (await raiseQuarryStance(action, player, pos)) {
+        resetWalkProgress(rejected, { terrainChanged: true });
+        return true;
+      }
+    }
+  }
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_trapped',
+    from: center, goal: destination, rejected: [...rejected].slice(-8) }));
+  return false;
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false, finalGoal, onProgress,
   } = {}) {
-  const center = feet(player);
-  if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
+  const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
@@ -455,7 +717,19 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
-  const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
+  // Waypoint-only callers can opt into shared recovery. Calls that manage
+  // their own scouting, companion, or water recovery retain that policy.
+  const request = { pos, stopDistance: 0.3, maxTicks };
+  const result = guardProgress
+    ? await walkTowardGoal(action, request, rejectedSteps, player.position, finalGoal ?? exactTargets ?? destination)
+    : walkResult(await action('go_to', request));
+  if (preferredGround === 'stronghold') recordStrongholdDrop(rejectedSteps, center, result);
+  if (result?.goalProgress?.gained) onProgress?.();
+  if (result?.trapped) {
+    rejectedSteps.add(dryStepKey(center, pos));
+    return !avoid && !stayNear && await recoverWalkRoute(action, finalGoal ?? exactTargets ?? destination,
+      visited, rejectedSteps, preferredGround);
+  }
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,
     result?.position?.[2] - player.position.z);
@@ -490,7 +764,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
   if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
-  const moved = result?.arrived || displacement >= 0.6;
+  const moved = !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
   if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
   return !wrongHeight && moved;
 }
@@ -2508,9 +2782,9 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
   throw new Error('No native night sleep and adoption within the test window');
 }
 
-async function selectBreakingTool(action, block) {
-  const kind = DIGGABLE.test(block) ? 'shovel' : MINEABLE.test(block) ? 'pickaxe'
-    : CHOPPABLE.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
+async function selectBreakingTool(action, block, requirePickaxe = false) {
+  const kind = DIGGABLE.test(block) ? 'shovel' : (MINEABLE.test(block) || requirePickaxe) ? 'pickaxe'
+    : CHOPPABLE.test(block) || WOODEN_DOOR.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
   let tiers = TOOL_TIERS;
@@ -2539,7 +2813,7 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false } = {}) {
+export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false } = {}) {
   let hit = await aimAtBlock(action, aim);
   if (clearNearbyLeaves && hit?.pos && String(hit.pos) !== String(pos) && /_leaves$/.test(hit.block)
       && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - pos[axis])) <= 2
@@ -2547,7 +2821,7 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
     hit = await aimAtBlock(action, aim);
   }
   if (hit?.pos?.join(',') !== pos.join(',')) return null;
-  if (await selectBreakingTool(action, hit.block)) {
+  if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
     return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
   }
   if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });
@@ -2832,13 +3106,14 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   return false;
 }
 
-export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8) {
+export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
+  footing = feet) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
-    if (player.onGround && feet(player).join(',') === target) {
+    if (player.onGround && footing(player).join(',') === target) {
       const { x, z } = player.position;
       if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) return true;
       previous = player.position;
@@ -2867,7 +3142,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
 
 export async function reachQuarryLanding(action, landing, drop = 1, masonry = false) {
   const outcome = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 45 });
-  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true);
+  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
   if (!outcome?.reason?.includes('drop of more than 3 blocks')) return false;
 
   const player = await action('observe');
@@ -2886,7 +3161,7 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!view || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
-  return settleOnDryStep(action, landing, setTimeout, true);
+  return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
 
 export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {

@@ -96,6 +96,34 @@ progression dominates, run the closest focused mod check and keep the
 long-duration run when it is still useful. Record harness failures as
 harness evidence and keep the full acceptance criteria for the owning issue.
 
+## Operating mode for #191: ship, learn, fix forward (owner, 2026-12-06)
+
+This section overrides any slower rule below. The owner wrote it into force on 2026-12-06.
+
+- **Stakes.** This is a home project played by the owner, his daughter and a few neighbor kids.
+  The QA machines do nothing else. There are no customers. Tolerate maximum entropy: break things,
+  fix them, ship them. Do not roll back. Fix forward.
+- **Authority.** Claude Code is chief of staff and lead engineer for #191. It has the owner's full
+  authority to change anything in scope: the harness, bot behavior, strategy, gates, infra on the QA
+  hosts and this file. It merges its own PRs when tests pass. Sol has the same authority for #191
+  work. The only boundary is work outside the Minecraft mods scope. Spend caps already exist.
+  Running out of tokens is fine.
+- **Caution is the expensive failure.** Every turn, ask: "Could I be doing more right now to make the
+  bot visibly better?" If a blocker is within reach, fix it this turn and report afterwards. Asking
+  permission, holding a release on an unrelated or flaky check, or reporting without fixing all count
+  as failures.
+- **Ship by default.** A change that passes its own smoke plus build and tests gets pinned. The gate
+  ships directional improvements (`SHIP_DIRECTIONAL` in `tools/mushroom-bench/gate.py`).
+  Regressions elsewhere are filed for the next bet; they don't block. One failing check holds back
+  only its own change, never a bundle.
+- **Temperature, not hill-climbing.** Sometimes a change has to go down before it goes up. If a change
+  makes conceptual sense (for example, a player would obviously do it), try it and ship it even if
+  it doesn't score better yet. When it doesn't score, ask **why** before trusting the harness. The
+  measurement, the fixture or the next blocker is often what's wrong, not the idea.
+- **Simple general rules over special cases.** Prefer one rule a human player would recognize
+  ("open doors before mining", "place a block where there is no floor", "drop up to three blocks
+  onto solid ground") over patches for one seed.
+
 ## Dragon expedition and harness work: epic #191
 
 [Epic #191](https://github.com/alicon/minecraft-mods/issues/191) owns
@@ -113,14 +141,14 @@ Astra strategy as guidance for this work.
   A fix needs a `bench.py gate --claims category:<key>` result (#194). Never
   patch a category marked `architecture-suspect`. It goes to the
   convergence review (#198).
-- Changes reach the fleet's production pin only through a `PASS` gate file
-  (#194). The temporary restriction on bot-behavior promotions is superseded
+- Changes reach the fleet's production pin through a `PASS` gate file
+  (#194) or the ship-by-default rule above. The temporary restriction on bot-behavior promotions is superseded
   once #194 is live. One successful run is not evidence that a change helped.
 - A `PASS` gate file from #194 for the candidate's exact SHA authorizes
   harness and bot changes of any size, including structural changes. Declare
   structural claims with `bench.py gate --claims` and record the gate file in
-  the #197 decision record. Changes to `AGENTS.md`, the Astra prompt and launch
-  agents still require the user's approval.
+  the #197 decision record. Under the operating mode above, Claude Code may
+  change `AGENTS.md`, the Astra prompt and launch agents for #191 work.
 - Post checkpoints on the child issue you're working on, not on #158.
 - **Claude relays carry the user's authority for #191.** A message queued into
   your thread by Claude Code (`codex queue`), labeled as relayed by Claude,
