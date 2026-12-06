@@ -189,3 +189,60 @@ test('the shared recovery requires a dry two-high cut and a verified landing tow
     assert.deepEqual(walked, ['flooded', 'partial'].includes(condition) ? [] : [[1, 22, 0]], condition);
   }
 });
+
+test('a trapped retreat can cut dry footing farther from the threat', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  for (const hazard of ['far', 'close', 'approaching', 'lava']) {
+    let position = { x: 0.5, y: 79, z: 0.5 };
+    const threat = { id: 644, type: 'minecraft:creeper', distance: hazard === 'close' ? 4 : 8.4 };
+    const cells = [
+      { x: 0, y: 78, z: 0, b: 'minecraft:stone' },
+      { x: -1, y: 78, z: 0, b: 'minecraft:dirt' },
+      { x: -1, y: 79, z: 0, b: 'minecraft:dirt' },
+      { x: -1, y: 80, z: 0, b: 'minecraft:dirt' },
+      ...(hazard === 'lava' ? [{ x: -2, y: 79, z: 0, b: 'minecraft:lava' }] : []),
+    ];
+    const cleared = [];
+    const walked = [];
+    let aim;
+    let stopped = false;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const cell = aim && cells.find(({ x, y, z }) => String([x, y, z]) === String(aim));
+        return { position, onGround: true, inWorld: true, health: 20, threats: [threat],
+          crosshair: cell && { pos: aim, block: cell.b } };
+      }
+      if (name === 'get_entities') return { entities: [{ ...threat, hostile: true,
+        pos: hazard === 'close' ? [4, 77, 1] : [7.72, 76, 3.48] }] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'get_inventory') {
+        const food = { id: 'minecraft:baked_potato', slot: 4, count: 1 };
+        return { slots: [food], mainHand: food };
+      }
+      if (name === 'break_block') {
+        const index = cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos));
+        assert.ok(index >= 0);
+        cells.splice(index, 1);
+        cleared.push(args.pos);
+        if (hazard === 'approaching') threat.distance = 5;
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        walked.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      if (name === 'stop') { stopped = true; return {}; }
+      assert.fail(name);
+    };
+    const player = await action('observe');
+    assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+    const expectedCut = hazard === 'far' ? [[-1, 80, 0], [-1, 79, 0]]
+      : hazard === 'approaching' ? [[-1, 80, 0]] : [];
+    assert.deepEqual(cleared, expectedCut, hazard);
+    assert.deepEqual(walked, hazard === 'far' ? [[-1, 79, 0]] : [], hazard);
+    assert.equal(stopped, hazard !== 'far', hazard);
+  }
+});
