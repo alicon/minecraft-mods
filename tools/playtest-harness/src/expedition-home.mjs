@@ -475,22 +475,32 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     if (ascend) levels.push(1);
     if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
     if (refusedDrop) levels.push(-2);
-    const inspectLandings = landings => landings.filter(([tx, ty, tz]) => support(blocks.get(String([tx, ty - 1, tz])))
-        && !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
-          && cell.y >= ty - 1 && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
-      .map(landing => {
+    const inspectLandings = (landings, repair = false) => landings
+      .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
+        && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
+        && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
+      .flatMap(landing => {
         const [tx, ty, tz] = landing;
+        const floor = [tx, ty - 1, tz];
+        const currentSupport = blocks.get(String(floor));
+        if (repair ? !air(currentSupport) : !support(currentSupport)) return [];
         const top = Math.max(y, ty) + 1;
         const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
         if (ty > y) clearance.unshift([x, y + 2, z]);
         const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
-        return { landing, clear };
-      })
-      // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
-      .filter(({ landing, clear }) => y - landing[1] < 2 || !clear.length);
-    const candidates = inspectLandings(sides.flatMap(([sx, , sz]) => levels.map(change => [sx, y + change, sz]))
+        // A surveyed two-block ledge is walkable, but a cut must leave a one-block stair.
+        if (y - ty >= 2 && clear.length) return [];
+        if (!repair) return [{ landing, clear }];
+        // The placement face must survive the cut. The bridge checks whether it is reachable.
+        const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
+        if (!anchors.some(pos => support(blocks.get(String(pos)))
+            && !clear.some(cut => String(cut) === String(pos)))) return [];
+        return [{ landing, clear, placement: floor }];
+      });
+    const landings = sides.flatMap(([sx, , sz]) => levels.map(change => [sx, y + change, sz]))
       .filter(pos => distance(pos) < distance(center) && (alignedStair || pos[1] >= y || across(pos) < across(center)))
-      .sort((a, b) => distance(a) - distance(b)));
+      .sort((a, b) => distance(a) - distance(b));
+    const candidates = inspectLandings(landings);
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
         const walked = await walkOpening(landing);
@@ -518,10 +528,19 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       }
       return false;
     }
-    for (const { landing, clear } of candidates) {
+    const repairs = masonry ? inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true) : [];
+    let supportMaterial;
+    for (const { landing, clear, placement } of [...candidates, ...repairs]) {
       const [tx, ty, tz] = landing;
-      const cut = `tunnel:${center}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
-      if (rejected.has(cut) || !clear.length || !clear.every(pos => terrain(blocks.get(String(pos))))) continue;
+      const cut = placement ? `support:${center}>${placement}`
+        : `tunnel:${center}>${landing}:${clear.map(pos => `${pos[1]}=${blocks.get(String(pos))}`)}`;
+      if (rejected.has(cut) || (!clear.length && !placement) || !clear.every(pos => terrain(blocks.get(String(pos))))) continue;
+      if (placement && !supportMaterial) {
+        const stock = await action('get_inventory');
+        supportMaterial = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt']
+          .find(item => count(stock, item));
+        if (!supportMaterial) break;
+      }
       rejected.add(cut);
       const covered = [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([x, y + height, z]))));
@@ -531,7 +550,7 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
       // Clear the head first. If even that block is occluded, try a different stance.
       const strategy = ty > y ? 'stair-up' : ty < y ? 'stair-down' : 'tunnel';
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
-        strategy, from: center, toward: landing, goal: destination }));
+        strategy, from: center, toward: landing, goal: destination, ...(placement && { support: placement }) }));
       let cleared = 0;
       for (const pos of clear) {
         const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
@@ -543,6 +562,13 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
         cleared++;
       }
       if (cleared < clear.length) continue;
+      if (placement) {
+        if (!await hold(action, supportMaterial, { allowConsumed: true })) break;
+        const placed = await action('place_block', { pos: placement });
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_support',
+          pos: placement, placed: placed?.placed === true, reason: placed?.reason }));
+        if (!placed?.placed || placed.blockAtPos !== supportMaterial) continue;
+      }
       const traversed = await walkOpening(landing);
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
         method: strategy, from: center, toward: landing, traversed }));
