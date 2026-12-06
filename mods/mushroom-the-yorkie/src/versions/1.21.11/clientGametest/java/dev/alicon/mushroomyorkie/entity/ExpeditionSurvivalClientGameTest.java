@@ -68,7 +68,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean powderTrip = "nether-powder".equals(stage);
 		boolean strongholdTrip = "stronghold".equals(stage);
 		boolean full = "expedition".equals(stage);
-		if (full || strongholdTrip || powderTrip) ExpeditionScentNotice.watch(status);
+		ExpeditionScentNotice.watch(status);
 		boolean endReturn = "end-return".equals(stage);
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;

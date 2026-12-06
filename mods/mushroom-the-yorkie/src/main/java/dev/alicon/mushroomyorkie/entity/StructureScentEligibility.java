@@ -16,9 +16,12 @@ final class StructureScentEligibility {
 		}
 
 		return config.enabled()
+				&& yorkie.isAlive()
+				&& player.isAlive()
 				&& yorkie.isTame()
 				&& player.level() == yorkie.level()
 				&& !player.isCreative()
+				&& !player.isSpectator()
 				&& !MushroomFoodPolicy.isHoldingPeacefulMobCalmingItem(player)
 				&& !yorkie.isOrderedToSit()
 				&& !yorkie.isMushroomSleeping()

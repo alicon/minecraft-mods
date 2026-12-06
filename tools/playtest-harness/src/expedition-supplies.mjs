@@ -33,6 +33,7 @@ import {
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
+import { createScentFollower, isFollowingScent } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -191,6 +192,28 @@ let campaignSavedAt = 0;
 let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
+let scentTravelMs = 0;
+let scentProgress = 0;
+const followScent = createScentFollower({
+  action: (name, args) => playerAction(name, args),
+  advance: (player, toward, visited, rejected, stayNear, target) => stepOut(playerAction, player, visited, toward,
+    target === 'structure.mushroom_yorkie.stronghold_portal_room' ? 'stronghold'
+      : player.dimension === 'minecraft:overworld' ? 'surface' : undefined,
+    rejected, undefined, undefined, 28, { stayNear }),
+  readNotice: async () => {
+    const [at, target] = (await readNotice('scent-follow-notice')).split('\n');
+    return { at: Number(at), target: target || undefined };
+  },
+  report: (name, evidence) => {
+    if (evidence.state === 'finished') {
+      scentTravelMs += evidence.elapsedMs;
+      scentProgress += evidence.progressBlocks;
+    }
+    recordPath(name, evidence);
+  },
+});
+action.scentTravelMs = () => scentTravelMs;
+action.scentProgress = () => scentProgress;
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
@@ -348,6 +371,9 @@ async function runAction(name, args = {}) {
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
+  if (name === 'observe' && actionCalls === 1 && !avatarSkillContext.getStore() && !practicingCampRecall) {
+    result = await followScent(result, companion);
+  }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
   return result;
@@ -456,7 +482,8 @@ async function sendPlayerAction(name, args = {}) {
         observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: name,
+      ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args, observation,
       elapsedMs: Math.round(receivedAt - sentAt), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
@@ -2753,12 +2780,15 @@ async function readScentNotice(kind) {
   return age >= 0 && age <= 20_000;
 }
 
-async function readNoticeTime(name) {
-  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
+async function readNotice(name) {
+  return readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  return Number(timestamp);
+}
+
+async function readNoticeTime(name) {
+  return Number(await readNotice(name));
 }
 
 async function awaitNativeProof(file, expected, failure) {

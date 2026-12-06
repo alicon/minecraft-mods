@@ -72,6 +72,13 @@ generated fortress and a prepared roofed approach. The test checks that seated
 Mushroom stays quiet, the client sees the scent notice after he starts
 following, and the same living dog advances toward the fortress under the roof.
 
+Prefix the Java command with `MUSHROOM_EXPEDITION_PORTAL_ROOM_SCENT_ONLY=1`
+to exercise a generated stronghold and its End portal room on the public
+`ljeYBC` seed. The fixture checks that the portal room scent stays quiet while
+Mushroom is sitting or his owner is far away, the client sees his follow
+prompt, and the same living dog reaches the real portal room. It checks for the
+arrival message after his owner catches up inside.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
