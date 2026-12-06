@@ -185,7 +185,7 @@ def offer_skills(body, mailbox):
 
 SKILL_PROMPT = ('Use the skill tools in preference to taking the wheel. Rules keeps playing while you think. '
                 'Start a skill only if it helps the current goal. A running skill needs time to finish. '
-                'Cancel it if circumstances change. Reserve take_wheel for an action the skill list cannot do.\n'
+                'Cancel it if circumstances change. Set take_wheel to true only for an action the skill list cannot do.\n'
                 'Recent skill status: ')
 
 
@@ -218,8 +218,12 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
         return skill_reply(json.load(response)['choices'][0]['message'])
 
 
-def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', skill_context=None):
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
+        skill_context=None):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if waits:
+        context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
+                    "don't take the wheel to fix a wait unless it has clearly gone on far too long.")
     if lessons:
         context += '\nLessons you learned from earlier games (heuristics, not rules):\n' + lessons
     if memory:
@@ -296,6 +300,7 @@ def main():
         rows = cortisol.tail_rows(report / 'actions.jsonl')
         memory.remember(rows, picture, time.time())
         stress, why, mode = cortisol.level(rows, time.time())
+        waits = cortisol.waiting(rows, time.time())
         wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
@@ -317,18 +322,18 @@ def main():
             deep['thread'] = threading.Thread(target=ponder, daemon=True)
             deep['thread'].start()
         plan, deep['plan'] = deep['plan'], None
-        skill_requested = plan and mode != 'danger' and skills.apply(plan)
-        if (plan and not skill_requested and not skills.active()
-                and isinstance(plan.get('intent'), str) and plan['intent'].strip()):
-            if mode == 'danger':
-                print('    (deep plan dropped: in danger)', flush=True)
-            else:
-                plan['at'] = wheel.now()
-                wheel.append(report / 'avatar-plan.jsonl', plan)
-                wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
-                                                        'stress': stress, 'why': why, **plan})
-                speak(plan.get('line'), frozenset({'deep'}))
-                intent = 'Prefrontal · ' + ' '.join(plan['intent'].split())[:280]
+        if plan and mode != 'danger':
+            skill_requested = skills.apply(plan)
+            plan['at'] = wheel.now()
+            wheel.append(report / 'avatar-plan.jsonl', plan)
+            wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
+                                                    'stress': stress, 'why': why, **plan})
+            speak(plan.get('line'), frozenset({'deep'}))
+            intent = plan.get('intent')
+            raw_fallback = plan.get('take_wheel') is True or not skills.available
+            if (raw_fallback and not skill_requested and not skills.active()
+                    and isinstance(intent, str) and intent.strip()):
+                intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
                 try:
                     outcome = wheel.drive(report, key, args.deep_model, intent, frame, speak,
@@ -338,6 +343,8 @@ def main():
                 print(f'    ← handed back: {outcome}', flush=True)
                 frames.clear()
                 continue
+        elif plan:
+            print('    (deep plan dropped: in danger)', flush=True)
 
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every * (1 - 0.6 * stress)  # stressed: glance more often
@@ -348,7 +355,7 @@ def main():
                 verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
                                        memory.recall(time.time(), lines=10),
                                        sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
-                                       skills.context() if skills.available else None)
+                                       waits=waits, skill_context=skills.context() if skills.available else None)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -359,7 +366,8 @@ def main():
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
-            skill_requested = mode != 'danger' and skills.apply(verdict)
+            patient = waits and stress < 0.5  # let a calm, deliberate wait finish
+            skill_requested = mode != 'danger' and not patient and skills.apply(verdict)
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
@@ -370,7 +378,8 @@ def main():
             intent = verdict.get('intent')
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
-                    and not thinking and not skill_requested and not skills.active() and mode != 'danger'):
+                    and not thinking and not skill_requested and not skills.active() and mode != 'danger'
+                    and not patient):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:

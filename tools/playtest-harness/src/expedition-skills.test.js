@@ -48,3 +48,16 @@ test('a successful skill reports its actual result through the controller', asyn
   assert.deepEqual(events.at(-1), { handle, name: 'go_to', state: 'succeeded',
     result: { arrived: true, pos: [7, 62, -20] } });
 });
+
+test('the explicit retreat skill succeeds when the native bridge reaches cover', async () => {
+  const { expeditionSkills } = await import('./expedition-skills.mjs');
+  const calls = [];
+  const states = ['armed', 'retreating', 'arrived', 'idle'];
+  const result = await expeditionSkills.flee_to_cover(async (name, args) => {
+    calls.push([name, args]);
+    return { state: states.shift() };
+  }, { x: 1, y: 64, z: 3 });
+  assert.equal(result.state, 'arrived');
+  assert.deepEqual(calls.at(0), ['cover_retreat', { pos: [1, 64, 3], exposureTicks: 1 }]);
+  assert.deepEqual(calls.at(-1), ['cover_retreat', { disarm: true }]);
+});

@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { shootBlaze } from './expedition-blaze-rods.mjs';
 import { shootFlyingDragon } from './expedition-dragon-fight.mjs';
 import { pillarUp } from './expedition-end-cage.mjs';
@@ -104,11 +105,21 @@ export const expeditionSkills = {
     if (!result) throw new Error('No strike was registered');
     return result;
   },
-  async flee_to_cover(action, args) {
-    if (Object.hasOwn(args, 'x')) {
+  async flee_to_cover(action, args, { cleanup = action } = {}) {
+    if (Object.keys(args).length) {
       const cover = await action('cover_retreat', { pos: targetPosition(args), exposureTicks: 1 });
       if (cover?.state !== 'armed') throw new Error('The requested cover is outside safe retreat range');
-      return cover;
+      try {
+        for (let poll = 0; poll < 30; poll++) {
+          const status = await action('cover_retreat');
+          if (status?.state === 'arrived') return status;
+          if (!['armed', 'retreating'].includes(status?.state)) throw new Error('The route to cover became blocked');
+          await sleep(100);
+        }
+        throw new Error('The retreat did not reach cover in time');
+      } finally {
+        await cleanup('cover_retreat', { disarm: true });
+      }
     }
     const player = await action('observe');
     if (!await takeCover(action, player?.threats ?? [], { urgent: true, maxDrop: 1 })) {
@@ -235,7 +246,7 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
           return action(...args);
         };
         try {
-          const result = await skills[request.name](call, request.args);
+          const result = await skills[request.name](call, request.args, { cleanup: action });
           await status(await cancelled(handle) ? 'cancelled' : 'succeeded', { result });
         } catch (error) {
           await status(error instanceof SkillCancelled ? 'cancelled' : 'failed', { error: error.message });

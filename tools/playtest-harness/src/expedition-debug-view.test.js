@@ -99,6 +99,20 @@ test('shows the Avatar as driver with its intent while it holds the wheel', asyn
   assert.ok(back.lines.includes('Rules · opaque'));
 });
 
+test('shows stress on the driver line only when it matters and is fresh', async () => {
+  const { project, stressLabel } = await import('./expedition-debug-view.mjs');
+  const now = Date.parse('2026-12-05T23:00:00Z');
+  const at = new Date(now - 2000).toISOString();
+  assert.equal(stressLabel({ at, level: 0.1, why: [], mode: 'settled' }, now), '');
+  assert.equal(stressLabel({ at, level: 0.8, why: ['no progress for 120s'], mode: 'settled' }, now),
+    'stress 0.8 (no progress for 120s)');
+  assert.equal(stressLabel({ at, level: 0.2, why: [], mode: 'danger' }, now), 'stress 0.2 · danger');
+  assert.equal(stressLabel({ at: new Date(now - 60_000).toISOString(), level: 0.9, why: [], mode: 'settled' }, now), '');
+  const view = project([], [], [], {}, { stage: 'S2-iron', label: 'abc' }, null, null, now, null,
+    { at, level: 0.8, why: ['no progress for 120s'], mode: 'settled' });
+  assert.ok(view.lines.includes('Rules · abc · stress 0.8 (no progress for 120s)'));
+});
+
 test('a held-out snapshot omits its seed and replaces seed mentions in controller text', async t => {
   const root = await mkdtemp(join(tmpdir(), 'mushroom-private-thought-'));
   t.after(() => rm(root, { recursive: true, force: true }));

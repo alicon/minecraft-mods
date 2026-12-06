@@ -351,7 +351,11 @@ class Session:
     def recovery_witness(self, guard):
         """Check the missing prerequisite without sending input or opening a save."""
         self.pid = client_pid()
-        if not self.pid or self.attached():
+        if not self.pid:
+            # The held client is gone. A closed client counts as a changed one: the next attempt starts a fresh client
+            # through the normal Play flow. Waiting for the old one would wait forever.
+            return True
+        if self.attached():
             return False
         client = [self.pid, executable("/bin/ps", "-p", str(self.pid), "-o", "lstart="), self.config["client"]]
         if guard["witness"] not in STARTUP_WITNESSES and guard.get("client") in (None, client):

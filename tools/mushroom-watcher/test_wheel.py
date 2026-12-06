@@ -2,6 +2,7 @@ import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,8 +81,8 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(outcome, 'cozy now')
         self.assertEqual(said, ['time for a nap hole'])
         self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
-        self.assertEqual(FakeBridge.calls, [{'name': 'observe', 'arguments': {}},
-                                            {'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
+        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'set_reflexes')]
+        self.assertEqual(actions, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
         self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
         self.assertTrue(all(row['by'] == 'watcher' for row in rows))
 
@@ -95,6 +96,15 @@ class WheelTests(unittest.TestCase):
 
 
 class BrainstemTests(unittest.TestCase):
+    def test_native_bridge_owns_both_reflexes_without_parallel_watcher_actions(self):
+        with patch('wheel.Bridge') as connection:
+            bridge = connection.return_value
+            bridge.call.return_value = {'structuredContent': {
+                'nativeHazardReflex': True, 'escapeFluids': True, 'nativeAmygdalaReflex': True,
+            }}
+            wheel.brainstem(Path('unused'), threading.Event(), Path('unused'))
+            bridge.call.assert_called_once_with('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+
     def test_low_air_in_water_swims_up_without_waiting_for_the_slow_brain(self):
         calls = []
 

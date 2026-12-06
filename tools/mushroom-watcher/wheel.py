@@ -116,7 +116,8 @@ class SkillMailbox:
                 request = json.loads((self.root / 'requests' / handle).read_text())
             except FileNotFoundError:
                 return {'error': 'Unknown skill handle'}
-            state = 'queued' if time.time() - request['at'] / 1000 <= 30 else 'cancelled'
+            pending = time.time() - request['at'] / 1000 <= 30 and not (self.root / 'cancels' / handle).exists()
+            state = 'queued' if pending else 'cancelled'
             return {'handle': handle, 'name': request['name'], 'state': state}
 
     def context(self):
@@ -140,7 +141,8 @@ class SkillMailbox:
         state = self.status(handle)
         if name == 'cancel_skill' and state.get('state') in ('queued', 'running'):
             write_json(self.root / 'cancels' / handle, {'at': now()})
-            return {**state, 'cancel_requested': True}
+            return {**state, 'state': 'cancelled' if state['state'] == 'queued' else 'running',
+                    'cancel_requested': True}
         return state
 
     def apply(self, reply):
@@ -288,6 +290,14 @@ def amygdala(player, history, now_s):
     return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
 
 
+def bridge_reflexes(bridge):
+    try:
+        result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+        return result.get('structuredContent') or {}
+    except (OSError, RuntimeError, ValueError):
+        return {}
+
+
 def brainstem(report, finished, actions):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
@@ -296,6 +306,11 @@ def brainstem(report, finished, actions):
         bridge = Bridge(report)
     except Exception:
         return
+    settings = bridge_reflexes(bridge)
+    native_hazards = settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
+    native_pressure = settings.get('nativeAmygdalaReflex') is True
+    if native_hazards and native_pressure:
+        return
     history, blocked = [], 0
     while not finished.wait(0.5):
         try:
@@ -303,7 +318,7 @@ def brainstem(report, finished, actions):
             player = reply.get('structuredContent') or {}
             if player.get('dead'):
                 continue  # no reflexes after death
-            reflex = amygdala(player, history, time.monotonic())
+            reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
                 result = bridge.call('tools/call', call, timeout=5)
@@ -311,7 +326,8 @@ def brainstem(report, finished, actions):
                                  'reason': f"{kind}: health {player.get('health')} falling fast",
                                  'ok': not result.get('isError')})
                 continue
-            if player.get('inWater') and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW:
+            if (not native_hazards and player.get('inWater')
+                    and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW):
                 here = where(player)
                 if blocked < 2:  # the usual reflex: swim up
                     arguments = {'jump': True, 'forward': True, 'ticks': 10}
