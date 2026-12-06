@@ -104,16 +104,30 @@ class GateTests(unittest.TestCase):
                 fixture_git(repo, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Test revision')
                 return fixture_git(repo, 'rev-parse', 'HEAD')
 
-            base = commit('rules', 'legacy')
+            original_base = commit('rules', 'legacy')
             reference = commit('rules', 'restored')
-            subprocess.run(['git', 'checkout', '--detach', '-q', base], cwd=repo, check=True)
-            candidate = commit('baritone', 'legacy')
-            adapter = prepared_comparison(repo, base, candidate, reference, ['find-exposed-iron'])
-            runtimes = adapter['runtime_revisions']
-            for side, revision, walking in (('base', base, 'rules'), ('candidate', candidate, 'baritone')):
-                self.assertEqual(fixture_git(repo, 'rev-parse', runtimes[side] + '^'), revision)
-                content = fixture_git(repo, 'show', f'{runtimes[side]}:{path}').splitlines()
-                self.assertEqual((content[0], content[-1]), (walking, 'restored'))
+            for advance in (False, True):
+                with self.subTest(advanced_production=advance):
+                    subprocess.run(['git', 'checkout', '--detach', '-q', original_base], cwd=repo, check=True)
+                    if advance:
+                        watcher = repo / 'watcher.txt'
+                        watcher.write_text('New production watcher')
+                        fixture_git(repo, 'add', str(watcher))
+                    base = commit('current-rules', 'legacy') if advance else original_base
+                    candidate = commit('baritone', 'legacy')
+                    adapter = prepared_comparison(repo, base, candidate, reference, ['find-exposed-iron'])
+                    runtimes = adapter['runtime_revisions']
+                    for side, revision, walking in (
+                        ('base', base, 'current-rules' if advance else 'rules'),
+                        ('candidate', candidate, 'baritone'),
+                    ):
+                        self.assertEqual(fixture_git(repo, 'rev-parse', runtimes[side] + '^'), revision)
+                        content = fixture_git(repo, 'show', f'{runtimes[side]}:{path}').splitlines()
+                        self.assertEqual((content[0], content[-1]), (walking, 'restored'))
+                        if advance:
+                            self.assertEqual(fixture_git(repo, 'show', f'{runtimes[side]}:watcher.txt'),
+                                             'New production watcher')
+
 
     def test_scoped_release_requires_both_exact_rosters(self):
         with tempfile.TemporaryDirectory() as location:

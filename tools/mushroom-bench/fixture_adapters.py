@@ -71,14 +71,21 @@ def prepared_comparison(repo, base, candidate, reference, selected):
         raise ValueError('The prepared fixture reference must identify an exact revision')
     if ancestor(reference, base):
         return None
-    if not ancestor(base, reference) or not ancestor(base, candidate):
-        raise ValueError('Both the candidate and prepared fixture reference must descend from the exact base')
-    paths = git(repo, 'diff', '--no-renames', '--name-only', base, reference, '--', *PREPARED_HARNESS_PATHS).splitlines()
-    all_paths = git(repo, 'diff', '--no-renames', '--name-only', base, reference, '--').splitlines()
+    if not ancestor(base, candidate):
+        raise ValueError('The candidate must descend from the exact production base')
+    # A frozen roster retains its fixture reference across production promotions.
+    # Apply only the original fixture changes from the shared history.
+    fixture_bases = git(repo, 'merge-base', '--all', base, reference).splitlines()
+    if len(fixture_bases) != 1:
+        raise ValueError('The prepared fixture reference needs one shared source with the production base')
+    fixture_base, = fixture_bases
+    paths = git(repo, 'diff', '--no-renames', '--name-only', fixture_base, reference,
+                '--', *PREPARED_HARNESS_PATHS).splitlines()
+    all_paths = git(repo, 'diff', '--no-renames', '--name-only', fixture_base, reference, '--').splitlines()
     if (not paths or set(paths) != set(all_paths)
             or any(path.startswith(f'{ENTITY}/') and not path.endswith('.java') for path in paths)):
         raise ValueError('The prepared fixture reference must identify the native fixture and controller source')
-    base_tree = git(repo, 'rev-parse', reference + '^{tree}')
+    reference_tree = git(repo, 'rev-parse', reference + '^{tree}')
     with TemporaryDirectory(prefix='mushroom-qa-prepared-index-') as scratch:
         environment = {**os.environ, 'GIT_INDEX_FILE': str(Path(scratch) / 'index')}
         patch = Path(scratch) / 'fixtures.patch'
@@ -94,15 +101,16 @@ def prepared_comparison(repo, base, candidate, reference, selected):
                 git(repo, 'apply', '--cached', '--3way', '--whitespace=nowarn', str(patch), env=environment)
             return git(repo, 'write-tree', env=environment)
 
-        write_patch(base, reference)
+        write_patch(fixture_base, reference)
         digest = sha256(patch)
-        if apply_to(base) != base_tree:
+        if apply_to(fixture_base) != reference_tree:
             raise ValueError('The prepared fixture reference did not reproduce its recorded tree')
+        base_tree = apply_to(base)
         candidate_tree = None
         if not ancestor(reference, candidate):
             candidate_tree = apply_to(candidate)
             write_patch(base, candidate)
-            if apply_to(reference) != candidate_tree:
+            if apply_to(base_tree) != candidate_tree:
                 raise ValueError('The candidate and shared prepared fixture patches do not commute')
     identity = {**os.environ, 'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
                 'GIT_AUTHOR_EMAIL': 'qa@invalid', 'GIT_COMMITTER_EMAIL': 'qa@invalid',
