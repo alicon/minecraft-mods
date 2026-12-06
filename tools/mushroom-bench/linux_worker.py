@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from fixtures import read_json, write_json
+from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from linux_job import fixture_key
 from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
@@ -147,6 +148,14 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
     collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
                  'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
+    if request.get('baritone_sha256'):
+        settings = local / 'baritone-settings.json'
+        observed = read_json(settings) if settings.is_file() else {}
+        collected['baritone_settings'] = observed or None
+        if (result['outcome'] != 'fail-harness'
+                and (not isinstance(observed, dict)
+                     or any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()))):
+            collected.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
     return record_creative_kit(collected, local, request['stage'], request.get('environment', {}))
 
 

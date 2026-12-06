@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
-                   import_standing_trials, parse_args)
+                   import_standing_trials, parse_args, reclassify_trial)
 from fixtures import read_json, sha256, write_json
 from fixture_adapters import git as fixture_git, prepared_comparison
 from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
@@ -50,6 +50,26 @@ def cohort(before, after, *, offset=0, category='route'):
 
 
 class GateTests(unittest.TestCase):
+    def test_resume_checks_the_native_baritone_proof_from_linux(self):
+        with tempfile.TemporaryDirectory() as location:
+            report = Path(location)
+            revision, driver = 'a' * 40, 'b' * 64
+            (report / 'source-build.txt').write_text(f'Revision {revision}\nBaritone 1.17.0 SHA-256 {driver}\n')
+            (report / 'campaign-launch').write_text('walk_driver=baritone\n')
+            definition = {'pass': {}, 'stage': 'stone', 'start': {'origin': 'natural'}}
+            trial = {'host': 'linux', 'seed': 1, 'report': str(report), 'outcome': 'pass', 'returncode': 0,
+                     'baritone_sha256': driver, 'walk_driver': 'baritone'}
+            settings = report / 'baritone-settings.json'
+            write_json(settings, {'renderGoal': True, 'renderPath': True})
+            with patch('bench.classify', return_value=('pass', None)):
+                replay = reclassify_trial(report, trial, ('seed-1', 1, None), revision, definition,
+                                          verify_source=True, baritone_sha256=driver)
+            self.assertEqual(replay['baritone_settings'], {'renderGoal': True, 'renderPath': True})
+            write_json(settings, {'renderGoal': True, 'renderPath': False})
+            with self.assertRaisesRegex(ValueError, 'did not verify the Baritone profile'):
+                reclassify_trial(report, trial, ('seed-1', 1, None), revision, definition,
+                                 verify_source=True, baritone_sha256=driver)
+
     def test_fixture_runtime_keeps_the_different_walking_code_in_each_arm(self):
         with tempfile.TemporaryDirectory() as location:
             repo = Path(location)

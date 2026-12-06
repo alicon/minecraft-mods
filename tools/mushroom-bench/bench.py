@@ -66,6 +66,12 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=REPO, text=True).strip()
 
 
+class IncompletePreparedRun(ValueError):
+    def __init__(self, attempt, k):
+        super().__init__(f'The ladder needs {k} scorable trials per rung. Resume from {attempt}')
+        self.attempt = attempt
+
+
 def reclassify_trial(path, trial, case, revision, definition, *, verify_source=False, baritone_sha256=None):
     fixture_id, seed, fixture = case
     timed_out = trial.get('timed_out')
@@ -93,14 +99,19 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
     report = Path(trial['report'])
     if not report.is_dir():
         raise ValueError(f'Prior attempt is missing its report: {report}')
-    if baritone_sha256 and (trial.get('baritone_sha256') != baritone_sha256
-                             or trial.get('walk_driver') != 'baritone'
-                             or any((trial.get('baritone_settings') or {}).get(key) is not value
-                                    for key, value in BARITONE_OVERLAY.items())
-                             or not clean_source_build(report, revision, baritone_sha256)):
-        raise ValueError(f'Prior attempt did not verify the Baritone profile: {report}')
+    observed = None
+    if baritone_sha256:
+        settings = report / 'baritone-settings.json'
+        observed = read_json(settings) if settings.is_file() else trial.get('baritone_settings') or {}
+        if (trial.get('baritone_sha256') != baritone_sha256
+                or trial.get('walk_driver') != 'baritone'
+                or not isinstance(observed, dict)
+                or any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items())
+                or not clean_source_build(report, revision, baritone_sha256)):
+            raise ValueError(f'Prior attempt did not verify the Baritone profile: {report}')
     if verify_source:
-        if read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}':
+        source = read_log(report, 'source-build.txt').partition('\n')[0].split(',', 1)[0].strip()
+        if source != f'Revision {revision}':
             raise ValueError(f'Prior attempt did not verify native source {revision}: {report}')
         if receipt is not None:
             expected_dog = read_json(fixture / 'restore.json').get('dog') if fixture else None
@@ -113,6 +124,8 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
     reclassified = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
                     'mushroom_violations': violation_counts(report), 'player_violations': violation_counts(report, subject='player'),
                     'timed_out': timed_out, 'imported_from': str(path), 'reclassified': True}
+    if observed is not None:
+        reclassified['baritone_settings'] = observed
     return record_creative_kit(reclassified, report, definition.get('stage'), definition.get('environment', {}))
 
 
@@ -847,7 +860,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('The frozen ladder roster changed during the measurement')
     checkpoint(finished=True)
     if ladder and any(row['k'] != args.k or row['fail-harness'] for row in output['segments'].values()):
-        raise ValueError(f'The ladder needs {args.k} scorable trials per rung. Resume from {attempt}')
+        raise IncompletePreparedRun(attempt, args.k)
     if replay or resource or held_out or ladder or getattr(args, 'gate_preview', False):
         return output
     if args.baseline and any(row['k'] != K or row['fail-harness'] for row in output['segments'].values()):
@@ -1269,13 +1282,17 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
                                          world_roster=visible_roster, world_pool=world_pool,
                                          weighted_order=scope if information else None)
+            extra = {'ladder': ladder} if ladder else {}
             if held_out:
-                extra = {'ladder': ladder} if ladder else {}
-                result = run(options, qa_home, definitions, held_out=held_out, **extra)
+                extra['held_out'] = held_out
+            try:
+                result = run(options, qa_home, definitions, **extra)
+            except IncompletePreparedRun as error:
+                options.resume = [error.attempt]
+                result = run(options, qa_home, definitions, **extra)
+            if held_out:
                 private_attempts[revision].append(result['run_id'])
             else:
-                extra = {'ladder': ladder} if ladder else {}
-                result = run(options, qa_home, definitions, **extra)
                 attempts[revision].append(result['run_id'])
             if k < K:
                 prior[runtime].append(evidence / 'results' / runtime / f'{result["run_id"]}.json')
