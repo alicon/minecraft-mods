@@ -184,7 +184,10 @@ def settings(qa_home, config_path=None):
     seconds = data.get('timeout_seconds', DEFAULT_TIMEOUT)
     if type(seconds) is not int or seconds < DEFAULT_TIMEOUT:
         raise ValueError('The independent reviewer needs at least 2700 seconds')
-    return {'timeout_seconds': seconds, 'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
+    lanes = data.get('candidate_lanes', ['mac', 'linux'])
+    if not isinstance(lanes, list) or any(lane not in ('mac', 'linux') for lane in lanes):
+        raise ValueError('Candidate lanes must be Mac or Linux')
+    return {'candidate_lanes': lanes, 'timeout_seconds': seconds, 'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
             'model': data.get('model'), 'autonomous': data.get('autonomous') is True,
             'autonomous_selection': data.get('autonomous_selection') is True,
             'dojo_selection': data.get('dojo_selection') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}

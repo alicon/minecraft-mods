@@ -998,3 +998,17 @@ class AttemptImportTests(unittest.TestCase):
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAowAAAAASUVORK5CYII=')
             self.assertTrue(publish_frame(root, base64.b64encode(frame).decode()))
             self.assertEqual((root / 'windows-live-frame.png').read_bytes(), frame)
+
+
+class DirectionalGateAdmissionTests(unittest.TestCase):
+    def test_paused_standing_dispatch_keeps_a_bounded_gate_only_allowance(self):
+        from worker import linux_gate_budget
+
+        sample = {'disk_admission': True, 'available_bytes': 20 * 1024**3,
+                  'bench_active_count': 4, 'starting_count': 0}
+        paused = {'reserve_gib': 1024, 'startup_gib': 2.5,
+                  'gate_admission_when_paused': {'reserve_gib': 6.5, 'active_limit': 6}}
+        self.assertEqual(linux_gate_budget(sample, 11, 4, paused, True), 2)
+        self.assertEqual(linux_gate_budget(sample, 11, 4, paused, False), 0)
+        self.assertEqual(linux_gate_budget({**sample, 'disk_admission': False}, 11, 4, paused, True), 0)
+        self.assertEqual(linux_gate_budget({**sample, 'bench_active_count': 6}, 11, 6, paused, True), 0)

@@ -85,8 +85,16 @@ def yield_to_gate(pool, host):
             raise TimeoutError(f'The {host} gate is first in the benchmark queue') from error
 
 
+def linux_gate_budget(sample, reserved, occupied, settings, gate_priority):
+    scoped = settings.get('gate_admission_when_paused')
+    if gate_priority and scoped and settings.get('reserve_gib', 0) >= 1024:
+        reserved = min(reserved, scoped['active_limit'])
+        settings = {**settings, 'reserve_gib': scoped['reserve_gib']}
+    return launch_budget(sample, reserved, occupied, settings)
+
+
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False,
-                  work_type=None):
+                  work_type=None, gate_priority=False):
     role = work_type or 'exploration'
     if role not in WORK:
         raise ValueError('Unknown benchmark work type')
@@ -186,7 +194,7 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 budget = 0
                 if (acknowledged and live_linux is not None and sampled_slots == reserved
                         and linux_settings == config.get('linux_benchmark')):
-                    budget = min(wanted, launch_budget(live_linux, reserved, occupied, linux_settings))
+                    budget = min(wanted, linux_gate_budget(live_linux, reserved, occupied, linux_settings, gate_priority))
                 for _, handle in claimed[budget:]:
                     handle.close()
                 claimed = claimed[:budget]
