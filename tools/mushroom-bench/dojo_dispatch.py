@@ -15,11 +15,15 @@ from ladders import load_roster, require_prepared_route, roster_manifest
 # Two outcomes in a full rung cohort is a meaningful minimum on the dojo's 0–100 scale.
 MIN_GAIN = 200 / K
 TRAVERSAL = {'walk', 'parkour', 'climb', 'ledge', 'hole', 'gap', 'safe-descent', 'tunnel'}
-RESOURCES = {'log', 'reach-log', 'nearest-tree', 'tree', 'vein', 'strip-branch', 'stone-tools', 'smelt'}
+WOOD_GATHERING = {'log', 'reach-log', 'nearest-tree', 'tree'}
 TRANSFER_TARGETS = {
     **dict.fromkeys(TRAVERSAL, ('find-exposed-iron', 'reach-portal-room')),
-    **dict.fromkeys(RESOURCES, ('find-exposed-iron',)),
+    **dict.fromkeys(WOOD_GATHERING, ('gather-wood',)),
+    'vein': ('mine-three-iron',),
+    'stone-tools': ('craft-wooden-pickaxe', 'mine-cobblestone', 'craft-stone-pickaxe'),
+    'smelt': ('iron-smelt',),
 }
+TRANSFER_CONTROLS = {'reach-log': {'logRoute': 'harvest'}}
 
 
 def available_scopes(home, lane, version, core, pin):
@@ -52,9 +56,13 @@ def qualifying_receipts(home, lane, pin):
             if (row['base'], row['lane'], row['id']) != (pin, lane, path.stem):
                 continue
             gain = summary['meanDiff']
-            if (summary['drill'] not in TRANSFER_TARGETS or summary['complete'] is not True
+            drill = summary['drill']
+            if (drill not in TRANSFER_TARGETS or summary['complete'] is not True
                     or summary['n'] < 20 or not isfinite(gain) or gain < MIN_GAIN
                     or summary['ci95'][0] <= 0 or not 0 <= summary['p'] < 0.05):
+                continue
+            control = TRANSFER_CONTROLS.get(drill, {})
+            if any(summary['production'].get(key) != value for key, value in control.items()):
                 continue
             report = Path(row['report']) / 'dojo-tuning.json'
             if sha256(report) != row['sha256'] or read_json(report)['confirmations'] != [summary]:

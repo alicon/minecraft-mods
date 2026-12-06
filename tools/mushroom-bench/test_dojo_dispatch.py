@@ -84,6 +84,35 @@ class DojoDispatchTests(unittest.TestCase):
             _, evidence, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
             self.assertEqual((evidence['id'], claim), ('next', 'reach-portal-room'))
 
+    def test_wood_confirmation_needs_the_production_approach_and_wood_rung(self):
+        source = self.confirmation('advance', 35, 'reach-log')
+        receipt_path = self.home / 'dojo/.confirmations/mac' / BASE / 'advance.json'
+        receipt = json.loads(receipt_path.read_text())
+        summary = receipt['summary']
+        summary['champion'] = {'logRoute': 'dig'}
+        iron = SimpleNamespace(definitions={'find-exposed-iron': {'parent': 'S2-iron'}},
+                               manifest='roster-iron.json')
+        wood = SimpleNamespace(definitions={'gather-wood': {'parent': 'S1-stone'}},
+                               manifest='roster-wood.json')
+
+        def set_control(route):
+            summary['production'] = {'logRoute': route}
+            write_json(source, {'confirmations': [summary]})
+            receipt['sha256'] = sha256(source)
+            write_json(receipt_path, receipt)
+
+        with writer(self.home / KNOWLEDGE_DATABASE) as db, \
+                patch('dojo_dispatch.available_scopes', return_value=[iron, wood]):
+            set_control('direct')
+            self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
+            set_control('harvest')
+            _, _, claim, _ = proposal(self.home, 'mac', BASE, 3, {}, db)
+            self.assertEqual(claim, 'gather-wood')
+
+        with writer(self.home / KNOWLEDGE_DATABASE) as db, \
+                patch('dojo_dispatch.available_scopes', return_value=[iron]):
+            self.assertIsNone(proposal(self.home, 'mac', BASE, 3, {}, db))
+
     def test_confirmation_can_start_from_a_clear_gain_before_a_chain_has_an_elite(self):
         default = {'pathfinder': 'go_to'}
         option = {'pathfinder': 'baritone'}
