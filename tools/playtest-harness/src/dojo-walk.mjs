@@ -170,6 +170,7 @@ export async function walkTry(action, arena, params) {
   let doors = 0;
   let detours = 0;
   let lastResult;
+  let goalStallMs = 0;
   const stuckReasons = {};
   const route = new Set();
   if (params.pathfinder === 'baritone') {
@@ -227,6 +228,7 @@ export async function walkTry(action, arena, params) {
     }
     if (progress?.trapped) {
       stuckReasons.trapped = (stuckReasons.trapped ?? 0) + 1;
+      goalStallMs = progress.goalStallMs;
       lastResult = { ...lastResult, reason: 'trapped with no goal progress' };
       pose = after;
       break;
@@ -278,6 +280,7 @@ export async function walkTry(action, arena, params) {
   const end = pose.position;
   const remaining = horizontal(end, target);
   const outcome = {
+    ...(goalStallMs ? { goalStallMs } : {}),
     reached: arrived(pose, target),
     ticks: pose.gameTime - begin,
     progress: total > 0 ? (total - remaining) / total : 1,

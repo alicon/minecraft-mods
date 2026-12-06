@@ -60,9 +60,11 @@ test('the shared recovery clears a two-high passage toward the goal and skips a 
       ...(flooded ? [{ x: 2, y: 22, z: 0, b: 'minecraft:lava' }] : []),
     ];
     const cleared = [];
+    const walked = [];
+    let position = { x: 0.5, y: 22, z: 0.5 };
     let pos;
     const action = async (name, args) => {
-      if (name === 'observe') return { position: { x: 0.5, y: 22, z: 0.5 }, health: 20, onGround: true,
+      if (name === 'observe') return { position, health: 20, onGround: true,
         inWorld: true, crosshair: pos && { pos, block: stone } };
       if (name === 'get_blocks') return { cells };
       if (name === 'look') { pos = args.at; return {}; }
@@ -70,11 +72,23 @@ test('the shared recovery clears a two-high passage toward the goal and skips a 
         const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
         return { slots: [tool], mainHand: tool };
       }
-      if (name === 'break_block') { cleared.push(args.pos); return { broken: true }; }
+      if (name === 'break_block') {
+        cleared.push(args.pos);
+        const [x, y, z] = args.pos;
+        cells.splice(cells.findIndex(cell => cell.x === x && cell.y === y && cell.z === z), 1);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        walked.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
       assert.fail(name);
     };
     const recovered = await recoverWalkRoute(action, [4, 22, 0], [], new Set(), 'stronghold');
     assert.equal(recovered, !flooded);
     assert.deepEqual(cleared, flooded ? [] : [[1, 23, 0], [1, 22, 0]]);
+    assert.deepEqual(walked, flooded ? [] : [[1, 22, 0]]);
   }
 });

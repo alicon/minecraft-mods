@@ -237,7 +237,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     ...(arena.start_conditions ? { start_conditions: arena.start_conditions } : {}),
     chain: watchState.chain, strategy: trying, belt: watchState.belt, camera: spectator, dojo_watch: watch, chat_debug: chatDebug,
     fingerprint: arena.fingerprint ?? null, restored: arena.restored ?? null, wallMs: Date.now() - started, params,
-    ...outcome, ...movementShare(movement),
+    ...outcome, ...movementShare(movement, outcome.goalStallMs),
   };
   await appendFile(results, `${JSON.stringify(row)}\n`);
   if (event) await queueVoice(event, captionFor(event, attempt), row.at);

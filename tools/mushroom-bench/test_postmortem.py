@@ -57,6 +57,14 @@ class PostmortemTests(unittest.TestCase):
         rows = [{**go_to(t, (0, 64, 0), 0), 'elapsedMs': 1000} for t in (1, 5, 40, 41)]
         self.assertEqual(run(rows)['trapped_share'], 0)
 
+    def test_goal_stall_covers_a_corridor_too_large_for_the_pocket_rule(self):
+        rows = [{**go_to(t, (x, 64, 0), x), 'elapsedMs': 1000}
+                for t, x in [(1, 2), (5, 6), (10, 12), (15, 18), (20, 7), (24, 2)]]
+        rows.append({'at': at(24), 'action': 'walk_goal_stall', 'seconds': 20, 'best': 2, 'remaining': 18})
+        result = run(rows)
+        self.assertEqual(result['trapped_seconds'], 5)
+        self.assertAlmostEqual(result['trapped_share'], 5 / 6, places=5)
+
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:
             qa = Path(directory)

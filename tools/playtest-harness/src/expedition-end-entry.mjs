@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut,
+  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, takeWalkOpening,
 } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -330,8 +330,9 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
         }
       }
       if (opened) {
+        const traversed = await takeWalkOpening(action, passage.wall);
         resetWalkProgress(rejected);
-        await report('opened_passage', { wall: passage.wall, toward: passage.far });
+        await report('opened_passage', { wall: passage.wall, toward: passage.far, traversed });
       }
       continue;
     }
@@ -345,7 +346,9 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       const pos = [x, y, z];
       if (distance(pos, position) > 3.6) continue;
       if (!(await breakVisible(action, pos))?.broken) continue;
-      await report('cleared_doorway', { position: pos, block: b });
+      const traversed = await takeWalkOpening(action, pos);
+      if (traversed) resetWalkProgress(rejected);
+      await report('cleared_doorway', { position: pos, block: b, traversed });
       break;
     }
   }

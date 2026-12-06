@@ -10,6 +10,7 @@ With --write each run directory gets a postmortem.json beside its actions.jsonl.
 """
 
 import argparse
+from bisect import bisect_left, bisect_right
 from datetime import datetime
 import json
 import math
@@ -241,7 +242,8 @@ def hollow_arrivals(rows):
 
 
 def movement_traps(rows):
-    """Charge movement time inside a three-by-three pocket for at least 30 seconds."""
+    """Charge movement inside a tight pocket or during a reported goal stall."""
+    rows = sorted(rows, key=lambda row: row['t'])
     moves = []
     windows = []
     movement = 0.0
@@ -272,15 +274,29 @@ def movement_traps(rows):
             windows[-1] = windows[-1][0], right
         else:
             windows.append((left, right))
+    times = [entry[0]['t'] for entry in moves]
+    for row in rows:
+        seconds = row.get('seconds')
+        if row['action'] == 'walk_goal_stall' and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 20:
+            first = bisect_left(times, row['t'] - seconds)
+            last = bisect_right(times, row['t']) - 1
+            if first <= last:
+                windows.append((first, last))
+    merged = []
+    for first, last in sorted(windows):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = merged[-1][0], max(merged[-1][1], last)
+        else:
+            merged.append((first, last))
     episodes = []
     trapped = 0.0
-    for left, right in windows:
+    for left, right in merged:
         seconds = sum(entry[1] for entry in moves[left:right + 1])
         trapped += seconds
         start = dict(moves[left][0])
         start['t'] -= moves[left][1]
         start['at'] = datetime.fromtimestamp(start['t'], tz=instant(start['at']).tzinfo).isoformat()
-        episodes.append({**finding('trapped', start, moves[right][0], 'movement confined to a 3 × 3 pocket'),
+        episodes.append({**finding('trapped', start, moves[right][0], 'movement confined to a pocket or stalled against its goal'),
                          'movement_seconds': round(seconds, 3)})
     return {'movement_seconds': round(movement, 3), 'trapped_seconds': round(trapped, 3),
             'trapped_share': round(trapped / movement, 5) if movement else None,

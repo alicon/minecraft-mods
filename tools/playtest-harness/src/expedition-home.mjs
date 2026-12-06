@@ -23,7 +23,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -378,6 +378,23 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   return false;
 }
 
+/** Take the new passage before the local planner can send us back down the old route. */
+export async function takeWalkOpening(action, landing) {
+  const [x, y, z] = landing;
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
+      || Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) > 1.8) return false;
+  const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
+    /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
+  const column = area.cells.filter(cell => cell.x === x && cell.z === z);
+  const floor = column.find(cell => cell.y === y - 1)?.b;
+  if (!hasDrySupport(floor) || column.some(cell => (cell.y === y || cell.y === y + 1)
+      && !/:(?:air|cave_air|void_air|torch|wall_torch)$/.test(cell.b))) return false;
+  const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
+  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing));
+}
+
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
 export async function recoverWalkRoute(action, destination, visited, rejected, preferredGround) {
   const player = await action('observe');
@@ -414,14 +431,15 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
       // Clear the head first. If even that block is occluded, try a different stance.
       let opened = false;
       for (const pos of clear) {
-        if (!(await breakVisible(action, pos))?.broken) break;
+        if (!(await breakVisible(action, pos, undefined, { requirePickaxe: true }))?.broken) break;
         opened = true;
       }
       if (opened) {
+        const traversed = await takeWalkOpening(action, landing);
         rejected.delete(dryStepKey(center, landing));
         resetWalkProgress(rejected);
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-          method: 'tunnel', from: center, toward: landing }));
+          method: 'tunnel', from: center, toward: landing, traversed }));
         return true;
       }
     }
@@ -2585,8 +2603,8 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
   throw new Error('No native night sleep and adoption within the test window');
 }
 
-async function selectBreakingTool(action, block) {
-  const kind = DIGGABLE.test(block) ? 'shovel' : MINEABLE.test(block) ? 'pickaxe'
+async function selectBreakingTool(action, block, requirePickaxe = false) {
+  const kind = DIGGABLE.test(block) ? 'shovel' : (MINEABLE.test(block) || requirePickaxe) ? 'pickaxe'
     : CHOPPABLE.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
@@ -2616,7 +2634,9 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false } = {}) {
+export async function breakVisible(action, pos, aim = { at: pos }, {
+  allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false,
+} = {}) {
   let hit = await aimAtBlock(action, aim);
   if (clearNearbyLeaves && hit?.pos && String(hit.pos) !== String(pos) && /_leaves$/.test(hit.block)
       && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - pos[axis])) <= 2
@@ -2624,7 +2644,7 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
     hit = await aimAtBlock(action, aim);
   }
   if (hit?.pos?.join(',') !== pos.join(',')) return null;
-  if (await selectBreakingTool(action, hit.block)) {
+  if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
     return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
   }
   if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });

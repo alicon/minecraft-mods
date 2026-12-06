@@ -36,7 +36,7 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   const endKey = String(endCell);
   // A fall, teleport, recovery move, or new objective starts a new comparison.
   if (state?.key !== key || Math.hypot(...state.last.map((value, axis) => value - from[axis])) > 2) {
-    state = { key, last: from, anchor: from, best: distance(from, goals), began: now, steps: 0,
+    state = { key, last: from, anchor: from, best: distance(from, goals), bestAt: now, began: now, steps: 0,
       cells: new Set([String(startCell)]), edges: new Set() };
     progress.set(rejected, state);
   }
@@ -46,6 +46,7 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
     return result;
   }
   const improved = left <= state.best - MIN_GAIN && Number.isFinite(left);
+  if (improved) state.bestAt = now;
   const changedCell = endKey !== String(startCell);
   const revisited = changedCell && state.cells.has(endKey);
   // A real detour can briefly increase the distance to the goal.
@@ -64,9 +65,16 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   state.cells.add(endKey);
   if (changedCell) state.edges.add(dryStepKey(startCell, endCell));
   const trapped = !improved && !leftPocket && (revisited || state.steps >= MAX_STEPS || now - state.began >= MAX_MS);
-  if (trapped) for (const edge of state.edges) rejected.add(edge);
+  const goalStallMs = trapped && goals.length && now - state.bestAt >= MAX_MS ? now - state.bestAt : 0;
+  if (trapped) {
+    for (const edge of state.edges) rejected.add(edge);
+    if (goalStallMs) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_goal_stall',
+        seconds: goalStallMs / 1000, best: state.best, remaining: left }));
+    }
+  }
   if (!trapped && !blocked) return result;
-  return { ...result, arrived: false, ...(trapped ? { trapped: true } : {}) };
+  return { ...result, arrived: false, ...(trapped ? { trapped: true, goalStallMs } : {}) };
 }
 
 export function resetWalkProgress(rejected) {
@@ -74,7 +82,7 @@ export function resetWalkProgress(rejected) {
 }
 
 /** Same receipt definition as postmortem.py, for short trials scored in the client. */
-export function movementShare(samples) {
+export function movementShare(samples, goalStallMs = 0) {
   let left = 0;
   const moves = [];
   const windows = [];
@@ -99,7 +107,16 @@ export function movementShare(samples) {
     if (windows.length && left <= windows.at(-1)[1]) windows.at(-1)[1] = right;
     else windows.push([left, right]);
   }
-  const trapped = windows.reduce((total, [start, end]) => total
+  if (moves.length && goalStallMs >= MAX_MS) {
+    const since = moves.at(-1).ended - goalStallMs;
+    windows.push([moves.findIndex(move => move.ended >= since), moves.length - 1]);
+  }
+  const covered = [];
+  for (const [start, end] of windows.sort((a, b) => a[0] - b[0])) {
+    if (covered.length && start <= covered.at(-1)[1]) covered.at(-1)[1] = Math.max(end, covered.at(-1)[1]);
+    else covered.push([start, end]);
+  }
+  const trapped = covered.reduce((total, [start, end]) => total
     + moves.slice(start, end + 1).reduce((sum, move) => sum + move.ended - move.started, 0), 0);
   return { movement_seconds: elapsed / 1000, trapped_seconds: trapped / 1000,
     trapped_share: elapsed ? trapped / elapsed : null };
