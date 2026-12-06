@@ -27,7 +27,8 @@ from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison, prepared_comparison
 from fixtures import K, add_practice_fixtures, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
+from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, METRIC_PREFIX, PAIRED_FIRST_LOOK, compare_gate,
+                  decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
@@ -1047,6 +1048,8 @@ def run_gate(args, qa_home, definitions):
 
 def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=None):
     claim_groups = defaultdict(list)
+    paired_look = ladder is not None or any(claim.startswith(METRIC_PREFIX) for claim in args.claims)
+    look_size = PAIRED_FIRST_LOOK if paired_look else FIRST_LOOK
     if ladder:
         for name, definition in definitions.items():
             if definition.get('parent'):
@@ -1220,8 +1223,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                     starts = visible_roster[name]
                     if name == 'S1-stone' and getattr(args, 'world_focus', None):
                         # Keep terrain-focused starts in the first look.
-                        ranked = sorted(starts[:FIRST_LOOK], key=weight, reverse=True)
-                        ranked += sorted(starts[FIRST_LOOK:], key=weight, reverse=True)
+                        ranked = sorted(starts[:look_size], key=weight, reverse=True)
+                        ranked += sorted(starts[look_size:], key=weight, reverse=True)
                     else:
                         ranked = sorted(starts, key=weight, reverse=True)
                     orders[name] = [case[0] for case in ranked]
@@ -1346,6 +1349,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
 
     def first_look(results, comparison):
         def preview(full, held_out=None, *, names=selected):
+            roster = held_out.roster if held_out else ladder.starts if ladder else visible_roster
             samples = []
             for arm, revision in enumerate((base, candidate)):
                 result = {'segments': {}, 'conditions_by_segment': {}}
@@ -1356,16 +1360,16 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                     if all(name in cached['segments'] for cached in full):
                         result['segments'][name] = segment
                     else:
-                        cases_for_segment = (held_out.roster[name] if held_out else visible_roster[name] if visible_roster
-                                             else cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
-                        wanted = {case[0] for case in cases_for_segment[:FIRST_LOOK]}
+                        cases_for_segment = (roster[name] if roster is not None
+                                             else cases(qa_home / 'bench/fixtures', definitions[name], look_size))
+                        wanted = {case[0] for case in cases_for_segment[:look_size]}
                         result['segments'][name] = summarize([row for row in segment['runs'] if row['fixture'] in wanted])
                     result['conditions_by_segment'][name] = full[arm]['conditions_by_segment'][name]
                 if result['segments']:
                     result.update(next(iter(result['conditions_by_segment'].values())))
                 missing = [name for name in names if name not in result['segments']]
                 if missing:
-                    result = merge_gate_results(result, measure(revision, missing, held_out=held_out, k=FIRST_LOOK))
+                    result = merge_gate_results(result, measure(revision, missing, held_out=held_out, k=look_size))
                 samples.append(result)
             return samples
 
@@ -1373,10 +1377,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
         remaining = [name for name in selected if name not in targets]
         if targets and remaining:
             visible = preview(results, names=targets)
-            decision = compare_gate(*visible, targets)
+            decision = compare_gate(*visible, targets, claim_groups=claim_groups)
             if decisive_gate(decision) == 'REJECT':
                 decision.update(reason='Decisive regression on a claimed segment',
-                                first_look={'trials_per_segment': FIRST_LOOK, 'verdict': 'REJECT'})
+                                first_look={'trials_per_segment': look_size, 'verdict': 'REJECT'})
                 return decision
             guards = preview(results, names=remaining)
             visible = [merge_gate_results(target, guard) for target, guard in zip(visible, guards)]
@@ -1392,7 +1396,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
             return None
         if verdict == 'REJECT':
             decision.update(verdict='REJECT', reason='Decisive regression at the first paired look')
-        decision['first_look'] = {'trials_per_segment': FIRST_LOOK, 'verdict': verdict}
+        decision['first_look'] = {'trials_per_segment': look_size, 'verdict': verdict}
         return decision
 
     if args.override is not None:
@@ -1423,7 +1427,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                                  category_evidence=category_evidence, require_postmortem=True,
                                  **({'claim_groups': claim_groups} if claim_groups else {}))
             try:
-                decision = first_look(results, comparison) if not ladder and getattr(args, 'sequential', False) else None
+                decision = first_look(results, comparison) if getattr(args, 'sequential', False) else None
                 if decision is None:
                     finish_cohort(results)
                     decision = comparison(*results)

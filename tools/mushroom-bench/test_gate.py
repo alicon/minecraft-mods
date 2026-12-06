@@ -163,7 +163,7 @@ class GateTests(unittest.TestCase):
             arm['segments'] = dict.fromkeys(names, scored)
         base, candidate = (arm['revision'] for arm in public)
         args = Namespace(claims=['mine-iron'], host='mac', tick_rate=20, issue=None, override=None,
-                         change_kind='fix', slot_wait=5, sequential=True, hud_debug=True)
+                         change_kind='fix', slot_wait=5, sequential=False, hud_debug=True)
         logged = []
 
         def measure(options, _home, _definitions, *, held_out=None, ladder=None):
@@ -203,6 +203,74 @@ class GateTests(unittest.TestCase):
             self.assertNotIn('first_look', result)
             self.assertEqual(logged, [(head, None, sealed) for sealed in (False, True)
                                       for head in (base, candidate)])
+
+    def test_prepared_paired_first_look_measures_six_starts_and_requires_sealed_confirmation(self):
+        name = 'reach-portal-room'
+        definitions = {name: {'start': {'origin': 'assisted'}, 'parent': 'S6-end-entry'}}
+        claim = f'metric:trapped-share:{name}'
+        for sealed_reduction in (0.80, 0.45, 0.0):
+            with self.subTest(sealed_reduction=sealed_reduction):
+                public, private = cohort(8, 8), cohort(8, 8, offset=200)
+                for arms, reduction in ((public, 0.80), (private, sealed_reduction)):
+                    for index, arm in enumerate(arms):
+                        rows = arm['segments'].pop('S4-blaze')['runs']
+                        for row in rows:
+                            row['trapped_share'] = 0.9 if index == 0 else 0.9 - reduction
+                        arm['segments'][name] = summarize(rows)
+                        arm['hud_debug'] = True
+                base, candidate = (arm['revision'] for arm in public)
+                args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=None, override=None,
+                                 change_kind='fix', slot_wait=5, sequential=True, hud_debug=True)
+                seen = []
+
+                def measure(options, _home, _definitions, *, held_out=None, ladder=None):
+                    self.assertIsNotNone(ladder)
+                    seen.append((options.k, bool(held_out)))
+                    result = next(arm for arm in (private if held_out else public) if arm['revision'] == options.revision)
+                    section = summarize(result['segments'][name]['runs'][:options.k])
+                    return {**result, 'segments': {name: section}, 'run_id': f'attempt-{len(seen)}'}
+
+                with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                    home = Path(tmp)
+                    public_manifest = home / 'bench/ladders/mac/v3/roster.json'
+                    sealed = home / 'bench/held-out/mac/prepared-v3/roster.json'
+                    write_json(public_manifest, {'version': 3, 'rungs': {name: []}})
+                    write_json(sealed, {'version': 3})
+                    sealed.parent.chmod(0o700)
+                    sealed.chmod(0o600)
+                    starts = lambda arms: {name: [(row['fixture'], row['seed'], None)
+                                                   for row in arms[0]['segments'][name]['runs']]}
+                    ladder = SimpleNamespace(root=public_manifest.parent, manifest=public_manifest.name,
+                                             digest=sha256(public_manifest), starts=starts(public),
+                                             identity={'version': 3, 'sha256': sha256(public_manifest)})
+                    holdout = HeldOut(sealed.parent, 3, sha256(sealed), starts(private))
+                    path = home / 'bench/gates' / f'{candidate}.json'
+                    with ExitStack() as mocks:
+                        for target, value in (
+                            ('bench.production_pin', base), ('bench.git', 'tools/playtest-harness/controller.mjs'),
+                            ('bench.checkout_blobs', {}), ('bench.configured_holdout', holdout),
+                            ('bench.cached_gate_results', ({'segments': {}}, [])),
+                        ):
+                            mocks.enter_context(patch(target, return_value=value))
+                        mocks.enter_context(patch('bench.display_runtime_groups',
+                                                  side_effect=lambda _, rev, scope, *a, **kw: {rev: scope}))
+                        mocks.enter_context(patch('bench.run', side_effect=measure))
+                        self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder),
+                                         int(sealed_reduction == 0))
+                    result = read_json(path)['hosts']['mac']
+                    if sealed_reduction:
+                        self.assertEqual(require_benchmark_pass(home, candidate, host='mac', base=base), result)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'did not grant PASS'):
+                            require_benchmark_pass(home, candidate, host='mac', base=base)
+                self.assertEqual(seen[:4], [(6, False)] * 2 + [(6, True)] * 2)
+                self.assertEqual(result['held_out']['verdict'], 'PASS' if sealed_reduction else 'REJECT')
+                if sealed_reduction == 0.80:
+                    self.assertEqual(len(seen), 4)
+                    self.assertEqual(result['first_look'], {'verdict': 'PASS', 'trials_per_segment': 6})
+                else:
+                    self.assertEqual(seen[4:], [(10, False)] * 2 + [(10, True)] * 2)
+                    self.assertNotIn('first_look', result)
 
     def test_observer_evidence_cannot_grant_promotion(self):
         base, candidate = attempt(0), attempt(10)
