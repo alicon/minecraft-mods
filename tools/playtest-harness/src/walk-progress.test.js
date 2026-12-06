@@ -501,3 +501,47 @@ test('b9hgJL rejects the fourth wall-hop arrival at the stronghold portal', asyn
   assert.deepEqual(results.map(result => result.arrived), [true, true, true, false]);
   assert.equal(results.at(-1).trapped, true);
 });
+
+test('an unattached step uses a short surveyed approach to a lower supported landing', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone';
+  const floor = [0, 20, -3], landing = [0, 21, -3];
+  const approach = [[0, 22, -1], [0, 22, -2]];
+  const terrain = [[0, 21, 0], [0, 21, -1], [0, 21, -2], floor, ...[21, 22, 23].map(y => [0, y, -3])];
+  for (const condition of ['supported', 'no-lower-floor', 'lava', 'obstructed']) {
+    const cells = terrain.filter(pos => condition !== 'no-lower-floor' || pos !== floor)
+      .map(([x, y, z]) => ({ x, y, z, b: stone }));
+    if (condition === 'lava') cells.push({ x: 1, y: 20, z: -3, b: 'minecraft:lava' });
+    if (condition === 'obstructed') cells.push({ x: 0, y: 22, z: -2, b: 'minecraft:bedrock' });
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    let aimed;
+    const cuts = [], walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
+        crosshair: aimed && { pos: aimed, block: stone } };
+      if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+        [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      if (name === 'look') { aimed = args.at; return {}; }
+      if (name === 'get_inventory') {
+        const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
+        return { slots: [tool], mainHand: tool };
+      }
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells.splice(cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos)), 1);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    const safe = condition === 'supported';
+    assert.equal(await recoverWalkRoute(action, [[0, 18, 0]], [], new Set(), 'stronghold'), safe, condition);
+    assert.deepEqual(walks, safe ? [...approach, landing] : [], condition);
+    assert.deepEqual(cuts, safe ? [[0, 23, -3], [0, 22, -3], landing] : [], condition);
+  }
+});
