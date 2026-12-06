@@ -54,7 +54,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
 				checkPhysicalAndCare(context, server, report, dogId, ownerId);
 				checkFollowAndPortal(context, server, report, dogId, ownerId);
-				checkStayAfterDisplacement(context, server, report, dogId, ownerId);
+				checkStaySeparatesOtherMovement(context, server, report, dogId, ownerId);
 				checkStayAndExistence(context, server, report, dogId, ownerId);
 				long before = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
 				context.waitTicks(20);
@@ -216,7 +216,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		});
 	}
 
-	private static void checkStayAfterDisplacement(ClientGameTestContext context, TestServerContext server, Path report,
+	private static void checkStaySeparatesOtherMovement(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
 		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(false));
 		context.waitTicks(25);
@@ -261,13 +261,28 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		server.runOnServer(minecraft -> {
 			var dog = dog(minecraft.overworld(), dogId);
 			move(dog, DOG);
+			dog.expeditionCamp.setHolding(true);
+			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			move(dog(minecraft.overworld(), dogId), PUSHED);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
+		context.waitTicks(25);
+		assertNoStayViolation(report);
+
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.expeditionCamp.setHolding(false);
+			move(dog, DOG);
 			dog.setMushroomOrderedToSit(true);
 		});
 	}
 
 	private static void assertNoStayViolation(Path report) throws IOException {
 		if (Files.readString(report.resolve("mushroom-violations.jsonl")).contains("M7-stay")) {
-			throw new AssertionError("External movement was reported as stay disobedience at " + report);
+			throw new AssertionError("Movement outside a settled Stay was reported as disobedience at " + report);
 		}
 	}
 

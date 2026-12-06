@@ -285,7 +285,8 @@ final class MushroomInvariantMonitor {
 	}
 
 	private void checkStay(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog) {
-		if (!dog.isOrderedToSit() && !dog.isHoldingExpeditionShelter()) {
+		// A shelter-holding dog can still be on its way to safe footing.
+		if (!dog.isOrderedToSit()) {
 			resetStayAnchor();
 			return;
 		}
