@@ -6,6 +6,9 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const NOTICE_MS = 12_000;
 const FOLLOW_STEPS = 8;
 const followPhase = new AsyncLocalStorage();
+const scentTargets = new AsyncLocalStorage();
+
+export const withScentTargets = (targets, run) => scentTargets.run(targets, run);
 
 export const isFollowingScent = () => followPhase.getStore() === true;
 
@@ -36,6 +39,8 @@ export function createScentFollower({ action, advance, readNotice, report, now =
     const leadNotice = await readNotice();
     if (!fresh(leadNotice)) return player;
     const target = leadNotice?.target;
+    const allowed = scentTargets.getStore();
+    if (allowed && !allowed.includes(target)) return player;
     const lead = await findDog(uuid);
     if (!lead || gap(player, lead.pos) <= 2.5) return player;
 
