@@ -418,6 +418,16 @@ export function walkNeedsStair(rejected, position) {
   return rejected.has(walkStair(position));
 }
 
+export function recordStrongholdDrop(rejected, from, result) {
+  if (!result?.reason?.includes('drop of more than 3 blocks')) return;
+  rejected.add(walkStair(from));
+  if (Array.isArray(result.position)) {
+    const [x, y, z] = result.position;
+    const pose = { position: { x, y, z }, onGround: result.player?.onGround };
+    rejected.add(walkStair(strongholdFeet(pose)));
+  }
+}
+
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
 export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround, allowReposition = true) {
   const player = await action('observe');
@@ -670,6 +680,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const result = guardProgress
     ? await walkTowardGoal(action, request, rejectedSteps, player.position, finalGoal ?? exactTargets ?? destination)
     : walkResult(await action('go_to', request));
+  if (preferredGround === 'stronghold') recordStrongholdDrop(rejectedSteps, center, result);
   if (result?.goalProgress?.gained) onProgress?.();
   if (result?.trapped) {
     rejectedSteps.add(dryStepKey(center, pos));

@@ -329,6 +329,25 @@ test('stronghold recovery cuts a downhill stair where the level tunnel has no fl
   }
 });
 
+test('an ordinary stronghold step records the ledge where the native walk stopped', async () => {
+  const { stepOut, walkNeedsStair } = await import('./expedition-home.mjs');
+  const player = { position: { x: 0.5, y: 22, z: 0.5 }, onGround: true, inWorld: true, health: 20 };
+  const area = { cells: [0, 1].map(x => ({ x, y: 21, z: 0, b: 'minecraft:stone_bricks' })) };
+  const rejected = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return area;
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [1, 22, 0]);
+      return { arrived: false, position: [1.01, 22, 0.5], reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    assert.fail(name);
+  };
+  await stepOut(action, player, [], [2, 20, 0], 'stronghold', rejected, undefined, undefined, 45,
+    { exactTargets: [[1, 22, 0]], guardProgress: true });
+  assert.ok(walkNeedsStair(rejected, [0, 22, 0]));
+  assert.ok(walkNeedsStair(rejected, [1, 22, 0]));
+});
+
 test('b9hgJL rejects the fourth wall-hop arrival at the stronghold portal', async () => {
   const { observeWalk } = await import('./walk-progress.mjs');
   const approaches = [
