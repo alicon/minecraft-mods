@@ -538,15 +538,16 @@ await rpc('initialize', {
 });
 try {
   const stage = process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption';
-  if (process.env.MUSHROOM_EXPEDITION_REACH_PROBE === '1') {
-    await runNativeReachProbe(playerAction, dirname(statusFile));
-    await reportStatus('finished');
-    process.exit(0);
-  }
   const policy = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');
   await narrate('Run', `${resume ? 'Reattached to the same save' : 'Started the Survival controller'}. Stage ${stage}, policy ${policy}.`);
+  if (process.env.MUSHROOM_EXPEDITION_REACH_PROBE === '1') {
+    await runNativeReachProbe(playerAction, dirname(statusFile));
+    await narrate('Result', 'A blocked draw preserved every arrow; repositioning gave a clear shot.');
+    await reportStatus('finished');
+    process.exit(0);
+  }
   if (blockedStrike) {
     const reflexes = await playerAction('set_reflexes', { autoDefend: false, chargeRanged: false });
     assert.ok(reflexes?.autoDefend === false && reflexes.chargeRanged === false,

@@ -64,5 +64,8 @@ export async function fireAtTarget(action, target, item, options = {}) {
   const shot = { ...target, highArc: options.highArc };
   const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
   if (!reach?.ok) return reach;
+  const result = await action('use_item', { ...shot, ticks });
+  if (result?.status !== 'uncharged') return result;
+  if (!(await action('use_item', { ticks: 30 }))?.completed) return result;
   return action('use_item', { ...shot, ticks });
 }

@@ -22,16 +22,11 @@ export async function runNativeReachProbe(action, report) {
 
   for (const [name, args] of [
     ['attack_entity', { entityId }], ['break_block', barrel], ['interact_block', barrel],
-    ['place_block', { pos: [x, y + 1, z + 2] }],
+    ['place_block', { pos: [x, y + 1, z + 4] }],
   ]) {
+    if (name === 'place_block') await action('select_slot', { slot: 2 });
     const answer = await action(name, args);
-    // Placement requires a building block in hand.
-    if (name === 'place_block') {
-      await action('select_slot', { slot: 2 });
-      assert.equal((await action(name, args)).status, 'blocked');
-    } else {
-      assert.equal(answer?.status, 'blocked', name);
-    }
+    assert.equal(answer?.status, 'blocked', name);
   }
   await action('select_slot', { slot: 0 });
   const open = await fireAtTarget(action, point, item);
@@ -40,8 +35,10 @@ export async function runNativeReachProbe(action, report) {
   assert.equal(await arrowCount(), before - 1);
 
   const profiles = {};
+  const stance = (await action('observe')).position;
+  const clearDirection = { x: stance.x, y: stance.y + 1.5, z: stance.z - 2.5 };
   for (const tool of ['bow', 'crossbow', 'trident', 'snowball', 'egg', 'ender_pearl', 'splash_potion', 'wind_charge']) {
-    const result = await action('can_reach', { ...point, z: z + 4.5, item: `minecraft:${tool}` });
+    const result = await action('can_reach', { ...clearDirection, item: `minecraft:${tool}` });
     assert.equal(result?.ok, true, `${tool}: ${JSON.stringify(result)}`);
     assert.ok(Number.isFinite(result.aim.pitch));
     profiles[tool] = result.flightTicks;
