@@ -366,6 +366,47 @@ test('stronghold recovery selects a supported stair toward an aligned goal below
   }
 });
 
+test('recovery places and verifies missing footing before walking on a surveyed landing', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stone = 'minecraft:stone', cobble = 'minecraft:cobblestone';
+  for (const [change, condition] of [
+    [0, 'placed'], [-1, 'placed'], [-1, 'unattached'], [-1, 'no-block'], [-1, 'refused'], [-1, 'flooded'],
+  ]) {
+    const landing = [1, 22 + change, 0];
+    const floor = [1, landing[1] - 1, 0];
+    const goal = change ? [0, 17, 0] : [5, 22, 0];
+    const cells = [{ x: 0, y: 21, z: 0, b: stone }];
+    if (condition !== 'unattached') cells.push({ x: 2, y: floor[1], z: 0, b: stone });
+    if (condition === 'flooded') cells.push({ x: 2, y: floor[1], z: 0, b: 'minecraft:lava' });
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    const places = [], walks = [];
+    const stack = { id: cobble, count: 8, slot: 2 };
+    const action = async (name, args) => {
+      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+      if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+        [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      if (name === 'get_inventory') return { slots: condition === 'no-block' ? [] : [stack] };
+      if (name === 'select_slot') return { mainHand: stack };
+      if (name === 'place_block') {
+        places.push(args.pos);
+        if (condition === 'refused') return { placed: false };
+        cells.push({ x: floor[0], y: floor[1], z: floor[2], b: cobble });
+        return { placed: true, blockAtPos: cobble };
+      }
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    const success = condition === 'placed';
+    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
+    assert.deepEqual(places, success || condition === 'refused' ? [floor] : [], condition);
+    assert.deepEqual(walks, success ? [landing] : [], condition);
+  }
+});
+
 test('stronghold recovery cuts a downhill stair where the level tunnel has no floor', async () => {
   const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
