@@ -91,7 +91,9 @@ def fresh_cases(stage, work, home, revision, count):
         return list(cases.values())
     release.save(pick_path, [*batches, sorted(seeds)])
     runtime = home / 'mac-runtime'
-    archive, digest = snapshot(revision, home / 'bench/snapshots')
+    configured = release.load(home / 'fixture-builder.json', {})
+    builder = configured['revision'] if stage['id'] in configured.get('stages', ()) else revision
+    archive, digest = snapshot(builder, home / 'bench/snapshots')
     batch = directory / f"batch-{len(batches):04d}"
     batch.mkdir()
     output = batch / 'generated'
@@ -105,7 +107,7 @@ def fresh_cases(stage, work, home, revision, count):
         fcntl.flock(seat, fcntl.LOCK_EX)
         if not mac_trial_disk_has_room(home):
             return list(cases.values())
-        unpack(archive, digest, Path(source), revision)
+        unpack(archive, digest, Path(source), builder)
         subprocess.run(['./gradlew', '--max-workers=2', '-Ptarget_minecraft_version=1.21.11',
                         '-Pclient_game_tests', '-Pyorkie_benchmark_fixtures', ':mushroom-the-yorkie:runClientGameTest'],
                        cwd=source, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=900)
