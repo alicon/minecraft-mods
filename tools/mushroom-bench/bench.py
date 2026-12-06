@@ -839,7 +839,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                             try:
                                 endowment = {'work_type': work_type} if allocation else {}
                                 claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority,
-                                                       **endowment)
+                                                       gate_priority=gate_priority, **endowment)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:

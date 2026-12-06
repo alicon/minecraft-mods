@@ -39,6 +39,11 @@ more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored 
 the score. The coordinator records clear drops in the release receipt as fix-forward follow-ups.
 Java pins advance through the same qualification path for those fixes.
 
+The candidate selector can automatically promote a directional gate PASS against the current pin.
+A paused standing fleet can allow Linux candidate gates through `gate_admission_when_paused`;
+the opt-in sets an active seat ceiling and a physical memory reserve. Configure `candidate_lanes`
+in the convergence settings to choose where automatic candidates run.
+
 The separate #301 comparison and other research gates record evidence for their hypotheses. Use
 `--claims` to pass a comma-separated list of claimed improvements, or repeat
 `--claim 'category:<exact-key>'` for category keys that contain commas.

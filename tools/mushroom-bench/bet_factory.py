@@ -69,7 +69,9 @@ def start_workers(home, repo, *, dojo_only=False):
         return []
     limits = read_json(pool)['bench_slots']
     pins = {}
-    for lane in ('mac', 'linux'):
+    from converge import settings
+
+    for lane in settings(home)['candidate_lanes']:
         if not limits.get(lane, 0):
             continue
         try:
