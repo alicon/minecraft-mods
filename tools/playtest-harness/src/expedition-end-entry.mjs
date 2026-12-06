@@ -370,7 +370,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
     } else if (fresh) {
       opened.delete(String(fresh.wall));
       if (await takeWalkOpening(action, fresh.wall)) {
-        resetWalkProgress(rejected);
+        resetWalkProgress(rejected, { terrainChanged: true });
         await report('took_open_passage', { wall: fresh.wall, toward: fresh.far });
         continue;
       }
@@ -395,7 +395,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       }
       if (opened) {
         const traversed = await takeWalkOpening(action, passage.wall);
-        resetWalkProgress(rejected);
+        resetWalkProgress(rejected, { terrainChanged: traversed });
         await report('opened_passage', { wall: passage.wall, toward: passage.far, traversed });
       }
       continue;
@@ -411,7 +411,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected) {
       if (distance(pos, position) > 3.6) continue;
       if (!(await breakVisible(action, pos))?.broken) continue;
       const traversed = await takeWalkOpening(action, pos);
-      if (traversed) resetWalkProgress(rejected);
+      if (traversed) resetWalkProgress(rejected, { terrainChanged: true });
       await report('cleared_doorway', { position: pos, block: b, traversed });
       break;
     }

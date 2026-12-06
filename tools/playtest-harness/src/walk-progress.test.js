@@ -41,6 +41,30 @@ test('a switchback gets time to rejoin the route, and roaming never refills the 
   assert.equal(result.goalProgress.best, 8);
 });
 
+test('a verified new opening permits one detour without resetting the measured stall', async () => {
+  const { observeWalk, resetWalkProgress } = await import('./walk-progress.mjs');
+  const route = new Set();
+  const goal = [6, 20, -5];
+  const before = [0.5, 20, 0.5];
+  const blocked = { position: before, arrived: false };
+  observeWalk(route, before, blocked, goal, 0);
+  const stall = observeWalk(route, before, blocked, goal, 21000);
+  assert.equal(stall.trapped, true);
+
+  resetWalkProgress(route, { terrainChanged: true, now: 21000 });
+  const opened = [-0.5, 20, 0.5];
+  const detour = observeWalk(route, before, { position: opened, arrived: true }, goal, 22000);
+  assert.equal(detour.arrived, true);
+  assert.equal(detour.goalProgress.gained, false);
+  assert.equal(detour.goalProgress.best, stall.goalProgress.best);
+  assert.equal(detour.goalProgress.withoutProgressMs, 22000);
+
+  resetWalkProgress(route, { terrainChanged: true, now: 40000 });
+  const continued = observeWalk(route, opened, { position: [-1.5, 20, 0.5], arrived: true }, goal, 41001);
+  assert.equal(continued.trapped, true);
+  assert.equal(continued.goalProgress.withoutProgressMs, 41001);
+});
+
 test('a moving target keeps the same route clock and cannot earn progress for a stationary player', async () => {
   const { movingWalkGoal, observeWalk } = await import('./walk-progress.mjs');
   const rejected = new Set();

@@ -104,6 +104,7 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   if (gained || reached) {
     state.credited = state.best;
     state.bestAt = now;
+    state.replannedAt = undefined;
     state.revision++;
     state.cells = new Set([String(startCell)]);
     state.edges.clear();
@@ -111,7 +112,8 @@ export function observeWalk(rejected, start, result, goal, now = performance.now
   state.cells.add(String(endCell));
   if (changedCell) state.edges.add(dryStepKey(startCell, endCell));
   const withoutProgressMs = Math.max(0, now - state.bestAt);
-  const trapped = !gained && !reached && (stopOnRevisit && revisited || withoutProgressMs >= STALL_MS);
+  const planAt = state.replannedAt ?? state.bestAt;
+  const trapped = !gained && !reached && (stopOnRevisit && revisited || now - planAt >= STALL_MS);
   if (trapped) for (const edge of state.edges) rejected.add(edge);
   const goalProgress = { route: state.route, revision: state.revision, best: state.best,
     remaining, withoutProgressMs, gained: gained || reached };
@@ -140,11 +142,13 @@ export async function walkTowardGoal(action, args, rejected, start, goal, { obse
   return observeOnly ? result : watched;
 }
 
-/** Terrain changed. Allow a new plan without mistaking the change for distance gained. */
-export function resetWalkProgress(rejected) {
+/** A verified opening allows one new plan until another real gain is measured. */
+export function resetWalkProgress(rejected, { terrainChanged = false, now = performance.now() } = {}) {
   const state = progress.get(rejected);
-  state?.cells.clear();
-  state?.edges.clear();
+  if (!state) return;
+  state.cells.clear();
+  state.edges.clear();
+  if (terrainChanged) state.replannedAt ??= now;
 }
 
 export function movementShare(samples) {
