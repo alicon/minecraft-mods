@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
@@ -135,8 +136,10 @@ final class ExpeditionEndEntryClientScenario {
 			var feet = owner.blockPosition();
 			if (dog.distanceTo(owner) > 16) return false;
 			if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
-				return BlockPos.betweenClosedStream(feet.offset(-4, -2, -4), feet.offset(4, 2, 4))
-						.anyMatch(position -> level.getBlockState(position).is(Blocks.END_PORTAL_FRAME));
+				var support = feet.below();
+				return owner.onGround() && !owner.isInWater() && !owner.isInLava()
+						&& level.getBlockState(support).isFaceSturdy(level, support, Direction.UP)
+						&& isPortalApproach(feet, position -> level.getBlockState(position).is(Blocks.END_PORTAL_FRAME));
 			}
 			var stronghold = level.findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, feet, 100, false);
 			return stronghold != null && Math.hypot(feet.getX() - stronghold.getX(), feet.getZ() - stronghold.getZ()) <= 12
@@ -320,15 +323,32 @@ final class ExpeditionEndEntryClientScenario {
 	private static BlockPos portalCenter(ServerLevel level, BoundingBox room) {
 		for (BlockPos tile : BlockPos.betweenClosed(new BlockPos(room.minX() + 2, room.minY(), room.minZ() + 2),
 				new BlockPos(room.maxX() - 2, room.maxY(), room.maxZ() - 2))) {
-			boolean ring = true;
-			for (Direction side : Direction.Plane.HORIZONTAL) {
-				for (int offset = -1; offset <= 1; offset++) {
-					ring &= level.getBlockState(tile.relative(side, 2).relative(side.getClockWise(), offset)).is(Blocks.END_PORTAL_FRAME);
-				}
+			if (hasPortalRing(tile, position -> level.getBlockState(position).is(Blocks.END_PORTAL_FRAME))) {
+				return tile.immutable();
 			}
-			if (ring) return tile.immutable();
 		}
 		throw new AssertionError("No vanilla End portal frames in the generated portal room");
+	}
+
+	static boolean isPortalApproach(BlockPos feet, Predicate<BlockPos> isFrame) {
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			for (int offset = -1; offset <= 1; offset++) {
+				var centerColumn = feet.relative(side, 3).relative(side.getClockWise(), offset);
+				for (int height = -1; height <= 2; height++) {
+					if (hasPortalRing(centerColumn.offset(0, height, 0), isFrame)) return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean hasPortalRing(BlockPos center, Predicate<BlockPos> isFrame) {
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			for (int offset = -1; offset <= 1; offset++) {
+				if (!isFrame.test(center.relative(side, 2).relative(side.getClockWise(), offset))) return false;
+			}
+		}
+		return true;
 	}
 
 	record Fixture(BlockPos landing, BlockPos center, UUID dogId, int runtimeId) {
