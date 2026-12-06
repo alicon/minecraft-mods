@@ -469,7 +469,8 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     const rise = destination[1] - y;
-    const ascend = masonry && rise >= 2 && across(center) < rise;
+    // Climb toward a room above the same way a player digs down to one: a diagonal staircase from any distance.
+    const ascend = masonry && rise >= 2;
     const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
     const levels = [0];
     if (ascend) levels.push(1);
