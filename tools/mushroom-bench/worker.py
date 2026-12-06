@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from bench_mix import WORK, mix, partition, seat_order
-from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from fixtures import prepare_restore, read_json, set_qa_brightness, sha256, unpack, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
@@ -421,6 +421,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
                          or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
+        set_qa_brightness(source / 'mods/mushroom-the-yorkie/build/run/clientGameTest')
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
                 runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(
