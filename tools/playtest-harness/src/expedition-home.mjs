@@ -13,7 +13,7 @@ import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 
-import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal } from './walk-progress.mjs';
+import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -433,7 +433,11 @@ export function recordStrongholdDrop(rejected, from, result) {
 }
 
 /** Open one supported, inspected column toward the destination, then let the planner reassess. */
-export async function recoverWalkRoute(action, goal, visited, rejected, preferredGround, allowReposition = true) {
+export function recoverWalkRoute(...args) {
+  return withWalkRecovery(() => cutOrTraverseWalkRoute(...args));
+}
+
+async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferredGround, allowReposition = true) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
       || player.threats?.some(threat => threat.distance <= 6)) return false;
