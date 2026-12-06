@@ -138,20 +138,20 @@ test('trapped share charges only measured walks in a stalled best-distance stret
   });
 });
 
-test('the shared recovery requires a dry two-high cut and a verified landing toward the nearest goal', async () => {
+test('the shared recovery chooses a gap or an openable door before a dry cut toward the nearest goal', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone_bricks';
-  for (const condition of ['clear', 'door', 'flooded', 'partial', 'blocked']) {
+  for (const condition of ['gap', 'clear', 'door', 'flooded', 'partial', 'blocked']) {
     const obstruction = condition === 'door' ? 'minecraft:oak_door' : stone;
     const cells = [
       { x: 1, y: 21, z: 0, b: stone },
-      { x: 1, y: 22, z: 0, b: obstruction },
-      { x: 1, y: 23, z: 0, b: obstruction },
+      ...([22, 23].filter(() => condition !== 'gap').map(y => ({ x: 1, y, z: 0, b: obstruction }))),
       { x: 1, y: 24, z: 0, b: stone },
       ...(condition === 'flooded' ? [{ x: 2, y: 22, z: 0, b: 'minecraft:lava' }] : []),
     ];
     const cleared = [];
     const walked = [];
+    const interacted = [];
     let position = { x: 0.5, y: 22, z: 0.5 };
     let pos;
     const action = async (name, args) => {
@@ -160,7 +160,7 @@ test('the shared recovery requires a dry two-high cut and a verified landing tow
       if (name === 'get_blocks') return { cells };
       if (name === 'look') { pos = args.at; return {}; }
       if (name === 'get_inventory') {
-        const item = condition === 'door' ? 'minecraft:iron_axe' : 'minecraft:iron_pickaxe';
+        const item = 'minecraft:iron_pickaxe';
         const tool = { id: item, maxDamage: 250, damage: 1, slot: 0 };
         return { slots: [tool], mainHand: tool };
       }
@@ -168,12 +168,18 @@ test('the shared recovery requires a dry two-high cut and a verified landing tow
         cleared.push(args.pos);
         const [x, y, z] = args.pos;
         if (condition === 'partial' && y === 22) return { broken: false };
-        if (condition === 'door') cells.splice(cells.findIndex(cell => cell.y === 22), 1);
         cells.splice(cells.findIndex(cell => cell.x === x && cell.y === y && cell.z === z), 1);
         return { broken: true };
       }
+      if (name === 'interact_block') {
+        interacted.push(args.pos);
+        return { success: true };
+      }
       if (name === 'go_to') {
         walked.push(args.pos);
+        if (condition === 'door' && !interacted.length) {
+          return { arrived: false, reason: 'blocked by minecraft:oak_door at 1,22,0 (feet)' };
+        }
         if (condition === 'blocked') return { arrived: true, ok: true, reason: 'blocked by stone_bricks at 1,22,0 (feet)' };
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
@@ -183,10 +189,12 @@ test('the shared recovery requires a dry two-high cut and a verified landing tow
     };
     const rejected = new Set();
     const recovered = await recoverWalkRoute(action, [[-8, 22, 0], [4, 22, 0]], [], rejected, 'stronghold');
-    assert.equal(recovered, ['clear', 'door'].includes(condition), condition);
-    const expectedCuts = { flooded: [], door: [[1, 23, 0]] };
-    assert.deepEqual(cleared, expectedCuts[condition] ?? [[1, 23, 0], [1, 22, 0]], condition);
-    assert.deepEqual(walked, ['flooded', 'partial'].includes(condition) ? [] : [[1, 22, 0]], condition);
+    assert.equal(recovered, ['gap', 'clear', 'door'].includes(condition), condition);
+    const expectedCuts = ['gap', 'flooded', 'door'].includes(condition) ? [] : [[1, 23, 0], [1, 22, 0]];
+    assert.deepEqual(cleared, expectedCuts, condition);
+    assert.deepEqual(interacted, condition === 'door' ? [[1, 22, 0]] : [], condition);
+    const attempts = { door: 2, flooded: 0, partial: 0 };
+    assert.deepEqual(walked, Array.from({ length: attempts[condition] ?? 1 }, () => [1, 22, 0]), condition);
   }
 });
 
