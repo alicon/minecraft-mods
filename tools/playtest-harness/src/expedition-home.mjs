@@ -465,10 +465,10 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
   const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
   const destination = targets.reduce((nearest, target) =>
     !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
+  const alignedStair = masonry && destination && needsVerticalStair(center, destination);
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     const rise = destination[1] - y;
-    const alignedStair = masonry && needsVerticalStair(center, destination);
     const ascend = masonry && rise >= 2 && across(center) < rise;
     const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
     const levels = [0];
@@ -585,9 +585,10 @@ export async function recoverWalkRoute(action, goal, visited, rejected, preferre
     }
   }
   // Prefer a surveyed dry change of height before placing support underfoot.
-  const heights = sides.flatMap(([sx, , sz]) => [[sx, y - 1, sz], [sx, y + 1, sz]]);
+  const heights = alignedStair ? [y + Math.sign(destination[1] - y)] : [y - 1, y + 1];
+  const landings = sides.flatMap(([sx, , sz]) => heights.map(height => [sx, height, sz]));
   const step = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejected,
-    undefined, heights, { searchSteps: 2 });
+    undefined, landings, { searchSteps: 2 });
   if (step) {
     const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 30 });
     if (moved?.arrived && !terrainBlocked(moved) && await settleOnDryStep(action, step, setTimeout, false, 8, footing)) {
