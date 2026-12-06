@@ -1125,3 +1125,26 @@ test('a timber return abandons a two-block shelf loop while Mushroom waits below
   assert.equal(result, null);
   assert.ok(moves.length > 0 && moves.length <= 6, `Made ${moves.length} walks without leaving the shelf`);
 });
+
+test('a replanning walk follows a reachable fresh opening around a wall', async () => {
+  const { planStrongholdOpening } = await import('./expedition-navigation.mjs');
+  const start = [0, 22, 0], target = [5, 22, 0];
+  const cells = [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [3, 2], [3, 1], [4, 0]]
+    .map(([x, z]) => ({ x, y: 21, z, b: 'minecraft:stone_bricks' }));
+  for (const y of [22, 23]) cells.push({ x: 1, y, z: 0, b: 'minecraft:stone_bricks' });
+  const plan = (tried = [], bestDistance) =>
+    planStrongholdOpening(cells, start, [start], new Set(), new Set(tried), [target], bestDistance);
+  assert.deepEqual(plan(), { step: [0, 22, 2], opening: [3, 22, 2] });
+  assert.deepEqual(plan(['3,22,2']), { step: [0, 22, 2], opening: [2, 22, 2] });
+  assert.equal(plan([], 1), null);
+});
+
+test('replanning tries a door that opens forward before considering a cut', async () => {
+  const { strongholdPassage } = await import('./expedition-end-entry.mjs');
+  const floor = [0, 1, 2].map(x => ({ x, y: 21, z: 0, b: 'minecraft:stone_bricks' }));
+  const start = [0, 22, 0], goal = [5, 22, 0];
+  const plan = type => strongholdPassage([...floor, { x: 1, y: 22, z: 0, b: type }],
+    start, [goal], new Set(), new Set(), undefined, [], { onlyOpen: true });
+  assert.deepEqual(plan('minecraft:oak_door')?.open, [1, 22, 0]);
+  assert.equal(plan('minecraft:iron_bars'), null);
+});

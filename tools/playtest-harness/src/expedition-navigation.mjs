@@ -770,6 +770,28 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   return next;
 }
 
+export function planStrongholdOpening(cells, here, visited, rejected, tried, goals, bestDistance = Infinity) {
+  const seen = new Set(visited.map(String));
+  const destination = goals.reduce((best, goal) => distance(goal, here) < distance(best, here) ? goal : best);
+  const threshold = Math.min(bestDistance, distance(destination, here)) - 0.5;
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const block = (x, y, z) => blocks.get(String([x, y, z]));
+  const dry = (x, y, z) => hasStrongholdSupport(block(x, y - 1, z))
+    && gap(block(x, y, z)) && gap(block(x, y + 1, z));
+  let opening;
+  const step = dryWaypoint(cells, here, visited, destination, 'stronghold', rejected, undefined, undefined, {
+    acceptEndpoint: ([x, y, z]) => {
+      const tile = [x, y, z];
+      if (seen.has(String(tile)) || tried.has(String(tile)) || !goals.some(goal => distance(goal, tile) <= threshold)) return false;
+      if (goals.some(goal => String(goal) === String(tile))) return true;
+      // Require a second dry exit to avoid opening-looking dead ends.
+      return CARDINAL.filter(([dx, dz]) => [0, 1, -1].some(dy => dry(x + dx, y + dy, z + dz))).length >= 2;
+    },
+    plannedRoute: path => { opening = path.at(-1); },
+  });
+  return step && { step, opening };
+}
+
 // Until the ring is observable, give the walk meter a real surveyed stance
 // to advance toward. Routes may reuse junctions but must end on new ground.
 export function planStrongholdScout(cells, here, visited, rejected, tried, target, { frame, surfaceFix } = {}) {

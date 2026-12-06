@@ -6,7 +6,7 @@ import {
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
-import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdOpening, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
@@ -227,7 +227,7 @@ export async function descendToStronghold(action, uuid, toward, report = async (
   throw new Error('Could not find a dry descent into masonry below the Eye bearings');
 }
 
-export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened, visited = []) {
+export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened, visited = [], { onlyOpen = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = (x, y, z) => blocks.get(String([x, y, z]));
   const supported = (x, y, z) => hasStrongholdSupport(block(x, y - 1, z));
@@ -236,6 +236,10 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
   const route = (start, ends) => dryWaypoint(cells, start, visited, undefined, 'stronghold', rejectedSteps,
     undefined, ends, opened ? { searchSteps: 24 } : undefined);
   const candidates = [];
+  const visitedTiles = onlyOpen ? new Set(visited.map(String)) : null;
+  const range = point => Math.min(...targets.map(target =>
+    Math.hypot(...point.map((axis, index) => axis - target[index]))));
+  const startRange = range(here);
   const columns = opened ?? cells;
   for (const { x, y, z, b } of columns) {
     const wall = [x, y, z];
@@ -244,6 +248,7 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
     const upper = block(x, y + 1, z);
     if (opened && !dry(x, y, z)) continue;
     const operable = canOpenPassage(b) && (free(upper) || upper === b);
+    if (onlyOpen && !operable) continue;
     if (!opened && !operable && (!canCutPassage(b) || (!free(upper) && !canCutPassage(upper)))) continue;
     if (SIDES.some(([dx, dz]) => [y, y + 1].some(height =>
       /^minecraft:(?:water|lava)$/.test(block(x + dx, height, z + dz) ?? '')))) continue;
@@ -251,8 +256,7 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
       const near = [x - dx, y, z - dz];
       const far = [x + dx, y, z + dz];
       if (!dry(...near) || !dry(...far)) continue;
-      const range = point => Math.min(...targets.map(target =>
-        Math.hypot(...point.map((axis, index) => axis - target[index]))));
+      if (onlyOpen && (visitedTiles.has(String(far)) || range(far) >= startRange - 0.5)) continue;
       if (!opened && !operable && range(wall) >= range(near)) continue;
       candidates.push({ near, far, wall, ...(operable ? { open: wall } : {}),
         clear: opened || operable ? [] : free(upper) ? [wall] : [[x, y + 1, z], wall] });
@@ -265,7 +269,7 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
     const near = closeTo(candidate.near);
     const segment = near ? null : route(here, [candidate.near]);
     if (!near && !segment) continue;
-    if (targets.some(target => String(target) === String(candidate.far)) || route(candidate.far, targets)) {
+    if (onlyOpen || targets.some(target => String(target) === String(candidate.far)) || route(candidate.far, targets)) {
       return { ...candidate, segment };
     }
   }
@@ -398,7 +402,6 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       recovering = false;
     }
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));
-    if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
     const advance = async pos => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
@@ -415,18 +418,35 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
     if (scout?.step) {
+      if (needsRecovery) await report('walk_opening', { from: here, toward: scoutTarget, step: scout.step });
       await advance(scout.step);
       continue;
     }
+    if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     if (scoutTarget) {
       if (!needsRecovery && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
       // Keep the failed endpoint in the tried set when the next survey replans.
       scoutTarget = undefined;
       setWalkHandoffGoal(undefined);
     }
-    // After the walker refuses a drop, keep the new stair before reconsidering
-    // the openings on the level we just left.
+    const tryVisibleOpening = async () => {
+      if (!goals) return false;
+      const opening = planStrongholdOpening(room.cells, here, visited, rejected, tried, goals, measured?.goalProgress?.best);
+      if (opening) {
+        await report('walk_opening', { from: here, toward: opening.opening, step: opening.step });
+        if (await advance(opening.step)) return true;
+        tried.add(String(opening.opening));
+      }
+      const door = strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited, { onlyOpen: true });
+      if (!door) return false;
+      await report('walk_opening', { from: here, toward: door.far, door: door.open });
+      if (door.segment) return advance(door.segment);
+      rejectedWalls.add(String(door.wall));
+      return (await useShelterDoor(action, door.open)) && advance(door.far);
+    };
     const continuingStair = goals && walkNeedsStair(rejected, here);
+    const replanning = continuingStair || needsRecovery || recovering;
+    if (replanning && await tryVisibleOpening()) continue;
     if (continuingStair && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const fresh = goals && opened.size
       && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values(), visited);
@@ -444,6 +464,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     if (segment) {
       if (await advance(segment)) continue;
     }
+    if (!replanning && await tryVisibleOpening()) continue;
     const alignedStair = !segment && goals?.some(goal => needsVerticalStair(here, goal));
     if (alignedStair && !continuingStair
         && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
