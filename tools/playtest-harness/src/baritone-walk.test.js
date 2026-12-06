@@ -64,3 +64,33 @@ test('a threat cancels Baritone before Rules can move again', async () => {
   assert.equal(await recover(move, blocked), blocked);
   assert.deepEqual(calls, ['/path_to', '/path_cancel']);
 });
+
+test('Baritone renews an expired lease only when it gained real progress', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const advances of [true, false]) {
+    let leases = 0;
+    const renewed = [];
+    const action = async name => {
+      if (name === 'stop') return;
+      if (name === 'go_to') return { arrived: true };
+      assert.equal(name, 'observe');
+      return { ...ready, position: { ...ready.position, x: advances && leases > 0 ? 8.5 : 0.5 } };
+    };
+    const bridge = async name => {
+      if (name === '/path_to') {
+        leases++;
+        return { state: 'pathing', inputsHeld: true };
+      }
+      assert.equal(name, '/path_status');
+      return leases === 1
+        ? { state: 'failed', reason: 'tick_timeout', inputsHeld: false }
+        : { state: 'arrived', inputsHeld: false };
+    };
+    const recover = blockedWalkRecovery(action, bridge, event => {
+      if (event === 'path-lease-renewed') renewed.push(event);
+    });
+    assert.equal((await recover(move, blocked)).arrived, advances);
+    assert.equal(leases, advances ? 2 : 1);
+    assert.equal(renewed.length, advances ? 1 : 0);
+  }
+});

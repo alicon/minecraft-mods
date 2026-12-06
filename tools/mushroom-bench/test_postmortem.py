@@ -43,27 +43,28 @@ def kinds(report):
 
 
 class PostmortemTests(unittest.TestCase):
-    def test_trapped_share_counts_only_movement_inside_the_pocket(self):
-        approach = {**go_to(1, (12, 64, 0), 12), 'elapsedMs': 1000}
-        paced = [{**go_to(t, (t % 2, 64, 0), (t // 5) % 2), 'elapsedMs': 1000}
-                 for t in range(6, 42, 5)]
-        result = run([approach, *paced])
-        self.assertEqual(result['movement_seconds'], 9)
-        self.assertEqual(result['trapped_seconds'], 8)
-        self.assertAlmostEqual(result['trapped_share'], 8 / 9, places=5)
+    def test_uninstrumented_walk_has_no_goal_trap_ratio(self):
+        rows = [{**go_to(t, (0, 64, 0), 0), 'elapsedMs': 1000} for t in (1, 5, 40, 41)]
+        self.assertIsNone(run(rows)['trapped_share'])
+
+    def test_goal_stall_covers_corridor_walks_without_charging_the_advances(self):
+        samples = [(1, 1, 0, True), (6, 1, 5000, False), (11, 1, 10000, False),
+                   (16, 1, 15000, False), (21, 1, 20000, False), (25, 2, 0, True)]
+        rows = [{'at': at(t), 'action': 'walk_goal_sample', 'route': 1, 'revision': revision,
+                 'elapsedMs': 1000, 'withoutProgressMs': age, 'gained': gained}
+                for t, revision, age, gained in samples]
+        result = run(rows)
+        self.assertEqual(result['movement_seconds'], 6)
+        self.assertEqual(result['trapped_seconds'], 4)
+        self.assertAlmostEqual(result['trapped_share'], 4 / 6, places=5)
         self.assertEqual(len(result['trapped_episodes']), 1)
 
-    def test_long_pause_does_not_turn_brief_pacing_into_a_trap(self):
-        rows = [{**go_to(t, (0, 64, 0), 0), 'elapsedMs': 1000} for t in (1, 5, 40, 41)]
+    def test_gaining_distance_restarts_the_stall_clock(self):
+        samples = [(1, 1, 0, True), (18, 1, 17000, False), (19, 2, 0, True), (36, 2, 17000, False)]
+        rows = [{'at': at(t), 'action': 'walk_goal_sample', 'route': 1, 'revision': revision,
+                 'elapsedMs': 1000, 'withoutProgressMs': age, 'gained': gained}
+                for t, revision, age, gained in samples]
         self.assertEqual(run(rows)['trapped_share'], 0)
-
-    def test_goal_stall_covers_a_corridor_too_large_for_the_pocket_rule(self):
-        rows = [{**go_to(t, (x, 64, 0), x), 'elapsedMs': 1000}
-                for t, x in [(1, 2), (5, 6), (10, 12), (15, 18), (20, 7), (24, 2)]]
-        rows.append({'at': at(24), 'action': 'walk_goal_stall', 'seconds': 20, 'best': 2, 'remaining': 18})
-        result = run(rows)
-        self.assertEqual(result['trapped_seconds'], 5)
-        self.assertAlmostEqual(result['trapped_share'], 5 / 6, places=5)
 
     def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
         with TemporaryDirectory() as directory:

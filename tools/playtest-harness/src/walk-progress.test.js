@@ -22,7 +22,7 @@ test('a blocked bridge result cannot report an arrival, even with ok true', asyn
   assert.equal(result.arrived, true);
 });
 
-test('the route can take a long switchback and still catch nine stationary steps', async () => {
+test('a switchback gets time to rejoin the route, and roaming never refills the stall clock', async () => {
   const { observeWalk } = await import('./walk-progress.mjs');
   const rejected = new Set();
   const goal = [8, 22, 0];
@@ -32,18 +32,22 @@ test('the route can take a long switchback and still catch nine stationary steps
     assert.equal(result.arrived, true);
   }
   let result;
-  for (let index = 10; index < 19; index++) {
-    result = observeWalk(rejected, [-9.5, 22, 0.5], { arrived: true, position: [-9.5, 22, 0.5] }, goal, index * 1000);
+  for (let index = 10; index <= 20; index++) {
+    result = observeWalk(rejected, [-index + 0.5, 22, 0.5],
+      { arrived: true, position: [-index - 0.5, 22, 0.5] }, goal, index * 1000);
   }
   assert.equal(result.trapped, true);
+  assert.equal(result.goalProgress.withoutProgressMs, 20_000);
+  assert.equal(result.goalProgress.best, 8);
 });
 
-test('trapped share sums movement commands rather than charging the approach or the pauses', async () => {
+test('trapped share charges only measured walks in a stalled best-distance stretch', async () => {
   const { movementShare } = await import('./walk-progress.mjs');
-  const walk = [{ started: 0, ended: 1000, position: [12, 22, 0] }];
-  for (let index = 1; index <= 8; index++) {
-    walk.push({ started: index * 5000, ended: index * 5000 + 1000, position: [index % 2, 22, 0] });
-  }
+  const walk = [
+    { route: 1, revision: 1, gained: true, elapsedMs: 1000, withoutProgressMs: 0 },
+    { route: 1, revision: 1, elapsedMs: 3000, withoutProgressMs: 19_000 },
+    { route: 1, revision: 1, elapsedMs: 5000, withoutProgressMs: 24_000 },
+  ];
   assert.deepEqual(movementShare(walk), {
     movement_seconds: 9, trapped_seconds: 8, trapped_share: 8 / 9,
   });

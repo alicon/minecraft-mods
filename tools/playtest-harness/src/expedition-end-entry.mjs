@@ -6,7 +6,7 @@ import {
 } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
-import { observeWalk, resetWalkProgress } from './walk-progress.mjs';
+import { resetWalkProgress, walkTowardGoal } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
 const PORTAL = 'minecraft:end_portal';
@@ -25,6 +25,7 @@ const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const distance = (pos, player) => Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 const free = id => id === undefined || AIR.test(id);
+const passageBlock = id => STRONGHOLD_MASONRY.test(id ?? '') || STRONGHOLD_BARRIER.test(id ?? '');
 
 export function enderEyeCount(inventory) {
   return count(inventory, EYE);
@@ -222,28 +223,30 @@ export async function descendToStronghold(action, uuid, toward, report = async (
   throw new Error('Could not find a dry descent into masonry below the Eye bearings');
 }
 
-export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls) {
+export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = (x, y, z) => blocks.get(String([x, y, z]));
-  const clearable = id => STRONGHOLD_MASONRY.test(id ?? '') || STRONGHOLD_BARRIER.test(id ?? '');
   const supported = (x, y, z) => hasDrySupport(block(x, y - 1, z));
   const dry = (x, y, z) => supported(x, y, z) && free(block(x, y, z)) && free(block(x, y + 1, z));
   const closeTo = point => point[0] === here[0] && point[1] === here[1] && point[2] === here[2];
-  const route = (start, ends) => dryWaypoint(cells, start, [], undefined, 'stronghold', rejectedSteps, undefined, ends);
+  const route = (start, ends) => dryWaypoint(cells, start, [], undefined, 'stronghold', rejectedSteps,
+    undefined, ends, opened ? { searchSteps: 24 } : undefined);
   const candidates = [];
-  for (const { x, y, z, b } of cells) {
+  const columns = opened ?? cells;
+  for (const { x, y, z, b } of columns) {
     const wall = [x, y, z];
     if (rejectedWalls.has(String(wall)) || Math.abs(y - here[1]) > 3
         || Math.hypot(x - here[0], z - here[2]) > 14 || !supported(x, y, z)) continue;
     const upper = block(x, y + 1, z);
-    if (!clearable(b) || (!free(upper) && !clearable(upper))) continue;
+    if (opened && !dry(x, y, z)) continue;
+    if (!opened && (!passageBlock(b) || (!free(upper) && !passageBlock(upper)))) continue;
     if (SIDES.some(([dx, dz]) => [y, y + 1].some(height =>
       /^minecraft:(?:water|lava)$/.test(block(x + dx, height, z + dz) ?? '')))) continue;
     for (const [dx, dz] of SIDES) {
       const near = [x - dx, y, z - dz];
       const far = [x + dx, y, z + dz];
       if (!dry(...near) || !dry(...far)) continue;
-      candidates.push({ near, far, wall, clear: free(upper) ? [wall] : [[x, y + 1, z], wall] });
+      candidates.push({ near, far, wall, clear: opened ? [] : free(upper) ? [wall] : [[x, y + 1, z], wall] });
     }
   }
   candidates.sort((a, b) => Math.hypot(...a.near.map((n, index) => n - here[index]))
@@ -263,9 +266,12 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
   const visited = [];
   const rejected = new Set();
   const rejectedWalls = new Set();
+  const opened = new Map();
+  let previousRoom;
+  let knownRing;
   let lastDog;
   let nextCare = 0;
-  for (let step = 0; step < 150; step++) {
+  for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.dimension === OVERWORLD && player.health >= 8,
       'The stronghold route became unsafe');
@@ -292,6 +298,20 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const ring = findEndRing(room.cells, player.position);
+    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    // An opening may have been mined while another driver held the wheel.
+    if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
+      const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+      for (const cell of previousRoom) {
+        const { x, y, z, b } = cell;
+        if (!passageBlock(b) || Math.abs(y - here[1]) > 3 || Math.hypot(x - here[0], z - here[2]) > 14) continue;
+        const key = String([x, y, z]);
+        if (key !== String(here) && hasDrySupport(blocks.get(String([x, y - 1, z]))) && free(blocks.get(key))) {
+          opened.set(key, cell);
+        }
+      }
+    }
+    previousRoom = room.stats?.unloadedChunks ? undefined : room.cells;
     if (ring?.approaches.some(stance => distance(stance, player.position) < 2.5)) {
       const spawner = room.cells.find(cell => cell.b === 'minecraft:spawner'
         && distance([cell.x, cell.y, cell.z], player.position) < 4);
@@ -303,19 +323,34 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       return ring;
     }
     visited.push(here);
+    const goals = knownRing?.approaches;
+    const onProgress = () => { spent = 0; };
     const advance = async pos => {
-      const walk = observeWalk(rejected, player.position,
-        await action('go_to', { pos, stopDistance: 0.3, maxTicks: 45 }), ring.approaches);
+      const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
+        rejected, player.position, goals);
+      if (walk?.goalProgress?.gained) onProgress();
       if (walk?.arrived) return true;
       rejected.add(dryStepKey(here, pos));
       return walk?.trapped
-        && await recoverWalkRoute(action, ring.approaches[0], visited, rejected, 'stronghold');
+        && await recoverWalkRoute(action, goals[0], visited, rejected, 'stronghold');
     };
-    const segment = ring && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, ring.approaches);
+    const fresh = goals && opened.size
+      && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values());
+    if (fresh?.segment) {
+      if (await advance(fresh.segment)) continue;
+    } else if (fresh) {
+      opened.delete(String(fresh.wall));
+      if (await takeWalkOpening(action, fresh.wall)) {
+        resetWalkProgress(rejected);
+        await report('took_open_passage', { wall: fresh.wall, toward: fresh.far });
+        continue;
+      }
+    }
+    const segment = goals && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals);
     if (segment) {
       if (await advance(segment)) continue;
     }
-    const passage = ring && strongholdPassage(room.cells, here, ring.approaches, rejected, rejectedWalls);
+    const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls);
     if (passage?.segment) {
       if (await advance(passage.segment)) continue;
     } else if (passage) {
@@ -336,11 +371,12 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       }
       continue;
     }
-    const frame = ring ? undefined : room.cells.find(cell => cell.b === FRAME);
-    const target = ring?.approaches[0] ?? (frame && [frame.x, frame.y, frame.z]);
+    const frame = goals ? undefined : room.cells.find(cell => cell.b === FRAME);
+    const frameTarget = frame && [frame.x, frame.y, frame.z];
+    const target = goals?.[0] ?? frameTarget;
     const moved = await stepOut(action, player, visited, target, 'stronghold', rejected, undefined, undefined, 45,
-      { guardProgress: true });
-    if (moved && step % 4 !== 3) continue;
+      { guardProgress: true, finalGoal: goals ?? frameTarget, onProgress });
+    if (moved && spent % 4 !== 3) continue;
     const position = (await action('observe')).position;
     for (const { x, y, z, b } of room.cells.filter(cell => STRONGHOLD_BARRIER.test(cell.b))) {
       const pos = [x, y, z];
@@ -352,7 +388,7 @@ export async function findStrongholdPortalRoom(action, uuid, report = async () =
       break;
     }
   }
-  throw new Error('Could not reach a dry stance beside the generated stronghold portal');
+  throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
 
 export async function openEndPortal(action, craft, uuid, observedRing) {

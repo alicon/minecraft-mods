@@ -899,6 +899,12 @@ test('a solid corridor wall is opened only if it connects two dry routes to the 
   assert.deepEqual(passage.clear, [[0, 65, 1], [0, 64, 1]]);
   assert.equal(plan([...floor, ...wall, cell(0, 64, 2, 'lava')]), null);
   assert.equal(plan([...floor.slice(0, 3), ...wall]), null);
+
+  // The current scan can already show the wall cleared by another driver.
+  const opened = cells => strongholdPassage(cells, from, wanted, new Set(), new Set(), [wall[0]]);
+  assert.deepEqual(opened(floor), { near: from, far: [0, 64, 2], wall: [0, 64, 1], clear: [], segment: null });
+  assert.equal(opened([...floor, wall[1]]), null);
+  assert.equal(opened([...floor, cell(0, 64, 2, 'lava')]), null);
 });
 
 test('a timber return abandons a two-block shelf loop while Mushroom waits below', async () => {

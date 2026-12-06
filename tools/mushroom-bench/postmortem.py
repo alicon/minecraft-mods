@@ -10,7 +10,6 @@ With --write each run directory gets a postmortem.json beside its actions.jsonl.
 """
 
 import argparse
-from bisect import bisect_left, bisect_right
 from datetime import datetime
 import json
 import math
@@ -35,9 +34,8 @@ CYCLE_MIN_REPEATS = 3
 ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
-TRAP_SECONDS = 30
-MOVEMENT = frozenset({'go_to', 'move'})
-VERSION = 3
+TRAP_SECONDS = 20
+VERSION = 4
 
 
 def instant(value):
@@ -242,62 +240,34 @@ def hollow_arrivals(rows):
 
 
 def movement_traps(rows):
-    """Charge movement inside a tight pocket or during a reported goal stall."""
-    rows = sorted(rows, key=lambda row: row['t'])
-    moves = []
-    windows = []
+    """Count reported walking time grouped by goal and credited best distance."""
+    stretches = {}
     movement = 0.0
-    left = 0
     for row in rows:
-        if row['action'] not in MOVEMENT:
+        if row['action'] != 'walk_goal_sample':
             continue
-        ticks = observation_of(row).get('ticks', 0)
-        elapsed = row.get('elapsedMs')
-        seconds = elapsed / 1000 if type(elapsed) in (int, float) else ticks / 20 if type(ticks) in (int, float) else 0
-        if not math.isfinite(seconds) or seconds <= 0:
-            seconds = 0
-        movement += seconds
-        position = position_of(row)
-        if not position:
+        route, revision = row.get('route'), row.get('revision')
+        elapsed, since = row.get('elapsedMs'), row.get('withoutProgressMs')
+        if (type(route) is not int or type(revision) is not int
+                or any(type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                       for value in (elapsed, since))):
             continue
-        if moves and row['t'] - seconds - moves[-1][0]['t'] >= TRAP_SECONDS:
-            left = len(moves)
-        right = len(moves)
-        moves.append((row, seconds, position))
-        # Use consecutive observed movement endpoints. Pauses add no movement time.
-        # Slide past excursions so one earlier step cannot hide a later pocket.
-        while any(max(axis) - min(axis) > 3 for axis in zip(*(entry[2] for entry in moves[left:]))):
-            left += 1
-        if right - left < 2 or row['t'] - moves[left][0]['t'] + moves[left][1] < TRAP_SECONDS:
+        movement += elapsed / 1000
+        if row.get('gained') is True:
             continue
-        if windows and left <= windows[-1][1]:
-            windows[-1] = windows[-1][0], right
-        else:
-            windows.append((left, right))
-    times = [entry[0]['t'] for entry in moves]
-    for row in rows:
-        seconds = row.get('seconds')
-        if row['action'] == 'walk_goal_stall' and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 20:
-            first = bisect_left(times, row['t'] - seconds)
-            last = bisect_right(times, row['t']) - 1
-            if first <= last:
-                windows.append((first, last))
-    merged = []
-    for first, last in sorted(windows):
-        if merged and first <= merged[-1][1]:
-            merged[-1] = merged[-1][0], max(merged[-1][1], last)
-        else:
-            merged.append((first, last))
+        stretch = stretches.setdefault((route, revision), {'start': row, 'end': row, 'seconds': 0.0, 'since': 0})
+        stretch['end'] = row
+        stretch['seconds'] += elapsed / 1000
+        stretch['since'] = max(stretch['since'], since)
     episodes = []
     trapped = 0.0
-    for left, right in merged:
-        seconds = sum(entry[1] for entry in moves[left:right + 1])
-        trapped += seconds
-        start = dict(moves[left][0])
-        start['t'] -= moves[left][1]
-        start['at'] = datetime.fromtimestamp(start['t'], tz=instant(start['at']).tzinfo).isoformat()
-        episodes.append({**finding('trapped', start, moves[right][0], 'movement confined to a pocket or stalled against its goal'),
-                         'movement_seconds': round(seconds, 3)})
+    for stretch in stretches.values():
+        if stretch['since'] < TRAP_SECONDS * 1000:
+            continue
+        trapped += stretch['seconds']
+        episodes.append({**finding('trapped', stretch['start'], stretch['end'],
+                                   'walking without a new best distance to the final goal'),
+                         'movement_seconds': round(stretch['seconds'], 3)})
     return {'movement_seconds': round(movement, 3), 'trapped_seconds': round(trapped, 3),
             'trapped_share': round(trapped / movement, 5) if movement else None,
             'trapped_episodes': episodes}

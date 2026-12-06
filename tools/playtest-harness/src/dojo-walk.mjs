@@ -6,7 +6,7 @@ import { useShelterDoor } from './expedition-shelter.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { headingError as angleBetween, headingTo, steerToward } from './expedition-agility.mjs';
 import { baritoneClient } from './baritone-walk.mjs';
-import { observeWalk } from './walk-progress.mjs';
+import { movementShare, observeWalk } from './walk-progress.mjs';
 
 export { angleBetween, headingTo };
 
@@ -170,9 +170,15 @@ export async function walkTry(action, arena, params) {
   let doors = 0;
   let detours = 0;
   let lastResult;
-  let goalStallMs = 0;
   const stuckReasons = {};
   const route = new Set();
+  const movement = [];
+  const measure = (from, result, began) => {
+    const observedAt = performance.now();
+    const checked = observeWalk(route, from, result, arena.target, observedAt, began);
+    if (checked?.goalProgress) movement.push({ ...checked.goalProgress, elapsedMs: observedAt - began });
+    return checked;
+  };
   if (params.pathfinder === 'baritone') {
     // Baritone plans the whole route (breaking and placing if allowed); we only sample how it walks.
     const baritone = params.baritone ?? baritoneClient(arena.save);
@@ -183,6 +189,7 @@ export async function walkTry(action, arena, params) {
     lastResult = { reason: accepted?.reason };
     let state = accepted?.state;
     while (state === 'pathing' && pose.gameTime - begin < TRY_TICKS) {
+      const began = performance.now();
       await sleep(200);
       const here = pose.position;
       pose = await action('observe');
@@ -193,6 +200,7 @@ export async function walkTry(action, arena, params) {
       }
       const status = await baritone('/path_status', {});
       state = status?.state;
+      measure(here, { position: pose.position, arrived: state === 'arrived' }, began);
       lastResult = { reason: status?.reason };
       segments++;
       if (pose.dead || !pose.inWorld) break;
@@ -212,6 +220,7 @@ export async function walkTry(action, arena, params) {
     const yaw = headingTo(here, aim);
     await action('look', params.preTurn ? { yaw, pitch: params.pitch } : { pitch: params.pitch });
     const goal = [Math.floor(aim.x), Math.round(aim === target ? target.y : here.y), Math.floor(aim.z)];
+    const began = performance.now();
     const result = params.sprint && await clearSprintLine(action, pose, aim)
       ? await steerToward(action, pose, aim, { look: params.preTurn, sprint: true, ticks: 5 })
       : await action('go_to', {
@@ -220,7 +229,7 @@ export async function walkTry(action, arena, params) {
     segments++;
     lastResult = result;
     const after = await action('observe');
-    const progress = observeWalk(route, here, { ...result, position: after.position }, arena.target);
+    const progress = measure(here, { ...result, position: after.position }, began);
     const step = horizontal(here, after.position);
     if (step > 0.3) {
       facingWeighted += angleBetween(after.yaw, headingTo(here, after.position)) * step;
@@ -228,7 +237,6 @@ export async function walkTry(action, arena, params) {
     }
     if (progress?.trapped) {
       stuckReasons.trapped = (stuckReasons.trapped ?? 0) + 1;
-      goalStallMs = progress.goalStallMs;
       lastResult = { ...lastResult, reason: 'trapped with no goal progress' };
       pose = after;
       break;
@@ -280,7 +288,7 @@ export async function walkTry(action, arena, params) {
   const end = pose.position;
   const remaining = horizontal(end, target);
   const outcome = {
-    ...(goalStallMs ? { goalStallMs } : {}),
+    ...movementShare(movement),
     reached: arrived(pose, target),
     ticks: pose.gameTime - begin,
     progress: total > 0 ? (total - remaining) / total : 1,

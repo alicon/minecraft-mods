@@ -12,7 +12,7 @@ import {
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
-import { observeWalk, resetWalkProgress, terrainBlocked, walkResult } from './walk-progress.mjs';
+import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal } from './walk-progress.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -474,7 +474,7 @@ export async function recoverWalkRoute(action, destination, visited, rejected, p
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false, finalGoal, onProgress,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -548,10 +548,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
-  const walked = walkResult(await action('go_to', { pos, stopDistance: 0.3, maxTicks }));
   // Waypoint-only callers can opt into shared recovery. Calls that manage
   // their own scouting, companion, or water recovery retain that policy.
-  const result = guardProgress ? observeWalk(rejectedSteps, player.position, walked, exactTargets ?? destination) : walked;
+  const request = { pos, stopDistance: 0.3, maxTicks };
+  const result = guardProgress
+    ? await walkTowardGoal(action, request, rejectedSteps, player.position, finalGoal ?? exactTargets ?? destination)
+    : walkResult(await action('go_to', request));
+  if (result?.goalProgress?.gained) onProgress?.();
   if (result?.trapped) {
     rejectedSteps.add(dryStepKey(center, pos));
     return !avoid && !stayNear && await recoverWalkRoute(action, destination ?? exactTargets?.[0],
