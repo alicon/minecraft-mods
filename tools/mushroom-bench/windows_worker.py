@@ -15,7 +15,7 @@ import time
 from java_information import hud_debug_value
 from fixtures import prepare_restore, read_json, sha256, write_json
 from results import classify, native_scenario_score, record_creative_kit, record_native_proof, violation_counts
-from worker import DEBUG_VIEW, REPO, ssh_base_cmd, wall_timeout_seconds
+from worker import DEBUG_VIEW, QA_BRIGHTNESS_HOOK, REPO, ssh_base_cmd, wall_timeout_seconds
 from windows_ssh import incomplete_powershell_payload, powershell_stdin
 
 
@@ -115,6 +115,7 @@ if (Test-Path -LiteralPath $target) {{
 def submit(job_id, slot, request):
     request64 = base64.b64encode(json.dumps(request).encode('utf-8')).decode('ascii')
     script64 = base64.b64encode(SCRIPT.read_bytes()).decode('ascii')
+    brightness64 = base64.b64encode(QA_BRIGHTNESS_HOOK.read_bytes()).decode('ascii')
     debug_view64 = base64.b64encode((REPO / DEBUG_VIEW).read_bytes()).decode('ascii')
     remote(f"""
 $job = Join-Path $bench 'jobs\\{job_id}'
@@ -123,6 +124,7 @@ $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if ($task -and $task.State -in @('Running', 'Queued')) {{ throw 'The Windows benchmark slot already has a live task' }}
 New-Item -ItemType Directory -Path $job -ErrorAction Stop | Out-Null
 [IO.File]::WriteAllBytes((Join-Path $job 'request.json'), [Convert]::FromBase64String('{request64}'))
+[IO.File]::WriteAllBytes((Join-Path $job 'qa-brightness.init.gradle'), [Convert]::FromBase64String('{brightness64}'))
 [IO.File]::WriteAllBytes((Join-Path $job 'expedition-debug-view.mjs'), [Convert]::FromBase64String('{debug_view64}'))
 $script = Join-Path $job 'windows-trial.ps1'
 [IO.File]::WriteAllBytes($script, [Convert]::FromBase64String('{script64}'))
