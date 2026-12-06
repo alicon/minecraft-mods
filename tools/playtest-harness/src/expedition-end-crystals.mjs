@@ -2,7 +2,8 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
-import { bowAim, clearBowArc } from './expedition-ballistics.mjs';
+import { bowAim } from './expedition-ballistics.mjs';
+import { fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { openCrystalCage } from './expedition-end-cage.mjs';
 import { hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 
@@ -95,10 +96,9 @@ export async function enterEndermanRefuge(action, player) {
 }
 
 async function fireAtCrystal(action, shot, radius, startingHealth) {
-  await hold(action, BOW);
-  if (!await action('look', shot.aim)) return null;
   if (Number.isFinite(startingHealth) && await dragonBreathThreat(action)) return undefined;
-  const fired = await action('use_item', { ticks: 24 });
+  const target = shot.target ? targetPoint(shot.target) : { entityId: shot.crystal.id };
+  const fired = await fireAtTarget(action, target, BOW, { allowStep: false, highArc: shot.allowHighArc ?? shot.highArc });
   if (!fired?.completed) return null;
   const interrupted = Number.isFinite(startingHealth) && fired.health <= startingHealth - 3;
   for (let check = 0; check < (shot.highArc ? 34 : 16); check++) {
@@ -132,26 +132,14 @@ export async function surveyedCrystalShot(action, player, crystal, heights, trie
   if (!player.onGround || player.inWater || distance(origin, crystal.pos) < 14) return null;
   const stance = origin.map(value => Math.floor(value * 2)).join(',');
   const options = [...new Set([...heights, 1, 1.5, 0.65, 1.75])];
-  const shots = (allowHighArc ? ['low', 'high'] : ['low']).flatMap(arc => options.flatMap(height => {
-    const key = `${crystal.uuid}:${stance}:${height}:${arc}`;
+  for (const height of options) {
+    const key = `${crystal.uuid}:${stance}:${height}`;
+    if (tried.has(key)) continue;
     const target = [crystal.pos[0], crystal.pos[1] + height, crystal.pos[2]];
-    const aim = bowAim(player, target, arc);
-    return !tried.has(key) && aim ? [{ crystal, target, aim, key, highArc: arc === 'high' }] : [];
-  }));
-  if (!shots.length) return null;
-  const low = origin.map((value, axis) => Math.floor(Math.min(value, crystal.pos[axis])) - 1);
-  // At a forty-five tick flight the lower arc can rise above both endpoints.
-  const high = origin.map((value, axis) => Math.ceil(Math.max(value, crystal.pos[axis])) + (axis === 1 ? 16 : 1));
-  // A full-draw arrow can rise about 67 blocks above a level shooter.
-  if (allowHighArc) high[1] = Math.max(high[1], Math.ceil(origin[1]) + 70);
-  const size = high.map((value, axis) => value - low[axis] + 1);
-  if (size.some(length => length > 96)) return null;
-  const center = low.map((value, axis) => value + Math.floor(size[axis] / 2));
-  const view = await action('get_blocks', { center, size, format: 'json' });
-  if (!view || view.stats?.unloadedChunks) return null;
-  const solid = new Set(view.cells.filter(cell => !/:(?:air|cave_air|void_air|fire|soul_fire)$/.test(cell.b))
-    .map(cell => String([cell.x, cell.y, cell.z])));
-  return shots.find(shot => clearBowArc(player, shot.target, pos => solid.has(String(pos)), shot.aim)) ?? null;
+    const reach = await action('can_reach', { ...targetPoint(target), item: BOW, highArc: allowHighArc });
+    if (reach?.ok) return { crystal, target, key, allowHighArc, highArc: reach.flightTicks > 36 };
+  }
+  return null;
 }
 
 export function readCrystalProgress(trace) {
