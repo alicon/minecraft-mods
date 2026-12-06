@@ -21,6 +21,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EndPortalFrameBlock;
@@ -30,6 +31,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 import net.minecraft.world.level.levelgen.structure.structures.StrongholdStructure;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.HitResult;
 
 final class ExpeditionEndEntryClientScenario {
 	private ExpeditionEndEntryClientScenario() {
@@ -266,6 +268,10 @@ final class ExpeditionEndEntryClientScenario {
 	}
 
 	static Fixture prepareGeneratedStronghold(ServerLevel level, ServerPlayer owner, boolean startAbove) {
+		return prepareGeneratedStronghold(level, owner, startAbove, false);
+	}
+
+	static Fixture prepareGeneratedStronghold(ServerLevel level, ServerPlayer owner, boolean startAbove, boolean longApproach) {
 		level.getGameRules().set(GameRules.SPAWN_MOBS, false, level.getServer());
 		level.getGameRules().set(GameRules.SPAWNER_BLOCKS_WORK, false, level.getServer());
 		var locate = Objects.requireNonNull(level.findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED,
@@ -282,7 +288,8 @@ final class ExpeditionEndEntryClientScenario {
 						|| piece.getType() == StructurePieceType.STRONGHOLD_CHEST_CORRIDOR
 						|| piece.getType() == StructurePieceType.STRONGHOLD_FIVE_CROSSING)
 				.map(piece -> dryLanding(level, piece.getBoundingBox())).filter(Objects::nonNull)
-				.filter(pos -> Math.abs(pos.getY() - center.getY()) <= 6
+				.filter(pos -> longApproach ? concealedPracticeApproach(level, owner, pos, center)
+						: Math.abs(pos.getY() - center.getY()) <= 6
 						&& pos.distSqr(center) >= 16 * 16 && pos.distSqr(center) <= 38 * 38)
 				.min(java.util.Comparator.comparingDouble(center::distSqr))
 				.orElseThrow(() -> new AssertionError("No dry generated corridor approach to the portal room"));
@@ -306,6 +313,18 @@ final class ExpeditionEndEntryClientScenario {
 		System.out.printf("Expedition generated stronghold fixture: start=%s portal=%s distance=%.1f%n",
 				landing, center, Math.sqrt(landing.distSqr(center)));
 		return new Fixture(landing, center, dog.getUUID(), dog.getId());
+	}
+
+	private static boolean concealedPracticeApproach(ServerLevel level, ServerPlayer owner, BlockPos start, BlockPos center) {
+		// The verifier succeeds from within four blocks on either horizontal axis of a frame.
+		// Leave enough margin that even the shortest route to that scoring area still requires travel.
+		double horizontal = Math.hypot(start.getX() - center.getX(), start.getZ() - center.getZ());
+		if (horizontal < 36 || horizontal > 58 || Math.abs(start.getY() - center.getY()) > 10) return false;
+		var eyes = Vec3.atBottomCenterOf(start).add(0, owner.getEyeHeight(), 0);
+		var toward = Vec3.atBottomCenterOf(center).add(0, owner.getEyeHeight(), 0).subtract(eyes);
+		var beforeRoom = eyes.add(toward.normalize().scale(toward.length() - 8));
+		return level.clip(new ClipContext(eyes, beforeRoom, ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE, owner)).getType() == HitResult.Type.BLOCK;
 	}
 
 	private static BlockPos dryLanding(ServerLevel level, BoundingBox room) {
