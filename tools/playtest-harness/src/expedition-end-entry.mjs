@@ -300,6 +300,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
   const dugFrom = new Set();
+  const droppedFrom = new Set();
   const opened = new Map();
   const checkedChests = new Set();
   let previousRoom;
@@ -544,6 +545,37 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
       };
       if (await tunnelTowardCompanion(action, toward, 48).catch(() => null)) continue;
+    }
+    // Still trapped above the portal (6M9Qoj: the room lay past a 4+ block ledge, the one dig hit infested bricks,
+    // and the player stood 3 minutes in the dark): at good health a player hops down onto solid ground up to 6 blocks
+    // below, toward the goal. Once per tile.
+    if (goals?.length && measured?.trapped && player.health >= 16 && !droppedFrom.has(String(here))) {
+      droppedFrom.add(String(here));
+      const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
+        - Math.hypot(...b.map((v, i) => v - here[i])))[0];
+      const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].sort((a, b) =>
+        Math.hypot(here[0] + a[0] - goal[0], here[2] + a[1] - goal[2])
+        - Math.hypot(here[0] + b[0] - goal[0], here[2] + b[1] - goal[2]));
+      let hopped = false;
+      for (const [sx, sz] of goal[1] < here[1] - 1 ? sides : []) {
+        const [x, z] = [here[0] + sx, here[2] + sz];
+        const column = await action('get_blocks', { center: [x, here[1] - 3, z], size: [1, 9, 1], format: 'json' });
+        const at = y => column?.cells?.find(cell => cell.y === y)?.b ?? 'minecraft:air';
+        const open = y => /air$/.test(at(y));
+        if (!open(here[1]) || !open(here[1] + 1)) continue;
+        let floor = here[1] - 1;
+        while (floor >= here[1] - 7 && open(floor)) floor--;
+        const land = at(floor);
+        if (floor < here[1] - 7 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
+        await action('move', { yaw: Math.atan2(-sx, sz) * 180 / Math.PI, forward: true, ticks: 8 });
+        await setTimeout(800);
+        resetWalkProgress(rejected, { terrainChanged: true });
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery', method: 'hop_down',
+          from: here, to: [x, floor + 1, z] }));
+        hopped = true;
+        break;
+      }
+      if (hopped) continue;
     }
     // Failed recovery leaves the same room view. Successful moves and cuts
     // continue immediately so the next stair can use the new footing.
