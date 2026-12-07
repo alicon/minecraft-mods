@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import struct
+from tempfile import NamedTemporaryFile
 import zlib
 
 FRAMES = 12
@@ -111,5 +112,11 @@ def build(run_dir, frames_dir='progress-screenshots', prefix='95-deep', out_name
         for x in range(cell_w):
             sheet[top][left + x * 3:left + x * 3 + 3] = b'\xff\xd0\x00'
     out = run_dir / out_name
-    write_png(out, cell_w * COLUMNS, cell_h * rows_n, [bytes(r) for r in sheet])
+    with NamedTemporaryFile(dir=run_dir, prefix=f'.{out_name}-', delete=False) as temporary:
+        pending = Path(temporary.name)
+    try:
+        write_png(pending, cell_w * COLUMNS, cell_h * rows_n, [bytes(r) for r in sheet])
+        pending.replace(out)
+    finally:
+        pending.unlink(missing_ok=True)
     return out

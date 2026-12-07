@@ -11,6 +11,7 @@ $env:MUSHROOM_EXPEDITION_NODE = $node
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
 
+if (!$env:MUSHROOM_EXPEDITION_LIVE_VIEW) { $env:MUSHROOM_EXPEDITION_LIVE_VIEW = '1' }
 if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoption' }
 if (!$env:MUSHROOM_EXPEDITION_SMOOTH_LOOK) { $env:MUSHROOM_EXPEDITION_SMOOTH_LOOK = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
@@ -92,6 +93,11 @@ $owner = "windows-$PID"
 $ownerFile = Join-Path $run 'controller-owner'
 $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
 Set-Content -NoNewline -Encoding ascii $ownerFile $owner
+$deepRecord = $null
+$python = Get-Command python.exe, py.exe, python3.exe -CommandType Application -ErrorAction SilentlyContinue |
+    Where-Object { $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1
+$pythonArgs = @()
+if ($python -and $python.Name -eq 'py.exe') { $pythonArgs += '-3' }
 $key = $env:OPENROUTER_API_KEY
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 try {
@@ -116,6 +122,18 @@ try {
             $null = $debugView.Handle
         } catch {
             Write-Warning "Could not start the expedition debug view. See $run"
+        }
+        if ($env:MUSHROOM_DEEP_DIVE -ne '0' -and $env:MUSHROOM_EXPEDITION_LIVE_VIEW -eq '1' -and $python -and
+            (Test-Path -LiteralPath 'tools/mushroom-bench/deep_record.py' -PathType Leaf)) {
+            try {
+                $deepRecord = Start-Process -FilePath $python.Source `
+                    -ArgumentList (@($pythonArgs) + @('-I', 'tools/mushroom-bench/deep_record.py', ('"{0}"' -f $run))) `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'deep-record.log') `
+                    -RedirectStandardError (Join-Path $run 'deep-record-stderr.log')
+            } catch {
+                Write-Warning "Could not start the expedition frame recorder. See $run"
+            }
         }
         if ($env:MUSHROOM_EXPEDITION_CHAT_DEBUG -ne '0') {
             if ($env:MUSHROOM_EXPEDITION_NARRATOR_MODEL) { $env:OPENROUTER_API_KEY = $key }
@@ -167,7 +185,7 @@ try {
     if ($null -eq $clientExit) { $clientExit = 1 }
     Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
 } finally {
-    foreach ($child in @($debugView, $chat, $controller, $client)) {
+    foreach ($child in @($debugView, $deepRecord, $chat, $controller, $client)) {
         if ($child -and !$child.HasExited) {
             & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
         }
@@ -176,6 +194,16 @@ try {
 
 $runtime = Join-Path $root 'mods\mushroom-the-yorkie\build\run\clientGameTest'
 $nativeStatus = if (Test-Path -LiteralPath $status) { Get-Content -LiteralPath $status -Raw }
+if ($env:MUSHROOM_POSTMORTEM_BENCH -ne '1' -and $python -and
+    (Test-Path -LiteralPath (Join-Path $run 'actions.jsonl') -PathType Leaf) -and
+    (Test-Path -LiteralPath 'tools/mushroom-bench/postmortem.py' -PathType Leaf)) {
+    $reviewArgs = @($pythonArgs) + @('tools/mushroom-bench/postmortem.py', $run, '--write')
+    try {
+        & $python.Source @reviewArgs *> (Join-Path $run 'postmortem.log')
+    } catch {
+        Write-Warning "Could not write the expedition postmortem. See $run"
+    }
+}
 $screens = @(Get-ChildItem -LiteralPath (Join-Path $runtime 'screenshots') -Filter '*expedition-survival-*' -File -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTimeUtc -gt $start.LastWriteTimeUtc })
 if ($screens.Count) {
@@ -188,6 +216,9 @@ if ($assisted) {
     }
     Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
 } elseif ($nativeStatus -and ($nativeStatus -ne 'finished' -or $clientExit -ne 0 -or $controllerExit -ne 0)) {
+    if (Test-Path -LiteralPath (Join-Path $run 'contact-sheet.png') -PathType Leaf) {
+        Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Failure contact sheet: contact-sheet.png"
+    }
     $save = Join-Path $runtime 'saves\Codex Expedition Survival'
     $level = Join-Path $save 'level.dat'
     if (Test-Path -LiteralPath $level) {

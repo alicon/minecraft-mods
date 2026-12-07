@@ -287,6 +287,17 @@ def merge_spans(findings):
     return [{'seconds': end - start} for start, end in merged]
 
 
+def archive_review(directory, report):
+    # Image decoding failures should never prevent the action-log review from being saved.
+    try:
+        sheet = build_contact_sheet(directory)
+    except Exception as failure:
+        sheet, report['contact_sheet_error'] = None, str(failure)[:200]
+    if sheet:
+        report['contact_sheet'] = sheet.name
+    write_json(directory / 'postmortem.json', report)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('paths', nargs='+')
@@ -299,15 +310,7 @@ def main(argv=None):
         reports.append(report)
         if args.write:
             directory = Path(raw) if Path(raw).is_dir() else Path(raw).parent
-            # Deep-dive mode: one contact sheet of evenly spaced frames beside every postmortem, so a reviewer
-            # sees what was on screen (dark tunnel, wall, Mushroom far away) and not only the trace.
-            try:
-                sheet = build_contact_sheet(directory)
-            except Exception as failure:  # a bad frame must never cost the postmortem
-                sheet, report['contact_sheet_error'] = None, str(failure)[:200]
-            if sheet:
-                report['contact_sheet'] = sheet.name
-            write_json(directory / 'postmortem.json', report)
+            archive_review(directory, report)
     if args.json:
         json.dump(reports, sys.stdout, indent=2)
         print()

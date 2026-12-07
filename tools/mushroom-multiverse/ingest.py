@@ -1,7 +1,7 @@
 import argparse
 from collections import Counter
 from quests import INDEX, campaign_from_manifest, campaign_quest, local_quest, milestone, store_quest, worker_quest
-from contextlib import suppress
+from contextlib import closing, suppress
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import sys
@@ -135,13 +136,15 @@ def add_image(db, path, platform, run, source):
         "Captured gameplay evidence. Timestamp reflects the saved screenshot.",run,source,asset)
     return asset
 
-def event(db, run, platform, at, category, message, source):
+def event(db, run, platform, at, category, message, source, contact_sheet=""):
     message = clean(message, 1700)
     replanned = category == "Decision" and message.startswith(REPLAN)
     if category == "Status" or (not replanned and not IMPORTANT.search(message)):
         return
     kind = "failure" if not replanned and FAILURE.search(message) else "event"
-    put(db,identity(run,at,category,message),kind,at,platform,message,category,run,source)
+    sheet = contact_sheet if kind == "failure" else ""
+    put(db,identity(run,at,category,message),kind,at,platform,message,category,run,source,sheet,
+        {"contact_sheet": True} if sheet else None)
 
 def last_player_status(lines):
     for at, category, message in reversed(lines):
@@ -236,14 +239,22 @@ def import_java_feeding_proof(db, path, platform, at, source):
                 {"kind":"side", "objective":"Recall and feed Mushroom at camp"})
 
 
-def import_report(db,path):
+def report_media_is_private(report):
+    return any((directory / name).exists() for directory in (report, report.parent, report.parent.parent)
+               for name in (".mushroom-private-benchmark", ".mushroom-text-only"))
+
+
+def import_report(db,path,platform=None):
     log = path/"playtest.log"
     restored = path/"restored-checkpoint.json"
     launch = path/"campaign-launch"
     archived_end = path/"archived-end-start.json"
     build = path/"source-build.txt"
     status_file = path/"status"
-    snaps = list(path.glob("*.png")) + list((path/"progress-screenshots").glob("*.png"))
+    sheet_path = path / "contact-sheet.png"
+    snaps = [image for image in path.glob("*.png") if image != sheet_path]
+    snaps.extend(image for image in (path/"progress-screenshots").glob("*.png")
+                 if not image.name.startswith("95-deep-"))
     if not log.is_file() and not snaps:
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
@@ -252,7 +263,7 @@ def import_report(db,path):
     proof_paths = [proof_build, path / "game.log", path / "qa-assignment"] if proof_build.is_file() else []
     revision_stamp = "v10:" if archived_end.is_file() else "v9:"
     stamp = revision_stamp + modified([log,restored,launch,archived_end,build,status_file,closed,
-                                      path/"verification-fixture",*snaps,*manifests,*proof_paths])
+                                      path/"verification-fixture",sheet_path,*snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -260,7 +271,8 @@ def import_report(db,path):
     start = timestamp((STAMP.search(first).group(1) if STAMP.search(first) else ""),file_time(path/"start") if (path/"start").is_file() else file_time(path))
     at = file_time(log) if log.is_file() else file_time(path)
     name = path.name
-    platform = "Windows · Java" if re.search(r"windows|\.win[-.]|283\d\d",name,re.I) else "Mac · Bedrock" if re.search(r"bedrock|blockintosh",name,re.I) else "Mac · Java"
+    if platform is None:
+        platform = "Windows · Java" if re.search(r"windows|\.win[-.]|283\d\d",name,re.I) else "Mac · Bedrock" if re.search(r"bedrock|blockintosh",name,re.I) else "Mac · Java"
     run = name
     archived = name.startswith("archive-")
     stage_policy = re.search(r"Stage ([\w-]+), policy ([\w-]+)",first)
@@ -289,14 +301,18 @@ def import_report(db,path):
         if match:
             body += " Source checkpoint " + match[0] + "."
         put(db,identity(run,"restore"),"rewind",start,platform,"Checkpoint reopened",body,run,source)
+    private_media = report_media_is_private(path)
+    contact_sheet = "" if private_media else store_image(sheet_path)
     failure = next((clean(read(path/key,480)) for key in ("controller-timeout","companion-loss","owner-death","gameplay-stall","archived-controller-failure.txt") if (path/key).is_file()),"").strip()
-    if failure:
-        put(db,identity(run,"terminal-signal"),"failure",at,platform,failure,"Native run marker",run,source)
+    rejected = final == "failed" or "Verification | The native game test exited with code" in log_text
+    if failure or (rejected and contact_sheet):
+        put(db,identity(run,"terminal-signal"),"failure",at,platform,failure or "Native trial failed","Native run marker",run,source,
+            contact_sheet,{"contact_sheet": True} if contact_sheet else None)
     matched_lines = [m.groups() for line in log_text.splitlines() if (m:=STAMP.fullmatch(line))]
     for when, category, message in matched_lines:
-        event(db,run,platform,timestamp(when,at),category.strip(),message,source)
+        event(db,run,platform,timestamp(when,at),category.strip(),message,source,contact_sheet)
     cover = ""
-    key_images = [p for p in sorted(set(snaps)) if not re.search(r"^\d*\.?$|debug|thumbnail",p.stem,re.I)]
+    key_images = [] if private_media else [p for p in sorted(set(snaps)) if not re.search(r"^\d*\.?$|debug|thumbnail",p.stem,re.I)]
     if len(key_images) > 12:
         key_images = key_images[:3] + key_images[-9:]
     for screenshot in key_images:
@@ -337,7 +353,10 @@ def import_report(db,path):
                 meta["assisted_exit"] = clean(outcome["reason"], 80)
             elif (path/"controller-timeout").is_file():
                 meta["assisted_exit"] = "runner-expired"
-    put(db,identity("run",run),"run" if log.is_file() else "evidence",at,platform,run,body,run,source,cover,meta)
+    if contact_sheet:
+        meta["contact_sheet"] = contact_sheet
+    put(db,identity("run",run),"run" if log.is_file() else "evidence",at,platform,run,body,run,source,
+        contact_sheet or cover,meta)
     for manifest in manifests:
         if (manifest.parent/"world/level.dat").is_file():
             payload = read_json(manifest)
@@ -878,6 +897,28 @@ def import_gamedir_workspace(db, workspace):
             findings["progress"] = confirmed
     put(db, key, "run", at, platform, run, body, run, source, cover, meta)
 
+def import_benchmark_failure_sheets(db):
+    # Use the public postmortem index and keep sealed cohorts outside the asset importer.
+    database = QA / "knowledge/knowledge.sqlite3"
+    public_runs = (QA / "bench/runs").resolve()
+    platforms = {"mac": "Mac · Java", "linux": "Linux · Java", "windows": "Windows · Java"}
+    with suppress(sqlite3.Error, OSError):
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as archive:
+            rows = archive.execute("""SELECT report,host FROM run_postmortem
+                WHERE julianday(finished_at)>=julianday('now','-1 day') ORDER BY finished_at DESC""").fetchall()
+        for raw, host in rows:
+            report = Path(raw).resolve()
+            if host not in platforms or not report.is_relative_to(public_runs) or report_media_is_private(report):
+                continue
+            if not (report / "contact-sheet.png").is_file():
+                continue
+            status = read(report / "status", 64).strip()
+            log = tail(report / "playtest.log", 8192)
+            if status == "failed" or any(marker in log for marker in
+                    ("Result | Run stopped.", "Verification | The native game test exited with code")):
+                import_report(db, report, platform=platforms[host])
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -899,7 +940,7 @@ def main():
             db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
                         AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
         for operation in (
-            import_gamedir_workspaces, import_local_guidance, import_recovery_receipts,
+            import_benchmark_failure_sheets, import_gamedir_workspaces, import_local_guidance, import_recovery_receipts,
             import_workers, import_switch_reports, import_mac_bedrock_reports,
             import_background_scenario_reports, import_lessons, import_verified_fixes,
         ):

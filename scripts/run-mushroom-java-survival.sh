@@ -181,6 +181,7 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
 done
 expedition_controller=0
 expedition_debug_view=
+expedition_deep_record=
 expedition_chat=
 # The hazard probe verifies the client reflex without sending any controller actions.
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE:-0}" != 1 ]; then
@@ -188,8 +189,11 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
   # Deep-dive mode: frames every 1.5 s for the postmortem's contact sheet (MUSHROOM_DEEP_DIVE=0 turns it off).
-  if [ "${MUSHROOM_DEEP_DIVE:-1}" != 0 ] && command -v python3 >/dev/null 2>&1; then
+  if [ "${MUSHROOM_DEEP_DIVE:-1}" != 0 ] && [ "$MUSHROOM_EXPEDITION_LIVE_VIEW" = 1 ] &&
+    [ -f tools/mushroom-bench/deep_record.py ] &&
+    command -v python3 >/dev/null 2>&1; then
     python3 -I tools/mushroom-bench/deep_record.py "$expedition_report" > "$expedition_report/deep-record.log" 2>&1 &
+    expedition_deep_record=$!
   fi
   if [ "$expedition_chat_debug" != 0 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
@@ -218,7 +222,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
-for child in "$expedition_debug_view" "$expedition_chat"; do
+for child in "$expedition_debug_view" "$expedition_deep_record" "$expedition_chat"; do
   if [ -n "$child" ]; then
     kill "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true
@@ -255,6 +259,10 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
 elif [ "$expedition_result" -ne 0 ] || [ "$expedition_controller_failed" = 1 ] \
   || [ "$expedition_native_status" != finished ]; then
+  if [ -f "$expedition_report/contact-sheet.png" ]; then
+    printf '[%s] Archive | Failure contact sheet: contact-sheet.png\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
+  fi
   expedition_save='mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival'
   if [ -f "$expedition_save/level.dat" ] &&
     [ -n "$(find "$expedition_save/level.dat" -newer "$expedition_report/start" -print)" ]; then

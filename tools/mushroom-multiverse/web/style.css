@@ -429,6 +429,8 @@ dialog::backdrop { background:#060806c9; }
 .qa-item small { font-weight:500; }
 .qa-inspector { min-width:0; padding:1rem; border:1px solid var(--line); border-radius:12px; background:var(--panel); overflow-wrap:anywhere; }
 .qa-detail-heading h3 { font-size:1.18rem; margin:.43rem 0 .24rem; }
+.qa-contact-sheet { display:block; margin:.75rem 0; }
+.qa-contact-sheet img { display:block; max-width:100%; height:auto; }
 .qa-detail-meta { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
 .qa-status { padding:.22rem .48rem; border:1px solid var(--qa-tone); border-radius:5px; font-weight:700; }
 .qa-facts { --permission-label-width:8rem; display:grid; line-height:1.4; margin:.72rem 0; }

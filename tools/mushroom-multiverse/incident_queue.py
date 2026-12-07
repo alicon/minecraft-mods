@@ -57,6 +57,13 @@ def incident_queue(db, home=QA_HOME, now=None):
     server_replay = active_server_replay(home, now)
     for item in items:
         activity = worker_activity(meta, item["id"], now)
+        run = item.get("run")
+        if run:
+            sheet = db.execute("""SELECT image FROM records WHERE platform=? AND run_id=?
+                AND kind='failure' AND json_extract(meta,'$.contact_sheet')=1 AND image!=''
+                ORDER BY at DESC LIMIT 1""", (item["platform"], run)).fetchone()
+            if sheet and re.fullmatch(r"[a-f0-9]{32}\.png", sheet[0]):
+                item["contact_sheet"] = sheet[0]
         state = item.get("state")
         next_actor = None
         if state == "resolved":

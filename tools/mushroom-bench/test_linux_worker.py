@@ -5,10 +5,28 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
+from linux_client import RUN_DIRECTORY
+from linux_job import stage_workspace
 from linux_worker import collect_linux_trial
 
 
 class LinuxCollectionTests(unittest.TestCase):
+    def test_linux_workspace_uses_the_pinned_recorder_when_available(self):
+        with TemporaryDirectory() as temp:
+            bench = Path(temp)
+            source = bench / 'runtime/revision/source'
+            for name in ('scripts', 'tools/playtest-harness', RUN_DIRECTORY):
+                (source / name).mkdir(parents=True)
+            (source / 'scripts/run-mushroom-java-survival.sh').touch()
+            (source / RUN_DIRECTORY / 'eula.txt').write_text('eula=true')
+            recorder = Path('tools/mushroom-bench/deep_record.py')
+            (source / recorder.parent).mkdir()
+            (source / recorder).write_text('print("pinned recorder")')
+            job = bench / 'job'
+            job.mkdir()
+            work, _ = stage_workspace(bench, job, 'revision')
+            self.assertEqual((work / recorder).read_bytes(), (source / recorder).read_bytes())
+
     def collect(self, worker, stop):
         with TemporaryDirectory() as temp:
             root = Path(temp)

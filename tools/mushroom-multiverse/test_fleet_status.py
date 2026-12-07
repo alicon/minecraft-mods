@@ -3,7 +3,9 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from fleet_status import fleet_status
 
@@ -34,7 +36,8 @@ class FleetStatusTests(unittest.TestCase):
     def test_a_healthy_fleet_reads_ok_and_owner_pauses_dont_count_as_problems(self):
         write(self.home / 'mac-bedrock/paused', 'Paused by the owner')
         write(self.home / 'background-bedrock/paused', 'Paused by the owner')
-        overall, states = self.states()
+        with patch('fleet_status.os.statvfs', return_value=SimpleNamespace(f_blocks=100, f_bavail=50)):
+            overall, states = self.states()
         self.assertEqual(states['Switch'], 'ok')
         self.assertEqual(states['Mac Bedrock'], 'off')
         self.assertEqual(overall, 'ok')
