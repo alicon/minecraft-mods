@@ -446,7 +446,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const footing = masonry ? strongholdFeet : feet;
   const center = footing(player);
   const [x, y, z] = center;
-  const volume = await action('get_blocks', { center, size: [7, masonry ? 9 : 7, 7], format: 'json' });
+  const size = masonry ? [9, 9, 9] : [7, 7, 7];
+  const volume = await action('get_blocks', { center, size, format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
@@ -485,28 +486,30 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
     if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
     if (alignedStair && rise <= -3) levels.push(-3);
-    const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
-      .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
-        && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
-        && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
-      .flatMap(landing => {
-        const [tx, ty, tz] = landing;
-        const floor = [tx, ty - 1, tz];
-        const currentSupport = blocks.get(String(floor));
-        if (repair ? !air(currentSupport) : !support(currentSupport)) return [];
-        const top = Math.max(y, ty) + 1;
-        const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
-        if (ty > y) clearance.unshift([x, y + 2, z]);
-        const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
-        // Prefer one-block cuts. The fallback may open a short, fully surveyed drop.
-        if (y - ty > cutDrop && clear.length) return [];
-        if (!repair) return [{ landing, clear }];
-        // The placement face must survive the cut. The bridge checks whether it is reachable.
-        const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
-        if (!anchors.some(pos => support(blocks.get(String(pos)))
-            && !clear.some(cut => String(cut) === String(pos)))) return [];
-        return [{ landing, clear, placement: floor }];
-      });
+    const inspectLandings = (landings, repair = false, cutDrop = 1, from = center) => {
+      const [fx, fy, fz] = from;
+      return landings.filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
+          && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
+          && cell.y <= Math.max(fy, ty) + 2 && hazard(cell.b)))
+        .flatMap(landing => {
+          const [tx, ty, tz] = landing;
+          const floor = [tx, ty - 1, tz];
+          const currentSupport = blocks.get(String(floor));
+          if (repair ? !air(currentSupport) : !support(currentSupport)) return [];
+          const top = Math.max(fy, ty) + 1;
+          const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
+          if (ty > fy) clearance.unshift([fx, fy + 2, fz]);
+          const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
+          // Prefer one-block cuts. The fallback may open a short, fully surveyed drop.
+          if (fy - ty > cutDrop && clear.length) return [];
+          if (!repair) return [{ landing, clear }];
+          // The placement face must survive the cut. The bridge checks whether it is reachable.
+          const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
+          if (!anchors.some(pos => support(blocks.get(String(pos)))
+              && !clear.some(cut => String(cut) === String(pos)))) return [];
+          return [{ landing, clear, placement: floor }];
+        });
+    };
     const landings = sides.flatMap(([sx, , sz]) => levels.map(change => [sx, y + change, sz]))
       .filter(pos => distance(pos) < distance(center) && (alignedStair || pos[1] >= y || across(pos) < across(center)))
       .sort((a, b) => distance(a) - distance(b));
@@ -601,12 +604,17 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
         strategy, from, toward: landing, goal: destination, ...(placement && { support: placement }) }));
       for (const pos of clear) {
-        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-        if (!observed?.cells || observed.stats?.unloadedChunks) return null;
-        const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
-        // A compounded obstruction such as a door can lose both halves on the first break.
+        const key = String(pos);
+        let block = blocks.get(key);
+        if (!masonry) {
+          const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+          if (!observed?.cells || observed.stats?.unloadedChunks) return null;
+          block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === key)?.b;
+        }
+        // The live crosshair must still see the surveyed block at this exact cell.
         if (!air(block) && (!terrain(block) || !(await breakVisible(action, pos, undefined,
-          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) return null;
+          { requirePickaxe: !WOODEN_DOOR.test(block), expectedBlock: block }))?.broken)) return null;
+        blocks.delete(key);
       }
       if (placement) {
         if (!await hold(action, supportMaterial, { allowConsumed: true })) return null;
@@ -614,6 +622,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_support',
           pos: placement, placed: placed?.placed === true, reason: placed?.reason }));
         if (!placed?.placed || placed.blockAtPos !== supportMaterial) return null;
+        blocks.set(String(placement), supportMaterial);
       }
       const traversed = await walkOpening(landing, from);
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
@@ -626,11 +635,42 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
       return traversed;
     };
+    const spawnsMob = ({ clear }) => clear.some(pos => blocks.get(String(pos))?.startsWith('minecraft:infested_'));
     for (const candidate of [...candidates, ...repairs]) {
       if (!candidate.clear.length && !candidate.placement) continue;
+      if (!masonry || candidate.placement || spawnsMob(candidate)) {
+        const traversed = await traverseCut(candidate, center);
+        if (traversed !== null) return traversed;
+        continue;
+      }
+      const direction = candidate.landing.map((value, index) => value - center[index]);
       const traversed = await traverseCut(candidate, center);
-      // A walk may have changed our position. Survey again from the actual footing.
-      if (traversed !== null) return traversed;
+      if (!traversed) {
+        if (traversed !== null) return false;
+        continue;
+      }
+      // Stay with the chosen cut while its next step and hazard halo are in this survey.
+      // Stop at a newly exposed opening, uncertain footing, or any change in conditions.
+      let from = candidate.landing;
+      let steps = 1;
+      while (steps < 3) {
+        const landing = from.map((value, index) => value + direction[index]);
+        const [tx, ty, tz] = landing;
+        if (Math.abs(tx - x) >= 4 || Math.abs(tz - z) >= 4 || ty - 1 < y - 4
+            || Math.max(from[1], ty) + 2 > y + 4 || distance(landing) >= distance(from)
+            || (ty < from[1] && across(landing) >= across(from))) break;
+        const [next] = inspectLandings([landing], false, 1, from);
+        if (!next?.clear.length || spawnsMob(next) || !usableCut(next)) break;
+        const player = await action('observe');
+        if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
+            || player.threats?.some(threat => threat.distance <= 6) || String(footing(player)) !== String(from)) break;
+        if (!await traverseCut(next, from)) break;
+        from = landing;
+        steps++;
+      }
+      if (steps > 1) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery_run',
+        from: center, to: from, steps }));
+      return true;
     }
     if (rise < -1 && (alignedStair || refusedDrop)) {
       // If air cannot hold a block, follow the nearby solid edge of this floor
@@ -2966,14 +3006,14 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false } = {}) {
+export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false, expectedBlock } = {}) {
   let hit = await aimAtBlock(action, aim);
   if (clearNearbyLeaves && hit?.pos && String(hit.pos) !== String(pos) && /_leaves$/.test(hit.block)
       && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - pos[axis])) <= 2
       && (await action('break_block', { pos: hit.pos, maxTicks: 30 }))?.broken) {
     hit = await aimAtBlock(action, aim);
   }
-  if (hit?.pos?.join(',') !== pos.join(',')) return null;
+  if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
     return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
   }

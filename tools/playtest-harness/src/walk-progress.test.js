@@ -664,3 +664,60 @@ test('#525: a wall with a doorway off to the side is walked around, not dug thro
   // Past the wall via the doorway; the native pathfinder walks the detour.
   assert.ok(walks.at(-1)[0] >= 2, String(walks.at(-1)));
 });
+
+test('stronghold recovery follows a surveyed cut and stops at new hazards or openings', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const brick = 'minecraft:stone_bricks';
+  for (const [condition, expectedSteps] of [['solid', 3], ['flood', 1], ['opening', 1], ['changed', 1]]) {
+    const blocks = new Map();
+    for (let x = 1; x <= 4; x++) {
+      blocks.set(String([x, 21, 0]), brick);
+      if (condition !== 'opening' || x !== 2) {
+        blocks.set(String([x, 22, 0]), brick);
+        blocks.set(String([x, 23, 0]), brick);
+      }
+    }
+    if (condition === 'flood') blocks.set(String([3, 23, 1]), 'minecraft:lava');
+
+    const tool = { id: 'minecraft:iron_pickaxe', maxDamage: 250, damage: 1, slot: 0 };
+    const steps = [];
+    const breaks = [];
+    const surveys = [];
+    let position = { x: 0.5, y: 22, z: 0.5 };
+    let aim;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const block = blocks.get(String(aim));
+        return { position, health: 20, onGround: true, inWorld: true,
+          crosshair: block && { pos: aim, block } };
+      }
+      if (name === 'get_blocks') {
+        surveys.push(args.size);
+        return { cells: [...blocks].map(([pos, b]) => {
+          const [x, y, z] = pos.split(',').map(Number);
+          return { x, y, z, b };
+        }).filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+          Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      }
+      if (name === 'get_inventory') return { slots: [tool], mainHand: tool };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'break_block') {
+        breaks.push(args.pos);
+        return { broken: blocks.delete(String(args.pos)) };
+      }
+      if (name === 'go_to') {
+        steps.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        if (condition === 'changed' && x === 1) blocks.set('2,23,0', 'minecraft:obsidian');
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await recoverWalkRoute(action, [[8, 22, 0]], [], new Set(), 'stronghold'), true, condition);
+    assert.deepEqual(surveys.filter(size => size[0] !== 3), [[9, 9, 9]], condition);
+    assert.equal(steps.length, expectedSteps, condition);
+    assert.equal(breaks.length, expectedSteps * 2, condition);
+    assert.ok(breaks.every(([x]) => x <= expectedSteps), condition);
+  }
+});
