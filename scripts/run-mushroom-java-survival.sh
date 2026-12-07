@@ -190,6 +190,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE
   expedition_debug_view=$!
   # Deep-dive mode: frames every 1.5 s for the postmortem's contact sheet (MUSHROOM_DEEP_DIVE=0 turns it off).
   if [ "${MUSHROOM_DEEP_DIVE:-1}" != 0 ] && [ "$MUSHROOM_EXPEDITION_LIVE_VIEW" = 1 ] &&
+    [ "${MUSHROOM_EXPEDITION_PRIVATE_RUN:-0}" != 1 ] &&
     [ -f tools/mushroom-bench/deep_record.py ] &&
     command -v python3 >/dev/null 2>&1; then
     python3 -I tools/mushroom-bench/deep_record.py "$expedition_report" > "$expedition_report/deep-record.log" 2>&1 &

@@ -124,6 +124,7 @@ try {
             Write-Warning "Could not start the expedition debug view. See $run"
         }
         if ($env:MUSHROOM_DEEP_DIVE -ne '0' -and $env:MUSHROOM_EXPEDITION_LIVE_VIEW -eq '1' -and $python -and
+            $env:MUSHROOM_EXPEDITION_PRIVATE_RUN -ne '1' -and
             (Test-Path -LiteralPath 'tools/mushroom-bench/deep_record.py' -PathType Leaf)) {
             try {
                 $deepRecord = Start-Process -FilePath $python.Source `
