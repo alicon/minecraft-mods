@@ -153,6 +153,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let closest = Infinity;
   let stalled = 0;
   let crossings = 0;
+  let sinceCloser = 0;
   let blockedSteps = 0;
   let detour;
   let side = 1;
@@ -239,7 +240,12 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     if (progress < closest - 1) {
       closest = progress;
       stalled = 0;
+      sinceCloser = 0;
       repeatedEdges.clear();
+    } else if (!travel.returning && ++sinceCloser >= 40) {
+      // Outbound, 40 steps without getting a block closer is circling a lake shore (zE3MYm paced a 20-block patch for
+      // 3 minutes). A player stops and throws another Eye from here; the callers do that on null.
+      break;
     }
     // Outbound or home: walking the same footholds twice is a loop, not progress.
     {
