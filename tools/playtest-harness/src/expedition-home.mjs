@@ -450,8 +450,10 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
-  const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block|sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || id === 'minecraft:iron_bars'
+  const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/.test(id);
+  // Gravel and sand fall in when dug: a player keeps digging until the column is clear, not walks away from them.
+  const falling = id => /:(?:sand|red_sand|gravel)$/.test(id);
+  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/.test(id))
     && !hazard(id);
   const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
@@ -601,12 +603,17 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
         strategy, from, toward: landing, goal: destination, ...(placement && { support: placement }) }));
       for (const pos of clear) {
-        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-        if (!observed?.cells || observed.stats?.unloadedChunks) return null;
-        const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
-        // A compounded obstruction such as a door can lose both halves on the first break.
-        if (!air(block) && (!terrain(block) || !(await breakVisible(action, pos, undefined,
-          { requirePickaxe: !WOODEN_DOOR.test(block) }))?.broken)) return null;
+        for (let dig = 0; dig < 8; dig++) {
+          const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+          if (!observed?.cells || observed.stats?.unloadedChunks) return null;
+          const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
+          if (air(block)) break;
+          // A compounded obstruction such as a door can lose both halves on the first break.
+          if (!terrain(block) || !(await breakVisible(action, pos, undefined,
+            { requirePickaxe: !WOODEN_DOOR.test(block) && !falling(block) }))?.broken) return null;
+          if (!falling(block)) break;
+          await setTimeout(250); // let the next gravel or sand block land before looking again
+        }
       }
       if (placement) {
         if (!await hold(action, supportMaterial, { allowConsumed: true })) return null;
