@@ -1,3 +1,4 @@
+import json
 import struct
 import tempfile
 import unittest
@@ -5,6 +6,7 @@ import zlib
 from pathlib import Path
 
 import contact_sheet
+from postmortem_metrics import inspect_trial
 
 
 def frame(path, width, height, shade, alpha=False):
@@ -31,6 +33,23 @@ class ContactSheetTests(unittest.TestCase):
             self.assertEqual((width, height), (160, 60))
             self.assertEqual(rows[1][0], 0)  # first cell is the first frame (shade 0)
             self.assertEqual(rows[-1][-3], 29 * 8)  # last cell is the last frame
+
+    def test_scored_failure_gets_a_sheet_even_with_a_cached_trace_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            actions = run / 'actions.jsonl'
+            rows = [{'at': f'2026-12-05T11:00:{second:02d}Z', 'action': 'observe',
+                     'observation': {'position': {'x': 5, 'y': 64, 'z': 0}, 'health': 20}}
+                    for second in (0, 30)]
+            actions.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            trial = {'report': str(run), 'outcome': 'fail-bot'}
+            self.assertNotIn('contact_sheet', inspect_trial(trial, archive=True))
+            frames = run / 'progress-screenshots'
+            frames.mkdir()
+            frame(frames / '95-deep-0000.png', 40, 20, 40)
+            self.assertEqual(inspect_trial(trial, archive=True)['contact_sheet'], 'contact-sheet.png')
+            self.assertEqual(json.loads((run / 'postmortem.json').read_text())['contact_sheet'], 'contact-sheet.png')
+            self.assertTrue((run / 'contact-sheet.png').is_file())
 
     def test_no_frames_means_no_sheet(self):
         with tempfile.TemporaryDirectory() as directory:

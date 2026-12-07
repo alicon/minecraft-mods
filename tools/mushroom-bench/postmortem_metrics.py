@@ -10,8 +10,8 @@ import sqlite3
 import re
 import sys
 
-from fixtures import read_json, write_json
-from postmortem import VERSION, review
+from fixtures import read_json
+from postmortem import VERSION, archive_review, review
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_postmortem (
@@ -35,16 +35,19 @@ def inspect_trial(trial, *, archive=False):
             candidate = read_json(cached)
             if isinstance(candidate, dict) and candidate.get('version') == VERSION:
                 data = candidate
-    if data is None:
+    needs_review = data is None
+    if needs_review:
         if not trace.is_file():
             return None
         data = review(report)
-        if archive:
-            write_json(cached, data)
+    if archive and (needs_review or not data.get('contact_sheet')
+                    and any((report / 'progress-screenshots').glob('95-deep-*.png'))):
+        archive_review(report, data)
     if not data['span_seconds'] or trial.get('outcome') == 'fail-harness':
         return None
     return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'],
-            'kinds': dict(Counter(item['kind'] for item in data['findings']))}
+            'kinds': dict(Counter(item['kind'] for item in data['findings'])),
+            **({'contact_sheet': data['contact_sheet']} if data.get('contact_sheet') else {})}
 
 
 def record_trial(qa, revision, segment, trial, finished, *, private=False):

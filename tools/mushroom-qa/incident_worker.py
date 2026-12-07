@@ -202,10 +202,14 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
         if not event.get('report'):
             continue
         folder = (home / event['report']).resolve().parent
-        if home.resolve() not in folder.parents:
+        if home.resolve() not in folder.parents or 'held-out' in folder.parts:
             continue
         names = [step['image'] for step in reversed(event.get('steps', [])) if step.get('image')]
-        for name in ['failure.jpg', *names, 'latest.jpg']:
+        private = any((path / flag).exists() for path in (folder, folder.parent, folder.parent.parent)
+                      for flag in ('.mushroom-private-benchmark', '.mushroom-text-only'))
+        if private:
+            continue
+        for name in ['contact-sheet.png', 'failure.jpg', *names, 'latest.jpg']:
             image = (folder / name).resolve()
             with suppress(OSError):
                 if image.parent == folder and image.is_file() and image.stat().st_size <= 2_000_000:
