@@ -262,11 +262,17 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise RuntimeError(f'The {lane} Java pin changed since staging. Restage against the current configuration.')
         current = recorded_java_pin(qa_home, state, lane)
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
+        forward = None
         if qualification:
             witness = qualified(candidate, qualification, sha)
             forward = qualification.get('forwarded_gate')
-            if forward and forward['live_base'] != base:
-                raise RuntimeError('The live pin advanced. Forward-port the measured change onto the new pin.')
+            if forward:
+                if forward['live_base'] != base:
+                    raise RuntimeError('The live pin advanced. Forward-port the measured change onto the new pin.')
+                merged = git('merge-tree', '--write-tree', f'--merge-base={forward["base"]}', base,
+                             forward['candidate'], text=True).splitlines()[0]
+                if git('rev-parse', f"{candidate['revision']}^{{tree}}", text=True).strip() != merged:
+                    raise ValueError('The release source must contain the exact change from the measured PASS')
             require_main_ancestry(candidate['revision'])
             authority = {'qualified_release': {**witness, 'base': base, 'stages': qualification['stages']}}
             if forward:
@@ -282,7 +288,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
-        verify_walker_content(archive)
+        if not forward:
+            verify_walker_content(archive)
         walking_profile = {}
         selected_digest = sha(baritone_jar) if (owner_cutover or qualification) and baritone_jar else None
         if qualification and selected_digest != qualification['baritone_sha256']:

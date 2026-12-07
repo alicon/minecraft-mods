@@ -536,7 +536,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         adapter['runtime_revisions']['base'] = adapted_revision
         adapted_archive, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
     if args.host == 'linux' and (ladder or native_revision != revision or adapter):
-        bridge_source = production_pin(qa_home, 'linux') if ladder else revision
+        bridge_source = getattr(args, 'linux_bridge_source', None)
+        if bridge_source is None:
+            bridge_source = production_pin(qa_home, 'linux') if ladder else revision
         prepare_linux_revisions(qa_home, bridge_source, [native_revision, *([adapted_revision] if adapter else [])])
     bridge_digest = getattr(args, 'bridge_sha256', None)
     if ladder and args.host == 'linux':
@@ -1289,6 +1291,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                                          resume_standing=resume_standing and not ladder and not holdout and not arm_jar,
                                          chat_debug=metadata['chat_debug'], hud_debug=gate_hud,
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < full_count,
+                                         linux_bridge_source=base if ladder else None,
                                          world_roster=visible_roster, world_pool=world_pool,
                                          weighted_order=scope if information else None)
             extra = {'ladder': ladder} if ladder else {}
