@@ -739,6 +739,18 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   return false;
 }
 
+const WEB_CUTTERS = ['minecraft:shears', 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
+  'minecraft:stone_sword', 'minecraft:golden_sword', 'minecraft:wooden_sword'];
+
+/** Cut a cobweb with shears or a sword when carried (instant), otherwise by hand. */
+export async function cutCobweb(action, pos) {
+  const inventory = await action('get_inventory');
+  const tool = WEB_CUTTERS.find(id => inventory?.slots?.some(entry => entry.id === id));
+  if (tool) await hold(action, tool).catch(() => false);
+  const result = await action('break_block', { pos, maxTicks: tool ? 40 : 420 });
+  return Boolean(result?.broken);
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
@@ -755,6 +767,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     center[1]++;
   }
   const [x, y, z] = center;
+  // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
+  const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
+    && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
+  if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
   const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
