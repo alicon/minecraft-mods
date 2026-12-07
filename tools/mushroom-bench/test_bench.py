@@ -13,12 +13,14 @@ import tempfile
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
+from uuid import UUID
 
 from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
-from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from fixtures import freeze_segment, now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from heldout import HeldOut
+from ladders import LadderRoster
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
+from results import classify, compare, fisher_exact, headline, native_scenario_score, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
                     launch_trial, legacy_debug_view, wall_timeout_seconds)
@@ -32,6 +34,19 @@ PASS = {
 
 
 class BenchmarkCloseTests(unittest.TestCase):
+    def test_damaged_player_receipts_count_native_damage_without_guessing_for_older_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            self.assertEqual(native_scenario_score(report, 'explore'), {})
+            ledger = report / 'combat-damage.jsonl'
+            ledger.write_text('{"damage_dealt":0,"damage_taken_from_mobs":0}\n'
+                              '{"damage_dealt":4.5,"damage_taken_from_mobs":0}\n'
+                              '{"damage_dealt":0,"damage_taken_from_mobs":3.5}\n')
+            self.assertEqual(native_scenario_score(report, 'explore'),
+                             {'damage_dealt': 4.5, 'damage_taken_from_mobs': 3.5})
+            ledger.write_text('{"damage_dealt":0,')
+            self.assertEqual(native_scenario_score(report, 'explore'), {})
+
     def test_native_close_preserves_the_save_without_treating_it_as_a_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -89,7 +104,8 @@ class AdmissionTests(unittest.TestCase):
             revision = 'a' * 40
             args = Namespace(revision=revision, segments=None, k=1, tick_rate=20, baseline=False,
                              host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
-            definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
+            definitions = {'S4': {'id': 'S4', 'stage': 'nether-supplies',
+                                  'start': {'kind': 'staged', 'origin': 'assisted'}, 'max_ticks': 200}}
 
             def admit(*arguments, **options):
                 self.assertFalse(options['defer_to_gate'])
@@ -101,6 +117,7 @@ class AdmissionTests(unittest.TestCase):
                 return admit_workers(*arguments, **options)
 
             def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
+                self.assertEqual(_segment['environment']['MUSHROOM_EXPEDITION_WATCHER'], '0')
                 standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
                 with standing_lease:
                     self.assertEqual((gate_slot, standing_slot), (0, 1))
@@ -156,7 +173,8 @@ class AdmissionTests(unittest.TestCase):
             revision = 'a' * 40
             args = Namespace(revision=revision, segments=None, k=2, tick_rate=20, baseline=False,
                              host='windows', slot_wait=10, resume=[], reattach=[], reattach_mac=[])
-            definitions = {'S0': {'id': 'S0', 'start': {}, 'max_ticks': 200}}
+            definitions = {'S0': {'id': 'S0', 'stage': 'adoption',
+                                  'start': {'kind': 'fresh', 'origin': 'natural'}, 'max_ticks': 200}}
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
             events = []
 
@@ -396,8 +414,19 @@ class StatisticsTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_both_pinned_arms_get_bright_without_losing_other_options(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base, candidate = Path(temp) / 'base', Path(temp) / 'candidate'
+            base.mkdir()
+            base_options = base / 'options.txt'
+            base_options.write_text('renderDistance:5\ngamma:0.5\n')
+            set_qa_brightness(base)
+            set_qa_brightness(candidate)
+            self.assertEqual(base_options.read_text(), 'renderDistance:5\ngamma:1.0\n')
+            self.assertEqual((candidate / 'options.txt').read_text(), 'gamma:1.0\n')
+
     def test_assisted_freeze_requires_a_matching_native_reopen(self):
-        with tempfile.TemporaryDirectory() as temp, patch('fixtures.K', 1):
+        with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             source = base / 'source' / 'restore.json'
             world = source.parent / 'world'
@@ -411,9 +440,9 @@ class FixtureTests(unittest.TestCase):
             reopen = source.with_name('restored-checkpoint.json')
             write_json(reopen, {'campaign': {**campaign, 'dog': 'different companion'}})
             with self.assertRaisesRegex(ValueError, 'matching native reopen evidence'):
-                freeze_segment(base / 'fixtures', segment, [source])
+                freeze_segment(base / 'fixtures', segment, [source], cohort_size=1)
             write_json(reopen, {'campaign': campaign})
-            frozen = freeze_segment(base / 'fixtures', segment, [source])
+            frozen = freeze_segment(base / 'fixtures', segment, [source], cohort_size=1)
             self.assertEqual(read_json(frozen / 'fixtures.json'), ['seed-1'])
             self.assertEqual(read_json(frozen / 'seed-1' / 'fixture.json')['origin'], 'assisted')
 
@@ -479,6 +508,52 @@ class MacWorkerTests(unittest.TestCase):
             self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
             self.assertTrue(result['observer_handoff'])
 
+    def test_visible_public_prepared_run_forwards_observer_to_native_launcher(self):
+        owner = UUID('01a23e7c-70c8-79e0-bb49-9ffc8f88685e')
+        name = 'reach-portal-room'
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            qa = Path(temp)
+            roster = qa / 'bench/ladders/mac/v3'
+            write_json(roster / 'roster.json', {'fixture': 'seed-1'})
+            bridge = qa / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            args = Namespace(revision='a' * 40, segments=[name], k=1, tick_rate=20, baseline=False,
+                             host='mac', slot_wait=10, resume=[], reattach=[], reattach_mac=[],
+                             hud_debug=True, watch=True, observer_thread=owner)
+            definitions = {name: {'id': name, 'stage': 'prepared-stronghold', 'native_marker': 'Native witness',
+                                  'start': {'kind': 'prepared', 'origin': 'assisted'},
+                                  'max_ticks': 20, 'pass': PASS}}
+            starts = {name: [('seed-1', 1, roster / 'fixture.tar.gz')]}
+            ladder = LadderRoster(roster, 'mac', 3, sha256(roster / 'roster.json'), 'b' * 64, 'c' * 64,
+                                  definitions, starts)
+
+            def play(_runtime, _jar, _revision, _source, root, definition, case, *_, observer_thread):
+                self.assertEqual(observer_thread, owner)
+                self.assertNotEqual(definition['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW'), '0')
+                root.mkdir(parents=True)
+                (root / 'game.log').write_text('Expedition debug HUD setting: on\n')
+                return {'host': 'mac', 'fixture': case[0], 'seed': case[1], 'outcome': 'fail-bot',
+                        'category': 'wtf:looping', 'report': str(root), 'observer_handoff': True}
+
+            with patch('bench.git', return_value=args.revision), patch('bench.display_runtime', return_value=args.revision), \
+                    patch('bench.hud_supported', return_value=True), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True), \
+                    patch('bench.admit_workers', return_value=[(0, Mock())]), \
+                    patch('bench.launch_trial', side_effect=play) as launch, patch('bench.discard_mac_fixture_copy'):
+                result = run_benchmark(args, qa, definitions, ladder=ladder)
+                with self.assertRaisesRegex(ValueError, 'visible disposable trial'):
+                    run_benchmark(Namespace(**(vars(args) | {'watch': False})), qa, definitions, ladder=ladder)
+                with self.assertRaisesRegex(ValueError, 'outside the promotion gate'):
+                    run_benchmark(Namespace(**(vars(args) | {'gate_priority': True})), qa, definitions, ladder=ladder)
+                held_out = HeldOut(qa / 'held-out/prepared-v3', 3, 'd' * 64, starts)
+                with self.assertRaisesRegex(ValueError, 'public Mac or Linux practice trial'):
+                    run_benchmark(args, qa, definitions, ladder=ladder, held_out=held_out)
+                self.assertEqual(launch.call_count, 1)
+            self.assertTrue(result['observer_handoff'])
+            self.assertTrue(result['segments'][name]['runs'][0]['observer_handoff'])
+
     def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -502,7 +577,7 @@ class MacWorkerTests(unittest.TestCase):
             runtime.mkdir()
             (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
             options = Namespace(slot_wait=10, segments=[name], baseline=False, host='mac',
-                                tick_rate=20, revision=revision, resume=[], reattach=[], reattach_mac=[])
+                                tick_rate=20, revision=revision, k=1, resume=[], reattach=[], reattach_mac=[])
             definitions = {name: {'stage': 'adoption', 'start': {'kind': 'fresh', 'origin': 'natural'},
                                   'max_ticks': 1, 'pass': PASS}}
             held_out = HeldOut(private, 1, 'f' * 64, {name: [(identity, 90210, None)]})
@@ -511,6 +586,7 @@ class MacWorkerTests(unittest.TestCase):
                 self.assertTrue(root.is_relative_to(private))
                 self.assertEqual(case, (identity, 90210, None))
                 self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+                self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_WATCHER'], '0')
                 return {'host': 'mac', 'fixture': identity, 'seed': 90210, 'outcome': 'pass', 'category': None,
                         'report': str(root), 'returncode': 0}
 
@@ -922,3 +998,17 @@ class AttemptImportTests(unittest.TestCase):
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAowAAAAASUVORK5CYII=')
             self.assertTrue(publish_frame(root, base64.b64encode(frame).decode()))
             self.assertEqual((root / 'windows-live-frame.png').read_bytes(), frame)
+
+
+class DirectionalGateAdmissionTests(unittest.TestCase):
+    def test_paused_standing_dispatch_keeps_a_bounded_gate_only_allowance(self):
+        from worker import linux_gate_budget
+
+        sample = {'disk_admission': True, 'available_bytes': 20 * 1024**3,
+                  'bench_active_count': 4, 'starting_count': 0}
+        paused = {'reserve_gib': 1024, 'startup_gib': 2.5,
+                  'gate_admission_when_paused': {'reserve_gib': 6.5, 'active_limit': 6}}
+        self.assertEqual(linux_gate_budget(sample, 11, 4, paused, True), 2)
+        self.assertEqual(linux_gate_budget(sample, 11, 4, paused, False), 0)
+        self.assertEqual(linux_gate_budget({**sample, 'disk_admission': False}, 11, 4, paused, True), 0)
+        self.assertEqual(linux_gate_budget({**sample, 'bench_active_count': 6}, 11, 6, paused, True), 0)

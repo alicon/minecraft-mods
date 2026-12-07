@@ -64,3 +64,60 @@ test('a threat cancels Baritone before Rules can move again', async () => {
   assert.equal(await recover(move, blocked), blocked);
   assert.deepEqual(calls, ['/path_to', '/path_cancel']);
 });
+
+test('the companion guard releases the path lease before starting recovery', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  const recover = blockedWalkRecovery(async () => ready, async path => {
+    calls.push(path);
+    return path === '/path_to' ? { state: 'pathing', inputsHeld: true } : { state: 'idle', inputsHeld: false };
+  }, undefined, {
+    pause: async () => true,
+    afterPause: async () => { calls.push('regroup'); },
+  });
+  assert.equal(await recover(move, blocked), blocked);
+  assert.deepEqual(calls, ['/path_to', '/path_cancel', 'regroup']);
+});
+
+test('live follow updates the UUID target and releases movement when close', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  let clock = 0;
+  const positions = [2, 4, 7];
+  const targets = [[8, 60, .5], [10, 60, .5], [10, 60, .5]];
+  const calls = [];
+  const events = [];
+  const uuid = 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770';
+  const pose = x => ({ ...ready, position: { ...ready.position, x } });
+  const followed = await followMovingEntity(async name => {
+    if (name === 'observe') return pose(positions.shift());
+    assert.equal(name, 'stop');
+  }, async (path, input) => {
+    calls.push(path);
+    if (path === '/follow_entity') assert.deepEqual(input, { uuid, radius: 3, maxTicks: 300 });
+    if (path === '/follow_stop') return { state: 'idle', inputsHeld: false };
+    return { state: 'pathing', inputsHeld: true };
+  }, (event, detail) => events.push([event, detail]), uuid, ready, () => targets.shift(), {
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, false);
+  assert.equal(followed.player.position.x, 7);
+  assert.deepEqual(calls, ['/follow_entity', '/path_status', '/path_status', '/follow_stop']);
+  assert.equal(events.at(-1)[1].reason, 'caught up');
+});
+
+test('live follow releases movement and offers ordinary walking after no progress', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  let clock = 0;
+  const calls = [];
+  const followed = await followMovingEntity(async () => ready, async route => {
+    calls.push(route);
+    return route === '/follow_stop' ? { state: 'idle', inputsHeld: false } : { state: 'pathing', inputsHeld: true };
+  }, () => {}, 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770', ready, () => [12, 60, .5], {
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, true);
+  assert.equal(calls.at(-1), '/follow_stop');
+  assert.ok(clock >= 5_000 && clock < 5_500);
+});

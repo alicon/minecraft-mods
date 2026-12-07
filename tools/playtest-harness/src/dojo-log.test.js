@@ -9,6 +9,10 @@ test.before(async () => {
 test('production knobs match the harvest defaults and fit the search space', () => {
   for (const [key, dim] of Object.entries(log.LOG_SPACE)) {
     const value = log.PRODUCTION_LOG[key];
+    if (dim.type === 'enum') {
+      assert.ok(dim.values.includes(value), key);
+      continue;
+    }
     assert.ok(Number.isFinite(value), key);
     assert.ok(value >= dim.min && value <= dim.max, `${key}=${value}`);
   }

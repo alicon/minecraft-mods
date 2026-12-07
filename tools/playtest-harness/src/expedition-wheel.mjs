@@ -5,8 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export const requestName = 'watcher-wheel.json';
 export const grantName = 'watcher-wheel-granted.json';
 export const bridgeName = 'bridge.json';
-// Not a limit on what the watcher may do: only how long a silent watcher (crashed, offline) holds the wheel.
 const HEARTBEAT_MS = 30_000;
+const MAX_WHEEL_MS = 45_000;
 
 /** Let the live watcher open its own session on this run's loopback bridge. */
 export async function shareBridge(report, port, token) {
@@ -26,8 +26,7 @@ async function current(path, now) {
 
 /**
  * The rules are muscle memory; the live watcher (tools/mushroom-watcher) is the prefrontal cortex. Whenever it
- * asks for the wheel, the controller yields between actions, pauses, and waits until the watcher hands back or
- * stops checking in. The watcher drives with the same bridge tools as the controller, with no restrictions.
+ * asks for the wheel, the controller yields between actions until handback, a stale heartbeat, or the time limit. The watcher drives with the same bridge tools as the controller, with no restrictions.
  */
 export function watcherWheel(report, { now = Date.now, wait = sleep, log = row => console.log(JSON.stringify(row)) } = {}) {
   const request = join(report, requestName);
@@ -39,14 +38,14 @@ export function watcherWheel(report, { now = Date.now, wait = sleep, log = row =
     await writeFile(grant, JSON.stringify({ at: new Date(started).toISOString(), id: asked.id ?? null }), { mode: 0o600 });
     log({ at: new Date(started).toISOString(), action: 'watcher_wheel', state: 'yielded',
       intent: String(asked.intent ?? '').slice(0, 300) });
-    while (asked) {
+    while (asked && now() - started < MAX_WHEEL_MS) {
       await wait(500);
       asked = await current(request, now);
     }
     await unlink(grant).catch(() => {});
     await unlink(request).catch(() => {});
     log({ at: new Date(now()).toISOString(), action: 'watcher_wheel', state: 'resumed',
-      seconds: Math.round((now() - started) / 1000) });
+      seconds: Math.round((now() - started) / 1000), ...(asked ? { reason: 'time_limit' } : {}) });
     return true;
   };
 }

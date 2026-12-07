@@ -16,6 +16,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -45,6 +46,11 @@ final class ExpeditionDojoLesson {
 	private BlockPos bypass;
 
 	ExpeditionDojoLesson(ServerLevel world, ServerPlayer owner, BlockPos center, Random random, String drill, int level) {
+		this(world, owner, center, random, drill, level, player -> {}, 0, "open");
+	}
+
+	ExpeditionDojoLesson(ServerLevel world, ServerPlayer owner, BlockPos center, Random random, String drill, int level,
+			java.util.function.Consumer<ServerPlayer> setStart, int mobAdjustment, String nearby) {
 		this.world = world;
 		this.owner = owner;
 		this.drill = drill;
@@ -118,9 +124,10 @@ final class ExpeditionDojoLesson {
 				}
 			}
 			case "regroup" -> target = at(7 + Math.min(3, level), 0, 2);
-			case "zombie", "skeleton", "creeper", "night-group", "shield", "retreat" -> buildCombat(random);
+			case "zombie", "skeleton", "creeper", "night-group", "shield", "retreat" -> buildCombat(random, mobAdjustment);
 			default -> throw new IllegalArgumentException("Unknown dojo lesson " + drill);
 		}
+		if (!nearby.equals("open")) buildNearbyCover(nearby);
 		owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 		owner.setDeltaMovement(Vec3.ZERO);
 		owner.setYRot(side > 0 ? -90 : 90);
@@ -136,8 +143,20 @@ final class ExpeditionDojoLesson {
 			dog = spawn(ModEntities.MUSHROOM_YORKIE, drill.equals("regroup") ? target : at(-2, 0, 0));
 			dog.claimFor(owner);
 		}
+		setStart.accept(owner);
 		progress = new ExpeditionDojoLessonProgress(world, owner, drill, level, origin,
 				start, target, required, work, actors, dog);
+	}
+
+	private void buildNearbyCover(String nearby) {
+		if (nearby.equals("ruin")) {
+			floor(-6, -4, -2, 2, 0, Blocks.COBBLESTONE_STAIRS);
+			floor(-6, -6, -2, 2, 1, Blocks.MOSSY_COBBLESTONE);
+		} else {
+			floor(-7, -4, -2, 2, 2, Blocks.STONE);
+			floor(-7, -4, -2, -2, 1, Blocks.STONE);
+			floor(-7, -4, 2, 2, 1, Blocks.STONE);
+		}
 	}
 
 	private void buildClimb(Random random) {
@@ -294,7 +313,7 @@ final class ExpeditionDojoLesson {
 		}
 	}
 
-	private void buildCombat(Random random) {
+	private void buildCombat(Random random, int mobAdjustment) {
 		kit(Items.STONE_SWORD, 1);
 		if (List.of("zombie", "skeleton").contains(drill)) {
 			owner.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
@@ -310,7 +329,7 @@ final class ExpeditionDojoLesson {
 			}
 			case "night-group" -> {
 				spawn(EntityType.SKELETON, target).setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
-				for (int i = 0; i < level + 1; i++) spawn(EntityType.ZOMBIE, at(range, 0, i % 2 == 0 ? 2 : -2));
+				for (int i = 0; i < level + 1 + mobAdjustment; i++) spawn(EntityType.ZOMBIE, at(range, 0, i % 2 == 0 ? 2 : -2));
 			}
 			default -> spawn(EntityType.ZOMBIE, target);
 		}
@@ -318,6 +337,10 @@ final class ExpeditionDojoLesson {
 			kit(Items.BOW, 1);
 			kit(Items.ARROW, 12);
 		}
+	}
+
+	long monsterCount() {
+		return actors.stream().filter(Monster.class::isInstance).count();
 	}
 
 	void start() {

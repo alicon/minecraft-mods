@@ -442,8 +442,9 @@ test('companion defense distinguishes a sealed quarry from a route around its ro
       }
       return { origin, size: args.size, cells, stats: { unloadedChunks: scenario === 'unloaded' ? 1 : 0 } };
     };
-    assert.equal(await defendCompanion(action, miner, original.uuid), scenario !== 'sealed', scenario);
-    assert.equal(calls.includes('stop'), scenario !== 'sealed', scenario);
+    assert.equal(await defendCompanion(action, miner, original.uuid), false, scenario);
+    assert.equal(calls.filter(name => name === 'get_blocks').length, scenario === 'sealed' ? 1 : 2, scenario);
+    assert.equal(calls.includes('stop'), false, scenario);
   }
 });
 
@@ -621,4 +622,58 @@ test('replacement recovery follows the camp route from a lower hillside off the 
     { dog: dog.uuid, camp: { bed }, quarry, quarryLanding }, trace);
   assert.equal(recovered, replacement);
   assert.ok(moves > 0 && slept);
+});
+
+test('a close creeper with no dry exit never cancels the ongoing escape recorded in VWVYJb', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [1.99, 64, 0], distance: 1.99 };
+  const closeDog = { ...dog, pos: [2, 64, 0] };
+  const tracked = [];
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [closeDog, creeper] };
+    if (name === 'get_blocks') return { cells: [] };
+    tracked.push(name);
+    return {};
+  };
+  for (const moveTicksLeft of [21, 18, 15, 11]) {
+    assert.equal(await defendCompanion(action, { ...player, agent: { moveTicksLeft } }, dog.uuid), true);
+  }
+  assert.deepEqual(tracked, []);
+});
+
+test('three missing normal retreat steps escalate to a surveyed emergency sprint', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [5, 64, 0.5], distance: 4.5 };
+  const owner = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const steps = [{ x: 0, y: 63, z: 0, b: 'minecraft:dirt' }, { x: -1, y: 61, z: 0, b: 'minecraft:stone' }];
+  const attempts = [];
+  const events = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog, creeper] };
+    if (name === 'get_blocks') return { cells: steps };
+    assert.equal(name, 'move');
+    attempts.push(args);
+    return { completed: true, player: { position: [-0.5, 62, 0.5] } };
+  };
+  const report = (name, row) => events.push([name, row.failures]);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), false);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), false);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), true);
+  assert.deepEqual(events, [['companion_retreat', 1], ['companion_retreat', 2]]);
+  assert.deepEqual(attempts, [{ yaw: 90, forward: true, sprint: true, ticks: 6 }]);
+});
+
+test('a cornered player without an ongoing evade can knock back a creeper in melee reach', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [2, 64, 0], distance: 2 };
+  const calls = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog, creeper] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'get_inventory') return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:iron_sword' }] };
+    calls.push([name, args.entityId]);
+    return { attackStrength: 1 };
+  };
+  assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
+  assert.deepEqual(calls, [['look', creeper.id], ['attack_entity', creeper.id]]);
 });

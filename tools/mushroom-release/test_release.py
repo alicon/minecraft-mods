@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import release
+from java_policy import JAVA_CONTENT
 
 
 class ReleaseTests(unittest.TestCase):
@@ -25,6 +26,30 @@ class ReleaseTests(unittest.TestCase):
             'before': release.fingerprints(self.live, ['server.py']),
             'staged_files': release.fingerprints(self.source, ['server.py']),
         }
+
+    def write_java_archive(self, archive, missing=None):
+        with release.zipfile.ZipFile(archive, 'w') as bundle:
+            for source, features in JAVA_CONTENT.items():
+                bundle.writestr(source, b'\n'.join(
+                    fragment for label, fragment in features.items() if label != missing))
+
+    def test_java_archive_rejects_missing_gameplay_content(self):
+        archive = self.work / 'candidate.zip'
+        self.write_java_archive(archive, '#524 diagonal descent')
+        with self.assertRaisesRegex(RuntimeError, '#524 diagonal descent'):
+            release.verify_java_content(archive)
+        self.write_java_archive(archive)
+        release.verify_java_content(archive)
+
+    def test_java_stage_preserves_source_when_a_merged_fix_is_missing(self):
+        archive = self.work / 'candidate.zip'
+        self.write_java_archive(archive, 'ec8d0ab0 defer scent during recovery')
+        candidate = {'revision': 'a' * 40, 'target': 'linux-java'}
+        with patch.object(release, 'git', return_value=archive.read_bytes()):
+            with self.assertRaisesRegex(RuntimeError, 'ec8d0ab0 defer scent during recovery'):
+                release.stage_candidate(candidate, self.work, self.home, {})
+        self.assertEqual((self.source / 'server.py').read_text(), 'candidate')
+        self.assertNotIn('status', candidate)
 
     def test_web_startup_retries_socket_read_timeout(self):
         with patch.object(release, 'request_check', side_effect=[socket.timeout('timed out'), None]) as request, \
@@ -121,7 +146,7 @@ class ReleaseTests(unittest.TestCase):
                 'bridge_sha256': 'bridge'}
         release.save(self.home / 'bench' / 'gates' / f'{revision}.json', gate)
         archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact archive')
+        self.write_java_archive(archive)
         report = self.work / 'reports/survival'
         report.mkdir(parents=True)
         (report / 'source-build.txt').write_text(f'Revision {revision}\n')
@@ -131,12 +156,17 @@ class ReleaseTests(unittest.TestCase):
         release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'unrelated'}})
         candidate = {'id': 'linux-candidate', 'before_pin': previous, 'revision': revision,
                      'artifact': archive.name, 'sha256': release.sha(archive)}
-        with patch.object(release, 'LinuxBenchmark') as worker:
-            worker.return_value.worker.return_value = {'runtime_sha256': 'native', 'bridge_sha256': 'bridge'}
+        with patch.object(release, 'require_main_ancestry'), patch.object(release, 'LinuxBenchmark') as worker:
+            runtime = {'runtime_sha256': 'native', 'bridge_sha256': 'bridge', 'archive_sha256': 'other'}
+            worker.return_value.worker.return_value = runtime
             with self.assertRaisesRegex(RuntimeError, 'exact native canary'):
                 release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
             self.assertFalse(self.production.exists())
             release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'native'}})
+            with self.assertRaisesRegex(RuntimeError, 'exact native canary'):
+                release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
+            self.assertFalse(self.production.exists())
+            runtime['archive_sha256'] = candidate['sha256']
             release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
         self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], mac)
         self.assertEqual(release.load(config)['fleet_campaign_rollout']['linux']['exact_revision'], revision)
@@ -163,7 +193,7 @@ class ReleaseTests(unittest.TestCase):
                 'held_out_roster': {'sha256': release.sha(private)}}
         release.save(self.home / 'bench/gates' / f'{revision}.json', gate)
         archive = self.work / 'candidate.zip'
-        archive.write_bytes(b'exact package')
+        self.write_java_archive(archive)
         report = self.work / 'canary'
         report.mkdir()
         (report / 'campaign-launch').write_text('walk_driver=baritone\n')
@@ -172,15 +202,46 @@ class ReleaseTests(unittest.TestCase):
         (report / 'playtest.log').write_text('[time] Run | policy fleet-hybrid.\n[time] Result | Completed Survival.\n')
         candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
                      'artifact': archive.name, 'sha256': release.sha(archive)}
-        with self.assertRaisesRegex(RuntimeError, 'exact Baritone artifact'):
-            release.promote_mac_java(candidate, self.work, self.home, self.production, report)
-        if self.production.exists():
-            self.fail('The release proceeded without the winning Baritone artifact')
-        release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
+        with patch.object(release, 'require_main_ancestry'):
+            with self.assertRaisesRegex(RuntimeError, 'exact Baritone artifact'):
+                release.promote_mac_java(candidate, self.work, self.home, self.production, report)
+            self.assertFalse(self.production.exists())
+            release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
         profile = release.load(config)['fleet_campaign_rollout']['mac']['walking_profile']
         self.assertEqual(profile, {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64})
         self.assertEqual(release.sha(self.home / 'mac-runtime' / f'baritone-{digest}.jar'), digest)
         self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
+
+
+    def test_owner_mac_cutover_installs_the_tested_bridge_in_the_walking_profile(self):
+        revision, base = 'a' * 40, 'b' * 40
+        previous = {'enabled': True, 'exact_revision': base}
+        config = release.pool_config(self.home)
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        baritone = self.work / 'baritone.jar'
+        bridge = self.work / 'mc-agent-mcp.jar'
+        baritone.write_bytes(b'walking artifact')
+        bridge.write_bytes(b'canary bridge')
+        archive = self.work / 'candidate.zip'
+        self.write_java_archive(archive)
+        candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
+                     'artifact': archive.name, 'sha256': release.sha(archive)}
+        report = self.work / 'canary'
+        report.mkdir()
+        (report / 'campaign-launch').write_text('walk_driver=baritone\n')
+        (report / 'source-build.txt').write_text(
+            f'Revision {revision}\nBaritone 1.17.0 SHA-256 {release.sha(baritone)}\n')
+        (report / 'game.log').write_text('World loading finished\n')
+        (report / 'playtest.log').write_text('[time] Run | policy rules.\n[time] Result | Completed Survival.\n')
+        with patch.object(release.subprocess, 'run') as ancestry:
+            ancestry.return_value.returncode = 0
+            release.promote_mac_java(candidate, self.work, self.home, self.production, report, baritone,
+                                     owner_cutover='Owner approved the canary', native_bridge_jar=bridge)
+        expected = release.sha(bridge)
+        pin = release.load(config)['fleet_campaign_rollout']['mac']
+        self.assertEqual(pin['walking_profile']['bridge_sha256'], expected)
+        self.assertEqual(release.load(self.production)['native']['bridge_sha256'], expected)
+        self.assertEqual(release.sha(self.home / 'mac-runtime' / f'mc-agent-mcp-{expected}.jar'), expected)
 
 
 if __name__ == '__main__':

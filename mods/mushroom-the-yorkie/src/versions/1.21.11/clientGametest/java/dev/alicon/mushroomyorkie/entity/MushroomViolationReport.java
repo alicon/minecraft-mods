@@ -113,6 +113,13 @@ final class MushroomViolationReport {
 		return append("mushroom-deaths.jsonl", event);
 	}
 
+	void recordCombatDamage(float dealt, float fromMobs) {
+		var event = new JsonObject();
+		event.addProperty("damage_dealt", dealt);
+		event.addProperty("damage_taken_from_mobs", fromMobs);
+		append("combat-damage.jsonl", event);
+	}
+
 	private boolean append(String file, JsonObject event) {
 		try {
 			Files.writeString(report.resolve(file), event + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);

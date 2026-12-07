@@ -45,3 +45,22 @@ test('a silent watcher loses the wheel', async t => {
   await writeFile(join(report, 'watcher-wheel.json'), JSON.stringify({ at: '2026-12-05T18:00:00Z' }));
   assert.equal(await yieldIfAsked(), false);
 });
+
+test('continuous heartbeats cannot extend the raw wheel time limit', async t => {
+  const { watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const request = join(report, 'watcher-wheel.json');
+  const rows = [];
+  let clock = 100_000;
+  const heartbeat = () => writeFile(request, JSON.stringify({ id: 'drive', at: new Date(clock).toISOString() }));
+  const yieldIfAsked = watcherWheel(report, { now: () => clock, log: row => rows.push(row),
+    wait: async () => {
+      clock += 500;
+      await heartbeat();
+    } });
+  await heartbeat();
+  assert.equal(await yieldIfAsked(), true);
+  assert.equal(rows.at(-1).seconds, 45);
+  assert.equal(rows.at(-1).reason, 'time_limit');
+  assert.equal(await yieldIfAsked(), false);
+});

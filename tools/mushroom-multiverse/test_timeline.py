@@ -1,6 +1,7 @@
 import json
 import fcntl
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from unittest.mock import call, patch
 from audit import SCHEMA, bug_counts, connect, detail, identity, put, records
 from datetime import datetime, timezone
 
-from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_report, import_switch_reports, import_workers
+from ingest import import_benchmark_failure_sheets, import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_report, import_switch_reports, import_workers
 from incident_queue import incident_queue
 from quests import describe, local_quest, store_quest, worker_quest
 from telemetry import requested_mac_capture, assisted_java_client, bedrock_server_clients, classify, last_gameplay, linux_clients, mac_clients, save, stationary_activity, switch_clients, windows_clients
@@ -139,6 +140,40 @@ class TimelineTest(unittest.TestCase):
                                  ("queued", MAC + " runner", NOW + 60))
                 self.assertEqual((operator["group"], operator["next_actor"]), ("waiting", "You"))
                 self.assertEqual((verified["group"], verified["record_id"]), ("addressed", "proof"))
+
+    def test_failed_public_benchmark_contact_sheet_is_linked_and_sealed_frames_are_not(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            home = Path(directory)
+            assets = home / "assets"
+            assets.mkdir()
+            public = home / "bench/runs/revision/rung/start/attempt/expedition-survival.public"
+            sealed = home / "bench/held-out/expedition-survival.sealed"
+            marked = public.parent / "expedition-survival.text-only"
+            for report in (public, sealed, marked):
+                report.mkdir(parents=True)
+                (report / "status").write_text("failed")
+                (report / "playtest.log").write_text("[2026-12-06T23:00:00Z] Result | Run stopped. Blocked.\n")
+                (report / "contact-sheet.png").write_bytes(b"test frame " + report.name.encode())
+            (marked / ".mushroom-text-only").touch()
+            meta = home / "meta-supervisor"
+            meta.mkdir()
+            with (meta / "status.json").open("w") as state:
+                json.dump({"incidents": [{"id": "a"*16, "platform": "Linux · Java", "run": public.name,
+                                          "state": "investigating"}]}, state)
+            knowledge = home / "knowledge/knowledge.sqlite3"
+            knowledge.parent.mkdir()
+            with sqlite3.connect(knowledge) as archive:
+                archive.execute("CREATE TABLE run_postmortem (report,host,finished_at)")
+                archive.executemany("INSERT INTO run_postmortem VALUES (?, 'linux', datetime('now'))",
+                                    [(str(path),) for path in (public, sealed, marked)])
+            with patch("ingest.ROOT", home), patch("ingest.QA", home):
+                import_benchmark_failure_sheets(db)
+            incident, = incident_queue(db, home, NOW)["items"]
+            self.assertEqual(list(assets.iterdir()), [assets / incident["contact_sheet"]])
+            self.assertEqual({
+                row["run_id"] for row in db.execute("SELECT run_id FROM records")
+            }, {public.name})
 
     def test_mac_end_replay_uses_published_report_when_checkout_is_unavailable(self):
         with TemporaryDirectory() as directory:

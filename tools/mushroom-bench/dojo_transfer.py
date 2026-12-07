@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from math import comb, isfinite
+from pathlib import Path
 import re
 
 MIN_PAIRS = 12
@@ -9,7 +10,19 @@ NATURAL_SUITE = frozenset(('S0-adopt', 'S1-stone', 'S2-iron', 'S3-portal', 'S4-b
                            'S5-eyes', 'S6-end-entry', 'S7-crystals', 'S8-dragon'))
 
 
-def read_arm(path, revision, platform):
+CURRICULUM = Path(__file__).resolve().parents[1] / 'playtest-harness/src/dojo-curriculum.json'
+PRODUCTION_CONTROLS = {name: drill['production_control']
+                       for name, drill in json.loads(CURRICULUM.read_text())['drills'].items()
+                       if 'production_control' in drill}
+
+
+def uses_production_control(drill, control, params):
+    expected = PRODUCTION_CONTROLS.get(drill)
+    return (expected is not None and control == expected and isinstance(params, dict)
+            and all(params.get(key) == value for key, value in expected['params'].items()))
+
+
+def read_arm(path, revision, platform, *, control=False):
     payload = path.read_bytes()
     rows = {}
     drills = set()
@@ -20,6 +33,8 @@ def read_arm(path, revision, platform):
                 revision, platform, 'fixed', 'assisted', True):
             raise ValueError('Dojo rows must witness the committed fixed profile on the exact SHA and platform')
         drill = row['drill']
+        if control and not uses_production_control(drill, row.get('production_control'), row.get('params')):
+            raise ValueError(f'{drill} Dojo control must run the shared production routine')
         fingerprint = row.get('fingerprint')
         score = row.get('score')
         identity = (row.get('session_seed'), row.get('arena'), row.get('level'))
@@ -48,7 +63,7 @@ def p_tail(wins, losses):
 def compare_dojo(pairs, base, candidate, host):
     result = {}
     for control, challenger in pairs:
-        drill, a, before = read_arm(control, base, host)
+        drill, a, before = read_arm(control, base, host, control=True)
         other, b, after = read_arm(challenger, candidate, host)
         if drill in result or drill != other or a.keys() != b.keys():
             raise ValueError('Dojo transfer needs identical, independent matched courses per drill')

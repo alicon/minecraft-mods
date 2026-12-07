@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.stats.Stats;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,10 +22,101 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
+	}
+
+	static void runPreparedGather(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.starterGatherRung()) {
+			throw new AssertionError("Gathering requires its closed prepared save");
+		}
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared gathering passed: " + start.id, (owner, dog) -> {
+			var inventory = owner.getInventory();
+			if (start != ExpeditionBenchmarkStart.WOOD) {
+				return inventory.countItem(Items.COBBLESTONE) >= 3
+						&& owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.STONE)) >= 3;
+			}
+			int logs = 0;
+			for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+				var stack = inventory.getItem(slot);
+				if (stack.is(ItemTags.LOGS)) logs += stack.getCount();
+			}
+			return logs >= 3;
+		});
+	}
+
+	static void runPreparedField(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.ironFieldRung()) {
+			throw new AssertionError("The iron field rung requires its closed prepared save");
+		}
+		var savedBed = recovery.campaign().getAsJsonObject("camp").getAsJsonArray("bed");
+		var bed = Vec3.atBottomCenterOf(new BlockPos(savedBed.get(0).getAsInt(), savedBed.get(1).getAsInt(), savedBed.get(2).getAsInt()));
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron field passed: " + start.id, (owner, dog) ->
+					start == ExpeditionBenchmarkStart.RETURN_IRON
+						? owner.getInventory().countItem(Items.RAW_IRON) == 3
+							&& owner.position().distanceTo(bed) <= 3.5 && dog.position().distanceTo(bed) <= 6
+						: owner.getInventory().countItem(Items.WATER_BUCKET) == 1
+							&& owner.getInventory().countItem(Items.BUCKET) == 0);
+	}
+
+	static void runPreparedVein(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.ironVeinRung()) {
+			throw new AssertionError("The iron vein rung requires its closed prepared save");
+		}
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron vein passed: " + start.id, (owner, dog) -> {
+			int mined = owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.IRON_ORE));
+			return start == ExpeditionBenchmarkStart.FIND_IRON
+					? mined == 0 && owner.pick(4.15, 1.0F, false) instanceof BlockHitResult hit
+						&& hit.getType() == HitResult.Type.BLOCK && owner.level().getBlockState(hit.getBlockPos()).is(Blocks.IRON_ORE)
+					: mined >= 3 && owner.getInventory().countItem(Items.RAW_IRON) == 3;
+		});
+	}
+
+	static void runPreparedCraft(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || start.recipe == null) {
+			throw new AssertionError("The crafting rung requires its closed prepared recipe save");
+		}
+		var recipe = start.recipe;
+		var request = new JsonObject();
+		request.addProperty("item", recipe.resultId());
+		request.addProperty("count", recipe.count());
+		if (recipe.table()) request.add("table", recovery.campaign().getAsJsonObject("camp").get("table"));
+		Files.writeString(status.resolveSibling("prepared-recipe.json"), request.toString());
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 1200,
+				"Expedition native prepared crafting passed: " + start.id, (owner, dog) ->
+					start.retainsRecipePrerequisites(owner)
+							&& owner.getInventory().countItem(recipe.result()) == recipe.count()
+							&& start.crafted(owner) == recipe.count());
+	}
+
+	static void runPreparedSmelt(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var table = recovery.campaign().getAsJsonObject("camp").getAsJsonArray("table");
+		var furnace = new BlockPos(table.get(0).getAsInt() + 1, table.get(1).getAsInt(), table.get(2).getAsInt());
+		context.waitFor(client -> client.level.getBlockState(furnace).is(Blocks.FURNACE)
+				&& client.player.getInventory().countItem(Items.RAW_IRON) == 3
+				&& client.player.getInventory().countItem(Items.WHITE_BED) == 1);
+		Files.writeString(status.resolveSibling("prepared-smelt-furnace.json"), "[" + furnace.toShortString() + "]");
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron smelt passed: three ingots", (owner, dog) ->
+					owner.level().getBlockState(furnace).is(Blocks.FURNACE)
+						&& owner.getInventory().countItem(Items.IRON_INGOT) == 3
+						&& owner.getInventory().countItem(Items.RAW_IRON) == 0);
 	}
 
 	static void runCareReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {

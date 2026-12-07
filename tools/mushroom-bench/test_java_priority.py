@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from information_value import fingerprint, reserve, samples
 from java_information import choose_trial
-from java_priority import Evidence, JavaEvidence, WEIGHT_FLOOR, WEEK, changed_lines, gate_scope, priority
+from java_priority import Evidence, JavaEvidence, MAINTENANCE_SHARE, WEIGHT_FLOOR, WEEK, changed_lines, gate_scope, priority
 from standing import Trial
 
 
@@ -32,7 +32,7 @@ class JavaPriorityTests(unittest.TestCase):
             quiet = priority(rows, HEAD, stone, 10 * HOUR)
             awake = priority(rows, HEAD, dragon, 10 * HOUR)
         self.assertTrue(quiet.faded)
-        self.assertEqual(quiet.weight, WEIGHT_FLOOR)
+        self.assertLess(quiet.weight, 0.25 / 5)  # an always-pass stage gets a small share of a coin-flip stage
         self.assertEqual(awake.churn, 200)
         self.assertLess(awake.pass_rate, quiet.pass_rate)
         self.assertGreater(awake.weight, quiet.weight)

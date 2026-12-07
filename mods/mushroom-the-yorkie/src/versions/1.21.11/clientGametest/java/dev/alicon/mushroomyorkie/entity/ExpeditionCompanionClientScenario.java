@@ -26,6 +26,14 @@ final class ExpeditionCompanionClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE"))) {
+			ExpeditionReflexCoverClientScenario.runCreeperEvade(context, server, ownerId, status);
+			return;
+		}
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_RANGED"))) {
+			ExpeditionReflexCoverClientScenario.runRanged(context, server, ownerId, status);
+			return;
+		}
 		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY"))) {
 			ExpeditionReflexCoverClientScenario.run(context, server, ownerId, status);
 			return;

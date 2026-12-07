@@ -13,6 +13,7 @@ from dojo_highlights import DAY, KINDS, highlight, read_clip, reel
 BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
 MIN_SAMPLES = 12
 RECENT = 12
+START_AXES = ('offset', 'facing', 'time', 'weather', 'extra_food', 'health', 'hunger', 'difficulty', 'mob_density', 'nearby')
 
 
 def belt(score):
@@ -38,9 +39,12 @@ def _tail(path, limit):
 
 
 def _try_row(row):
-    return {key: row.get(key) for key in (
+    public = {key: row.get(key) for key in (
         'at', 'try', 'arm', 'score', 'reached', 'collected', 'survived', 'completed', 'cleared', 'total', 'falls', 'ticks', 'dogVariant', 'dog_cleared', 'dog_falls', 'dog_regrouped', 'biome', 'level',
         'facingError', 'mobs', 'reason') if row.get(key) is not None}
+    if conditions := row.get('start_conditions'):
+        public['start_conditions'] = {key: conditions[key] for key in START_AXES if key in conditions}
+    return public
 
 
 def portfolio_summary(state):

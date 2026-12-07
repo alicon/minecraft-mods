@@ -429,6 +429,8 @@ dialog::backdrop { background:#060806c9; }
 .qa-item small { font-weight:500; }
 .qa-inspector { min-width:0; padding:1rem; border:1px solid var(--line); border-radius:12px; background:var(--panel); overflow-wrap:anywhere; }
 .qa-detail-heading h3 { font-size:1.18rem; margin:.43rem 0 .24rem; }
+.qa-contact-sheet { display:block; margin:.75rem 0; }
+.qa-contact-sheet img { display:block; max-width:100%; height:auto; }
 .qa-detail-meta { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
 .qa-status { padding:.22rem .48rem; border:1px solid var(--qa-tone); border-radius:5px; font-weight:700; }
 .qa-facts { --permission-label-width:8rem; display:grid; line-height:1.4; margin:.72rem 0; }
@@ -539,3 +541,25 @@ dialog::backdrop { background:#060806c9; }
 .dojo-racer meter { width: 100%; accent-color: #e5744d; }
 .dojo-reel > h3 { grid-column: 1 / -1; }
 .dojo-clip-figure figcaption { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; padding-block: .35rem; }
+
+/* Fleet status strip: one glance tells whether everything is fine. Each state has a word, not just a colour. */
+.fleet { width:min(1180px,calc(100% - 64px)); margin:0 auto .7rem; display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem;
+  padding:.55rem .8rem; border:1px solid var(--line); border-radius:10px; background:var(--panel-deep); font-size:.84rem; }
+.fleet[data-state="bad"] { border-color:var(--rose); }
+.fleet[data-state="warn"] { border-color:var(--amber); }
+.fleet-overall { display:inline-flex; align-items:center; gap:.45rem; font-weight:700; }
+.fleet-count { font-weight:400; color:var(--muted); }
+.fleet-chips { display:flex; flex-wrap:wrap; gap:.4rem; }
+.fleet-chip { display:inline-flex; align-items:center; gap:.35rem; padding:.18rem .55rem; border-radius:999px;
+  border:1px solid var(--line); background:var(--panel); color:var(--text); text-decoration:none; }
+.fleet-chip.bad { border-color:var(--rose); }
+.fleet-chip.warn { border-color:var(--amber); }
+.fleet-chip.off { color:var(--muted); }
+.fleet-word { color:var(--muted); font-size:.78rem; }
+.fleet-detail { color:var(--muted); max-width:34ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fleet-dot { width:.6rem; height:.6rem; border-radius:50%; background:var(--muted); flex:none; }
+.ok > .fleet-dot { background:#8fd18b; }
+.warn > .fleet-dot { background:var(--amber); }
+.bad > .fleet-dot { background:var(--rose); }
+.off > .fleet-dot { background:transparent; border:1.5px solid var(--muted); }
+@media (max-width: 700px) { .fleet { width:calc(100% - 26px); } .fleet-detail { max-width:22ch; } }

@@ -14,6 +14,7 @@ Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human 
   prefrontal cortex  the slow brain, System 2 (gpt-5): plans when stressed AND settled, then drives with the plan
   hippocampus        hippocampus.py: short-term spatial and visual memory (trail, felt bumps, older frames)
   efference copy     wheel.efference: expected vs felt movement, so pushing against something unseen is noticed
+  sleep              sleep.py: between games, consolidates finished games into general lessons both brains read
 
 Two brains share the player, like a person's. The fast brain (gpt-5-mini, minimal reasoning) glances at the
 game and may grab the wheel. Cortisol, a cheap stress score from the action log (see cortisol.py), decides how
@@ -45,8 +46,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+import budget
 import cortisol  # noqa: E402
 import hippocampus  # noqa: E402
+import sleep  # noqa: E402
 import live_views  # noqa: E402
 import wheel  # noqa: E402
 
@@ -168,12 +171,35 @@ def objective(report):
     return next((line.split('Objective |', 1)[1].strip() for line in reversed(lines) if 'Objective |' in line), '')
 
 
-def think_deep(model, key, frames, report, why, memory='', older=()):
+def skill_reply(message):
+    result = json.loads(message['content']) if message.get('content') else {}
+    if message.get('tool_calls'):
+        result['_skill_calls'] = message['tool_calls']
+    return result
+
+
+def offer_skills(body, mailbox):
+    if mailbox is not None:
+        body['tools'] = wheel.SKILL_TOOLS
+        body['parallel_tool_calls'] = False
+
+
+SKILL_PROMPT = ('Use the skill tools in preference to taking the wheel. Rules keeps playing while you think. '
+                'Start a skill only if it helps the current goal. A running skill needs time to finish. '
+                'Cancel it if circumstances change. Set take_wheel to true only for an action the skill list cannot do.\n'
+                'Recent skill status: ')
+
+
+def think_deep(model, key, frames, report, why, memory='', older=(), skill_context=None):
     """One slow, careful look at the whole situation. Returns the plan dict."""
     tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
-    context = {'goal': objective(report), 'why_stuck': why, 'plans_that_did_not_work': tried,
+    goal = objective(report)
+    context = {'goal': goal, 'why_stuck': why, 'plans_that_did_not_work': tried,
+               'lessons_from_earlier_games': sleep.recall(sleep.rung_of(report), f'{goal} {" ".join(why)}', 10),
                'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
-    content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + json.dumps(context)[:14000]}]
+    skill_instructions = SKILL_PROMPT + json.dumps(skill_context) if skill_context is not None else ''
+    content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + skill_instructions + '\n'
+                + json.dumps(context)[:14000]}]
     for seconds, (mime, pixels) in older:
         content.append({'type': 'text', 'text': f'What you saw {seconds} s ago:'})
         content.append({'type': 'image_url', 'image_url': {
@@ -184,37 +210,39 @@ def think_deep(model, key, frames, report, why, memory='', older=()):
         content.append({'type': 'image_url', 'image_url': {
             'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
     body = {'model': model, 'messages': [{'role': 'user', 'content': content}], 'response_format': {'type': 'json_object'}}
+    offer_skills(body, skill_context)
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = 'medium'
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=180) as response:
-        return json.loads(json.load(response)['choices'][0]['message']['content'])
+    return skill_reply(budget.call(body, key, 180, 'deep')['choices'][0]['message'])
 
 
-def ask(model, key, frames, actions, recent_thoughts, stress=None, memory=''):
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
+        skill_context=None):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if waits:
+        context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
+                    "don't take the wheel to fix a wait unless it has clearly gone on far too long.")
+    if lessons:
+        context += '\nLessons you learned from earlier games (heuristics, not rules):\n' + lessons
     if memory:
         context += '\nWhat you remember (oldest first; "felt" means you bumped into something you could not see):\n' + memory
     if stress:
         context += ('\nStress: %.1f of 1 (%s). The higher it is, the readier you should be to take the wheel '
                     'and try something different.' % (stress[0], ', '.join(stress[1]) or 'calm'))
     context += '\nRecent actions (oldest first; dojo_try is routine bookkeeping):\n' + json.dumps(actions)[:6000]
+    if skill_context is not None:
+        context += '\n' + SKILL_PROMPT + json.dumps(skill_context)
     content = [{'type': 'text', 'text': PROMPT + context}]
     for mime, pixels in frames:
         content.append({'type': 'image_url', 'image_url': {
             'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
-    body = json.dumps({'model': model, 'messages': [{'role': 'user', 'content': content}],
-                       'response_format': {'type': 'json_object'},
-                       # Real time matters more than deep thought here.
-                       **({'reasoning_effort': 'minimal'} if model.startswith('gpt-5') else {})}).encode()
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=body, headers={
-        'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+    body = {'model': model, 'messages': [{'role': 'user', 'content': content}],
+            'response_format': {'type': 'json_object'},
+            **({'reasoning_effort': 'minimal'} if model.startswith('gpt-5') else {})}
+    offer_skills(body, skill_context)
     started = time.monotonic()
-    with urllib.request.urlopen(request, timeout=60) as response:
-        reply = json.load(response)
-    text = reply['choices'][0]['message']['content']
-    return json.loads(text), round(time.monotonic() - started, 1)
+    reply = budget.call(body, key, 60, 'look')
+    return skill_reply(reply['choices'][0]['message']), round(time.monotonic() - started, 1)
 
 
 def main():
@@ -242,7 +270,8 @@ def main():
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
     deep = {'thread': None, 'plan': None, 'at': -1e9}
-    memory = hippocampus.Hippocampus()
+    memory = hippocampus.Hippocampus(report)
+    skills = wheel.SkillMailbox(report)
 
     def speak(line, kinds=frozenset()):
         nonlocal spoke_at, spoke_kinds
@@ -266,19 +295,21 @@ def main():
         rows = cortisol.tail_rows(report / 'actions.jsonl')
         memory.remember(rows, picture, time.time())
         stress, why, mode = cortisol.level(rows, time.time())
+        waits = cortisol.waiting(rows, time.time())
         wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
         if (stress >= cortisol.DEEP_AT and mode == 'settled' and frames and deep['thread'] is None
-                and time.monotonic() - deep['at'] >= args.deep_cooldown):
+                and time.monotonic() - deep['at'] >= args.deep_cooldown and budget.allows('deep')):
             deep['at'] = time.monotonic()
             speak('Okay, stop. Let me actually think.', frozenset({'deep'}))
             snapshot = list(frames)
             recalled, older = memory.recall(time.time()), memory.filmstrip(time.time())
 
-            def ponder(snapshot=snapshot, why=list(why), recalled=recalled, older=older):
+            def ponder(snapshot=snapshot, why=list(why), recalled=recalled, older=older,
+                       skill_context=skills.context() if skills.available else None):
                 try:
-                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why, recalled, older)
+                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why, recalled, older, skill_context)
                 except Exception as error:  # a failed think just means the fast brain carries on
                     print(f'deep think error: {error}', file=sys.stderr, flush=True)
                 deep['thread'] = None
@@ -286,16 +317,18 @@ def main():
             deep['thread'] = threading.Thread(target=ponder, daemon=True)
             deep['thread'].start()
         plan, deep['plan'] = deep['plan'], None
-        if plan and isinstance(plan.get('intent'), str) and plan['intent'].strip():
-            if mode == 'danger':
-                print('    (deep plan dropped: in danger)', flush=True)
-            else:
-                plan['at'] = wheel.now()
-                wheel.append(report / 'avatar-plan.jsonl', plan)
-                wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
-                                                        'stress': stress, 'why': why, **plan})
-                speak(plan.get('line'), frozenset({'deep'}))
-                intent = 'Prefrontal · ' + ' '.join(plan['intent'].split())[:280]
+        if plan and mode != 'danger':
+            skill_requested = skills.apply(plan)
+            plan['at'] = wheel.now()
+            wheel.append(report / 'avatar-plan.jsonl', plan)
+            wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
+                                                    'stress': stress, 'why': why, **plan})
+            speak(plan.get('line'), frozenset({'deep'}))
+            intent = plan.get('intent')
+            raw_fallback = plan.get('take_wheel') is True or not skills.available
+            if (raw_fallback and not skill_requested and not skills.active()
+                    and isinstance(intent, str) and intent.strip()):
+                intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
                 try:
                     outcome = wheel.drive(report, key, args.deep_model, intent, frame, speak,
@@ -305,6 +338,8 @@ def main():
                 print(f'    ← handed back: {outcome}', flush=True)
                 frames.clear()
                 continue
+        elif plan:
+            print('    (deep plan dropped: in danger)', flush=True)
 
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every * (1 - 0.6 * stress)  # stressed: glance more often
@@ -313,17 +348,25 @@ def main():
             last_look = time.monotonic()
             try:
                 verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
-                                       memory.recall(time.time(), lines=10))
+                                       memory.recall(time.time(), lines=10),
+                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
+                                       waits=waits, skill_context=skills.context() if skills.available else None)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(5)
                 continue
+            except budget.OverBudget as error:  # today's money is spent: check back in a minute
+                print(f'watcher paused: {error}', file=sys.stderr, flush=True)
+                time.sleep(60)
+                continue
             except Exception as error:  # keep watching through a bad reply or a network blip
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
+            patient = waits and stress < 0.5  # let a calm, deliberate wait finish
+            skill_requested = mode != 'danger' and not patient and skills.apply(verdict)
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
@@ -334,7 +377,8 @@ def main():
             intent = verdict.get('intent')
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
-                    and not thinking and mode != 'danger'):
+                    and not thinking and not skill_requested and not skills.active() and mode != 'danger'
+                    and not patient and budget.allows('drive')):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:

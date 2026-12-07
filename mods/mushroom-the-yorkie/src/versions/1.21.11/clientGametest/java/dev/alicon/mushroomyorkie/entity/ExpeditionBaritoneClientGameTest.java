@@ -10,6 +10,7 @@ import net.minecraft.world.level.gamerules.GameRules;
 public final class ExpeditionBaritoneClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(client -> ExpeditionSound.install(null));
 		if (!Boolean.getBoolean("mushroom.expedition.baritoneSmoke")) {
 			return;
 		}

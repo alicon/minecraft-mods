@@ -7,6 +7,8 @@ calls hand_back. Each call is appended to actions.jsonl with "by": "watcher".
 """
 import base64
 import json
+
+import budget
 import math
 import threading
 import time
@@ -38,7 +40,9 @@ Walking is muscle memory, not something to think about. To travel anywhere, pick
 once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
 and ledges. Use move only for a small nudge, like a hop or a step back. Spend your thinking on where to go and what to
 do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
-and only then throw the next."""
+and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
+use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
+when a target is blocked."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -72,6 +76,94 @@ def write_json(path, value):
 def append(path, row):
     with open(path, 'a') as out:
         out.write(json.dumps(row) + '\n')
+
+
+def skill_tool(name, description, properties, required):
+    return {'type': 'function', 'function': {'name': name, 'description': description,
+            'parameters': {'type': 'object', 'properties': properties, 'required': required}}}
+
+
+SKILL_TOOLS = [
+    skill_tool('start_skill', 'Request one Rules skill without pausing the controller.',
+               {'name': {'type': 'string', 'enum': [
+                   'go_to', 'eat', 'shoot_at', 'strike', 'flee_to_cover', 'pillar_up', 'bridge_across',
+                   'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water', 'can_reach', 'throw']},
+                'args': {'type': 'object', 'description': (
+                    'x,y,z for go_to, mine_block, mine_vein, and the support for place_water and waterfall. '
+                    'entity_id for shoot_at or strike. can_reach and throw accept entity_id or x,y,z and projectile item ID. '
+                    'height for pillar_up. direction and length for bridge_across. '
+                    'For flee_to_cover give x,y,z or {} to find cover. {} for eat and escape_water.')}},
+               ['name', 'args']),
+    skill_tool('skill_status', 'Check a skill handle from this run.', {'handle': {'type': 'string'}}, ['handle']),
+    skill_tool('cancel_skill', 'Stop a skill at the next action boundary.',
+               {'handle': {'type': 'string'}}, ['handle']),
+]
+SKILL_TOOL_NAMES = {tool['function']['name'] for tool in SKILL_TOOLS}
+
+
+class SkillMailbox:
+    def __init__(self, report):
+        self.root = report / 'skill-api'
+        self.handle = None
+        self.last_result = None
+
+    @property
+    def available(self):
+        return (self.root / 'requests').is_dir()
+
+    def status(self, handle):
+        if not isinstance(handle, str) or len(handle) != 32 or any(c not in '0123456789abcdef' for c in handle):
+            return {'error': 'Invalid skill handle'}
+        try:
+            return json.loads((self.root / 'statuses' / handle).read_text())
+        except FileNotFoundError:
+            try:
+                request = json.loads((self.root / 'requests' / handle).read_text())
+            except FileNotFoundError:
+                return {'error': 'Unknown skill handle'}
+            pending = time.time() - request['at'] / 1000 <= 30 and not (self.root / 'cancels' / handle).exists()
+            state = 'queued' if pending else 'cancelled'
+            return {'handle': handle, 'name': request['name'], 'state': state}
+
+    def context(self):
+        return {'current': self.status(self.handle) if self.handle else None, 'last_reply': self.last_result}
+
+    def active(self):
+        return self.handle and self.status(self.handle).get('state') in ('queued', 'running')
+
+    def call(self, name, args):
+        if name == 'start_skill':
+            if self.active():
+                return {'error': 'A skill is already active', **self.context()}
+            if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
+                return {'error': 'Supply a skill name and arguments'}
+            handle = uuid.uuid4().hex
+            write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000),
+                                                         'name': args['name'], 'args': args['args']})
+            self.handle = handle
+            return {'handle': handle, 'name': args['name'], 'state': 'queued'}
+        handle = args.get('handle')
+        state = self.status(handle)
+        if name == 'cancel_skill' and state.get('state') in ('queued', 'running'):
+            write_json(self.root / 'cancels' / handle, {'at': now()})
+            return {**state, 'state': 'cancelled' if state['state'] == 'queued' else 'running',
+                    'cancel_requested': True}
+        return state
+
+    def apply(self, reply):
+        used = False
+        for tool in reply.pop('_skill_calls', []):
+            name = tool['function']['name']
+            if name not in SKILL_TOOL_NAMES:
+                continue
+            try:
+                args = json.loads(tool['function'].get('arguments') or '{}')
+                if isinstance(args, dict):
+                    self.last_result = self.call(name, args)
+            except (OSError, ValueError) as error:
+                self.last_result = {'error': str(error)[:160]}
+            used = True
+        return used
 
 
 class Bridge:
@@ -116,13 +208,10 @@ def image_part(picture):
 
 
 def chat(model, key, messages, tools, effort='minimal'):
-    body = {'model': model, 'messages': messages, 'tools': tools}
+    body = {'model': model, 'messages': budget.only_latest_screens(messages), 'tools': tools}
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
-    request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.load(response)['choices'][0]['message']
+    return budget.call(body, key, 120, 'drive')['choices'][0]['message']
 
 
 def ask_for_wheel(report, intent):
@@ -203,6 +292,14 @@ def amygdala(player, history, now_s):
     return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
 
 
+def bridge_reflexes(bridge):
+    try:
+        result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+        return result.get('structuredContent') or {}
+    except (OSError, RuntimeError, ValueError):
+        return {}
+
+
 def brainstem(report, finished, actions):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
@@ -211,12 +308,19 @@ def brainstem(report, finished, actions):
         bridge = Bridge(report)
     except Exception:
         return
+    settings = bridge_reflexes(bridge)
+    native_hazards = settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
+    native_pressure = settings.get('nativeAmygdalaReflex') is True
+    if native_hazards and native_pressure:
+        return
     history, blocked = [], 0
     while not finished.wait(0.5):
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
-            reflex = amygdala(player, history, time.monotonic())
+            if player.get('dead'):
+                continue  # no reflexes after death
+            reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
                 result = bridge.call('tools/call', call, timeout=5)
@@ -224,7 +328,8 @@ def brainstem(report, finished, actions):
                                  'reason': f"{kind}: health {player.get('health')} falling fast",
                                  'ok': not result.get('isError')})
                 continue
-            if player.get('inWater') and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW:
+            if (not native_hazards and player.get('inWater')
+                    and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW):
                 here = where(player)
                 if blocked < 2:  # the usual reflex: swim up
                     arguments = {'jump': True, 'forward': True, 'ticks': 10}
@@ -341,6 +446,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
                     felt = efference(args, last_seen, where(result)) if name == 'move' else None
+                    if isinstance(result, dict) and result.get('status') == 'blocked' and result.get('blockedAt'):
+                        blocker = ','.join(map(str, result['blockedAt']))
+                        felt = f'target line hit terrain at {blocker}'
                     last_seen = where(result) or last_seen
                     if felt and isinstance(result, dict):
                         result = {**result, 'felt': felt}

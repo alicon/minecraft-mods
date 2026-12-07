@@ -24,6 +24,7 @@ from results import (LAUNCH_PASS, classify, native_scenario_score, read_log, rec
 
 REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
+QA_BRIGHTNESS_HOOK = Path(__file__).with_name('qa-brightness.init.gradle')
 OBSERVER_HANDOFF = Path('tools/playtest-harness/src/expedition-observer-stop.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
@@ -84,8 +85,16 @@ def yield_to_gate(pool, host):
             raise TimeoutError(f'The {host} gate is first in the benchmark queue') from error
 
 
+def linux_gate_budget(sample, reserved, occupied, settings, gate_priority):
+    scoped = settings.get('gate_admission_when_paused')
+    if gate_priority and scoped and settings.get('reserve_gib', 0) >= 1024:
+        reserved = min(reserved, scoped['active_limit'])
+        settings = {**settings, 'reserve_gib': scoped['reserve_gib']}
+    return launch_budget(sample, reserved, occupied, settings)
+
+
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False,
-                  work_type=None):
+                  work_type=None, gate_priority=False, release_smoke=False):
     role = work_type or 'exploration'
     if role not in WORK:
         raise ValueError('Unknown benchmark work type')
@@ -125,6 +134,7 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
             memory_slots = 0
             remote_slots = set()
             remote_starting = set()
+            serial_smoke = release_smoke and host == 'mac' and config.get('mac_target_active') == 0
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
@@ -143,6 +153,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
                 target = config.get('mac_target_active')
+                if serial_smoke:
+                    target = 1
                 if target is not None:
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
@@ -161,6 +173,9 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 remote_slots = (set(current.get('bench_active_slots', [])) | remote_starting
                                 | set(current.get('bench_listening_slots', [])))
             order = seat_order(pool, host, partition(reserved, allocation), role) if allocation else list(range(reserved))
+            if serial_smoke:
+                # The serial deep-dive dispatcher takes this same seat.
+                order = [0]
             ranked = set(order)
             # Account for Linux leases on other roles too, even if this caller cannot claim them.
             inspect = [*order, *(slot for slot in range(reserved) if slot not in ranked)] if host == 'linux' else order
@@ -185,7 +200,7 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 budget = 0
                 if (acknowledged and live_linux is not None and sampled_slots == reserved
                         and linux_settings == config.get('linux_benchmark')):
-                    budget = min(wanted, launch_budget(live_linux, reserved, occupied, linux_settings))
+                    budget = min(wanted, linux_gate_budget(live_linux, reserved, occupied, linux_settings, gate_priority))
                 for _, handle in claimed[budget:]:
                     handle.close()
                 claimed = claimed[:budget]
@@ -376,6 +391,22 @@ def attach_observer(qa_home, root, revision, launcher_pid, implementer):
     return observer
 
 
+def install_qa_brightness_hook(gradle_home):
+    hook = gradle_home / 'init.d' / QA_BRIGHTNESS_HOOK.name
+    expected = QA_BRIGHTNESS_HOOK.read_bytes()
+    if hook.is_file() and hook.read_bytes() == expected:
+        return
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=hook.parent, delete=False) as output:
+        pending = Path(output.name)
+        try:
+            output.write(expected)
+            output.flush()
+            os.replace(pending, hook)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop, *,
                  observer_thread=None):
     _, seed, fixture = case
@@ -421,6 +452,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
                          or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
+        install_qa_brightness_hook(Path(env['GRADLE_USER_HOME']))
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
                 runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(

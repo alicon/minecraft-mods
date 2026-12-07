@@ -9,6 +9,11 @@ const DRILL_NAMES = {
   survive: "Eat and retreat",
   parkour: "Parkour and agility",
 };
+const START_AXES = {
+  offset: "Start offset", facing: "Facing", time: "Time of day", weather: "Weather",
+  extra_food: "Spare apples", health: "Starting HP", hunger: "Starting food",
+  difficulty: "Difficulty", mob_density: "Nearby monsters", nearby: "Nearby cover",
+};
 
 function heat(t) {
   if (t >= 0.66) return "🔥🔥🔥";
@@ -44,6 +49,41 @@ export function createDojo({ el, api }) {
   let liveRequest;
   let liveRows = [];
   let cameraView;
+  const startFilters = new Map();
+
+  function recentTries(drill) {
+    const rows = drill.recent ?? [];
+    const axes = Object.keys(START_AXES).filter(key => rows.some(row => row.start_conditions?.[key] != null));
+    const list = el("ul", { class: "dojo-tries", "aria-label": "Latest tries" });
+    const axis = el("select", { "aria-label": "Start condition" },
+      el("option", { value: "" }, "All starts"),
+      ...axes.map(key => el("option", { value: key }, START_AXES[key])));
+    const value = el("select", { "aria-label": "Start condition value" });
+    const saved = startFilters.get(drill.drill);
+    axis.value = axes.includes(saved?.axis) ? saved.axis : "";
+    function renderRows() {
+      const selected = rows.filter(row => !axis.value || !value.value
+        || String(row.start_conditions?.[axis.value]) === value.value);
+      list.replaceChildren(...selected.map(row => el("li", {},
+        el("span", { class: "dojo-score" }, String(row.score ?? "–")), " ",
+        outcome(row), " · ", (row.biome ?? "").replace("minecraft:", "").replaceAll("_", " "),
+        row.arm ? el("span", { class: "muted" }, ` · ${row.arm}`) : "")));
+      startFilters.set(drill.drill, { axis: axis.value, value: value.value });
+    }
+    function chooseAxis(previous = "") {
+      const values = [...new Set(rows.map(row => row.start_conditions?.[axis.value])
+        .filter(setting => setting != null).map(String))].sort();
+      value.replaceChildren(el("option", { value: "" }, "Any value"),
+        ...values.map(setting => el("option", { value: setting }, setting)));
+      value.value = values.includes(previous) ? previous : "";
+      value.hidden = !axis.value;
+      renderRows();
+    }
+    axis.addEventListener("change", () => chooseAxis());
+    value.addEventListener("change", renderRows);
+    chooseAxis(saved?.value);
+    return axes.length ? [el("div", { class: "control-row" }, axis, value), list] : [list];
+  }
 
   function renderCurriculum(rows) {
     const groups = Map.groupBy(rows, row => row.group);
@@ -112,10 +152,6 @@ export function createDojo({ el, api }) {
     const best = drill.best_score == null ? "best pending (needs 12 tries)"
       : `best ${drill.best_score} over ${drill.best_samples} tries`;
     const chains = chainRows(drill.chains);
-    const tries = (drill.recent ?? []).map(row => el("li", {},
-      el("span", { class: "dojo-score" }, String(row.score ?? "–")), " ",
-      outcome(row), " · ", (row.biome ?? "").replace("minecraft:", "").replaceAll("_", " "),
-      row.arm ? el("span", { class: "muted" }, ` · ${row.arm}`) : ""));
     const confirm = (drill.confirmations ?? [])[0];
     const clip = drill.clip ? clipPlayer(drill.clip, drill.drill) : "";
     return el("article", { class: "dojo-card" },
@@ -133,7 +169,7 @@ export function createDojo({ el, api }) {
       clip,
       ...(drill.portfolios ?? []).map(portfolioCard),
       chains.length ? el("ol", { class: "dojo-chains", "aria-label": "Annealing chain leaderboard" }, ...chains) : "",
-      el("ul", { class: "dojo-tries", "aria-label": "Latest tries" }, ...tries));
+      ...recentTries(drill));
   }
 
   const players = new Map();
@@ -239,5 +275,5 @@ export function createDojo({ el, api }) {
   }
 
   refresh();
-  return { element, dispose() { closed = true; clearTimeout(timer); stopRemovedPlayers(); } };
+  return { element, dispose() { closed = true; clearTimeout(timer); stopPlayers(); } };
 }

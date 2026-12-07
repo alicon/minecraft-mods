@@ -1,7 +1,9 @@
 from contextlib import ExitStack
+import json
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from audit import SCHEMA, bug_counts, connect, identity, put
 from qa_reports import agent_credit, report_bug, report_fix
@@ -90,7 +92,15 @@ class AgentCreditTest(unittest.TestCase):
 
     def test_creative_cases_are_explicit_and_leave_default_seed_choices_intact(self):
         lane = 'Mac · Java'
-        self.assertEqual(scenario_catalog(lane, 71)['scenario'], 'companion-feed')
+        catalog = scenario_catalog()
+        default_catalog = {**catalog, 'cases': [case for case in catalog['cases'] if case.get('suite') != 'creative']}
+        seeds = range(71, 79)
+        observed = [scenario_catalog(lane, seed) for seed in seeds]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scenarios.json'
+            path.write_text(json.dumps(default_catalog))
+            with patch('scenarios.CATALOG', path):
+                self.assertEqual(observed, [scenario_catalog(lane, seed) for seed in seeds])
         selection = scenario_catalog(lane, 71, 'creative-portal-round-trip')
         self.assertEqual(selection['launch'], 'java:portal')
         storm = scenario_catalog(lane, 71, 'creative-thunderstorm')

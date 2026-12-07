@@ -1,0 +1,131 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { performance } from 'node:perf_hooks';
+import { isBedtime } from './expedition-home.mjs';
+
+const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const NOTICE_MS = 12_000;
+const FOLLOW_STEPS = 8;
+const followPhase = new AsyncLocalStorage();
+const scentTargets = new AsyncLocalStorage();
+
+export const withScentTargets = (targets, run) => scentTargets.run(targets, run);
+
+export const isFollowingScent = () => followPhase.getStore() === true;
+
+function safe(player) {
+  return player?.inWorld && player.onGround && player.position && !player.dead && !player.inWater
+    && !player.onFire && !player.screen && player.health >= 10 && !isBedtime(player)
+    && !player.threats?.some(threat => threat.distance <= 8);
+}
+
+function gap(player, target) {
+  const { x, y, z } = player.position;
+  return Math.hypot(x - target[0], y - target[1], z - target[2]);
+}
+
+export function createScentFollower({ action, advance, followMoving, readNotice, report, now = Date.now }) {
+  let nextSample = -Infinity;
+  let reachedLead;
+  const fresh = notice => {
+    const at = notice?.at ?? notice;
+    return at > 0 && now() - at >= 0 && now() - at <= NOTICE_MS;
+  };
+  const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 24 }))
+    ?.entities?.find(dog => dog.uuid === uuid && dog.health > 8 && dog.sitting === false
+      && dog.sleeping === false && !dog.recentlyHurt && dog.pos?.length === 3 && dog.pos.every(Number.isFinite));
+
+  return async (player, uuid) => {
+    if (!uuid || !safe(player) || now() < nextSample) return player;
+    nextSample = now() + 1_000;
+    const leadNotice = await readNotice();
+    if (!fresh(leadNotice)) {
+      reachedLead = undefined;
+      return player;
+    }
+    const target = leadNotice?.target;
+    const allowed = scentTargets.getStore();
+    if (allowed && !allowed.includes(target)) return player;
+    const lead = await findDog(uuid);
+    if (!lead || gap(player, lead.pos) <= 2.5) return player;
+    // A fresh notice for the same stationary lead must not pull the player back after catching up.
+    if (reachedLead?.uuid === uuid && reachedLead.target === target
+        && Math.hypot(...lead.pos.map((value, axis) => value - reachedLead.pos[axis])) < 2) return player;
+
+    return followPhase.run(true, async () => {
+      const start = performance.now();
+      const visited = [];
+      const rejected = new Set();
+      let current = player;
+      let dog = lead;
+      let steps = 0;
+      let progressBlocks = 0;
+      let reason = 'reassess';
+      report('following_scent', { state: 'started', dog: uuid, target, toward: dog.pos });
+      try {
+        if (followMoving) {
+          let tracked = lead.pos;
+          const followed = await followMoving(uuid, current, async () => {
+            const notice = await readNotice();
+            if (!fresh(notice) || notice?.target !== target) return undefined;
+            const sample = await findDog(uuid);
+            if (!sample) return undefined;
+            tracked = sample.pos;
+            return tracked;
+          }, { linger: 2_000 });
+          current = followed.player ?? current;
+          progressBlocks += followed.progressBlocks ?? 0;
+          if (followed.reason === 'caught up') reachedLead = { uuid, target, pos: tracked };
+          if (!followed.fallback || !safe(current)) {
+            reason = followed.reason ?? 'live follow ended';
+            return current;
+          }
+          dog = await findDog(uuid);
+          if (!dog) {
+            reason = 'Mushroom stopped leading';
+            return current;
+          }
+        }
+        while (steps < FOLLOW_STEPS) {
+          const { x, y, z } = current.position;
+          const separation = gap(current, dog.pos);
+          if (separation <= 2.5) {
+            reason = 'caught up';
+            break;
+          }
+          visited.push([x, y, z].map(Math.floor));
+          await advance(current, dog.pos.map(Math.floor), visited, rejected, {
+            pos: dog.pos, distance: Math.max(4, separation), avoidWaterShortcut: true,
+          }, target);
+          const after = await action('observe');
+          if (after?.position) current = after;
+          if (!safe(after)) {
+            reason = 'unsafe';
+            break;
+          }
+          const gained = separation - gap(after, dog.pos);
+          if (gained <= 0.25) {
+            reason = 'no gain toward Mushroom';
+            break;
+          }
+          steps++;
+          progressBlocks += gained;
+          const currentNotice = await readNotice();
+          if (!fresh(currentNotice) || currentNotice?.target !== target) {
+            reason = 'scent ended';
+            break;
+          }
+          dog = await findDog(uuid);
+          if (!dog) {
+            reason = 'Mushroom stopped leading';
+            break;
+          }
+        }
+        return current;
+      } finally {
+        nextSample = now() + 1_000;
+        report('following_scent', { state: 'finished', dog: uuid, reason, steps, target, progressBlocks,
+          elapsedMs: Math.round(performance.now() - start) });
+      }
+    });
+  };
+}

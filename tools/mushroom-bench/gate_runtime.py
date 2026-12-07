@@ -59,11 +59,15 @@ def prepare_linux_revisions(qa_home, bridge_source, revisions):
                 cached = worker.command('sha256sum', remote).split()[0].decode()
             if cached != digest:
                 raise ValueError(f'Linux archive does not match the pinned source for {revision}')
+            profile = []
+            if manifest.get('baritone'):
+                profile = ['--baritone', manifest['baritone'], '--baritone-sha256', manifest['baritone_sha256']]
             worker.command('/usr/bin/python3', '-B', worker.runner.with_name('linux_prepare.py'), worker.root,
                            '--revision', revision, '--archive', remote, '--archive-sha256', digest,
                            '--bridge', manifest['bridge'], '--bridge-sha256', manifest['bridge_sha256'],
-                           '--node', manifest['node'], '--node-sha256', manifest['node_sha256'], timeout=900)
+                           '--node', manifest['node'], '--node-sha256', manifest['node_sha256'], *profile, timeout=900)
             installed = worker.worker('runtime', revision)
         if (not installed or installed['archive_sha256'] != digest
-                or installed['bridge_sha256'] != manifest['bridge_sha256']):
+                or installed['bridge_sha256'] != manifest['bridge_sha256']
+                or installed.get('baritone_sha256') != manifest.get('baritone_sha256')):
             raise ValueError(f'Linux runtime does not match the pinned inputs for {revision}')

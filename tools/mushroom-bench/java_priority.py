@@ -20,6 +20,7 @@ CHURN_SCALE = 100
 CHURN_WEIGHT = 0.20
 STALENESS_WEIGHT = 0.015
 WEIGHT_FLOOR = 0.13
+MAINTENANCE_SHARE = 0.05
 WEEK = END_ENTRY_SPOT_CHECK_SECONDS
 LANES = {'mac': 'Mac · Java', 'linux': 'Linux · Java', 'windows': 'Windows · Java'}
 NATIVE_RUNNER_PATHS = (
@@ -139,6 +140,10 @@ class Weight:
         return self.consistent == 'pass' and self.stale >= 1
 
 
+def learning_weight(pass_rate):
+    return pass_rate * (1 - pass_rate)
+
+
 def priority(rows, revision, scenario, at, *, minimum=5, diversity=1, inputs=None):
     """Use only unchanged, consistent evidence to retire ordinary coverage."""
     wins, losses = 0.0, 0.0
@@ -161,9 +166,13 @@ def priority(rows, revision, scenario, at, *, minimum=5, diversity=1, inputs=Non
             latest, churn = row.at, lines
     p = (1 + wins) / (2 + wins + losses)
     stale = log1p(max(0, at - latest) / 3600) / log1p(WEEK / 3600) if latest is not None else 0.0
-    info = p * (1 - p)
-    weight = max(WEIGHT_FLOOR, info + CHURN_WEIGHT * min(1, churn / CHURN_SCALE)
-                 + STALENESS_WEIGHT * min(1, stale))
+    # Owner rule: spend runs where the bot wins about half the time (the learning zone). p(1-p) peaks at 50%;
+    # changes and staleness only boost a stage in proportion to how informative it is, and a stage the bot
+    # always wins or always loses keeps only a small maintenance share (MAINTENANCE_SHARE of the peak).
+    info = learning_weight(p)
+    zone = info / 0.25
+    weight = max(MAINTENANCE_SHARE * 0.25, info + zone * (CHURN_WEIGHT * min(1, churn / CHURN_SCALE)
+                                                          + STALENESS_WEIGHT * min(1, stale)))
     consistent = next((outcome for outcome in counts if counts[outcome] >= minimum
                        and len(unchanged[outcome]) >= diversity), None) if len(counts) == 1 else None
     return Weight(weight, p, churn, stale, latest, consistent, len(rows))
