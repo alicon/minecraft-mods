@@ -314,8 +314,18 @@ def main():
     if args.qualify:
         candidate, path = args.qualify
         register(args.qa_home, candidate, Path(path))
-    with release.lock(args.qa_home / 'releases' / f'java-{args.mode}.lock'):
+    queue = args.qa_home / 'releases'
+    with release.lock(queue / f'java-{args.mode}.lock'):
         reconcile(args.qa_home, args.mode)
+    if args.mode == 'promote' and not args.qualify:
+        from main_qualification import qualify_main
+
+        try:
+            with release.lock(queue / 'java-main.lock'):
+                qualify_main(args.qa_home, register)
+        finally:
+            with release.lock(queue / 'java-promote.lock'):
+                reconcile(args.qa_home, 'promote')
 
 
 if __name__ == '__main__':
