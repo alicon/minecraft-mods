@@ -77,6 +77,26 @@ async function watchOneThrownEye(action) {
   return { ...bearing, eye: thrown };
 }
 
+async function catchBreath(action, player, visited = [], rejected = new Set(), patience = 90) {
+  for (let second = 0; second < patience && player?.inWorld && !player.dead
+      && player.dimension === OVERWORLD && player.health < 8; second++) {
+    while (player.health < 14 && second++ < patience) {
+      if (await retreatFromNearbyMob(action, player, visited, rejected).catch(() => false)) {
+        player = await action('observe');
+        continue;
+      }
+      if (player.food < 20) {
+        const meal = spareExpeditionMeal(await action('get_inventory'));
+        if (meal) await eatExpeditionMeal(action, player, meal).catch(() => false);
+      }
+      await setTimeout(1000);
+      player = await action('observe');
+      if (!player?.inWorld || player.dead) return player;
+    }
+  }
+  return player;
+}
+
 export async function scoutByEye(action, uuid, report = async () => {}) {
   const origin = await withCompanion(action, OVERWORLD, uuid);
   const bearing = await watchThrownEye(action);
@@ -88,7 +108,8 @@ export async function scoutByEye(action, uuid, report = async () => {}) {
   const visited = [];
   const rejected = new Set();
   for (let step = 0; step < 16; step++) {
-    const player = await action('observe');
+    // Hurt but alive, a player backs off, eats and lets health come back before walking on (jzgelc).
+    const player = await catchBreath(action, await action('observe'), visited, rejected);
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
     if (advance(player.position) >= 8) {
@@ -140,7 +161,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let previousFooting;
   const repeatedEdges = new Map();
   for (let step = 0; step <= maxSteps; step++) {
-    const player = await action('observe');
+    // Hurt but alive, a player backs off, eats and lets health come back before walking on (jzgelc).
+    const player = await catchBreath(action, await action('observe'), travel.visited, travel.rejected);
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
     if (player.onGround && arrived(player.position)) {
