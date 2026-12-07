@@ -4700,14 +4700,19 @@ function countLedgeRelease(pos) {
 
 export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   let failures = 0;
+  let reached = null;
   for (let step = 0; step < steps && failures < 3; step++) {
     const dog = await findDog();
     const player = await action('observe');
     if (!dog?.pos || !player?.inWorld || player.dead || player.inWater) return null;
     if (dog.distance <= 3 && Math.abs(dog.pos[1] - player.position.y) <= 1) return dog;
-    const here = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+    // Count from the tile just dug into, not the floored position, which can sit a hair short of it.
+    const here = reached ?? [player.position.x, player.position.y, player.position.z].map(Math.floor);
     const [dx, dy, dz] = dog.pos.map((value, axis) => Math.floor(value) - here[axis]);
-    const lean = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    // A blocked step is stepped around on the other axis, as a player would, not retried.
+    const major = Math.abs(dx) >= Math.abs(dz);
+    const useX = failures && (major ? dz : dx) ? !major : major;
+    const lean = useX ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
     const climb = Math.abs(dy) >= 1 ? Math.sign(dy) : 0;
     const next = [here[0] + lean[0], here[1] + climb, here[2] + lean[1]];
     const volume = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
@@ -4721,6 +4726,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     for (const pos of clear) await action('break_block', { pos, maxTicks: pick ? 80 : 30 }).catch(() => null);
     const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
     failures = moved?.arrived ? 0 : failures + 1;
+    reached = moved?.arrived ? next : null;
   }
   const dog = await findDog();
   return dog?.distance <= 3 && Math.abs(dog.pos[1] - (await action('observe'))?.position?.y) <= 1 ? dog : null;
