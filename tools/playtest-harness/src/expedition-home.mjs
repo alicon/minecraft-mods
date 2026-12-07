@@ -947,7 +947,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
   }
-  if (danger.type !== 'minecraft:creeper') return false;
+  // No step away from a creeper that is still far off (mVQxgP froze ~480 times in a dirt hole for a creeper 11-14
+  // blocks away, then lost Mushroom): a player keeps working and only holds still once it is within 7 blocks.
+  if (danger.type !== 'minecraft:creeper' || danger.distance > 7) return false;
   await action('stop');
   await setTimeout(250);
   return true;
