@@ -244,6 +244,8 @@ STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, figh
 
 
 EYE_SPACING = 24
+# Per game, across wheel sessions: each takeover used to get one free throw (SyedXt: 6 Eyes).
+LAST_EYE_THROW = {}
 
 
 def eye_throw_refusal(name, held, here, last_throw):
@@ -406,7 +408,6 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         bridge = Bridge(report)
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
-        last_eye_throw = None
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
         if plan:
@@ -462,9 +463,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     if any(tool in ('use_item', 'throw') for tool in throws):
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
                         held = seen.get('mainHand') if isinstance(seen, dict) else None
-                        refusal = eye_throw_refusal('use_item', held, where(seen), last_eye_throw)
+                        refusal = eye_throw_refusal('use_item', held, where(seen), LAST_EYE_THROW.get(str(report)))
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
-                            last_eye_throw = where(seen)
+                            LAST_EYE_THROW[str(report)] = where(seen)
                     try:
                         if refusal:
                             raise RuntimeError(refusal)
