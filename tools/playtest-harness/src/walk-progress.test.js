@@ -664,3 +664,28 @@ test('#525: a wall with a doorway off to the side is walked around, not dug thro
   // Past the wall via the doorway; the native pathfinder walks the detour.
   assert.ok(walks.at(-1)[0] >= 2, String(walks.at(-1)));
 });
+
+test('a known dead end does not qualify as a new opening during recovery', async () => {
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const cells = [0, 1, 2, 3].map(x => ({ x, y: 21, z: 0, b: 'minecraft:stone_bricks' }));
+  let position = { x: 0.5, y: 22, z: 0.5 };
+  const crossings = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+    if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+      [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') {
+      if (args.maxTicks === 80) crossings.push(args.pos);
+      const [x, y, z] = args.pos;
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    return {};
+  };
+  const deadEnd = [[2, 22, 0], [3, 22, 0]];
+  const rejected = new Set([dryStepKey([0, 22, 0], [1, 22, 0])]);
+  await recoverWalkRoute(action, [[10, 22, 0]], deadEnd, rejected, 'stronghold');
+  assert.deepEqual(crossings, []);
+});
