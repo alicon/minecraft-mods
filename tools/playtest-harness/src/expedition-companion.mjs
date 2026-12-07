@@ -53,7 +53,9 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   if (!attacker) return false;
   // The owner's shield or retreat can keep the route to Mushroom open. Let it
   // finish if a closer archer can punish a chase and the dog can still move away.
-  if (player.health <= 8 && !dog.recentlyHurt && distance(attacker.pos, dog.pos) > 3
+  // Arrows take a player from 12 to dead in seconds (Eba6Rz: 12.8 to dead in 30 s guarding Mushroom in a cave), so the
+  // owner's own retreat wins from 12 health down, not only from 8.
+  if (player.health <= 12 && !dog.recentlyHurt && distance(attacker.pos, dog.pos) > 3
       && threats.some(threat => ARCHER.test(threat.type) && threat.distance <= 12
         && threat.distance < attacker.distance)) return false;
 
