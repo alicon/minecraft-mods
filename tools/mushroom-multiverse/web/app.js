@@ -14,7 +14,7 @@ const views = {
   jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], dojo:["Skill dojo",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
-  scenarios:["Scenarios",""], agents:["Agents",""]
+  scenarios:["Scenarios",""], agents:["Agents",""], rungs:["Expedition rungs",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
@@ -708,8 +708,12 @@ async function render() {
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
       swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform,
         browseBugs:()=>navigate("timeline",{kind:"bugfix"})});
+      content.replaceChildren(swimlanes.element);
+      return;
+    }
+    if (state.view==="rungs"&&!state.q) {
       const board=el("section", {class:"panel",hidden:true});
-      content.replaceChildren(board,swimlanes.element);
+      content.replaceChildren(board);
       api("qa/rungs").then(snapshot=>{
         if (request!==state.request||!snapshot.lanes.length) return;
         const labels={mac:"Mac",linux:"Dad’s Beast · Linux",windows:"Windows"};
