@@ -314,6 +314,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let nextCare = 0;
   let creditedScent = action.scentProgress?.() ?? 0;
   let closest = Infinity;
+  let lastGap = Infinity;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -325,9 +326,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     if (player.gameTime >= nextCare) {
       nextCare = player.gameTime + 240;
-      const dogs = await action('get_entities', { type: DOG, radius: 24 });
+      const dogs = await action('get_entities', { type: DOG, radius: 48 });
       const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      if (!dog || dog.distance > 16) {
+      // Within 12 blocks of the portal stance a player finishes the last steps and lets the dog catch up, instead of
+      // walking 20 blocks back for him (3S3NLc got to 7.5 blocks, turned back for Mushroom at 25, and never returned).
+      if (!dog || dog.distance > (lastGap <= 12 ? 40 : 16)) {
         lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
         continue;
       }
@@ -388,6 +391,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // A player keeps going while each try gets them closer: only tries that set no new best distance spend budget.
     if (goals?.length) {
       const gap = Math.min(...goals.map(goal => Math.hypot(...goal.map((axis, index) => axis - here[index]))));
+      lastGap = gap;
       if (gap < closest - 1) {
         closest = gap;
         spent = Math.min(spent, 75);
