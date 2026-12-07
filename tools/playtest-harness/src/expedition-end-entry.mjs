@@ -301,7 +301,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   const visited = [];
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
-  const dugFrom = new Set();
+  const dugFrom = new Map();
   const droppedFrom = new Set();
   const opened = new Map();
   const checkedChests = new Set();
@@ -547,10 +547,13 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     // Trapped with nothing left to try (XQ9yzS stood 50 s re-surveying one tile): dig to the portal stance,
     // as a player with a pickaxe would. Once per tile, so a dig that gets nowhere falls through to the clock.
-    if (goals?.length && (measured?.trapped || stuckHere) && !dugFrom.has(String(here))) {
-      dugFrom.add(String(here));
+    // Up to three digs per tile, each toward the next-nearest approach (0wfDCh spent its one dig on a stance it could
+    // not reach and then stood 3 minutes beside Mushroom with every other approach untried).
+    const digs = dugFrom.get(String(here)) ?? 0;
+    if (goals?.length && (measured?.trapped || stuckHere) && digs < 3) {
+      dugFrom.set(String(here), digs + 1);
       const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
-        - Math.hypot(...b.map((v, i) => v - here[i])))[0];
+        - Math.hypot(...b.map((v, i) => v - here[i])))[digs % goals.length];
       const toward = async () => {
         const at = (await action('observe'))?.position;
         return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
