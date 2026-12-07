@@ -293,6 +293,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			boolean longApproach = "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PRACTICE"));
 			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false, longApproach);
 			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			// A player going down into a stronghold brings light (#584).
+			owner.getInventory().add(new ItemStack(Items.TORCH, 16));
 			return new Fixture(camp, approach.dogId(), approach.runtimeId());
 		}
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
