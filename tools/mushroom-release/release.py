@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import recorded_java_pin, require_benchmark_pass
 from linux_benchmark import LinuxBenchmark
-from java_policy import qualified, verify_walker_content
+from java_policy import qualified, verify_java_content
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
@@ -281,7 +282,6 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                              forward['candidate'], text=True).splitlines()[0]
                 if git('rev-parse', f"{candidate['revision']}^{{tree}}", text=True).strip() != merged:
                     raise ValueError('The release source must contain the exact change from the measured PASS')
-            require_main_ancestry(candidate['revision'])
             authority = {'qualified_release': {**witness, 'base': base, 'stages': qualification['stages']}}
             if forward:
                 authority['qualified_release']['forwarded_gate'] = forward
@@ -290,14 +290,13 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
         else:
             if not owner_cutover.strip():
                 raise ValueError('An owner cutover requires a reason.')
-            require_main_ancestry(candidate['revision'])
             authority = {'owner_cutover': {'reason': owner_cutover.strip(), 'base': base}}
+        require_main_ancestry(candidate['revision'])
         gate_receipt = authority.get('benchmark_gate', {})
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
-        if not forward:
-            verify_walker_content(archive)
+        verify_java_content(archive)
         walking_profile = {}
         selected_digest = sha(baritone_jar) if (owner_cutover or qualification) and baritone_jar else None
         if qualification and selected_digest != qualification['baritone_sha256']:
@@ -360,6 +359,7 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             expected_bridge = (qualification['bridge_sha256'] if qualification else
                                request.get('bridge_sha256') if owner_cutover else gate_receipt['bridge_sha256'])
             if (not runtime or runtime['bridge_sha256'] != expected_bridge
+                    or runtime.get('archive_sha256') != candidate['sha256']
                     or request.get('revision') != candidate['revision']
                     or request.get('runtime_sha256') != runtime['runtime_sha256']):
                 raise RuntimeError('The live Linux runtime does not match its exact native canary and tested bridge.')
@@ -397,12 +397,15 @@ def stage_candidate(candidate, work, qa_home, production):
     if base and subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', base, revision],
                                check=False).returncode:
         raise RuntimeError('Bring the current production revision into the candidate and submit the new commit.')
+    packaged = git('archive', '--format=zip', revision)
+    if candidate['target'] in ('mac-java', 'linux-java'):
+        verify_java_content(BytesIO(packaged))
     source = work / 'source'
     if source.exists():
         shutil.rmtree(source)
     source.mkdir()
     archive = work / f'expedition-{revision[:8]}.zip'
-    atomic(archive, git('archive', '--format=zip', revision))
+    atomic(archive, packaged)
     with zipfile.ZipFile(archive) as zipped:
         zipped.extractall(source)
     candidate['based_on'] = base

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from fixtures import cases, read_json, sha256, unpack
-from forward_pass import ForwardCheckFailed, promote as promote_forward, promotion_matches
+from forward_pass import ForwardCheckFailed, land_on_main, promote as promote_forward, promotion_matches
 from kb import KNOWLEDGE_DATABASE, writer
 from linux_worker import launch_linux_trial
 from worker import admit_workers, clean_source_build, launch_trial, snapshot
@@ -189,6 +189,7 @@ def deploy(home, repo, directory, row, definitions):
         else:
             report = linux_canary(home, revision, gate)
             profile_args = []
+        land_on_main(home, repo, row, live, revision)
         coordinate(f'promote-{lane}-java', release_id, '--native-report', str(report), *profile_args)
         pin = read_json(release)
         if pin.get('revision') != revision or pin.get('benchmark_gate') != gate:

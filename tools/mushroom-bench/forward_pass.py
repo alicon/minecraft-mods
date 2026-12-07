@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -169,6 +170,16 @@ def promote(home, repo, directory, row, gate, definitions, live):
     if (git(repo, 'rev-parse', f'{revision}^{{tree}}'), git(repo, 'rev-parse', f'{revision}^')) != (tree, live):
         raise ValueError('Saved forward port differs from the measured change and current pin')
 
+    release_dir = Path(__file__).resolve().parents[1] / 'mushroom-release'
+    sys.path.insert(0, str(release_dir))
+    from java_autopilot import promote as install, production_path, release
+
+    archive = subprocess.check_output(['git', 'archive', '--format=zip', revision], cwd=repo)
+    try:
+        release.verify_java_content(BytesIO(archive))
+    except RuntimeError as error:
+        raise ForwardCheckFailed(str(error)) from error
+
     profile = installed_walk_profile(home, lane)
     walking = gate.get('baritone_sha256') or {}
     digest = walking.get('candidate') if walking.get('base') != walking.get('candidate') else profile.get('baritone_sha256')
@@ -204,10 +215,6 @@ def promote(home, repo, directory, row, gate, definitions, live):
     if production_pin(home, lane) != live:
         raise ProductionMoved('The live pin advanced during the forward release checks')
     land_on_main(home, repo, row, live, revision)
-    release_dir = Path(__file__).resolve().parents[1] / 'mushroom-release'
-    sys.path.insert(0, str(release_dir))
-    from java_autopilot import promote as install, production_path, release
-
     command = [sys.executable, str(release_dir / 'release.py'), '--qa-home', str(home)]
     release_id = subprocess.check_output(
         [*command, 'submit', f'{lane}-java', revision, '--owner', '#290 autonomous selection',
