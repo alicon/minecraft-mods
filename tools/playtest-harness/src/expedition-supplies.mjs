@@ -819,7 +819,7 @@ try {
     companion = campaign.dog;
     if (rung === 'locate-stronghold') {
       await narrate('Objective', 'Follow Eye of Ender bearings to the stronghold with Mushroom.');
-      await navigateToStronghold(action, companion);
+      await navigateToStronghold(action, companion, undefined, { strongholdFound: () => mushroomStrongholdFind(companion) });
     } else {
       await narrate('Objective', 'Reach dry footing beside the generated End portal room.');
       await findStrongholdPortalRoom(action, companion);
@@ -2856,12 +2856,22 @@ async function earnEyes(uuid, total) {
   assert.ok(enderEyeCount(await action('get_inventory')) >= total, 'The player did not craft enough Eyes of Ender');
 }
 
+// Where Mushroom stands, if he announced a stronghold below him in the last ten minutes and is still near us.
+async function mushroomStrongholdFind(uuid) {
+  const [at, target] = (await readNotice('scent-arrived-notice')).split('\n');
+  if (target !== 'structure.mushroom_yorkie.stronghold' || !(Date.now() - Number(at) <= 600_000)) return undefined;
+  const dog = (await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 48 }))?.entities
+    ?.find(entity => entity.uuid === uuid && entity.health > 0);
+  return dog?.pos;
+}
+
 async function followEyes(uuid) {
   return navigateToStronghold(action, uuid, async (kind, observation) => {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: `stronghold_${kind}`, observation }));
     if (kind === 'fix') await narrate('Decision',
       `The bearings cross near ${Math.round(observation.x)}, ${Math.round(observation.z)}. Walking there with Mushroom.`);
-  });
+    if (kind === 'dog_find') await narrate('Decision', 'Mushroom found the stronghold below him. Going to him.');
+  }, { strongholdFound: () => mushroomStrongholdFind(uuid) });
 }
 
 async function bringBlazeRods(uuid, exit, neededPowder) {
