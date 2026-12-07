@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
-import { hasCompanionWalkRoute } from './expedition-companion-tether.mjs';
+import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
@@ -4237,6 +4237,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const shoreWaits = [];
   let triedBankShoulder = false;
   let causewaySteps = 0;
+  let dugTowardDog = 0;
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -4285,6 +4286,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
       && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target));
     if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) return dog;
+    // Mushroom is a few blocks away but walled off (a stronghold cell, a pit): open the way to him like a player would.
+    if (close && confirmWalkable && !swimmingDuringRegroup && dugTowardDog < 8 && safeCompanionWait(player)) {
+      dugTowardDog++;
+      if (await recoverWalkRoute(action, standingTile(dog.pos), visited, rejected, 'elevation')) continue;
+    }
     if (close && nearbyFooting === false && await closeEnoughToRelease(dog, player) && await waitForForagingCompanion(action, player, dog, 6,
       { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
       const pose = confirmWalkable ? await action('observe') : player;
