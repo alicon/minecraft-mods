@@ -40,7 +40,10 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   // The bridge's hostile flag includes unprovoked zombified piglins.
   const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
   let threats = snapshot.entities.filter(threatensDog);
-  const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper'
+  // A creeper more than 3 blocks below both of us is on a lower floor and cannot reach (futlU8 froze 8 minutes on a
+  // ravine ledge over two creepers 6 blocks down).
+  const below = entity => entity.pos[1] < Math.min(player.position?.y ?? Infinity, dog.pos[1]) - 3;
+  const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper' && !below(entity)
     && (entity.distance <= CREEPER_DANGER || distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
     .sort((a, b) => a.distance - b.distance);
   for (const creeper of nearbyCreepers) {
