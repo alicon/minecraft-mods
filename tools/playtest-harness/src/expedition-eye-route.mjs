@@ -37,7 +37,20 @@ export function intersectEyeBearings(first, second) {
   return { x: first.origin.x + a.x * alongFirst, z: first.origin.z + a.z * alongFirst };
 }
 
-async function watchThrownEye(action) {
+// Lost sight of the Eye (a stalled frame, a canopy)? A player just throws another one.
+async function watchThrownEye(action, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await watchOneThrownEye(action);
+    } catch (error) {
+      if (attempt >= tries || !/usable horizontal bearing/.test(error?.message)) throw error;
+      const stock = await action('get_inventory');
+      if (!stock?.slots?.some(stack => stack.id === EYE && stack.count > 2)) throw error;
+    }
+  }
+}
+
+async function watchOneThrownEye(action) {
   const args = { type: FLYING_EYE, radius: 28, max: 16 };
   const present = new Set((await action('get_entities', args))?.entities.map(eye => eye.uuid));
   await hold(action, EYE);
