@@ -38,7 +38,7 @@ export function intersectEyeBearings(first, second) {
 }
 
 // Lost sight of the Eye (a stalled frame, a canopy)? A player just throws another one.
-async function watchThrownEye(action, tries = 3) {
+export async function watchThrownEye(action, tries = 3) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await watchOneThrownEye(action);

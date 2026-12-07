@@ -8,6 +8,7 @@ import {
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
+import { watchThrownEye } from './expedition-eye-route.mjs';
 import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
@@ -294,6 +295,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
+  let insideThrows = 0;
   const visited = [];
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
@@ -394,6 +396,20 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     if (frame && !scoutFrame) {
       scoutFrame = [frame.x, frame.y, frame.z];
       scoutTarget = undefined;
+    }
+    // Lost in the corridors with no portal room in sight (dGCCfg wandered 12 minutes holding 12 Eyes): a player
+    // throws an Eye, which flies toward the portal room, and heads that way. At most twice per stronghold.
+    if (!goals && spent > 0 && spent % 40 === 0 && insideThrows < 2) {
+      insideThrows++;
+      const eye = await watchThrownEye(action).catch(() => null);
+      if (eye?.bearing ?? eye) {
+        const bearing = eye.bearing ?? eye;
+        if (Number.isFinite(bearing.x) && Number.isFinite(bearing.z)) {
+          surfaceFix = [here[0] + bearing.x * 48, here[1], here[2] + bearing.z * 48];
+          tried.clear();
+          scoutTarget = undefined;
+        }
+      }
     }
     const scout = goals || room.stats?.unloadedChunks ? undefined
       : planStrongholdScout(room.cells, here, visited, rejected, tried, scoutTarget, { frame: scoutFrame, surfaceFix });
