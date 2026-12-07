@@ -11,35 +11,41 @@ OUTCOMES = {'pass', 'fail-bot', 'fail-mushroom', 'timeout'}
 PAIR_COUNT = 8
 
 HARNESS = 'tools/playtest-harness/src/'
-WALKER_CONTENT = {
-    'expedition-home.mjs': {
+JAVA_CONTENT = {
+    HARNESS + 'expedition-home.mjs': {
         '#521 aligned drop': b'if (alignedStair && rise <= -3) levels.push(-3)',
-        '#523 infested blocks': b'(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks',
+        '#523 infested recovery terrain': (
+            b'nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|'
+            b'infested_(?:stone|cobblestone|deepslate)'),
+        'ec8d0ab0 recovery scope': b'withWalkRecovery(() => cutOrTraverseWalkRoute(...args))',
         '#524 diagonal descent': b'rise <= -2 && across(center) >= 3',
         '#525/#528 reachable openings': b"action: 'walk_opening'",
         '#529 route chest logic': b'function lootRouteChest(',
         '#539 diagonal ascent': b'const ascend = masonry && rise >= 2',
     },
-    'expedition-end-entry.mjs': {
+    HARNESS + 'expedition-end-entry.mjs': {
         '#529 stronghold chest call': b'await lootRouteChest(action, player, room.cells',
         '#532 progress budget': b'spent = Math.min(spent, 75)',
     },
-    'expedition-supplies.mjs': {
+    HARNESS + 'expedition-supplies.mjs': {
         '#517 compact survey logging': b'recordSurveys(',
+        'ec8d0ab0 defer scent during recovery': b'!practicingCampRecall && !duringWalkRecovery()',
+    },
+    'mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSound.java': {
+        '721756ec mute volume record': b'"Expedition test-game master volume: " + volume.get()',
     },
 }
 
 
-def verify_walker_content(archive):
+def verify_java_content(archive):
     missing = []
     with ZipFile(archive) as bundle:
         paths = set(bundle.namelist())
-        for name, features in WALKER_CONTENT.items():
-            filename = HARNESS + name
+        for filename, features in JAVA_CONTENT.items():
             code = bundle.read(filename) if filename in paths else b''
             missing.extend(label for label, fragment in features.items() if fragment not in code)
     if missing:
-        raise RuntimeError('Java release archive is missing accepted walker fixes: ' + ', '.join(missing))
+        raise RuntimeError('Java release archive is missing accepted fixes: ' + ', '.join(missing))
 
 
 def digest(value):
