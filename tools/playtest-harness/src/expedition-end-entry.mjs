@@ -296,6 +296,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   const visited = [];
   const rejectedWalls = new Set();
+  const retriedTiles = new Set();
   const opened = new Map();
   const checkedChests = new Set();
   let previousRoom;
@@ -508,6 +509,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
       if (moved) continue;
+      // Steps rejected earlier (often while Mushroom pulled us back) can be fine now: once per spot, forget them and retry.
+      if (!retriedTiles.has(String(here)) && rejected.size) {
+        retriedTiles.add(String(here));
+        rejected.clear();
+        continue;
+      }
     }
     // Failed recovery leaves the same room view. Successful moves and cuts
     // continue immediately so the next stair can use the new footing.
