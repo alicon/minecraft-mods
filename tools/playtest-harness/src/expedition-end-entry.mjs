@@ -296,6 +296,8 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   let insideThrows = 0;
+  let sameTile = 0;
+  let lastTile;
   const visited = [];
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
@@ -342,6 +344,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
     }
     const here = strongholdFeet(player);
+    // Twenty passes on one tile is stuck, whatever each recovery reports (EuTUl8 stood 3.5 minutes on one tile while
+    // recoveries kept claiming success): skip them and go to the last resorts below.
+    sameTile = String(here) === String(lastTile) ? sameTile + 1 : 0;
+    lastTile = here;
+    const stuckHere = sameTile >= 20;
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const loot = await lootRouteChest(action, player, room.cells, checkedChests, 'stronghold');
@@ -404,7 +411,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     // Lost in the corridors with no portal room in sight (dGCCfg wandered 12 minutes holding 12 Eyes): a player
     // throws an Eye, which flies toward the portal room, and heads that way. At most twice per stronghold.
-    if (!goals && spent > 0 && spent % 40 === 0 && insideThrows < 2) {
+    if (!goals && ((spent > 0 && spent % 40 === 0) || sameTile === 20) && insideThrows < 2) {
       insideThrows++;
       const eye = await watchThrownEye(action).catch(() => null);
       if (eye?.bearing ?? eye) {
@@ -525,12 +532,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     if (goals && (needsRecovery || recovering)) {
       // Continue a verified recovery while each cut or passage still advances it.
       recovering = await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
-      if (recovering) continue;
+      if (recovering && !stuckHere) continue;
     }
     if (goals) {
       const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
-      if (moved) continue;
+      if (moved && !stuckHere) continue;
       // Steps rejected earlier (often while Mushroom pulled us back) can be fine now: once per spot, forget them and retry.
       if (!retriedTiles.has(String(here)) && rejected.size) {
         retriedTiles.add(String(here));
@@ -540,7 +547,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     // Trapped with nothing left to try (XQ9yzS stood 50 s re-surveying one tile): dig to the portal stance,
     // as a player with a pickaxe would. Once per tile, so a dig that gets nowhere falls through to the clock.
-    if (goals?.length && measured?.trapped && !dugFrom.has(String(here))) {
+    if (goals?.length && (measured?.trapped || stuckHere) && !dugFrom.has(String(here))) {
       dugFrom.add(String(here));
       const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
         - Math.hypot(...b.map((v, i) => v - here[i])))[0];
@@ -553,7 +560,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // Still trapped above the portal (6M9Qoj: the room lay past a 4+ block ledge, the one dig hit infested bricks,
     // and the player stood 3 minutes in the dark): at good health a player hops down onto solid ground up to 6 blocks
     // below, toward the goal. Once per tile.
-    if (goals?.length && measured?.trapped && player.health >= 16 && !droppedFrom.has(String(here))) {
+    if (goals?.length && (measured?.trapped || stuckHere) && player.health >= 16 && !droppedFrom.has(String(here))) {
       droppedFrom.add(String(here));
       const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
         - Math.hypot(...b.map((v, i) => v - here[i])))[0];
