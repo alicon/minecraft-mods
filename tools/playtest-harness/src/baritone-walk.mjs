@@ -145,6 +145,12 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
       // Cancellation is also required if the start request reached the bridge but its response was lost.
       const stopped = await bridge('/follow_stop', {}).catch(() => null);
       status = stopped ?? status;
+      // Baritone drops the goal on its next client tick: give the cancel a moment to land before judging it.
+      for (let wait = 0; wait < 10 && status && (status.inputsHeld || status.state === 'pathing'); wait++) {
+        await sleep(100);
+        status = await bridge('/path_status', {}).catch(() => null) ?? status;
+        if (status.state === 'pathing' && wait === 4) status = await bridge('/follow_stop', {}).catch(() => null) ?? status;
+      }
     }
     if (status) assert.ok(!status.inputsHeld && status.state !== 'pathing', 'Baritone still owns follow movement');
     record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks, closestGap, widestGap });
