@@ -6,6 +6,7 @@ import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   joinCompanionOnForagingFooting, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
   WOOD_LOGS,
+  swimToDryGround,
 } from './expedition-home.mjs';
 import { dryStepKey } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -108,7 +109,9 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     }
     if (step === maxSteps) break;
     if (!player.onGround) {
-      await setTimeout(150);
+      // Standing in a river is not falling: a player swims to the bank toward the goal, then walks on.
+      if (player.inWater) await swimToDryGround(action, player, false, [target.x, player.position.y, target.z]);
+      else await setTimeout(150);
       continue;
     }
     if (await travel.protectCompanion?.(player)) continue;
