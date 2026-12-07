@@ -145,3 +145,12 @@ class BrainstemTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EyeThrowSpacingTest(unittest.TestCase):
+    def test_second_eye_close_by_is_refused(self):
+        eye = {'id': 'minecraft:ender_eye', 'count': 9}
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (0, 64, 0), None))
+        self.assertIn('Refused', wheel.eye_throw_refusal('use_item', eye, (5, 64, 3), (0, 64, 0)))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (30, 64, 0), (0, 64, 0)))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', {'id': 'minecraft:bow'}, (1, 64, 0), (0, 64, 0)))

@@ -243,6 +243,22 @@ FAST_WINDOW = 3
 STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, fights back; below it, runs
 
 
+EYE_SPACING = 24
+
+
+def eye_throw_refusal(name, held, here, last_throw):
+    """Eyes of Ender are the run's win condition: one throw, then travel well along it before the next."""
+    if name not in ('use_item', 'throw') or not isinstance(held, dict) or held.get('id') != 'minecraft:ender_eye':
+        return None
+    if last_throw is None or here is None:
+        return None
+    moved = ((here[0] - last_throw[0]) ** 2 + (here[2] - last_throw[2]) ** 2) ** 0.5
+    if moved >= EYE_SPACING:
+        return None
+    return (f'Refused: you threw an Eye of Ender only {moved:.0f} blocks from here. Follow its bearing with go_to at '
+            f'least {EYE_SPACING} blocks before throwing another, or hand_back and let the autopilot track Eyes.')
+
+
 def where(observation):
     """The player's position in a bridge observation, or None."""
     if not isinstance(observation, dict):
@@ -390,6 +406,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         bridge = Bridge(report)
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
+        last_eye_throw = None
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
         if plan:
@@ -439,7 +456,18 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             else:
                                 kept.append({**step, 'tool': tool})
                         args = {**args, 'steps': kept}
+                    steps = args.get('steps') if name == 'batch' and isinstance(args.get('steps'), list) else None
+                    throws = [name] if steps is None else [step.get('tool') for step in steps]
+                    refusal = None
+                    if any(tool in ('use_item', 'throw') for tool in throws):
+                        seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
+                        held = seen.get('mainHand') if isinstance(seen, dict) else None
+                        refusal = eye_throw_refusal('use_item', held, where(seen), last_eye_throw)
+                        if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
+                            last_eye_throw = where(seen)
                     try:
+                        if refusal:
+                            raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
