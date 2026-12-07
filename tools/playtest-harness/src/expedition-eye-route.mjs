@@ -724,8 +724,12 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
           along = (await action('observe'))?.position ?? along;
         }
       }
-      assert.ok(along && horizontalDistance(along, first.origin) >= 8,
-        'Could not form a dry baseline for a second Eye of Ender bearing');
+      // Stuck this time (PEi1mD: a riverbank cliff, every way a drop): keep the bearing and try the next,
+      // wider baseline instead of quitting on the first sight.
+      if (!along || horizontalDistance(along, first.origin) < 8) {
+        assert.ok(sight < 3, 'Could not form a dry baseline for a second Eye of Ender bearing');
+        continue;
+      }
       await withCompanion(action, OVERWORLD, uuid);
       first = { origin: along, bearing: await watchThrownEye(action) };
       continue;
