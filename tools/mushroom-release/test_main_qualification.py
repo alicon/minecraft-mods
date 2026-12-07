@@ -52,9 +52,9 @@ class MainQualificationTest(unittest.TestCase):
                   patch.object(main, 'qualify_native', side_effect=[{'revision': revision}, ForwardCheckFailed('failed')]) as smoke):
                 main.qualify_main(home, register, revision=revision)
                 main.qualify_main(home, register, revision=revision)
-                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['mac', 'linux'])
-                self.assertTrue((queue / f'mac-java-{revision}/qualification.json').is_file())
-                self.assertFalse((queue / f'linux-java-{revision}/qualification.json').exists())
+                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac'])
+                self.assertTrue((queue / f'linux-java-{revision}/qualification.json').is_file())
+                self.assertFalse((queue / f'mac-java-{revision}/qualification.json').exists())
 
     def test_known_pass_must_come_from_the_public_smoke_pool(self):
         with TemporaryDirectory() as scratch:

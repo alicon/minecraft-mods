@@ -147,7 +147,7 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
             'baritone_sha256': {'candidate': baritone}}
     with native_slot(home, lane):
         report = exact_java_canary(home, directory / 'run', lane, revision, gate, definition,
-                                   jar, case=case, release_smoke=True, slot_wait=180)
+                                   jar, case=case, release_smoke=True, slot_wait=900)  # a deep-dive trial holds the Mac seat up to ~15 min
     log = report / 'playtest.log'
     text = log.read_text(errors='replace')
     marker = next((marker for marker in definition['pass']['log_markers'] if marker in text), None)
@@ -170,7 +170,8 @@ def qualify_main(home, register, *, revision=None):
     if application_paused(home):
         return
     revision = revision or main_tip()
-    lanes = ('mac', 'linux')
+    # Linux first: the Mac smoke may wait a whole deep-dive trial for its seat.
+    lanes = ('linux', 'mac')
     production = {lane: release.load(queue / f'production-{lane}-java.json', {}) for lane in lanes}
     if all(production[lane].get('revision') == revision for lane in lanes):
         return
