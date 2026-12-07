@@ -54,6 +54,13 @@ class FollowLivePinTest(unittest.TestCase):
             self.assertFalse(java_autopilot.follow_live_pin(self.home))
         self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
 
+    def test_never_moves_back_to_an_older_pin(self):
+        git(self.repo, 'checkout', '-q', '--detach', self.second)
+        self.pin(self.first, self.first)
+        with patch.object(release, 'REPO', self.repo):
+            self.assertFalse(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.second)
+
 
 if __name__ == '__main__':
     unittest.main()

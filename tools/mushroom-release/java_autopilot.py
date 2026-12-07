@@ -316,6 +316,9 @@ def follow_live_pin(home):
         return False
     if run('cat-file', '-e', f'{revision}^{{commit}}').returncode:
         run('fetch', '-q', 'origin')
+    # Forward only: a pin that predates this checkout would drop the code that moves it.
+    if run('merge-base', '--is-ancestor', 'HEAD', revision).returncode:
+        return False
     if run('checkout', '-q', '--detach', revision).returncode:
         return False
     print(f'release-autopilot source now follows the live pin {revision[:12]}', flush=True)
