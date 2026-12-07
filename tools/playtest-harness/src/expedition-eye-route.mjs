@@ -612,7 +612,16 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
       16 + baseline, travel);
       if (origin) break;
     }
-    assert.ok(origin, 'Could not form a dry baseline for a second Eye of Ender bearing');
+    if (!origin) {
+      // No dry ground to the side: do what a player does and follow the eye, then throw again further on.
+      const advance = 48 + sight * 32;
+      const ahead = { x: first.origin.x + first.bearing.x * advance, z: first.origin.z + first.bearing.z * advance };
+      const along = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 24 + sight * 20, travel);
+      assert.ok(along, 'Could not form a dry baseline for a second Eye of Ender bearing');
+      await withCompanion(action, OVERWORLD, uuid);
+      first = { origin: along, bearing: await watchThrownEye(action) };
+      continue;
+    }
     await withCompanion(action, OVERWORLD, uuid);
     const second = { origin, bearing: await watchThrownEye(action) };
     await report('bearing', second);
