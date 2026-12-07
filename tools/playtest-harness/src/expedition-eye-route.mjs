@@ -221,9 +221,15 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
         if (await feedAdoptedDog(action, travel.uuid, feet(player), 24).catch(() => false)) travel.feedFailures = 0;
         else {
           travel.feedFailures = (travel.feedFailures ?? 0) + 1;
-          assert.ok(travel.feedFailures < 3, 'Could not feed Mushroom on the route');
           travel.nextCareCheck = player.gameTime + 40;
           await retreatFromNearbyMob(action, await action('observe'), travel.visited, travel.rejected).catch(() => false);
+          // A hurt dog that keeps dodging the food (cAAFtZ: 2.7 HP, zigzagging away from zombies in a night jungle)
+          // is not a reason to give up the expedition. Go to him, then try again; only the run clock stops us.
+          if (travel.feedFailures >= 3) {
+            travel.feedFailures = 0;
+            const together = await regroupExpeditionCompanion(action, travel.uuid, travel.lastDog).catch(() => undefined);
+            if (together?.pos) travel.lastDog = together.pos;
+          }
         }
         continue;
       }
