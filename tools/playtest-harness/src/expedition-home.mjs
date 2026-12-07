@@ -228,7 +228,13 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     slot = inventory.selectedSlot;
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
-  const selected = await action('select_slot', { slot });
+  let selected = await action('select_slot', { slot });
+  // A hotbar pick can report before the hand updates (dgApyn died on an undefined hand while reaching for a torch):
+  // look again once before deciding the item is not there.
+  if (selected?.mainHand?.id !== item) {
+    await setTimeout(100);
+    selected = await action('select_slot', { slot });
+  }
   if (selected?.mainHand?.id !== item && allowConsumed && !count(await action('get_inventory'), item)) return false;
   assert.equal(selected?.mainHand?.id, item);
   return true;
