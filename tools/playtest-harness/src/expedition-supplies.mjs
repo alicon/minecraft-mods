@@ -337,8 +337,11 @@ async function lightAtWaypoint() {
   if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
 
   const player = await playerAction('observe');
-  if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
-      || ['x', 'y', 'z'].some(axis => Math.floor(player.position[axis]) !== sample[axis])) return;
+  // A player lights a dark tunnel while walking it: near the sampled spot is enough, and a silverfish
+  // down the hall is no reason to stay in the dark. Only a close threat waits.
+  const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
+  const calm = { ...player, threats: player.threats?.filter(threat => threat.distance <= 6) };
+  if (!safeToLightShelter(calm, true) || player.dimension !== sample.dimension || !nearSample) return;
   const stock = await playerAction('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
   try {
