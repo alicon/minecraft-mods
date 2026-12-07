@@ -337,7 +337,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                     atomic(installed_bridge, native_bridge_jar.read_bytes())
                 if sha(installed_bridge) != bridge:
                     raise RuntimeError('The installed bridge differs from the native canary artifact.')
-                walking_profile['bridge_sha256'] = bridge
+                if walking_profile:
+                    walking_profile['bridge_sha256'] = bridge
                 evidence['bridge_sha256'] = bridge
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:

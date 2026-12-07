@@ -103,7 +103,10 @@ def private_roster(home, lane, version=None, manifest='roster.json'):
 
 def needs_private_recheck(home, row):
     path = home / 'bench' / 'gates' / f'{row["candidate"]}.json'
-    gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
+    try:
+        gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
+    except FileNotFoundError:
+        return True
     prepared = gate.get('prepared_ladder') or {}
     roster = private_roster(home, row['lane'], prepared.get('version'), prepared.get('manifest', 'roster.json'))
     return (not roster.is_file() or gate.get('held_out', {}).get('verdict') != 'PASS'

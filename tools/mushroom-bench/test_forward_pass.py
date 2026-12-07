@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from forward_pass import ForwardConflict, gate_digest, git, merge_tree, promote, promotion_matches
+from forward_pass import ForwardConflict, gate_digest, git, land_on_main, merge_tree, promote, promotion_matches
 
 
 class ForwardPassTest(unittest.TestCase):
@@ -33,6 +33,20 @@ class ForwardPassTest(unittest.TestCase):
         self.assertEqual(git(self.repo, 'show', f'{revision}:walker'), 'measured approach')
         self.assertEqual(git(self.repo, 'show', f'{revision}:other'), 'owner release')
         self.assertEqual(git(self.repo, 'rev-parse', f'{revision}^'), self.live)
+
+    def test_landing_preserves_the_exact_checked_commit_and_newer_main(self):
+        with TemporaryDirectory() as origin:
+            git(self.repo, 'init', '--bare', '--quiet', origin)
+            git(self.repo, 'remote', 'add', 'origin', origin)
+            git(self.repo, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+            (self.repo / 'main-only').write_text('later main change\n')
+            main = self.commit('main advanced independently')
+            git(self.repo, 'push', 'origin', f'{main}:refs/heads/main')
+            tree = merge_tree(self.repo, self.live, self.candidate, base=self.base)
+            checked = git(self.repo, 'commit-tree', tree, '-p', self.live, '-m', 'checked forward port')
+            land_on_main(self.repo, self.repo, {'issue': 301}, self.live, checked)
+            self.assertEqual(git(self.repo, 'show', 'origin/main:main-only'), 'later main change')
+            self.assertEqual(git(self.repo, 'rev-parse', 'origin/main^2'), checked)
 
     def test_conflict_opens_review_without_building_or_pinning(self):
         (self.repo / 'walker').write_text('a different released approach\n')
