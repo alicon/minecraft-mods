@@ -16,6 +16,7 @@ from threading import Event
 
 import release
 from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
+from main_qualification import application_paused, qualify_main
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
@@ -270,7 +271,8 @@ def reconcile(home, mode):
             if not evidence or candidate['status'] in ('canceled', 'blocked', 'rolled-back'):
                 continue
             try:
-                if candidate['status'] != 'live' and mode == 'compare':
+                if candidate['status'] != 'live' and (mode == 'compare'
+                        or evidence.get('source') == 'main' and application_paused(home)):
                     continue
                 if candidate['status'] != 'live':
                     promote(home, candidate, work, evidence)
@@ -318,8 +320,6 @@ def main():
     with release.lock(queue / f'java-{args.mode}.lock'):
         reconcile(args.qa_home, args.mode)
     if args.mode == 'promote' and not args.qualify:
-        from main_qualification import qualify_main
-
         try:
             with release.lock(queue / 'java-main.lock'):
                 qualify_main(args.qa_home, register)
