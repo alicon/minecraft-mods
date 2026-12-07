@@ -384,6 +384,8 @@ async function action(name, args = {}) {
   }
 }
 
+let gasping = false;
+
 async function runAction(name, args = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
@@ -394,6 +396,19 @@ async function runAction(name, args = {}) {
     lastRulesTravelObservation = lastPlayer;
   }
   let result = await playerAction(name, args);
+  // Any wait loop that keeps observing must not watch the player drown (1PYcpF): out of air, a player
+  // breaks what is overhead and kicks up, whatever else they were waiting for.
+  if (name === 'observe' && result?.inWater && Number.isFinite(result.air) && result.air < 90 && !gasping) {
+    gasping = true;
+    try {
+      const [x, y, z] = ['x', 'y', 'z'].map(axis => Math.floor(result.position[axis]));
+      for (const lift of [2, 1]) await playerAction('break_block', { pos: [x, y + lift, z], maxTicks: 40 }).catch(() => null);
+      await playerAction('move', { jump: true, forward: true, ticks: 20 }).catch(() => null);
+      result = await playerAction('observe');
+    } finally {
+      gasping = false;
+    }
+  }
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
