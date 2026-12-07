@@ -4,7 +4,7 @@ import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
-  joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
+  joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, tunnelTowardCompanion, waitForDaylightRecovery, waitForForagingCompanion,
   WOOD_LOGS,
   swimToDryGround,
 } from './expedition-home.mjs';
@@ -710,6 +710,19 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
         const behind = { x: first.origin.x - first.bearing.x * 24, z: first.origin.z - first.bearing.z * 24 };
         along = await travelToward(action, behind, pos => horizontalDistance(pos, first.origin) >= 10, 40, travel)
           ?? (await action('observe'))?.position;
+      }
+      // Boxed in by stone (z5bLML): can't walk there, so dig there, as a player would.
+      if (!along || horizontalDistance(along, first.origin) < 8) {
+        const here = (await action('observe'))?.position;
+        if (here) {
+          const goal = [first.origin.x + first.bearing.x * 16, here.y, first.origin.z + first.bearing.z * 16];
+          const toward = async () => {
+            const at = (await action('observe'))?.position;
+            return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
+          };
+          await tunnelTowardCompanion(action, toward, 40).catch(() => null);
+          along = (await action('observe'))?.position ?? along;
+        }
       }
       assert.ok(along && horizontalDistance(along, first.origin) >= 8,
         'Could not form a dry baseline for a second Eye of Ender bearing');
