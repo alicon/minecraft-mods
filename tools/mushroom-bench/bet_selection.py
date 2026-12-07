@@ -17,7 +17,7 @@ from pool_supervisor import ROSTER_NAME, benchmark_host_receipts, prepared_roste
 
 
 def exact_java_canary(home, root, lane, revision, gate, definition, profile_path=None, *,
-                      case=None, release_smoke=False):
+                      case=None, release_smoke=False, slot_wait=3600):
     runtime = home / 'mac-runtime'
     bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
     if bridge is None:
@@ -42,7 +42,7 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
         from gate_runtime import prepare_linux_revisions
 
         prepare_linux_revisions(home, gate['base'], [revision])
-    (slot, lease), = admit_workers(pool, 1, 3600, lane, defer_to_gate=True,
+    (slot, lease), = admit_workers(pool, 1, slot_wait, lane, defer_to_gate=True,
                                    gate_priority=release_smoke, release_smoke=release_smoke)
     with lease:
         if lane == 'linux':
