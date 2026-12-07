@@ -42,12 +42,6 @@ def stage_workspace(bench, job, revision):
     launcher = Path('scripts/run-mushroom-java-survival.sh')
     (work / launcher.parent).mkdir()
     shutil.copyfile(source / launcher, work / launcher)
-    bench_tools = Path('tools/mushroom-bench')
-    for name in ('deep_record.py', 'postmortem.py', 'contact_sheet.py', 'fixtures.py'):
-        tool = bench_tools / name
-        if (source / tool).is_file():
-            (work / bench_tools).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / tool, work / tool)
     harness = Path('tools/playtest-harness')
     # The pinned controller resolves the game directory from its module path.
     shutil.copytree(source / harness, work / harness, symlinks=True)
