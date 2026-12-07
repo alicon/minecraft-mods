@@ -179,6 +179,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
         let mute = row("Mute Test Games", command: "mute-toggle")
         mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
+        let chief = row("Chief of Staff Session", command: "chief-toggle")
+        chief.state = FileManager.default.fileExists(atPath: Self.chiefOff.path) ? .off : .on
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -200,6 +202,9 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
 
     static let muteFlag = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/mute-games")
+    // The chief-of-staff keeper (launchd) keeps an iTerm Claude session open unless this file exists.
+    static let chiefOff = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/chief-of-staff-off")
 
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
@@ -220,6 +225,13 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 try? FileManager.default.removeItem(at: Self.muteFlag)
             } else {
                 FileManager.default.createFile(atPath: Self.muteFlag.path, contents: Data("1".utf8))
+            }
+            render()
+        case "chief-toggle":
+            if FileManager.default.fileExists(atPath: Self.chiefOff.path) {
+                try? FileManager.default.removeItem(at: Self.chiefOff)
+            } else {
+                FileManager.default.createFile(atPath: Self.chiefOff.path, contents: Data("1".utf8))
             }
             render()
         default: update(command)
