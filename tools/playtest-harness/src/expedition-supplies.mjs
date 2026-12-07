@@ -399,13 +399,22 @@ async function runAction(name, args = {}) {
   }
   // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
   // A player who can tell leaves those blocks alone and goes another way.
+  let probed;
   if (name === 'break_block' && Array.isArray(args.pos)) {
     const target = await playerAction('get_blocks', { center: args.pos, size: [1, 1, 1], format: 'json' });
+    probed = target?.cells?.[0]?.b;
     if (/infested/.test(target?.cells?.[0]?.b ?? '')) {
       return { broken: false, error: `refused to break ${target.cells[0].b}: it hides silverfish` };
     }
   }
   let result = await playerAction(name, args);
+  // A ghost block (SjIoqT: the server still had a smooth stone slab overhead while the client saw air, so ~280
+  // breaks failed with "there is no block"): a player right-clicks it so the server re-sends it, then mines it.
+  if (name === 'break_block' && /there is no block/.test(result?.error ?? '') && probed
+      && !/air$|door|chest|barrel|gate|button|lever|bed|shulker/.test(probed)) {
+    await playerAction('interact_block', { pos: args.pos }).catch(() => null);
+    result = await playerAction(name, args);
+  }
   // Any wait loop that keeps observing must not watch the player drown (1PYcpF): out of air, a player
   // breaks what is overhead and kicks up, whatever else they were waiting for.
   if (name === 'observe' && result?.inWater && Number.isFinite(result.air) && result.air < 90 && !gasping) {
