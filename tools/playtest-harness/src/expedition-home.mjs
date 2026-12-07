@@ -4698,7 +4698,7 @@ function countLedgeRelease(pos) {
   return ledgeReleases.get(key);
 }
 
-export async function tunnelTowardCompanion(action, findDog, steps = 32) {
+export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   let failures = 0;
   for (let step = 0; step < steps && failures < 3; step++) {
     const dog = await findDog();
