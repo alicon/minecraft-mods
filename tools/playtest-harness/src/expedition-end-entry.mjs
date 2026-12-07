@@ -566,8 +566,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       if (await tunnelTowardCompanion(action, toward, 48).catch(() => null)) continue;
     }
     // Still trapped above the portal (6M9Qoj: the room lay past a 4+ block ledge, the one dig hit infested bricks,
-    // and the player stood 3 minutes in the dark): at good health a player hops down onto solid ground up to 6 blocks
-    // below, toward the goal. Once per tile.
+    // and the player stood 3 minutes in the dark): at good health a player hops down onto solid ground toward the goal,
+    // once per tile. Never more than 3 blocks, the most Mushroom follows (8XVjyE hopped 5 into the portal room and
+    // lost the run when he couldn't come down).
     if (goals?.length && (measured?.trapped || stuckHere) && player.health >= 16 && !droppedFrom.has(String(here))) {
       droppedFrom.add(String(here));
       const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
@@ -583,9 +584,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         const open = y => /air$/.test(at(y));
         if (!open(here[1]) || !open(here[1] + 1)) continue;
         let floor = here[1] - 1;
-        while (floor >= here[1] - 7 && open(floor)) floor--;
+        while (floor >= here[1] - 4 && open(floor)) floor--;
         const land = at(floor);
-        if (floor < here[1] - 7 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
+        if (floor < here[1] - 4 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
         await action('move', { yaw: Math.atan2(-sx, sz) * 180 / Math.PI, forward: true, ticks: 8 });
         await setTimeout(800);
         resetWalkProgress(rejected, { terrainChanged: true });
