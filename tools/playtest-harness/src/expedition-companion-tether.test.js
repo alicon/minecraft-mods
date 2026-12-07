@@ -126,3 +126,18 @@ test('path polling flags separation and recovery waits until the mover releases 
   await sample(stopped, dog(14, position));
   assert.deepEqual(calls.map(call => call.name), ['stop', 'go_to', 'regroup']);
 });
+
+test('Mushroom standing on a slab still has a walk route to the owner one step down', async () => {
+  const { hasCompanionWalkRoute, standingTile } = await import('./expedition-companion-tether.mjs');
+  assert.deepEqual(standingTile([3.5, 16.5, 0.5]), [3, 17, 0]);
+  assert.deepEqual(standingTile([3.5, 17, 0.5]), [3, 17, 0]);
+  // A stone floor at y 15 with a bottom slab at 3,16,0; Mushroom stands on the slab, the owner on the floor.
+  const cells = [];
+  for (let x = -2; x <= 8; x++) for (let z = -3; z <= 3; z++) for (let y = 13; y <= 20; y++) {
+    const b = y <= 15 ? 'minecraft:stone_bricks' : x === 3 && z === 0 && y === 16 ? 'minecraft:smooth_stone_slab' : 'minecraft:cave_air';
+    cells.push({ x, y, z, b });
+  }
+  const survey = { cells, stats: { unloadedChunks: 0 } };
+  const player = { onGround: true, inWater: false, position: { x: 0.5, y: 16, z: 0.5 } };
+  assert.equal(await hasCompanionWalkRoute(async () => survey, player, { pos: [3.5, 16.5, 0.5] }), true);
+});
