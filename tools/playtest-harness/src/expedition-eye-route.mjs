@@ -208,7 +208,15 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       if (dog.health <= 8) {
         const portions = dogMealCount(await action('get_inventory'));
         assert.ok(portions > 0, 'Mushroom needs food before continuing the expedition route');
-        assert.ok(await feedAdoptedDog(action, travel.uuid, feet(player), 24), 'Could not feed Mushroom on the route');
+        // A feed can fail mid-fight (aMYSoW: zombies in a snowstorm): deal with the mobs, then try again at the
+        // next care check, as a player would. Only a dog that keeps refusing food stops the route.
+        if (await feedAdoptedDog(action, travel.uuid, feet(player), 24).catch(() => false)) travel.feedFailures = 0;
+        else {
+          travel.feedFailures = (travel.feedFailures ?? 0) + 1;
+          assert.ok(travel.feedFailures < 3, 'Could not feed Mushroom on the route');
+          travel.nextCareCheck = player.gameTime + 40;
+          await retreatFromNearbyMob(action, await action('observe'), travel.visited, travel.rejected).catch(() => false);
+        }
         continue;
       }
     }
