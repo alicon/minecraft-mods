@@ -4,7 +4,7 @@ import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
-  joinCompanionOnForagingFooting, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
+  joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
   WOOD_LOGS,
   swimToDryGround,
 } from './expedition-home.mjs';
@@ -147,6 +147,14 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       continue;
     }
     if (await travel.protectCompanion?.(player)) continue;
+    // Night on the way out: a player shelters (or sleeps) with the dog instead of scouting past skeletons in the dark.
+    if (!isBedtime(player)) travel.shelteredTonight = false;
+    else if (!travel.returning && !travel.shelteredTonight) {
+      travel.shelteredTonight = true;
+      await travel.report?.('Night is falling. Shelter with Mushroom until morning, then follow the Eye again.');
+      await waitForDaylightRecovery(action, feet(player), travel.report, { protectCompanion: travel.protectCompanion });
+      continue;
+    }
     if (await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
     if (travel.uuid && !travel.protectCompanion && player.gameTime >= travel.nextCareCheck) {
       travel.nextCareCheck = player.gameTime + (travel.returning ? 45 : 200);
