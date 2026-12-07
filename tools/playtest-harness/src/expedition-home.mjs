@@ -4303,7 +4303,15 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const closeEnoughToRelease = async (target, pose) => besideOwner(target, pose) || ((!confirmRetreat
       || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
       && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target)));
-    if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) return dog;
+    if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) {
+      // Released next to a dog stuck on a ledge above, at the same spot, a third time: he is not coming down.
+      // A player digs a way up to him (#594).
+      if (dog.pos[1] - player.position.y > 1.5 && countLedgeRelease(dog.pos) >= 3) {
+        const dug = await tunnelTowardCompanion(action, findDog).catch(() => null);
+        if (dug) return dug;
+      }
+      return dog;
+    }
     // Mushroom is a few blocks away but walled off (a stronghold cell, a pit): open the way to him like a player would.
     if (close && confirmWalkable && !swimmingDuringRegroup && dugTowardDog < 8 && safeCompanionWait(player)) {
       dugTowardDog++;
@@ -4683,6 +4691,12 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
 }
 
 const TUNNEL_HAZARD = /lava|water|fire|powder_snow/;
+const ledgeReleases = new Map();
+function countLedgeRelease(pos) {
+  const key = String(pos.map(Math.floor));
+  ledgeReleases.set(key, (ledgeReleases.get(key) ?? 0) + 1);
+  return ledgeReleases.get(key);
+}
 
 export async function tunnelTowardCompanion(action, findDog, steps = 32) {
   let failures = 0;
@@ -4690,7 +4704,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 32) {
     const dog = await findDog();
     const player = await action('observe');
     if (!dog?.pos || !player?.inWorld || player.dead || player.inWater) return null;
-    if (dog.distance <= 3) return dog;
+    if (dog.distance <= 3 && Math.abs(dog.pos[1] - player.position.y) <= 1) return dog;
     const here = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     const [dx, dy, dz] = dog.pos.map((value, axis) => Math.floor(value) - here[axis]);
     const lean = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
@@ -4709,7 +4723,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 32) {
     failures = moved?.arrived ? 0 : failures + 1;
   }
   const dog = await findDog();
-  return dog?.distance <= 3 ? dog : null;
+  return dog?.distance <= 3 && Math.abs(dog.pos[1] - (await action('observe'))?.position?.y) <= 1 ? dog : null;
 }
 
 function canReturnForLoadoutInDaylight(player) {
