@@ -24,7 +24,7 @@ REPORT_TRANSFER_GRACE_SECONDS = 600
 # The Mac keeps every collected report. Linux keeps its own copy long enough for its sleep and triage to read it.
 RELEASE_AFTER_SECONDS = 3 * 3600
 # A prepared runtime nobody has staged a job on for this long is rebuilt on demand if it's ever needed again.
-RUNTIME_IDLE_SECONDS = 3 * 86400
+RUNTIME_IDLE_SECONDS = 12 * 3600  # pins move several times a day; a superseded build is dead weight after half a day
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 
