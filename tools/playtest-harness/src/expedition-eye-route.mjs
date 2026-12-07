@@ -135,8 +135,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       return player.position;
     }
     if (step === maxSteps) break;
-    if (!player.onGround) {
-      // Standing in a river is not falling: a player swims to the bank toward the goal, then walks on.
+    if (!player.onGround || player.inWater) {
+      // Standing (or wading) in a river is not falling: a player swims to the bank toward the goal, then walks on.
       if (player.inWater) {
         // No bank toward the goal: any bank beats treading water until the step budget is gone.
         if (!await swimToDryGround(action, player, false, [target.x, player.position.y, target.z])) {
