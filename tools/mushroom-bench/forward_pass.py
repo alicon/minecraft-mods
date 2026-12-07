@@ -198,6 +198,7 @@ def promote(home, repo, directory, row, gate, definitions, live):
                                 'tests': [proof['harness']], 'smoke': smoke,
                                 'bridge_sha256': sha256(bridge), 'baritone_sha256': digest,
                                 'stages': gate['measured_scope'],
+                                'forward_gate_home': str(row.get('gate_home', home).resolve()),
                                 'forwarded_gate': {'candidate': candidate, 'base': base, 'live_base': live,
                                                    'receipt_sha256': gate_digest(gate)}})
     if production_pin(home, lane) != live:

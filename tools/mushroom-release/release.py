@@ -269,6 +269,14 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             if forward:
                 if forward['live_base'] != base:
                     raise RuntimeError('The live pin advanced. Forward-port the measured change onto the new pin.')
+                gate_home = Path(qualification['forward_gate_home']).resolve()
+                if not gate_home.is_relative_to(qa_home.resolve()):
+                    raise ValueError('Forwarded gate evidence must be in the QA workspace')
+                gate = require_benchmark_pass(gate_home, forward['candidate'], host=lane, base=forward['base'],
+                                              frozen_roster=True)
+                digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                if digest != forward['receipt_sha256']:
+                    raise ValueError('The measured gate changed after this forward release was qualified')
                 merged = git('merge-tree', '--write-tree', f'--merge-base={forward["base"]}', base,
                              forward['candidate'], text=True).splitlines()[0]
                 if git('rev-parse', f"{candidate['revision']}^{{tree}}", text=True).strip() != merged:
