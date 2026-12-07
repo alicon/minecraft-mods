@@ -187,6 +187,10 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
+  # Deep-dive mode: frames every 1.5 s for the postmortem's contact sheet (MUSHROOM_DEEP_DIVE=0 turns it off).
+  if [ "${MUSHROOM_DEEP_DIVE:-1}" != 0 ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I tools/mushroom-bench/deep_record.py "$expedition_report" > "$expedition_report/deep-record.log" 2>&1 &
+  fi
   if [ "$expedition_chat_debug" != 0 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
       > "$expedition_report/chat-debug.log" 2>&1 &

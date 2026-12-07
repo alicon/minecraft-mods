@@ -19,6 +19,7 @@ from pathlib import Path
 import sys
 
 from fixtures import write_json
+from contact_sheet import build as build_contact_sheet
 
 # Tool calls that change the world or the body. Everything else (looking, reading state, progress markers such
 # as cooking or path events) is watching, and watching for long stretches is what the user calls standing around.
@@ -298,6 +299,14 @@ def main(argv=None):
         reports.append(report)
         if args.write:
             directory = Path(raw) if Path(raw).is_dir() else Path(raw).parent
+            # Deep-dive mode: one contact sheet of evenly spaced frames beside every postmortem, so a reviewer
+            # sees what was on screen (dark tunnel, wall, Mushroom far away) and not only the trace.
+            try:
+                sheet = build_contact_sheet(directory)
+            except Exception as failure:  # a bad frame must never cost the postmortem
+                sheet, report['contact_sheet_error'] = None, str(failure)[:200]
+            if sheet:
+                report['contact_sheet'] = sheet.name
             write_json(directory / 'postmortem.json', report)
     if args.json:
         json.dump(reports, sys.stdout, indent=2)
