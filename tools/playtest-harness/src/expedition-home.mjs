@@ -11,6 +11,7 @@ import {
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
+import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 
@@ -4269,6 +4270,13 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const maximumApproachLimit = 96;
   let approachLimit = normalApproachLimit;
   let rangeAtBudgetCheck;
+  // A dog asleep or sitting nearby will never follow, however often we walk back to him (jMguww regrouped
+  // four times beside a sleeping Mushroom 4 blocks away, then gave up). Wake him and call him first.
+  const resting = await findDog();
+  if (resting?.distance <= 8 && (resting.sleeping || resting.sitting)) {
+    if (resting.sleeping) await wakeQuarryCompanion(action, uuid).catch(() => undefined);
+    await recallNearbySeatedCompanion(action, uuid, { approach: true }).catch(() => false);
+  }
   let extendedNearby = false;
   let previousRange;
   let wideSurvey;
