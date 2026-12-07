@@ -23,6 +23,10 @@ class ForwardCheckFailed(RuntimeError):
     """Build, tests, or the scored native smoke failed on the applied change."""
 
 
+class ProductionMoved(RuntimeError):
+    """Retry the measured change on the pin that took over during release."""
+
+
 def git(repo, *args):
     return subprocess.check_output(['git', *map(str, args)], cwd=repo, text=True,
                                    stdin=subprocess.DEVNULL).strip()
@@ -116,7 +120,9 @@ def check_source(home, repo, directory, revision):
 
 
 def smoke_case(home, row, gate, definitions):
-    rung = row.get('smoke_rung') or next(iter(gate['measured_scope']))
+    scope = gate['measured_scope']
+    claimed = (claim.rsplit(':', 1)[-1] for claim in gate.get('claims', ()))
+    rung = row.get('smoke_rung') or next((name for name in claimed if name in scope), scope[0])
     fixture = row.get('smoke_fixture')
     if not gate.get('prepared_ladder'):
         if fixture:
@@ -195,7 +201,7 @@ def promote(home, repo, directory, row, gate, definitions, live):
                                 'forwarded_gate': {'candidate': candidate, 'base': base, 'live_base': live,
                                                    'receipt_sha256': gate_digest(gate)}})
     if production_pin(home, lane) != live:
-        raise RuntimeError('The live pin advanced during the forward release checks. Retry against the new pin.')
+        raise ProductionMoved('The live pin advanced during the forward release checks')
     land_on_main(home, repo, row, live, revision)
     release_dir = Path(__file__).resolve().parents[1] / 'mushroom-release'
     sys.path.insert(0, str(release_dir))
@@ -209,7 +215,12 @@ def promote(home, repo, directory, row, gate, definitions, live):
     with release.lock(home / 'releases/release.lock'):
         job = release.load(work / 'release.json')
         qualification = read_json(proof_file)
-        install(home, job, work, qualification)
+        try:
+            install(home, job, work, qualification)
+        except (ValueError, RuntimeError) as error:
+            if production_pin(home, lane) != live:
+                raise ProductionMoved('The live pin advanced during installation') from error
+            raise
         release.save(work / 'qualification.json', qualification)
         release.save(work / 'release.json', {**job, 'status': 'live', 'updated_at': release.timestamp()})
         pin = release.load(production_path(home, job))
@@ -257,18 +268,23 @@ def main():
         gate = confirmed_pass(args.gate_home, row)
         definitions = {item['id']: item for item in read_json(DEFINITIONS)}
         repo = Path(__file__).resolve().parents[2]
-        live = production_pin(args.home, args.lane)
         github = github_client(args.home)
         path = args.home / 'releases' / f'production-{args.lane}-java.json'
-        pin = read_json(path)
-        try:
-            if not promotion_matches(pin, row, gate) or pin.get('revision') != live:
-                pin = promote(args.home, repo, args.directory, row, gate, definitions, live)
-        except (ForwardConflict, ForwardCheckFailed) as error:
-            print(error, flush=True)
-            post_memo(github, args.directory / 'forward-blocked', digest, str(error),
-                      marker_namespace='mushroom-forward-blocked', issue=args.issue)
-            return
+        while True:
+            live = production_pin(args.home, args.lane)
+            pin = read_json(path)
+            try:
+                if not promotion_matches(pin, row, gate) or pin.get('revision') != live:
+                    pin = promote(args.home, repo, args.directory, row, gate, definitions, live)
+            except ProductionMoved as error:
+                print(error, flush=True)
+                continue
+            except (ForwardConflict, ForwardCheckFailed) as error:
+                print(error, flush=True)
+                post_memo(github, args.directory / 'forward-blocked', digest, str(error),
+                          marker_namespace='mushroom-forward-blocked', issue=args.issue)
+                return
+            break
         post_memo(github, args.directory / 'forward-promotion', digest,
                   f"Automatically promoted the measured candidate `{args.candidate}` as `{pin['revision']}` "
                   f"on {args.lane}, carried forward onto `{live}`. The build, harness tests and "
