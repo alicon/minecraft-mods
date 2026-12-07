@@ -29,6 +29,10 @@ MAC_STOP = 'feature-evidence/deep-dive-mode-191/stop'
 MAC_STOP_OWNER = 'main release smoke '
 
 
+def application_paused(home):
+    return (home / 'meta-supervisor/application-paused').exists()
+
+
 def main_tip():
     release.git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main',
                 stdin=subprocess.DEVNULL, timeout=30)
@@ -152,7 +156,7 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
     smoke = {**evidence(log, marker), 'name': f'{rung} on {lane}'}
     if lane == 'linux':
         smoke['runtime'] = release.load(report.parent.parent / 'linux-job.json')['request']
-    return {'revision': revision, 'target': f'{lane}-java', 'build': checks['build'],
+    return {'source': 'main', 'revision': revision, 'target': f'{lane}-java', 'build': checks['build'],
             'tests': [checks['harness']], 'smoke': smoke, 'bridge_sha256': gate['bridge_sha256'],
             'baritone_sha256': baritone, 'stages': [rung]}
 
@@ -163,6 +167,8 @@ def qualify_main(home, register, *, revision=None):
 
     queue = home / 'releases'
     clear_interrupted_hold(home)
+    if application_paused(home):
+        return
     revision = revision or main_tip()
     lanes = ('mac', 'linux')
     production = {lane: release.load(queue / f'production-{lane}-java.json', {}) for lane in lanes}
@@ -174,6 +180,8 @@ def qualify_main(home, register, *, revision=None):
     if not checks:
         return
     for lane in lanes:
+        if application_paused(home):
+            return
         base = production[lane].get('revision', '')
         if not REVISION.fullmatch(base) or base == revision:
             continue

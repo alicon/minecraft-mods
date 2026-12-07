@@ -70,6 +70,16 @@ class MainQualificationTest(unittest.TestCase):
                 ])
             self.assertEqual(main.smoke_case(home, [('bad',), ('pass',)], 'iron', 'current'), ('pass',))
 
+    def test_application_pause_stops_discovery(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            marker = home / 'meta-supervisor/application-paused'
+            marker.parent.mkdir()
+            marker.touch()
+            with patch.object(main, 'main_tip') as fetch:
+                main.qualify_main(home, lambda *_: self.fail('No release during an operator pause'))
+            fetch.assert_not_called()
+
     def test_recovery_preserves_a_different_operator_hold(self):
         with TemporaryDirectory() as scratch:
             home = Path(scratch)
