@@ -154,3 +154,24 @@ class EyeThrowSpacingTest(unittest.TestCase):
         self.assertIn('Refused', wheel.eye_throw_refusal('use_item', eye, (5, 64, 3), (0, 64, 0)))
         self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (30, 64, 0), (0, 64, 0)))
         self.assertIsNone(wheel.eye_throw_refusal('use_item', {'id': 'minecraft:bow'}, (1, 64, 0), (0, 64, 0)))
+
+
+class DropGuardTest(unittest.TestCase):
+    def floor(self, *extra):
+        cells = [{'x': x, 'y': 9, 'z': z, 'b': 'minecraft:stone'} for x in range(-3, 4) for z in range(-3, 4)]
+        return cells + list(extra)
+
+    def test_walks_on_solid_ground(self):
+        self.assertIsNone(wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, self.floor()))
+
+    def test_refuses_a_hole_ahead(self):
+        cells = [c for c in self.floor() if not (c['x'] == 0 and c['z'] in (1, 2))]
+        self.assertIn('drops', wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, cells))
+
+    def test_refuses_lava_to_the_right(self):
+        # Facing south (+z), right is west (-x).
+        lava = {'x': -1, 'y': 8, 'z': 0, 'b': 'minecraft:lava'}
+        self.assertIn('lava', wheel.drop_refusal({'right': True}, (0.5, 10, 0.5), 0, self.floor(lava)))
+
+    def test_ignores_moves_that_do_not_walk(self):
+        self.assertIsNone(wheel.drop_refusal({'jump': True}, (0.5, 10, 0.5), 0, []))
