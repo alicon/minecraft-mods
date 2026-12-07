@@ -8907,3 +8907,25 @@ test('a clear surveyed Overworld route walks the diagonal without braking at a g
   assert.notDeepEqual(route([...floor, cell(2, 64, 3, 'stone')]), destination);
   assert.notDeepEqual(route([...floor, cell(2, 63, 3, 'lava')]), destination);
 });
+
+test('Mushroom on a mineshaft fence post right beside the owner counts as regrouped', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  // He stands on a fence top (y 0.5) 1.3 blocks away; the fence is not walkable footing for the route check.
+  const dog = { uuid: 'original', health: 12, pos: [-1931.5, 0.5, -811.7] };
+  const position = [-1932.5, 1, -810.9];
+  const action = async name => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 1_000, dimension: 'minecraft:overworld',
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+      case 'get_blocks':
+        return { cells: [{ x: -1932, y: -1, z: -812, b: 'minecraft:oak_fence' }], stats: { unloadedChunks: 0 } };
+      default:
+        assert.fail(name);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
+  assert.equal(reunited.uuid, dog.uuid);
+});

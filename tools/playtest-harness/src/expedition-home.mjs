@@ -4298,9 +4298,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // A dog taking cover can remain there when visibly nearby. Get within his
     // native release range once the owner and the original dog are safe.
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
-    const closeEnoughToRelease = async (target, pose) => (!confirmRetreat
+    // Mushroom within arm's reach is regrouped, on about the same level, whatever odd block he stands on (a fence post, a slab).
+    const besideOwner = (target, pose) => target.distance <= 2.5 && Math.abs(target.pos[1] - pose.position.y) <= 0.6;
+    const closeEnoughToRelease = async (target, pose) => besideOwner(target, pose) || ((!confirmRetreat
       || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
-      && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target));
+      && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target)));
     if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) return dog;
     // Mushroom is a few blocks away but walled off (a stronghold cell, a pit): open the way to him like a player would.
     if (close && confirmWalkable && !swimmingDuringRegroup && dugTowardDog < 8 && safeCompanionWait(player)) {
