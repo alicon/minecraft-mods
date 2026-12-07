@@ -26,7 +26,10 @@ def reclaim_trial_space(qa_home, older_than_days=2):
     for world in Path(qa_home, 'bench', 'runs').glob('*/*/*/*/*/saved-world'):
         try:
             if world.stat().st_mtime < cutoff:
+                trial = world.parent.stat()
                 shutil.rmtree(world, ignore_errors=True)
+                # Keep the trial folder's time: watchers pick up recently modified trial folders as fresh runs.
+                os.utime(world.parent, (trial.st_atime, trial.st_mtime))
         except OSError:
             pass
     try:
