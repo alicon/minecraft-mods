@@ -4708,6 +4708,7 @@ function countLedgeRelease(pos) {
 export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   let failures = 0;
   let reached = null;
+  const trodden = new Map();
   for (let step = 0; step < steps && failures < 3; step++) {
     const dog = await findDog();
     const player = await action('observe');
@@ -4719,9 +4720,15 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // A blocked step is stepped around on the other axis, as a player would, not retried.
     const major = Math.abs(dx) >= Math.abs(dz);
     const useX = failures && (major ? dz : dx) ? !major : major;
-    const lean = useX ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    // Right over or under the goal (WC8zbZ ping-ponged across a portal stance one tile off): dig straight up or down.
+    const lean = Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && Math.abs(dy) >= 1 ? [0, 0]
+      : useX ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
     const climb = Math.abs(dy) >= 1 ? Math.sign(dy) : 0;
     const next = [here[0] + lean[0], here[1] + climb, here[2] + lean[1]];
+    // Back on a tile already stood on three times is going in circles, not getting closer.
+    const key = String(next);
+    trodden.set(key, (trodden.get(key) ?? 0) + 1);
+    if (trodden.get(key) > 3) return null;
     const volume = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
     if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? ''))) return null;
     const clear = [[...next], [next[0], next[1] + 1, next[2]]];
