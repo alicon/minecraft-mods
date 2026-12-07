@@ -1,0 +1,59 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import java_autopilot
+import release
+
+
+def git(repo, *argv):
+    return subprocess.run(['git', '-C', str(repo), *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class FollowLivePinTest(unittest.TestCase):
+    def setUp(self):
+        self.scratch = TemporaryDirectory()
+        root = Path(self.scratch.name)
+        self.repo = root / 'repo'
+        self.repo.mkdir()
+        git(self.repo, 'init', '-q')
+        git(self.repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one')
+        self.first = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'two')
+        self.second = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'checkout', '-q', '--detach', self.first)
+        self.home = root / 'home'
+        (self.home / 'releases').mkdir(parents=True)
+
+    def tearDown(self):
+        self.scratch.cleanup()
+
+    def pin(self, mac, linux):
+        for lane, revision in (('mac', mac), ('linux', linux)):
+            (self.home / 'releases' / f'production-{lane}-java.json').write_text(json.dumps({'revision': revision}))
+
+    def test_moves_to_the_shared_live_pin(self):
+        self.pin(self.second, self.second)
+        with patch.object(release, 'REPO', self.repo):
+            self.assertTrue(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.second)
+
+    def test_waits_while_the_hosts_disagree(self):
+        self.pin(self.second, self.first)
+        with patch.object(release, 'REPO', self.repo):
+            self.assertFalse(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
+
+    def test_leaves_a_dirty_checkout_alone(self):
+        self.pin(self.second, self.second)
+        (self.repo / 'scratch.txt').write_text('local work')
+        with patch.object(release, 'REPO', self.repo):
+            self.assertFalse(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
+
+
+if __name__ == '__main__':
+    unittest.main()

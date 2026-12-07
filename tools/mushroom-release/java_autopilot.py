@@ -305,6 +305,23 @@ def reconcile(home, mode):
             print(f"{candidate['id']} comparison: {error}", file=sys.stderr)
 
 
+def follow_live_pin(home):
+    """The loop runs the code it ships: once both hosts are live on one revision, move this checkout there."""
+    pins = {release.load(home / 'releases' / f'production-{lane}-java.json', {}).get('revision') for lane in ('mac', 'linux')}
+    if len(pins) != 1 or not all(pins):
+        return False
+    revision = pins.pop()
+    run = lambda *argv: subprocess.run(['git', '-C', str(release.REPO), *argv], capture_output=True, text=True, check=False)
+    if run('rev-parse', 'HEAD').stdout.strip() == revision or run('status', '--porcelain').stdout.strip():
+        return False
+    if run('cat-file', '-e', f'{revision}^{{commit}}').returncode:
+        run('fetch', '-q', 'origin')
+    if run('checkout', '-q', '--detach', revision).returncode:
+        return False
+    print(f'release-autopilot source now follows the live pin {revision[:12]}', flush=True)
+    return True
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -326,6 +343,7 @@ def main():
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')
+            follow_live_pin(args.qa_home)
 
 
 if __name__ == '__main__':
