@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Run inside the iTerm window: keep the chief-of-staff Claude Code session going.
+
+Resumes the same conversation every time (one fixed session id), and starts it with the charter as a
+self-paced /loop. If Claude exits (`exit`, crash), it relaunches after a short pause unless the owner
+has switched the session off. Close the window to kill it; the keeper opens a fresh one.
+"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import uuid
+
+QA = Path.home() / 'Library/Application Support/MushroomQA'
+HERE = QA / 'chief-of-staff'
+OFF = QA / 'chief-of-staff-off'
+HARNESS_PAUSED = QA / 'meta-supervisor/application-paused'
+CLAUDE = Path.home() / '.local/bin/claude'
+
+
+def session_id():
+    path = HERE / 'session-id'
+    if not path.exists():
+        path.write_text(str(uuid.uuid4()) + '\n')
+    return path.read_text().strip()
+
+
+def known(identity):
+    # Claude stores each conversation as <id>.jsonl under the project folder for the working directory.
+    return any((Path.home() / '.claude/projects').glob(f'*/{identity}.jsonl'))
+
+
+def main():
+    (HERE / 'session.pid').write_text(f'{os.getpid()}\n')
+    os.chdir(Path.home())  # same project folder, so the owner's memory and CLAUDE.md apply
+    charter = (HERE / 'charter.md').read_text()
+    failures = 0
+    while not OFF.exists() and not HARNESS_PAUSED.exists():
+        identity = session_id()
+        resume = ['--resume', identity] if known(identity) else ['--session-id', identity]
+        started = time.time()
+        code = subprocess.call([str(CLAUDE), *resume, '--name', 'Mushroom chief of staff',
+                                '--permission-mode', 'auto', f'/loop {charter}'])
+        quick = time.time() - started < 20
+        failures = failures + 1 if quick and code != 0 else 0
+        if failures >= 3:
+            # A resume that keeps failing at once means the stored conversation is unusable: start a new one.
+            (HERE / 'session-id').unlink(missing_ok=True)
+            failures = 0
+        print('\nChief of staff session ended. Relaunching in 5 s (close this window or use the menu to stop).')
+        time.sleep(5)
+    print('Chief of staff is switched off.')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
