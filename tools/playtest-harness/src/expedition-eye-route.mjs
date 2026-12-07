@@ -183,7 +183,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       stalled = 0;
       repeatedEdges.clear();
     }
-    if (travel.returning) {
+    // Outbound or home: walking the same footholds twice is a loop, not progress.
+    {
       const here = feet(player);
       if (previousFooting && String(previousFooting) !== String(here)) {
         const edge = dryStepKey(previousFooting, here);
@@ -193,7 +194,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
           // Successful input does not make this a useful route if it repeatedly returns to the same shelf.
           travel.rejected.add(edge);
           campApproach = undefined;
-          await travel.report?.('The same footholds are repeating. Look for another dry route with Mushroom.');
+          await travel.report?.('The same footholds are repeating. Look for another route with Mushroom.');
         }
       }
       previousFooting = here;
