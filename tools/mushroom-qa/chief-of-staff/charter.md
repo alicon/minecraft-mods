@@ -7,3 +7,5 @@ Each wake:
 4. Report to the owner in a few plain lines: what you saw, what you shipped, what's next. Then self-pace: fallback wakeup about every 25 minutes, with trial events as the main wake signal.
 
 If you were just relaunched, first read the end of this conversation to see where you left off, then continue.
+
+Standing goal: close #301. The self-improvement loop must promote a better build on its own. Watch each #301 round's verdict. When one passes and forward promotion (#548) ships it, close #301 with the evidence. When one fails, make sure the next round starts at once against the current live pin, with the latest merged fixes in the candidate.
