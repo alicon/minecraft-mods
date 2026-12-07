@@ -261,6 +261,33 @@ def eye_throw_refusal(name, held, here, last_throw):
             f'least {EYE_SPACING} blocks before throwing another, or hand_back and let the autopilot track Eyes.')
 
 
+SOFT = ('air', 'water', 'lava', 'fire', 'vine', 'grass', 'snow', 'torch', 'flower', 'fern')
+
+
+def drop_refusal(args, here, yaw, cells):
+    """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
+    if not isinstance(args, dict) or here is None or yaw is None or cells is None:
+        return None
+    ahead = (1 if args.get('forward') else 0) - (1 if args.get('back') else 0)
+    aside = (1 if args.get('right') else 0) - (1 if args.get('left') else 0)
+    if not ahead and not aside:
+        return None
+    turn = math.radians(yaw)
+    dx = -math.sin(turn) * ahead - math.cos(turn) * aside
+    dz = math.cos(turn) * ahead - math.sin(turn) * aside
+    norm = math.hypot(dx, dz)
+    blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
+    feet = math.floor(here[1] + 0.01)
+    for reach in (1, 2):
+        x, z = math.floor(here[0] + dx / norm * reach), math.floor(here[2] + dz / norm * reach)
+        column = [blocks.get((x, feet - depth, z), 'minecraft:air') for depth in range(0, 7)]
+        if any('lava' in b for b in column):
+            return 'Refused: lava is right there in that direction. Step another way, or hand_back.'
+        if not any(not any(soft in b for soft in SOFT) for b in column[1:4]):
+            return 'Refused: that step drops three or more blocks. Step another way, or hand_back.'
+    return None
+
+
 def where(observation):
     """The player's position in a bridge observation, or None."""
     if not isinstance(observation, dict):
@@ -460,10 +487,21 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     steps = args.get('steps') if name == 'batch' and isinstance(args.get('steps'), list) else None
                     throws = [name] if steps is None else [step.get('tool') for step in steps]
                     refusal = None
+                    moves = [args] if name == 'move' else [step.get('args') for step in steps or [] if step.get('tool') == 'move']
+                    if moves:
+                        seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
+                        here = where(seen)
+                        if here:
+                            spot = [math.floor(here[0]), math.floor(here[1]) - 3, math.floor(here[2])]
+                            area = (bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
+                                'center': spot, 'size': [5, 7, 5], 'format': 'json'}}) or {}).get('structuredContent') or {}
+                            yaw = seen.get('yaw') if isinstance(seen, dict) else None
+                            for move in moves:
+                                refusal = refusal or drop_refusal(move, here, yaw, area.get('cells'))
                     if any(tool in ('use_item', 'throw') for tool in throws):
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
                         held = seen.get('mainHand') if isinstance(seen, dict) else None
-                        refusal = eye_throw_refusal('use_item', held, where(seen), LAST_EYE_THROW.get(str(report)))
+                        refusal = refusal or eye_throw_refusal('use_item', held, where(seen), LAST_EYE_THROW.get(str(report)))
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
                             LAST_EYE_THROW[str(report)] = where(seen)
                     try:
