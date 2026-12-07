@@ -104,6 +104,7 @@ final class ExpeditionBenchmarkSetup {
 			inventory.add(new ItemStack(Items.ENDER_EYE, 12));
 			inventory.add(new ItemStack(Items.COOKED_MUTTON, 8));
 			inventory.add(new ItemStack(Items.IRON_SWORD));
+			inventory.add(new ItemStack(Items.TORCH, 16)); // #584: a player bound for a stronghold brings light.
 			return;
 		}
 		if (start.endPortalRung()) {

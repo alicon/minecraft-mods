@@ -289,6 +289,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
 			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false);
 			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			// A player going down into a stronghold brings light (#584).
+			owner.getInventory().add(new ItemStack(Items.TORCH, 16));
 			return new Fixture(camp, approach.dogId(), approach.runtimeId());
 		}
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
