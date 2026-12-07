@@ -33,7 +33,11 @@ def known(identity):
 
 def main():
     (HERE / 'session.pid').write_text(f'{os.getpid()}\n')
-    os.chdir(Path.home())  # same project folder, so the owner's memory and CLAUDE.md apply
+    # Its own folder: Claude trusts the home folder only per session, which would stop every relaunch at a
+    # prompt. The folder's memory/ is linked to the owner's main memory, and ~/.claude/CLAUDE.md still applies.
+    folder = Path.home() / 'Documents/Codex/mushroom-chief-of-staff'
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chdir(folder)
     charter = (HERE / 'charter.md').read_text()
     failures = 0
     while not OFF.exists() and not HARNESS_PAUSED.exists():
