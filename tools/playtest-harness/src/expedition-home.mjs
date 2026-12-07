@@ -1546,7 +1546,14 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       }
     }
     if (!remaining || (gravel && remaining < before)) {
-      if (!required && table) return undefined;
+      if (bed) {
+        // A bed is two blocks and can land facing either way: look for it before calling it lost (rCkiHW).
+        const around = await action('get_blocks', { center: pos, size: [5, 3, 5], format: 'json' });
+        const found = around?.cells?.find(block => block.b === item);
+        if (found) return [found.x, found.y, found.z];
+      }
+      // Optional placements (a field bed, a spare table) never end the run.
+      if (!required) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
     await hold(action, item);
