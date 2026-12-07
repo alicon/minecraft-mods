@@ -1049,8 +1049,13 @@ async function waitFor(action, predicate, description) {
 export async function withCompanion(action, dimension, uuid) {
   return waitFor(action, async player => {
     if (player.dimension !== dimension) return false;
-    const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
-    return dogs?.entities.some(dog => dog.uuid === uuid && dog.health > 0);
+    const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 64 });
+    const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    if (!dog) return false;
+    if (!(dog.distance > 24) || !dog.pos) return true;
+    // He ran off (hiding from a mob, chasing a friend): a player walks over to their dog instead of waiting.
+    await action('go_to', { pos: dog.pos.map(Math.floor), stopDistance: 4, maxTicks: 120 });
+    return false;
   }, () => companionPrerequisiteError(uuid, 'The player and original living Mushroom did not arrive together in '
     + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension']));
 }

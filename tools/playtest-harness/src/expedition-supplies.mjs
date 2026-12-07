@@ -508,7 +508,8 @@ async function sendPlayerAction(name, args = {}) {
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // A rate-limited call is not a game event: wait the bridge's stated delay and ask again, a few times.
+  for (let attempt = 0; attempt < 6; attempt++) {
     const sentAt = performance.now();
     result = await rpc('tools/call', { name, arguments: args });
     observation = result.structuredContent ?? result.content;
@@ -526,7 +527,7 @@ async function sendPlayerAction(name, args = {}) {
       observation: recordSurvey(name, observation, !result.isError),
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
-    if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
+    if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
   if (!result.isError) {
