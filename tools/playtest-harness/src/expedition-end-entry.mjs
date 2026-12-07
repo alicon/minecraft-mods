@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, lootRouteChest, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
+  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, tunnelTowardCompanion, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
@@ -297,6 +297,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   const visited = [];
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
+  const dugFrom = new Set();
   const opened = new Map();
   const checkedChests = new Set();
   let previousRoom;
@@ -515,6 +516,18 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         rejected.clear();
         continue;
       }
+    }
+    // Trapped with nothing left to try (XQ9yzS stood 50 s re-surveying one tile): dig to the portal stance,
+    // as a player with a pickaxe would. Once per tile, so a dig that gets nowhere falls through to the clock.
+    if (goals?.length && measured?.trapped && !dugFrom.has(String(here))) {
+      dugFrom.add(String(here));
+      const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
+        - Math.hypot(...b.map((v, i) => v - here[i])))[0];
+      const toward = async () => {
+        const at = (await action('observe'))?.position;
+        return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
+      };
+      if (await tunnelTowardCompanion(action, toward, 48).catch(() => null)) continue;
     }
     // Failed recovery leaves the same room view. Successful moves and cuts
     // continue immediately so the next stair can use the new footing.
