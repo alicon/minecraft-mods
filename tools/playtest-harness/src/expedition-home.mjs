@@ -4708,6 +4708,14 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
 }
 
 const TUNNEL_HAZARD = /lava|water|fire|powder_snow/;
+const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone',
+  'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:netherrack'];
+
+async function holdBuildingBlock(action) {
+  const inventory = await action('get_inventory');
+  const block = BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id));
+  return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
+}
 const ledgeReleases = new Map();
 function countLedgeRelease(pos) {
   const key = String(pos.map(Math.floor));
@@ -4748,7 +4756,14 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     const pick = inventory?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
     if (pick) await action('select_slot', { slot: pick.slot });
     for (const pos of clear) await action('break_block', { pos, maxTicks: pick ? 80 : 30 }).catch(() => null);
-    const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
+    let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
+    // The cut opened onto a room or shaft too deep to drop into (zY1Nuv refused 39 such drops in 14 minutes with a
+    // stack of cobblestone): a player bridges a block under the step and walks on. Mushroom can follow a bridge.
+    if (!moved?.arrived && moved?.reason?.includes('drop of more than 3 blocks')
+        && await holdBuildingBlock(action)) {
+      await action('place_block', { pos: [next[0], next[1] - 1, next[2]] }).catch(() => null);
+      moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
+    }
     failures = moved?.arrived ? 0 : failures + 1;
     reached = moved?.arrived ? next : null;
   }
