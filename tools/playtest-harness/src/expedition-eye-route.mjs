@@ -645,8 +645,10 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
     }
     const advance = 64 + sight * 48;
     const ahead = { x: origin.x + second.bearing.x * advance, z: origin.z + second.bearing.z * advance };
-    const reached = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 30 + sight * 28, travel);
-    assert.ok(reached, 'Could not get closer to refine the stronghold bearing');
+    // Same rule as the side baseline: a throw from anywhere 8+ blocks on still refines the bearing.
+    const reached = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 30 + sight * 28, travel)
+      ?? (await action('observe'))?.position;
+    assert.ok(reached && horizontalDistance(reached, origin) >= 8, 'Could not get closer to refine the stronghold bearing');
     first = { origin: reached, bearing: await watchThrownEye(action) };
   }
   throw new Error('The Eye of Ender bearings did not yield a reachable stronghold approach');
