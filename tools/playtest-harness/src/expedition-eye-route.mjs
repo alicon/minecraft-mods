@@ -618,8 +618,14 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
       const ahead = { x: first.origin.x + first.bearing.x * advance, z: first.origin.z + first.bearing.z * advance };
       // Wherever the walk ends up, a fresh throw from a spot 8+ blocks away still gives a new bearing: a player
       // throws again from where they stand instead of giving up because they missed an exact waypoint.
-      const along = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 24 + sight * 20, travel)
+      let along = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 24 + sight * 20, travel)
         ?? (await action('observe'))?.position;
+      // Lava or water ahead too: any spot 8+ blocks off works, so walk back the way we came and throw from there.
+      if (!along || horizontalDistance(along, first.origin) < 8) {
+        const behind = { x: first.origin.x - first.bearing.x * 24, z: first.origin.z - first.bearing.z * 24 };
+        along = await travelToward(action, behind, pos => horizontalDistance(pos, first.origin) >= 10, 40, travel)
+          ?? (await action('observe'))?.position;
+      }
       assert.ok(along && horizontalDistance(along, first.origin) >= 8,
         'Could not form a dry baseline for a second Eye of Ender bearing');
       await withCompanion(action, OVERWORLD, uuid);
