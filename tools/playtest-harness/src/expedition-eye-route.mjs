@@ -710,7 +710,12 @@ export async function restockQuarryWood(action, craft, { bed, dog, timberSite, t
   return gathered;
 }
 
-export async function navigateToStronghold(action, uuid, report = async () => {}) {
+// Every bearing and fix goes to the controller log so a failed route can be judged from the trace (9YZ4lX circled a
+// dark forest for 13 minutes and nothing said where it thought the stronghold was).
+const logRoute = async (kind, value) => console.log(JSON.stringify({ at: new Date().toISOString(), action: 'eye_route', kind,
+  value: value?.bearing ? { origin: value.origin, bearing: value.bearing } : value }));
+
+export async function navigateToStronghold(action, uuid, report = logRoute) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0 };
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
