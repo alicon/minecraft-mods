@@ -297,6 +297,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
   let insideThrows = 0;
   let sameTile = 0;
+  let sinceBest = 0;
   let lastTile;
   const visited = [];
   const rejectedWalls = new Set();
@@ -348,7 +349,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // recoveries kept claiming success): skip them and go to the last resorts below.
     sameTile = String(here) === String(lastTile) ? sameTile + 1 : 0;
     lastTile = here;
-    const stuckHere = sameTile >= 20;
+    // Pacing a few rooms without ever getting closer is stuck too (hwP2QW walked one 20x20 stretch for 11 minutes,
+    // never nearer than 13 blocks to the portal): forty passes without a new best distance count the same.
+    sinceBest++;
+    const stuckHere = sameTile >= 20 || sinceBest >= 40;
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const loot = await lootRouteChest(action, player, room.cells, checkedChests, 'stronghold');
@@ -401,6 +405,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       lastGap = gap;
       if (gap < closest - 1) {
         closest = gap;
+        sinceBest = 0;
         spent = Math.min(spent, 75);
       }
     }
