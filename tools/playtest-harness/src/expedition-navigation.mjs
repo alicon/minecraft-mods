@@ -644,7 +644,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const key = step.join(',');
         const support = block(tx, ty - 1, tz);
         const feet = block(tx, ty, tz);
-        const supported = preferredGround === 'stronghold' ? hasStrongholdSupport(support) : hasDrySupport(support);
+        // Slabs and stairs are footing wherever they are, not only in strongholds.
+        const supported = hasStrongholdSupport(support);
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
