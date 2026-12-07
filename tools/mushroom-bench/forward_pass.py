@@ -97,7 +97,7 @@ def check_source(home, repo, directory, revision):
             checks = (
                 ('build', ['./gradlew', ':mushroom-the-yorkie:build', '--no-daemon', '--max-workers=2',
                            '-Ptarget_minecraft_version=1.21.11', '-Pclient_game_tests'], source, 'BUILD SUCCESSFUL'),
-                ('harness', [str(runtime / 'bin/node'), '--test', *map(str, sorted(
+                ('harness', [str(runtime / 'bin/node'), '--test', '--test-reporter=tap', *map(str, sorted(
                     (source / 'tools/playtest-harness/src').glob('*.test.js')))],
                  source / 'tools/playtest-harness', '# fail 0'),
             )
