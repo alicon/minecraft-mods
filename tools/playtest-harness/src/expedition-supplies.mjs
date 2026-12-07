@@ -397,6 +397,14 @@ async function runAction(name, args = {}) {
     await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
     lastRulesTravelObservation = lastPlayer;
   }
+  // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
+  // A player who can tell leaves those blocks alone and goes another way.
+  if (name === 'break_block' && Array.isArray(args.pos)) {
+    const target = await playerAction('get_blocks', { center: args.pos, size: [1, 1, 1], format: 'json' });
+    if (/infested/.test(target?.cells?.[0]?.b ?? '')) {
+      return { broken: false, error: `refused to break ${target.cells[0].b}: it hides silverfish` };
+    }
+  }
   let result = await playerAction(name, args);
   // Any wait loop that keeps observing must not watch the player drown (1PYcpF): out of air, a player
   // breaks what is overhead and kicks up, whatever else they were waiting for.
