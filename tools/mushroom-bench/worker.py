@@ -94,7 +94,7 @@ def linux_gate_budget(sample, reserved, occupied, settings, gate_priority):
 
 
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False,
-                  work_type=None, gate_priority=False):
+                  work_type=None, gate_priority=False, release_smoke=False):
     role = work_type or 'exploration'
     if role not in WORK:
         raise ValueError('Unknown benchmark work type')
@@ -134,6 +134,7 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
             memory_slots = 0
             remote_slots = set()
             remote_starting = set()
+            serial_smoke = release_smoke and host == 'mac' and config.get('mac_target_active') == 0
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
@@ -152,6 +153,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
                 target = config.get('mac_target_active')
+                if serial_smoke:
+                    target = 1
                 if target is not None:
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
@@ -170,6 +173,9 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 remote_slots = (set(current.get('bench_active_slots', [])) | remote_starting
                                 | set(current.get('bench_listening_slots', [])))
             order = seat_order(pool, host, partition(reserved, allocation), role) if allocation else list(range(reserved))
+            if serial_smoke:
+                # The serial deep-dive dispatcher takes this same seat.
+                order = [0]
             ranked = set(order)
             # Account for Linux leases on other roles too, even if this caller cannot claim them.
             inspect = [*order, *(slot for slot in range(reserved) if slot not in ranked)] if host == 'linux' else order

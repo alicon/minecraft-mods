@@ -77,10 +77,17 @@ def qualified(candidate, receipt, sha):
     if not isinstance(smoke['name'], str) or not smoke['name']:
         raise ValueError('Name the feature exercised by the native smoke')
     digest(receipt['bridge_sha256'])
-    digest(receipt['baritone_sha256'])
+    forward = receipt.get('forwarded_gate')
+    if forward:
+        for field in ('base', 'candidate', 'live_base'):
+            if not re.fullmatch(r'[a-f0-9]{40}', forward[field]):
+                raise ValueError('The forward port requires exact commit identities')
+        digest(forward['receipt_sha256'])
+    if receipt['baritone_sha256'] is not None or not forward:
+        digest(receipt['baritone_sha256'])
     stages = receipt['stages']
     if not stages or len(stages) != len(set(stages)) or not all(re.fullmatch(r'[a-z0-9-]+', x) for x in stages):
-        raise ValueError('Specify the prepared stages for the fresh-start comparison')
+        raise ValueError('Specify the measured stages for this release')
     return {'smoke': smoke['name'], 'run': path.parent.name,
             'evidence_sha256': sha(path), 'verified': True}
 

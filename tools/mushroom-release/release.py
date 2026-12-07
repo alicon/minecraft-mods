@@ -262,10 +262,29 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise RuntimeError(f'The {lane} Java pin changed since staging. Restage against the current configuration.')
         current = recorded_java_pin(qa_home, state, lane)
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
+        forward = None
         if qualification:
             witness = qualified(candidate, qualification, sha)
+            forward = qualification.get('forwarded_gate')
+            if forward:
+                if forward['live_base'] != base:
+                    raise RuntimeError('The live pin advanced. Forward-port the measured change onto the new pin.')
+                gate_home = Path(qualification['forward_gate_home']).resolve()
+                if not gate_home.is_relative_to(qa_home.resolve()):
+                    raise ValueError('Forwarded gate evidence must be in the QA workspace')
+                gate = require_benchmark_pass(gate_home, forward['candidate'], host=lane, base=forward['base'],
+                                              frozen_roster=True)
+                digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                if digest != forward['receipt_sha256']:
+                    raise ValueError('The measured gate changed after this forward release was qualified')
+                merged = git('merge-tree', '--write-tree', f'--merge-base={forward["base"]}', base,
+                             forward['candidate'], text=True).splitlines()[0]
+                if git('rev-parse', f"{candidate['revision']}^{{tree}}", text=True).strip() != merged:
+                    raise ValueError('The release source must contain the exact change from the measured PASS')
             require_main_ancestry(candidate['revision'])
             authority = {'qualified_release': {**witness, 'base': base, 'stages': qualification['stages']}}
+            if forward:
+                authority['qualified_release']['forwarded_gate'] = forward
         elif owner_cutover is None:
             authority = {'benchmark_gate': require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)}
         else:
@@ -277,7 +296,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
-        verify_walker_content(archive)
+        if not forward:
+            verify_walker_content(archive)
         walking_profile = {}
         selected_digest = sha(baritone_jar) if (owner_cutover or qualification) and baritone_jar else None
         if qualification and selected_digest != qualification['baritone_sha256']:
@@ -325,7 +345,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
                     atomic(installed_bridge, native_bridge_jar.read_bytes())
                 if sha(installed_bridge) != bridge:
                     raise RuntimeError('The installed bridge differs from the native canary artifact.')
-                walking_profile['bridge_sha256'] = bridge
+                if walking_profile:
+                    walking_profile['bridge_sha256'] = bridge
                 evidence['bridge_sha256'] = bridge
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:
