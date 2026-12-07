@@ -196,7 +196,9 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
       if (dog) travel.lastDog = dog.pos;
-      if (travel.returning && (!dog || dog.distance > 10)) {
+      // Outbound too, a player doesn't walk on with the dog 24+ blocks behind in the dark (ihg5gM: Mushroom fell 36-50
+      // blocks back in a night jungle and a spider killed him alone). Go back for him first.
+      if ((travel.returning && (!dog || dog.distance > 10)) || (dog && dog.distance > 24)) {
         const together = await regroupExpeditionCompanion(action, travel.uuid, travel.lastDog);
         travel.lastDog = together.pos;
         continue;
