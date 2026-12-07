@@ -9,19 +9,22 @@ import subprocess
 import sys
 
 from fixtures import cases, read_json, sha256, unpack
+from forward_pass import ForwardCheckFailed, promote as promote_forward, promotion_matches
 from kb import KNOWLEDGE_DATABASE, writer
 from linux_worker import launch_linux_trial
 from worker import admit_workers, clean_source_build, launch_trial, snapshot
 from pool_supervisor import ROSTER_NAME, benchmark_host_receipts, prepared_roster_version, require_benchmark_pass
 
 
-def exact_java_canary(home, root, lane, revision, gate, definition, profile_path=None):
+def exact_java_canary(home, root, lane, revision, gate, definition, profile_path=None, *,
+                      case=None, release_smoke=False):
     runtime = home / 'mac-runtime'
     bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
     if bridge is None:
         raise ValueError('The exact bridge from the gate is unavailable for the canary')
     archive, digest = snapshot(revision, home / 'bench/snapshots')
-    case, = cases(home / 'bench/fixtures', definition, 1)
+    if case is None:
+        case, = cases(home / 'bench/fixtures', definition, 1)
     definition = {**definition, 'environment': {**definition.get('environment', {}),
                                                 'MUSHROOM_EXPEDITION_POLICY': 'rules' if gate.get('prepared_ladder') else 'fleet-hybrid',
                                                 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0',
@@ -39,7 +42,8 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
         from gate_runtime import prepare_linux_revisions
 
         prepare_linux_revisions(home, gate['base'], [revision])
-    (slot, lease), = admit_workers(pool, 1, 3600, lane, defer_to_gate=True)
+    (slot, lease), = admit_workers(pool, 1, 3600, lane, defer_to_gate=True,
+                                   gate_priority=release_smoke, release_smoke=release_smoke)
     with lease:
         if lane == 'linux':
             result = launch_linux_trial(pool, digest, gate['bridge_sha256'], revision, root, definition, case, slot, 20,
@@ -50,7 +54,8 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
                 unpack(archive, digest, work, revision)
                 result = launch_trial(runtime, bridge, revision, work, root, definition, case, slot, lease, 20, Event())
     if result['outcome'] != 'pass':
-        raise RuntimeError(f'The release canary needs a scored native pass. Evidence {result["report"]}')
+        failure = ForwardCheckFailed if release_smoke and result['outcome'] != 'fail-harness' else RuntimeError
+        raise failure(f'The release canary needs a scored native pass. Evidence {result["report"]}')
     return Path(result['report'])
 
 
@@ -97,35 +102,28 @@ def private_roster(home, lane, version=None, manifest='roster.json'):
 
 
 def needs_private_recheck(home, row):
-    version = prepared_version(home, row['lane'])
     path = home / 'bench' / 'gates' / f'{row["candidate"]}.json'
     gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
     prepared = gate.get('prepared_ladder') or {}
-    roster = private_roster(home, row['lane'], version, prepared.get('manifest', 'roster.json'))
-    return (not roster.is_file() or prepared.get('version') != version or gate.get('held_out', {}).get('verdict') != 'PASS'
+    roster = private_roster(home, row['lane'], prepared.get('version'), prepared.get('manifest', 'roster.json'))
+    return (not roster.is_file() or gate.get('held_out', {}).get('verdict') != 'PASS'
             or gate.get('held_out_roster', {}).get('sha256') != sha256(roster))
 
 
 def confirmed_pass(home, row):
     if needs_private_recheck(home, row):
         raise ValueError('Autonomous release requires a PASS on the currently installed private roster')
-    gate = require_benchmark_pass(home, row['candidate'], host=row['lane'], base=row['base'])
+    gate = require_benchmark_pass(home, row['candidate'], host=row['lane'], base=row['base'], frozen_roster=True)
     digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     with writer(home / KNOWLEDGE_DATABASE) as db:
         expected = db.execute('SELECT receipt_sha256 FROM gate_generation WHERE generation=? AND verdict=?',
                               (row['generation'], 'PASS')).fetchone()
-    from bench import installed_walk_profile
-
-    declared = row.get('profile_sha256') or installed_walk_profile(home, row['lane']).get('baritone_sha256')
+    declared = row.get('profile_sha256') or (gate.get('baritone_sha256') or {}).get('base')
     if (gate.get('baritone_sha256') or {}).get('candidate') != declared:
         raise ValueError('The promoted walk driver differs from the exact tracked candidate profile')
     if expected != (digest,) or gate.get('override') or not gate.get('measured_scope'):
         raise ValueError('Autonomous release requires the same measured PASS recorded for this generation')
     return gate
-
-
-class StalePass(ValueError):
-    pass
 
 
 def deploy(home, repo, directory, row, definitions):
@@ -135,14 +133,11 @@ def deploy(home, repo, directory, row, definitions):
     release = home / 'releases' / f'production-{lane}-java.json'
     pin = read_json(release) if release.is_file() else {}
     live = production_pin(home, lane)
-    if live not in (revision, row['base']):
-        raise StalePass('Production advanced after the exact gate comparison')
-    if pin.get('revision') == revision:
-        gate = confirmed_pass(home, row)
-        if pin.get('benchmark_gate') != gate:
-            raise ValueError('The installed pin uses a different gate decision')
-    else:
-        gate = confirmed_pass(home, row)
+    gate = confirmed_pass(home, row)
+    already_live = pin.get('revision') == live and promotion_matches(pin, row, gate)
+    if not already_live and live != row['base']:
+        pin = promote_forward(home, repo, directory, row, gate, definitions, live)
+    elif not already_live:
         tool = [sys.executable, str(repo / 'tools/mushroom-release/release.py'), '--qa-home', str(home)]
 
         def coordinate(*args):
@@ -195,9 +190,12 @@ def deploy(home, repo, directory, row, definitions):
         pin = read_json(release)
         if pin.get('revision') != revision or pin.get('benchmark_gate') != gate:
             raise RuntimeError('The release coordinator did not confirm the exact production pin')
-    if production_pin(home, lane) != revision:
+    if production_pin(home, lane) != pin['revision']:
         raise RuntimeError('The configured pool pin and the release receipt disagree')
-    expected_walking = (gate.get('baritone_sha256') or {}).get('candidate')
+    if (pin.get('qualified_release') or {}).get('forwarded_gate'):
+        expected_walking = pin['pin'].get('walking_profile', {}).get('baritone_sha256')
+    else:
+        expected_walking = (gate.get('baritone_sha256') or {}).get('candidate')
     if installed_walk_profile(home, lane).get('baritone_sha256') != expected_walking:
         raise RuntimeError('The configured walking profile and the native release receipt disagree')
     with writer(home / KNOWLEDGE_DATABASE) as db:

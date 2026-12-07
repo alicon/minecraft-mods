@@ -78,7 +78,7 @@ def start_workers(home, repo, *, dojo_only=False):
             pins[lane] = production_pin(home, lane)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Cannot dispatch the {lane} bet lane: {error}', file=sys.stderr)
-    from bet_selection import prepared_version, private_roster
+    from bet_selection import needs_private_recheck, prepared_version, private_roster
     from dojo_dispatch import available_scopes, submit_winner
     from heldout import configured_holdout
     from ladders import load_roster, require_prepared_route
@@ -90,9 +90,8 @@ def start_workers(home, repo, *, dojo_only=False):
     scoped_pins = {}
     with writer(home / KNOWLEDGE_DATABASE) as db:
         for lane, pin in pins.items():
-            stale = db.execute("SELECT issue FROM candidate_bet WHERE lane=? AND base<>? AND "
-                               "(state IN ('building','gating') OR state='passed' AND candidate<>?)",
-                               (lane, pin, pin)).fetchall()
+            stale = db.execute("SELECT issue FROM candidate_bet WHERE lane=? AND base<>? AND state='building'",
+                               (lane, pin)).fetchall()
             db.executemany("UPDATE candidate_bet SET state='blocked', updated_at=? WHERE issue=?",
                            [(now(), issue) for (issue,) in stale])
             db.executemany("UPDATE candidate_job SET reason='Production pin advanced before disposition' WHERE issue=?",
@@ -125,6 +124,9 @@ def start_workers(home, repo, *, dojo_only=False):
         except (OSError, ValueError) as error:
             print(f'Prepared promotion gate for {lane} is waiting. {error}', file=sys.stderr)
             gated_pins.pop(lane, None)
+    sealed_passes = {row['issue'] for row in queued if row['state'] == 'passed' and row['lane'] in pins
+                     and not needs_private_recheck(home, row)}
+    held_out_ready.update(row['lane'] for row in queued if row['issue'] in sealed_passes)
     with writer(home / KNOWLEDGE_DATABASE) as db:
         rows = assign(db, gated_pins, limits, held_out_ready=held_out_ready, scoped_pins=scoped_pins)
     started = []
@@ -147,7 +149,7 @@ def start_workers(home, repo, *, dojo_only=False):
             runnable = (prepared_version(home, row['lane']) is None and not baseline.exists()
                         and pins.get(row['lane']) == row['candidate'])
         eligible = scoped_pins if row['offer_lane'] else gated_pins
-        if not runnable or row['lane'] not in eligible:
+        if not runnable or (row['lane'] not in eligible and row['issue'] not in sealed_passes):
             continue
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (directory / 'worker.log').open('ab') as log:
@@ -274,7 +276,8 @@ def claims(row, *, prepared=False):
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
-    from bet_selection import StalePass, deploy, needs_private_recheck, prepared_version, private_roster, rebaseline
+    from bet_selection import deploy, needs_private_recheck, prepared_version, rebaseline
+    from forward_pass import ForwardCheckFailed, ForwardConflict
 
     directory = home / 'knowledge/candidate-jobs' / str(issue)
     with filing_lock(directory / 'worker.lock'):
@@ -284,7 +287,7 @@ def worker(home, repo, issue):
                 definitions = {item['id']: item for item in read_json(DEFINITIONS)}
                 try:
                     deploy(home, repo, directory, candidate, definitions)
-                except StalePass as error:
+                except (ForwardConflict, ForwardCheckFailed) as error:
                     with writer(home / KNOWLEDGE_DATABASE) as db:
                         db.execute("UPDATE candidate_bet SET state='blocked', updated_at=? "
                                    "WHERE issue=? AND state='passed'", (now(), issue))
@@ -292,8 +295,6 @@ def worker(home, repo, issue):
                     return
             rebaseline(home, repo, current(home, issue))
 
-        if row['state'] == 'passed' and not row['offer_scope'] and not private_roster(home, row['lane']).is_file():
-            return
         if row['state'] == 'promoted' or row['state'] == 'passed' and not needs_private_recheck(home, row):
             select(row)
             return

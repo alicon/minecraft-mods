@@ -11,6 +11,7 @@ import sys
 from convergence_filing import github_client, post_memo
 from file_violations import filing_lock
 from fixtures import read_json
+from forward_pass import promotion_matches
 from gate import gate_table
 from kb import KNOWLEDGE_DATABASE, record_gate_generation, writer
 from bet_queue import inventory
@@ -23,13 +24,12 @@ def close_prepared_dojo_transfer(home, row, receipt, directory, digest, github):
             or receipt.get('verdict') != 'PASS' or receipt.get('held_out', {}).get('verdict') != 'PASS'):
         return
     pin = read_json(home / 'releases' / f"production-{row['lane']}-java.json")
-    if (pin.get('revision') != row['candidate'] or pin.get('benchmark_gate') != receipt
-            or pin.get('owner_cutover')):
+    if not promotion_matches(pin, row, receipt):
         return
     completion = directory / 'promotion'
     post_memo(github, completion, digest, (
         f"The dojo-found change {row['candidate']} passed the public and sealed prepared gate "
-        f"and was automatically promoted on {row['lane']}. "
+        f"and was automatically promoted on {row['lane']} as {pin['revision']}. "
         f"Criterion 3 is met. Receipt SHA-256 {digest}."
     ), marker_namespace='mushroom-dojo-transfer-promotion', issue=301)
     if github.request('GET', '/issues/301')['state'] == 'open':

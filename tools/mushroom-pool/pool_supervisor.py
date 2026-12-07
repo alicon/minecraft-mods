@@ -110,7 +110,7 @@ def prepared_roster_version(ladder_root):
                default=0)
 
 
-def require_benchmark_pass(qa_home, revision, *, host, base=None):
+def require_benchmark_pass(qa_home, revision, *, host, base=None, frozen_roster=False):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
     path = qa_home / "bench" / "gates" / f"{revision}.json"
@@ -136,7 +136,8 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
     prepared = receipt.get("prepared_ladder")
     if prepared is not None and not isinstance(prepared, dict):
         raise RuntimeError("The prepared gate has an invalid roster identity.")
-    if base is not None and installed >= 2 and not exempt and (prepared or {}).get("version") != installed:
+    if (base is not None and installed >= 2 and not exempt and not frozen_roster
+            and (prepared or {}).get("version") != installed):
         raise RuntimeError("A new promotion requires the current prepared rung gate.")
     if prepared is not None:
         version = prepared.get("version")

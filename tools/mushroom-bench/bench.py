@@ -1455,8 +1455,6 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                 metadata['held_out_attempts'] = private_attempts
                 if sha256(holdout.root / (ladder.manifest if ladder else 'roster.json')) != holdout.sha256:
                     raise ValueError('The held-out roster changed during the evaluation')
-    if base != production_pin(qa_home, args.host):
-        raise ValueError('The Java production pin changed during the evaluation')
     if ladder and sha256(ladder.root / ladder.manifest) != ladder.digest:
         raise ValueError('The public prepared roster changed during the evaluation')
     guards = regression_guards(definitions, args.host, args.tick_rate)

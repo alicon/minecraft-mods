@@ -51,13 +51,17 @@ def promote(home, candidate, work, evidence):
     if production.get('revision') == candidate['revision']:
         return
     qualified(candidate, evidence, release.sha)
+    forward = evidence.get('forwarded_gate')
+    if forward and forward['live_base'] != production.get('revision'):
+        raise ValueError('The live pin advanced. Forward-port the measured change onto the new pin.')
     release.require_main_ancestry(candidate['revision'])
     if candidate['status'] != 'awaiting-native-canary':
         release.stage_candidate(candidate, work, home, production)
         release.save(work / 'release.json', candidate)
     if production.get('revision') != candidate['based_on']:
         raise ValueError('The qualified release must be based on the current runtime')
-    baritone = home / 'mac-runtime' / f"baritone-{evidence['baritone_sha256']}.jar"
+    digest = evidence['baritone_sha256']
+    baritone = home / 'mac-runtime' / f'baritone-{digest}.jar' if digest else None
     bridge = home / 'mac-runtime' / f"mc-agent-mcp-{evidence['bridge_sha256']}.jar"
     lane = release.java_lane(candidate['target'])
     release.promote_java(candidate, work, home, path, Path(evidence['smoke']['log']).parent,
@@ -284,7 +288,7 @@ def reconcile(home, mode):
     compared = {}
     for candidate, work, evidence in qualified_jobs:
         receipt = work / 'post-release.json'
-        if receipt.exists():
+        if receipt.exists() or evidence.get('forwarded_gate'):
             continue
         check = comparison_work(home, candidate, evidence)
         check.mkdir(parents=True, exist_ok=True)

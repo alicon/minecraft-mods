@@ -264,8 +264,13 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
         if qualification:
             witness = qualified(candidate, qualification, sha)
+            forward = qualification.get('forwarded_gate')
+            if forward and forward['live_base'] != base:
+                raise RuntimeError('The live pin advanced. Forward-port the measured change onto the new pin.')
             require_main_ancestry(candidate['revision'])
             authority = {'qualified_release': {**witness, 'base': base, 'stages': qualification['stages']}}
+            if forward:
+                authority['qualified_release']['forwarded_gate'] = forward
         elif owner_cutover is None:
             authority = {'benchmark_gate': require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)}
         else:
