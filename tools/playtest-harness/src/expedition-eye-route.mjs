@@ -167,6 +167,10 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const player = await catchBreath(action, await action('observe'), travel.visited, travel.rejected);
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
+    // Mushroom announced he found the stronghold below him (HJI5dw: he led us there, then the player walked 80 blocks on
+    // along the bearing and lost him): trust his nose over the next Eye throw.
+    const found = travel.strongholdFound && await travel.strongholdFound();
+    if (found) throw new MushroomFoundStronghold(found);
     if (player.onGround && arrived(player.position)) {
       if (travel.atCamp?.(player.position) && await travel.protectCompanion?.(player, { distance: 6, regroupOnly: true })) continue;
       return player.position;
@@ -715,9 +719,30 @@ export async function restockQuarryWood(action, craft, { bed, dog, timberSite, t
 const logRoute = async (kind, value) => console.log(JSON.stringify({ at: new Date().toISOString(), action: 'eye_route', kind,
   value: value?.bearing ? { origin: value.origin, bearing: value.bearing } : value }));
 
-export async function navigateToStronghold(action, uuid, report = logRoute) {
+class MushroomFoundStronghold extends Error {
+  constructor(pos) {
+    super('Mushroom found the stronghold');
+    this.pos = pos;
+  }
+}
+
+export async function navigateToStronghold(action, uuid, report = logRoute, { strongholdFound } = {}) {
+  const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, strongholdFound };
+  try {
+    return await followEyeBearings(action, uuid, report, travel);
+  } catch (error) {
+    if (!(error instanceof MushroomFoundStronghold)) throw error;
+    const spot = { x: error.pos[0], y: error.pos[1], z: error.pos[2] };
+    await report('dog_find', spot);
+    const walk = { ...travel, strongholdFound: undefined };
+    await travelToward(action, spot, pos => horizontalDistance(pos, spot) <= 3, 60, walk);
+    await withCompanion(action, OVERWORLD, uuid);
+    return spot;
+  }
+}
+
+async function followEyeBearings(action, uuid, report, travel) {
   const player = await withCompanion(action, OVERWORLD, uuid);
-  const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0 };
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
   for (let sight = 0; sight < 4; sight++) {
     await report('bearing', first);
