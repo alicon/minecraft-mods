@@ -89,9 +89,36 @@ export async function scoutByEye(action, uuid, report = async () => {}) {
   throw new Error('No reachable dry route advanced toward the thrown Eye of Ender');
 }
 
+const LAVA = /:(?:lava|magma_block|fire|soul_fire)$/;
+const WATER = /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/;
+
+/** When the straight line toward the target runs into water (and no lava), wade in and swim across on that heading. */
+export async function swimAcrossWaterAhead(action, player, target) {
+  if (player.inWater || !player.onGround || player.health < 12 || player.air < 270) return false;
+  const { x, y, z } = player.position;
+  const length = Math.hypot(target.x - x, target.z - z);
+  if (length < 4) return false;
+  const [dx, dz] = [(target.x - x) / length, (target.z - z) / length];
+  const center = [x, y, z].map(Math.floor);
+  const volume = await action('get_blocks', { center, size: [11, 5, 11], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const line = [1, 2, 3, 4, 5].map(step => [Math.floor(x + dx * step), Math.floor(z + dz * step)]);
+  const column = ([bx, bz]) => [-1, 0, 1].map(dy => blocks.get(String([bx, center[1] + dy, bz])));
+  if (line.some(tile => column(tile).some(id => LAVA.test(id ?? '')))) return false;
+  if (!line.slice(0, 4).some(tile => column(tile).slice(0, 2).some(id => WATER.test(id ?? '')))) return false;
+  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+  await action('move', { yaw, forward: true, jump: true, ticks: 20 });
+  const wet = await action('observe');
+  if (!wet?.inWater) return false;
+  return Boolean(await swimToDryGround(action, wet, false,
+    [Math.floor(target.x), Math.floor(wet.position.y), Math.floor(target.z)], { openWaterYaw: yaw }));
+}
+
 async function travelToward(action, target, arrived, maxSteps, travel) {
   let closest = Infinity;
   let stalled = 0;
+  let crossings = 0;
   let blockedSteps = 0;
   let detour;
   let side = 1;
@@ -211,6 +238,12 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     if (detour && (horizontalDistance(player.position, detour) <= 4 || step >= detour.until)) {
       detour = undefined;
       stalled = 0;
+    } else if (!detour && stalled + 1 >= 4 && remaining > 1 && crossings < 3
+        && await swimAcrossWaterAhead(action, player, target)) {
+      // A river in the way is not a wall: a player swims across with the dog instead of pacing the bank.
+      crossings++;
+      stalled = 0;
+      continue;
     } else if (!detour && ++stalled >= 4 && remaining > 1) {
       // Follow the obstacle sideways long enough to get past the local ledge.
       const { x, z } = player.position;
