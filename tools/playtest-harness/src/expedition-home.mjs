@@ -4676,7 +4676,40 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       blocked = 0;
     }
   }
+  // Out of routes underground: a player with a pickaxe digs straight to their dog.
+  const dug = await tunnelTowardCompanion(action, findDog).catch(() => null);
+  if (dug) return dug;
   throw new ExpeditionStall('Could not reach the last known position of the original Mushroom');
+}
+
+const TUNNEL_HAZARD = /lava|water|fire|powder_snow/;
+
+export async function tunnelTowardCompanion(action, findDog, steps = 32) {
+  let failures = 0;
+  for (let step = 0; step < steps && failures < 3; step++) {
+    const dog = await findDog();
+    const player = await action('observe');
+    if (!dog?.pos || !player?.inWorld || player.dead || player.inWater) return null;
+    if (dog.distance <= 3) return dog;
+    const here = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+    const [dx, dy, dz] = dog.pos.map((value, axis) => Math.floor(value) - here[axis]);
+    const lean = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    const climb = Math.abs(dy) >= 1 ? Math.sign(dy) : 0;
+    const next = [here[0] + lean[0], here[1] + climb, here[2] + lean[1]];
+    const volume = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
+    if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? ''))) return null;
+    const clear = [[...next], [next[0], next[1] + 1, next[2]]];
+    if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
+    if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
+    const inventory = await action('get_inventory');
+    const pick = inventory?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
+    if (pick) await action('select_slot', { slot: pick.slot });
+    for (const pos of clear) await action('break_block', { pos, maxTicks: pick ? 80 : 30 }).catch(() => null);
+    const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
+    failures = moved?.arrived ? 0 : failures + 1;
+  }
+  const dog = await findDog();
+  return dog?.distance <= 3 ? dog : null;
 }
 
 function canReturnForLoadoutInDaylight(player) {
