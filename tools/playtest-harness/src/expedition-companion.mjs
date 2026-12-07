@@ -61,7 +61,11 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
 
   await action('stop', { closeScreen: Boolean(player.screen) });
   if (player.health < 7) {
-    if (dog.distance <= 4) await retreat(action, player, attacker);
+    // A badly hurt owner backs away from whatever is closest to them, wherever the dog is. Standing still beside a
+    // zombie because Mushroom was 5+ blocks off killed haSXk7 at 1.3 health.
+    const closest = threats.filter(threat => threat.type !== 'minecraft:creeper')
+      .sort((a, b) => a.distance - b.distance)[0] ?? attacker;
+    await retreat(action, player, closest, true);
     return true;
   }
 
