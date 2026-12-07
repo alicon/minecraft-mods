@@ -154,6 +154,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let stalled = 0;
   let crossings = 0;
   let sinceCloser = 0;
+  let cutThrough = false;
   let blockedSteps = 0;
   let detour;
   let side = 1;
@@ -244,7 +245,20 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       repeatedEdges.clear();
     } else if (!travel.returning && ++sinceCloser >= 40) {
       // Outbound, 40 steps without getting a block closer is circling a lake shore (zE3MYm paced a 20-block patch for
-      // 3 minutes). A player stops and throws another Eye from here; the callers do that on null.
+      // 3 minutes). Walking is not working, so first cut straight through toward the target once, as a player with a
+      // pickaxe would (zcqEl0 circled one jungle patch for 11 minutes, re-throwing from the same spot); still no closer,
+      // stop and let the callers throw another Eye from here.
+      if (!cutThrough) {
+        cutThrough = true;
+        const y = player.position.y;
+        const toward = async () => {
+          const at = (await action('observe'))?.position;
+          return at && { pos: [target.x, y, target.z], distance: Math.hypot(target.x - at.x, target.z - at.z) };
+        };
+        await tunnelTowardCompanion(action, toward, 32).catch(() => null);
+        sinceCloser = 20;
+        continue;
+      }
       break;
     }
     // Outbound or home: walking the same footholds twice is a loop, not progress.
