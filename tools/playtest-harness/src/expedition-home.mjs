@@ -605,8 +605,9 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       if (rejected.has(cut) || !usableCut({ clear })) return null;
       if (placement && !supportMaterial) {
         const stock = await action('get_inventory');
-        supportMaterial = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt']
-          .find(item => count(stock, item));
+        // Any dug block bridges a gap, the same rule holdBuildingBlock uses (J73Fbv carried only stone bricks and stood
+        // three minutes at a two-wide hole in a stronghold corridor).
+        supportMaterial = buildingMaterial(stock);
         if (!supportMaterial) return null;
       }
       rejected.add(cut);
@@ -3469,7 +3470,7 @@ export async function raiseQuarryStance(action, player, landing) {
       || ![y, y + 1, y + 2].every(height => empty(at(x, height, z)))
       || ![targetY, targetY + 1].every(height => empty(at(targetX, height, targetZ)))) return false;
   const stock = await action('get_inventory');
-  const material = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt'].find(id => count(stock, id) > 0);
+  const material = buildingMaterial(stock);
   if (!material) return false;
   await hold(action, material);
   const placed = await action('place_block', { pos: here });
@@ -4737,12 +4738,16 @@ const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate',
   'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:netherrack'];
 
 const DUG_BLOCK = /^minecraft:(?!redstone$)(?!.*(?:_slab|_stairs|_wall|_button|_pressure_plate|_pickaxe|_sword|_axe|_shovel|_hoe|_ore)$)[a-z_]*(?:stone|bricks|deepslate|tuff|planks|dirt|terracotta|calcite|blackstone|basalt)$/;
-async function holdBuildingBlock(action) {
-  const inventory = await action('get_inventory');
-  // Whatever was just dug works as footing too (EmDo1D carried stone bricks from cutting into the stronghold, but only
-  // the listed rubble counted, so it stood 3 minutes at a one-block gap 7 blocks from the portal stance).
-  const block = BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id))
+// Whatever was just dug works as footing too (EmDo1D carried stone bricks from cutting into the stronghold, but only
+// the listed rubble counted, so it stood 3 minutes at a one-block gap 7 blocks from the portal stance; J73Fbv hit the
+// same narrow list in the walk's gap repair).
+function buildingMaterial(inventory) {
+  return BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id))
     ?? inventory?.slots?.find(stack => DUG_BLOCK.test(stack.id ?? ''))?.id;
+}
+
+async function holdBuildingBlock(action) {
+  const block = buildingMaterial(await action('get_inventory'));
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();

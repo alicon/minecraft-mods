@@ -93,7 +93,7 @@ test('a refreshed notice resumes pursuit only after Mushroom moves on', async ()
     followMoving: async (_uuid, _player, sample) => {
       const [x] = await sample();
       targets.push(x);
-      return { player: owner(x - 2), fallback: false, reason: 'caught up' };
+      return { player: owner(x - 2), fallback: false, reason: 'caught up', progressBlocks: 5 };
     },
     advance: async () => assert.fail('A completed follow should not fall back to fixed waypoints'),
     report: () => {},
@@ -105,4 +105,27 @@ test('a refreshed notice resumes pursuit only after Mushroom moves on', async ()
   now += 2_000;
   assert.deepEqual(await follow(owner(5), 'original'), owner(9));
   assert.deepEqual(targets, [7, 11]);
+});
+
+test('a follow that catches up without a step yields to the route for a while', async () => {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  let now = 10_000;
+  let lead = dog(7);
+  let follows = 0;
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'village' }),
+    action: async () => ({ entities: [lead] }),
+    followMoving: async () => { follows++; return { player: owner(0), fallback: false, reason: 'caught up', progressBlocks: 0 }; },
+    advance: async () => assert.fail('A completed follow should not fall back to fixed waypoints'),
+    report: () => {},
+  });
+  await follow(owner(0), 'original');
+  lead = dog(10);
+  now += 2_000;
+  await follow(owner(0), 'original');
+  assert.equal(follows, 1);
+  now += 20_000;
+  await follow(owner(0), 'original');
+  assert.equal(follows, 2);
 });
