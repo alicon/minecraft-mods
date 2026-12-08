@@ -452,7 +452,16 @@ async function runAction(name, args = {}) {
     gasping = true;
     try {
       const [x, y, z] = ['x', 'y', 'z'].map(axis => Math.floor(result.position[axis]));
-      for (const lift of [2, 1]) await playerAction('break_block', { pos: [x, y + lift, z], maxTicks: 40 }).catch(() => null);
+      // The client's own swim-up reflex cancels every break as it starts (71pQ03: drowned in a water pocket under a
+      // dirt ceiling, 60 breaks of the block overhead all "interrupted: swimming up for air"). A player stops kicking
+      // long enough to dig through, then kicks up.
+      const restoreSwim = (await playerAction('set_reflexes', {}).catch(() => null))?.escapeFluids;
+      if (restoreSwim) await playerAction('set_reflexes', { escapeFluids: false }).catch(() => null);
+      try {
+        for (const lift of [2, 1]) await playerAction('break_block', { pos: [x, y + lift, z], maxTicks: 40 }).catch(() => null);
+      } finally {
+        if (restoreSwim) await playerAction('set_reflexes', { escapeFluids: true }).catch(() => null);
+      }
       await playerAction('move', { jump: true, forward: true, ticks: 20 }).catch(() => null);
       result = await playerAction('observe');
     } finally {
