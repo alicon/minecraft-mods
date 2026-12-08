@@ -594,7 +594,9 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         from: center, toward: pos, goal: destination, arrived }));
       if (arrived) return true;
     }
-    const repairs = masonry ? inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true) : [];
+    // A player lays a block over a gap wherever it is, not only in stronghold masonry (S1piAD: a water channel with holes
+    // in the floor lay between the player and Mushroom 3 blocks away in a cave, and the regroup gave up).
+    const repairs = inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true);
     let supportMaterial;
     const usableCut = ({ clear }) => clear.every(pos => terrain(blocks.get(String(pos))));
     const traverseCut = async ({ landing, clear, placement }, from) => {
