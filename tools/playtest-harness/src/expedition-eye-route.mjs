@@ -54,9 +54,13 @@ export async function watchThrownEye(action, tries = 3) {
 async function watchOneThrownEye(action) {
   const args = { type: FLYING_EYE, radius: 28, max: 16 };
   const present = new Set((await action('get_entities', args))?.entities.map(eye => eye.uuid));
-  await hold(action, EYE);
-  await action('look', { pitch: -14 });
-  await action('use_item');
+  // Protecting Mushroom can cancel the throw (the action comes back null and no Eye flies). GQHI7U watched an empty
+  // sky three times after a spider jumped him, and gave up. A player deals with the spider, then throws again.
+  for (let tries = 0; ; tries++) {
+    await hold(action, EYE);
+    await action('look', { pitch: -14 });
+    if (await action('use_item') != null || tries >= 4) break;
+  }
   let thrown;
   let first;
   let last;
