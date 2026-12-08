@@ -756,8 +756,13 @@ export async function navigateToStronghold(action, uuid, report = logRoute, { st
     return await followEyeBearings(action, uuid, report, travel);
   } catch (error) {
     if (!(error instanceof MushroomFoundStronghold)) throw error;
-    const spot = { x: error.pos[0], y: error.pos[1], z: error.pos[2] };
-    await report('dog_find', spot);
+    const nose = { x: error.pos[0], y: error.pos[1], z: error.pos[2] };
+    await report('dog_find', nose);
+    // His nose says "near here"; two crossed Eyes say exactly where. With a close fix in hand, a player goes to the
+    // fix (Linux canary seed 14725 on f871f01a and 340dc89a: fix at (-1520,-880), he stopped 14 blocks off at
+    // (-1534,-879), the player ended there and missed the 12-block goal every pass before had met at the fix).
+    const fix = !(error instanceof StrongholdBelow) && travel.fix;
+    const spot = fix && horizontalDistance(nose, fix) <= 32 ? { x: fix.x, y: nose.y, z: fix.z } : nose;
     const walk = { ...travel, strongholdFound: undefined };
     // His spot can be in a river (Linux canary seed 14725: he stood in water at y 62.5, the player waded around it for
     // 60 steps, then regrouped with him 13 blocks off and ended outside the stronghold). Standing on the bank beside
@@ -837,6 +842,7 @@ async function followEyeBearings(action, uuid, report, travel) {
     if (distance < 3_000) {
       await report('fix', estimate);
       const coarse = distance >= 180;
+      if (!coarse) travel.fix = estimate;
       const reached = await travelToward(action, estimate, pos => horizontalDistance(pos, estimate) <= (coarse ? 40 : 6),
         Math.min(700, 80 + Math.ceil(distance * 0.7)), travel);
       if (reached) {
