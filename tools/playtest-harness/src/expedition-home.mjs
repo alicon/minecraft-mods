@@ -4721,6 +4721,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
 }
 
 const TUNNEL_HAZARD = /lava|fire|powder_snow/;
+const TUNNEL_WATER_HAZARD = /lava|fire|powder_snow|water/;
 const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone',
   'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:netherrack'];
 
@@ -4773,7 +4774,10 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // eight blocks from the portal stance refusing every dig because of a single lava block off to the side).
     const touches = cell => (cell.x === next[0] && cell.z === next[2] && cell.y <= next[1] + 2)
       || [next[1], next[1] + 1].some(y => Math.abs(cell.x - next[0]) + Math.abs(cell.y - y) + Math.abs(cell.z - next[2]) === 1);
-    if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? '') && touches(cell))) return null;
+    // While still dry, water touching the cut is a hazard too: a player doesn't breach an aquifer from a dry tunnel
+    // (CHQUM6 cut into a flooded pocket under deepslate and drowned; 2lyyqF, already standing in water, still digs on).
+    const hazard = player.inWater ? TUNNEL_HAZARD : TUNNEL_WATER_HAZARD;
+    if (!volume?.cells || volume.cells.some(cell => hazard.test(cell.b ?? '') && touches(cell))) return null;
     // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
     const floorAt = [next[0], next[1] - 1, next[2]];
     const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
