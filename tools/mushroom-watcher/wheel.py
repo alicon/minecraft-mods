@@ -67,6 +67,28 @@ def tail(path, count):
     return rows[-count:]
 
 
+def route_knowledge(actions):
+    """What the Eye of Ender route already worked out, so the driver doesn't throw it away.
+
+    FjKmeV: two Eyes crossed at (-1148, 884) to the west; the watcher took the wheel without being told, threw eight
+    more Eyes and drove 300 blocks east until the run ran out of Eyes.
+    """
+    rows = [row for row in tail(actions, 20000) if row.get('action') == 'eye_route']
+    fix = next((row['value'] for row in reversed(rows) if row.get('kind') == 'fix'
+                and isinstance(row.get('value'), dict) and 'x' in row['value']), None)
+    if fix:
+        return (f"The Eyes thrown so far cross near x={fix['x']:.0f}, z={fix['z']:.0f}: the stronghold is there. "
+                'Go toward that point with go_to; only throw another Eye once you are within about 40 blocks of it.')
+    bearing = next((row['value'] for row in reversed(rows) if row.get('kind') == 'bearing'
+                    and isinstance(row.get('value'), dict) and row['value'].get('bearing')), None)
+    if bearing:
+        origin, heading = bearing['origin'], bearing['bearing']
+        target = (origin['x'] + heading['x'] * 150, origin['z'] + heading['z'] * 150)
+        return (f"The last Eye flew from x={origin['x']:.0f}, z={origin['z']:.0f} toward x={target[0]:.0f}, "
+                f"z={target[1]:.0f} (150 blocks along its bearing). Head that way.")
+    return ''
+
+
 def write_json(path, value):
     temporary = path.with_name('.' + path.name + '.tmp')
     temporary.write_text(json.dumps(value))
@@ -441,6 +463,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
             system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
+        known = route_knowledge(actions)
+        if known:
+            system += '\n\n' + known
         messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
