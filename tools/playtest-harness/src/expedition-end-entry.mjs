@@ -319,6 +319,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let creditedScent = action.scentProgress?.() ?? 0;
   let closest = Infinity;
   let lastGap = Infinity;
+  let lastDogDistance = Infinity;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -334,7 +335,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
       // Within 12 blocks of the portal stance a player finishes the last steps and lets the dog catch up, instead of
       // walking 20 blocks back for him (3S3NLc got to 7.5 blocks, turned back for Mushroom at 25, and never returned).
-      if (!dog || dog.distance > (lastGap <= 12 ? 40 : 16)) {
+      // A healthy dog that is closing in is following: a player waits for him instead of walking back (4MA8Wd
+      // yo-yoed between the portal stairs and Mushroom 18 blocks down the corridor for three minutes).
+      const closing = dog && dog.health > 8 && dog.distance < lastDogDistance - 2;
+      lastDogDistance = dog?.distance ?? Infinity;
+      if (!dog || (!closing && dog.distance > (lastGap <= 12 ? 40 : 16))) {
         try {
           lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
         } catch (error) {
