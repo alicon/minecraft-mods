@@ -1,3 +1,4 @@
+import { withScentTargets } from './expedition-scent-follow.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
@@ -750,7 +751,15 @@ class MushroomFoundStronghold extends Error {
 }
 class StrongholdBelow extends MushroomFoundStronghold {}
 
-export async function navigateToStronghold(action, uuid, report = logRoute, { strongholdFound } = {}) {
+// On the way to the stronghold a player follows the dog's nose only to the stronghold (SSN1BQ: he caught the scent of
+// trial chambers, the player followed him from y 80 down to y -30, threw the second Eye underground and could never
+// get closer). Other finds are for another day.
+export function navigateToStronghold(...args) {
+  return withScentTargets(['structure.mushroom_yorkie.stronghold', 'structure.mushroom_yorkie.stronghold_portal_room'],
+    () => navigateToStrongholdNow(...args));
+}
+
+async function navigateToStrongholdNow(action, uuid, report = logRoute, { strongholdFound } = {}) {
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, strongholdFound };
   try {
     return await followEyeBearings(action, uuid, report, travel);
