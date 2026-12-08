@@ -286,7 +286,7 @@ test('defense intercepts the zombie pursuing a three-health Mushroom before the 
   assert.deepEqual(hits, [zombie.id]);
   assert.equal(await defendCompanion(async name => {
     assert.equal(name, 'get_entities');
-    return { entities: [{ ...original, health: 12 }, zombie] };
+    return { entities: [{ ...original, health: 12 }, { ...zombie, pos: [-78.3, 80, 172.68] }] };
   }, owner, original.uuid), false);
 });
 
@@ -298,7 +298,7 @@ test('a zombie within striking distance of healthy Mushroom interrupts the quarr
     pos: [2.52, 71.84, 88.60], distance: 8.34 };
   const cases = [
     { threat: nearbyZombie, interrupts: true },
-    { threat: { ...nearbyZombie, pos: [1.14, 69.97, 86.22] }, interrupts: false },
+    { threat: { ...nearbyZombie, pos: [1.14, 67.97, 86.22] }, interrupts: false },
     { threat: { ...nearbyZombie, type: 'minecraft:spider' }, interrupts: false },
   ];
   for (const { threat, interrupts } of cases) {
