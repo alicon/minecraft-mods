@@ -55,9 +55,10 @@ export function walkHandoff() {
   return handoffs.getStore();
 }
 
-export function setWalkHandoffGoal(goals) {
+export function setWalkHandoffGoal(goals, { known = true } = {}) {
   const handoff = walkHandoff();
   if (!handoff) return;
+  handoff.known = known && Boolean(goals?.length);
   if (walkGoal(goals)?.key !== walkGoal(handoff.goals)?.key) {
     handoff.failedRevision = undefined;
     handoff.needsRecovery = false;
@@ -185,4 +186,10 @@ export function movementShare(samples) {
     .reduce((seconds, stretch) => seconds + stretch.elapsedMs, 0);
   return { movement_seconds: elapsed / 1000, trapped_seconds: trapped / 1000,
     trapped_share: elapsed ? trapped / elapsed : null };
+}
+
+/** The surveyed tiles the current walk is heading for, when they are known rather than a scouting guess. */
+export function knownWalkGoals() {
+  const handoff = walkHandoff();
+  return handoff?.known && Array.isArray(handoff.goals?.[0]) ? handoff.goals : undefined;
 }

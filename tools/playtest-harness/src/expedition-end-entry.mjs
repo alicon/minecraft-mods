@@ -446,7 +446,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     scoutTarget = scout?.target;
     if (scoutTarget) tried.add(String(scoutTarget));
     const movementGoals = goals ?? (scoutTarget && [scoutTarget]);
-    setWalkHandoffGoal(movementGoals);
+    setWalkHandoffGoal(movementGoals, { known: Boolean(goals) });
     const clock = performance.now() - (action.scentTravelMs?.() ?? 0);
     const scentProgress = action.scentProgress?.() ?? 0;
     if (scentProgress >= creditedScent + 0.5) {
