@@ -1,4 +1,5 @@
 import { recordSurveys } from './expedition-survey-trace.mjs';
+import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
@@ -588,6 +589,8 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
 }) : sendPlayerAction;
 
 let dodgingCreeper = false;
+let diggingOut = false;
+
 const perchedOn = new Map();
 const longSwing = new Set();
 async function sendPlayerAction(name, args = {}) {
@@ -661,6 +664,17 @@ async function sendPlayerAction(name, args = {}) {
   if (!result.isError) {
     playerLoop.observe(name, observation);
     idleHands.observe(name, observation);
+  }
+  // One reflex for every route: hurt by nothing visible while a block fills the player's own head or feet means buried
+  // (cEaJns: gravel slid into a dug stair and the player lost 13 health in 8 seconds breaking the blocks beside it).
+  // A player breaks out of the block they are stuck in, head first.
+  if (!diggingOut && /took damage from unknown/.test(`${observation?.reason ?? ''} ${observation?.error ?? ''}`)) {
+    diggingOut = true;
+    try {
+      await digOutIfBuried(sendPlayerAction);
+    } finally {
+      diggingOut = false;
+    }
   }
   if (name === 'observe' && !result.isError) {
     // Whatever just hurt the player is a threat, even a mob the bridge counts as neutral (FxsoUC: a polar bear took the
