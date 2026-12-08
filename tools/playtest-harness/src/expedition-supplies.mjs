@@ -411,11 +411,22 @@ async function runAction(name, args = {}) {
   // brick, every cut refused, until the watcher took over).
   let probed;
   if (name === 'break_block' && Array.isArray(args.pos)) {
-    const target = await playerAction('get_blocks', { center: args.pos, size: [1, 1, 1], format: 'json' });
-    probed = target?.cells?.[0]?.b;
+    const [x, y, z] = args.pos;
+    const around = await playerAction('get_blocks', { center: args.pos, size: [3, 3, 3], format: 'json' });
+    probed = around?.cells?.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
     if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
       avoidedInfested.add(String(args.pos));
       return { broken: false, error: `refused to break ${probed}: it hides silverfish` };
+    }
+    // A player never opens a block that has lava right behind it (nnd4yT: the route cut through the stronghold wall
+    // beside the portal room's lava pool, the lava poured in, and the run ended "unsafe" at 12.8 HP). Lava runs into
+    // the gap from above or from the side, so those five neighbours are checked.
+    if (probed && !/air$/.test(probed)) {
+      const pours = cell => cell.x === x && cell.z === z ? cell.y === y + 1
+        : cell.y === y && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1;
+      if (around?.cells?.some(cell => pours(cell) && /lava/.test(cell.b ?? ''))) {
+        return { broken: false, error: `refused to break ${probed}: lava is right behind it; go around` };
+      }
     }
   }
   let result = await playerAction(name, args);
