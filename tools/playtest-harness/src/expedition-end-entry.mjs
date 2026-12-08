@@ -568,10 +568,12 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // Up to three digs per tile, each toward the next-nearest approach (0wfDCh spent its one dig on a stance it could
     // not reach and then stood 3 minutes beside Mushroom with every other approach untried).
     const digs = dugFrom.get(String(here)) ?? 0;
-    if (goals?.length && (measured?.trapped || stuckHere) && digs < 3) {
+    // Scouting counts too: with the stance not yet in view the scout target is the goal (eElXT4 stood 100 s trapped on
+    // one tile while scouting, pickaxe in hand, because only a known stance unlocked the dig).
+    if (movementGoals?.length && (measured?.trapped || stuckHere) && digs < 3) {
       dugFrom.set(String(here), digs + 1);
-      const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
-        - Math.hypot(...b.map((v, i) => v - here[i])))[digs % goals.length];
+      const goal = [...movementGoals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
+        - Math.hypot(...b.map((v, i) => v - here[i])))[digs % movementGoals.length];
       const toward = async () => {
         const at = (await action('observe'))?.position;
         return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
