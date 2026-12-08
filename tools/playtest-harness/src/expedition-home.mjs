@@ -4753,8 +4753,17 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     const key = String(next);
     trodden.set(key, (trodden.get(key) ?? 0) + 1);
     if (trodden.get(key) > 3) return null;
-    const volume = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
+    // Look four blocks down too: yBRBUc cut into the open portal room and fell three blocks into its lava pool.
+    const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]], size: [3, 7, 3], format: 'json' });
     if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? ''))) return null;
+    // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
+    const floorAt = [next[0], next[1] - 1, next[2]];
+    const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
+      && !/air$/.test(cell.b ?? ''));
+    if (!floored && climb >= 0) {
+      if (!await holdBuildingBlock(action)) return null;
+      await action('place_block', { pos: floorAt }).catch(() => null);
+    }
     const clear = [[...next], [next[0], next[1] + 1, next[2]]];
     if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
     if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
