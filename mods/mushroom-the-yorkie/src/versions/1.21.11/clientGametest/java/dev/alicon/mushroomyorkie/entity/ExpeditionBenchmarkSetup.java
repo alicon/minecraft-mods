@@ -97,6 +97,14 @@ final class ExpeditionBenchmarkSetup {
 		level.setBlockAndUpdate(center.south(4).east(), Blocks.CRAFTING_TABLE.defaultBlockState());
 	}
 
+	// Saved fixtures keep the kit they were made with. The stronghold fixtures predate #679, so a reopened stronghold
+	// start still carried no pickaxe (fVW0Oq, after #679 went live). Add what the current kit has and the save lacks.
+	static void topUp(net.minecraft.world.entity.player.Player owner, ExpeditionBenchmarkStart start) {
+		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND && owner.getInventory().countItem(Items.IRON_PICKAXE) == 0) {
+			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+		}
+	}
+
 	static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
