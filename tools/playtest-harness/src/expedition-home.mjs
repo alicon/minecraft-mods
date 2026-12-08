@@ -4717,9 +4717,13 @@ const TUNNEL_HAZARD = /lava|fire|powder_snow/;
 const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone',
   'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:netherrack'];
 
+const DUG_BLOCK = /^minecraft:(?!redstone$)(?!.*(?:_slab|_stairs|_wall|_button|_pressure_plate|_pickaxe|_sword|_axe|_shovel|_hoe|_ore)$)[a-z_]*(?:stone|bricks|deepslate|tuff|planks|dirt|terracotta|calcite|blackstone|basalt)$/;
 async function holdBuildingBlock(action) {
   const inventory = await action('get_inventory');
-  const block = BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id));
+  // Whatever was just dug works as footing too (EmDo1D carried stone bricks from cutting into the stronghold, but only
+  // the listed rubble counted, so it stood 3 minutes at a one-block gap 7 blocks from the portal stance).
+  const block = BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id))
+    ?? inventory?.slots?.find(stack => DUG_BLOCK.test(stack.id ?? ''))?.id;
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();
