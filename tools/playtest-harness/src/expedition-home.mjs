@@ -4761,7 +4761,12 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     if (trodden.get(key) > 3) return null;
     // Look four blocks down too: yBRBUc cut into the open portal room and fell three blocks into its lava pool.
     const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]], size: [3, 7, 3], format: 'json' });
-    if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? ''))) return null;
+    // Lava matters where the player steps (the column under the next tile) or where it can pour into the cut (beside
+    // or above the two cleared blocks). One lava cell in a corner of the box is not in the way (38H1bw stood 3 minutes
+    // eight blocks from the portal stance refusing every dig because of a single lava block off to the side).
+    const touches = cell => (cell.x === next[0] && cell.z === next[2] && cell.y <= next[1] + 2)
+      || [next[1], next[1] + 1].some(y => Math.abs(cell.x - next[0]) + Math.abs(cell.y - y) + Math.abs(cell.z - next[2]) === 1);
+    if (!volume?.cells || volume.cells.some(cell => TUNNEL_HAZARD.test(cell.b ?? '') && touches(cell))) return null;
     // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
     const floorAt = [next[0], next[1] - 1, next[2]];
     const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
