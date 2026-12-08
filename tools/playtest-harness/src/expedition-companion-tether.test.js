@@ -141,3 +141,15 @@ test('Mushroom standing on a slab still has a walk route to the owner one step d
   const player = { onGround: true, inWater: false, position: { x: 0.5, y: 16, z: 0.5 } };
   assert.equal(await hasCompanionWalkRoute(async () => survey, player, { pos: [3.5, 16.5, 0.5] }), true);
 });
+
+test('with mobs close, a step away from a far Mushroom turns into going back to him', async () => {
+  const { sample, calls, states } = await rig();
+  const mobs = { threats: [{ distance: 5 }] };
+  await sample(owner(200, 0.5, 64, 18.5, mobs), dog(18, [0.5, 64, 0.5]), [7, 64, 18]);
+  assert.deepEqual(calls.map(call => call.name), ['stop', 'regroup']);
+  assert.deepEqual(states, ['hold', 'return', 'regrouped']);
+
+  const toward = await rig();
+  await toward.sample(owner(200, 0.5, 64, 18.5, mobs), dog(18, [0.5, 64, 0.5]), [0, 64, 12]);
+  assert.deepEqual(toward.calls, []);
+});
