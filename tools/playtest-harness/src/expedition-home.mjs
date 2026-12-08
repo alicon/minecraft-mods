@@ -4795,7 +4795,10 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       && !/air$/.test(cell.b ?? ''));
     if (!floored && climb >= 0) {
       if (!await holdBuildingBlock(action)) return null;
-      await action('place_block', { pos: floorAt }).catch(() => null);
+      // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
+      // blocks into the portal room and burned to death in its lava).
+      const laid = await action('place_block', { pos: floorAt }).catch(() => null);
+      if (!laid || laid.error || laid.placed === false) return null;
     }
     const clear = [[...next], [next[0], next[1] + 1, next[2]]];
     if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
