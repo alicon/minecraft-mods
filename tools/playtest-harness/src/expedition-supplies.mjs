@@ -393,6 +393,7 @@ const NEUTRAL_ATTACKER = /polar_bear|wolf|iron_golem|bee|llama|panda|piglin|ende
 
 let gasping = false;
 let eating = false;
+const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
 
 async function runAction(name, args = {}) {
@@ -405,13 +406,16 @@ async function runAction(name, args = {}) {
     lastRulesTravelObservation = lastPlayer;
   }
   // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
-  // A player who can tell leaves those blocks alone and goes another way.
+  // A player who can tell tries another way first, but when the route comes back to the same block it is the way
+  // through: mine it and deal with the silverfish (riI298 and 38H1bw each stood minutes in front of one infested
+  // brick, every cut refused, until the watcher took over).
   let probed;
   if (name === 'break_block' && Array.isArray(args.pos)) {
     const target = await playerAction('get_blocks', { center: args.pos, size: [1, 1, 1], format: 'json' });
     probed = target?.cells?.[0]?.b;
-    if (/infested/.test(target?.cells?.[0]?.b ?? '')) {
-      return { broken: false, error: `refused to break ${target.cells[0].b}: it hides silverfish` };
+    if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
+      avoidedInfested.add(String(args.pos));
+      return { broken: false, error: `refused to break ${probed}: it hides silverfish` };
     }
   }
   let result = await playerAction(name, args);
