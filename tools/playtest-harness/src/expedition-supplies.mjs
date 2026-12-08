@@ -352,8 +352,9 @@ async function lightAtWaypoint() {
       await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
     }
   } catch (error) {
-    // A torch is a nicety: a fumbled placement must never end the run.
-    if (error?.code !== 'ERR_ASSERTION') throw error;
+    // A torch is a nicety: a fumbled placement must never end the run, whatever went wrong
+    // (dgApyn: hand not updated yet; lVnTR8: observe came back null in the first seconds).
+    await narrate('Action', `Skipped a route torch: ${error?.message ?? error}`).catch(() => undefined);
   } finally {
     if (Number.isInteger(player.selectedSlot)) {
       const held = await playerAction('select_slot', { slot: player.selectedSlot });
