@@ -4713,7 +4713,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   throw new ExpeditionStall('Could not reach the last known position of the original Mushroom');
 }
 
-const TUNNEL_HAZARD = /lava|water|fire|powder_snow/;
+const TUNNEL_HAZARD = /lava|fire|powder_snow/;
 const BUILDING_BLOCKS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone',
   'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:netherrack'];
 
@@ -4736,7 +4736,9 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   for (let step = 0; step < steps && failures < 3; step++) {
     const dog = await findDog();
     const player = await action('observe');
-    if (!dog?.pos || !player?.inWorld || player.dead || player.inWater) return null;
+    // Water is no reason to stop digging (2lyyqF breached an aquifer 8 blocks from the portal stance, stood in the
+    // flooded tunnel and refused to dig for 2.5 minutes). Lava and fire still stop the tunnel.
+    if (!dog?.pos || !player?.inWorld || player.dead) return null;
     if (dog.distance <= 3 && Math.abs(dog.pos[1] - player.position.y) <= 1) return dog;
     // Count from the tile just dug into, not the floored position, which can sit a hair short of it.
     const here = reached ?? [player.position.x, player.position.y, player.position.z].map(Math.floor);
