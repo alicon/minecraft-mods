@@ -4287,6 +4287,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let previousRange;
   let wideSurvey;
   const surveyedSteps = new Set();
+  let bankAttempts = 0;
   const canWait = dog => dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight;
   const waitForSafeLight = async dog => {
     waitedForDaylight = true;
@@ -4311,8 +4312,14 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
     const dog = await findDog();
     if (player.inWater) {
-      assert.ok(await swimToDryGround(action, player, false, dog?.pos ?? lastPosition),
-        'Could not reach a dry bank before regrouping with Mushroom');
+      // Judge the swim by where the player ends up, not by one attempt (qIa5I4: one step into a river, the hop out
+      // landed on the bank a moment after the swim reported failure, and the run ended dry). Give up after three tries.
+      if (!await swimToDryGround(action, player, false, dog?.pos ?? lastPosition)) {
+        await setTimeout(300);
+        bankAttempts += 1;
+        assert.ok(!(await action('observe'))?.inWater || bankAttempts < 3,
+          'Could not reach a dry bank before regrouping with Mushroom');
+      }
       continue;
     }
     const close = dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3;
