@@ -677,3 +677,19 @@ test('a cornered player without an ongoing evade can knock back a creeper in mel
   assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
   assert.deepEqual(calls, [['look', creeper.id], ['attack_entity', creeper.id]]);
 });
+
+test('holding a block never pushes the pickaxe off the hotbar', async () => {
+  const { hold } = await import('./expedition-home.mjs');
+  const slots = [{ slot: 0, id: 'minecraft:ender_eye' }, { slot: 1, id: 'minecraft:iron_pickaxe' },
+    { slot: 10, id: 'minecraft:cobblestone', count: 2 }];
+  const swaps = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 1, slots };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 10, slot: 10 }] };
+    if (name === 'click_slot') { swaps.push(args.hotbar); return {}; }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cobblestone' } };
+    throw new Error(name);
+  };
+  assert.equal(await hold(action, 'minecraft:cobblestone'), true);
+  assert.deepEqual(swaps, [2]);
+});
