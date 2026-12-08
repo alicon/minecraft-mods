@@ -23,8 +23,9 @@ RETENTION_TARGET_PERCENT = 70
 REPORT_TRANSFER_GRACE_SECONDS = 600
 # The Mac keeps every collected report. Linux keeps its own copy long enough for its sleep and triage to read it.
 RELEASE_AFTER_SECONDS = 3 * 3600
-# A prepared runtime nobody has staged a job on for this long is rebuilt on demand if it's ever needed again.
-RUNTIME_IDLE_SECONDS = 3 * 86400
+# A prepared runtime nobody has staged a job on for a day is rebuilt on demand if it is ever needed again. At three
+# days, 124 runtimes (170 MB each, 21 GB) held the disk at 86% and paused Linux qualification on 2026-12-08.
+RUNTIME_IDLE_SECONDS = 86400
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 
