@@ -294,6 +294,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						throw new AssertionError("Expected normal block drops when the assisted benchmark reopens");
 					}
 					benchmarkStart.verify(player, mushroom);
+					ExpeditionBenchmarkSetup.topUp(player, benchmarkStart);
 				}
 				return;
 			}
