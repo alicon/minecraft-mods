@@ -748,8 +748,14 @@ export async function navigateToStronghold(action, uuid, report = logRoute, { st
     const spot = { x: error.pos[0], y: error.pos[1], z: error.pos[2] };
     await report('dog_find', spot);
     const walk = { ...travel, strongholdFound: undefined };
-    await travelToward(action, spot, pos => horizontalDistance(pos, spot) <= 3, 60, walk);
+    // His spot can be in a river (Linux canary seed 14725: he stood in water at y 62.5, the player waded around it for
+    // 60 steps, then regrouped with him 13 blocks off and ended outside the stronghold). Standing on the bank beside
+    // the spot is enough, and after regrouping a player walks back to it.
+    const near = pos => horizontalDistance(pos, spot) <= 6;
+    await travelToward(action, spot, near, 60, walk);
     await withCompanion(action, OVERWORLD, uuid);
+    const here = (await action('observe'))?.position;
+    if (here && !near(here)) await travelToward(action, spot, near, 30, walk);
     return spot;
   }
 }
