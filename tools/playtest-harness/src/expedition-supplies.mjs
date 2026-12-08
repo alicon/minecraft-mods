@@ -417,7 +417,9 @@ async function runAction(name, args = {}) {
     // A block that is already gone is broken; swinging at air only burns the tool budget (fyzixe and BRVwem each sent
     // ~180 breaks at empty cells, and fyzixe hit the rate limit). The probe reads the server, so a ghost block the
     // client still draws as air shows up here as the real block and is handled below.
-    if (around?.cells && !around.stats?.unloadedChunks && (!probed || /(?:^|:)(?:cave_|void_)?air$/.test(probed))) {
+    // A torch is walked through, not mined: hU841c lit its tunnel and then broke 16 of its own torches clearing it.
+    if (around?.cells && !around.stats?.unloadedChunks
+        && (!probed || /(?:^|:)(?:(?:cave_|void_)?air|(?:wall_)?torch)$/.test(probed))) {
       return { broken: true, block: 'minecraft:air', already: true };
     }
     if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
