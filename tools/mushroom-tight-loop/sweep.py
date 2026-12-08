@@ -1,0 +1,46 @@
+import json,sys,collections,os,math
+from datetime import datetime
+t=lambda s: datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()
+def trapped(pts):
+    tr=0;i=0
+    while i<len(pts):
+        j=i;xs=[];zs=[]
+        while j<len(pts):
+            p=pts[j][1]
+            if p: xs.append(p[0]);zs.append(p[2])
+            if xs and (max(xs)-min(xs)>3 or max(zs)-min(zs)>3): break
+            j+=1
+        span=pts[j-1][0]-pts[i][0]
+        if span>=30 and j-i>=8: tr+=span;i=j
+        else: i+=1
+    return tr
+def circling(pts):
+    # seconds in 30 s windows where it walked >40 blocks but net displacement <15
+    q=[(a,b) for a,b in pts if b]; c=0
+    if not q: return 0
+    t0=q[0][0]; w=collections.defaultdict(list)
+    for a,b in q: w[int((a-t0)//30)].append(b)
+    for v in w.values():
+        if len(v)>1 and sum(math.dist(x,y) for x,y in zip(v,v[1:]))>40 and math.dist(v[0],v[-1])<15: c+=30
+    return c
+for d in sys.argv[1:]:
+    try: rows=[json.loads(l) for l in open(d+'/actions.jsonl',errors='replace')]
+    except Exception: continue
+    if not rows: continue
+    st=open(d+'/status').read().strip() if os.path.exists(d+'/status') else '?'
+    span=t(rows[-1]['at'])-t(rows[0]['at'])
+    pts=[(t(r['at']),(r.get('observation') or {}).get('position')) for r in rows if r.get('action') in('go_to','move')]
+    pts=[(a,b if isinstance(b,list) else None) for a,b in pts]
+    drive=0;s=None
+    for r in rows:
+        if r.get('action')=='watcher_drive': s=t(r['at'])
+        elif r.get('action')=='watcher_hand_back' and s: drive+=t(r['at'])-s;s=None
+    if s: drive+=t(rows[-1]['at'])-s
+    eyes=[((r.get('observation') or {}).get('mainHand') or {}) for r in rows if r.get('action')=='observe']
+    ec=[e.get('count') for e in eyes if e.get('id')=='minecraft:ender_eye']
+    fr=len([f for f in os.listdir(d+'/progress-screenshots') if f.startswith('95-deep')]) if os.path.isdir(d+'/progress-screenshots') else 0
+    try: fnd=';'.join(f.get('kind','') for f in json.load(open(d+'/postmortem.json')).get('findings',[]))[:60]
+    except Exception: fnd=''
+    stage=d.split('/runs/')[1].split('/')[1]
+    brk=sum(1 for r in rows if r.get('action')=='break_block')
+    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circling(pts):4.0f} brk{brk:3} watch{drive:5.0f} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")

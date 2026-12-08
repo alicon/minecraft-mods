@@ -181,6 +181,10 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
         let chief = row("Chief of Staff Session", command: "chief-toggle")
         chief.state = FileManager.default.fileExists(atPath: Self.chiefOff.path) ? .off : .on
+        row("Strategy")
+        for (name, label) in Self.strategies {
+            row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
+        }
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -206,6 +210,32 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     static let chiefOff = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/chief-of-staff-off")
 
+    // The tight loop service (launchd com.alicon.mushroom-tight-loop) reads this every 15 s: how many headless
+    // fix workers look at finished trials at once. More strategies can join this list.
+    static let strategyFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/strategy.json")
+    static let strategies: [(String, String)] = [
+        ("tight-loop-one", "Tight loop · one at a time"),
+        ("tight-loop-fleet", "Tight loop · whole fleet"),
+        ("off", "Watch only"),
+    ]
+
+    static func strategy() -> String {
+        guard let data = try? Data(contentsOf: strategyFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["strategy"] as? String,
+              strategies.contains(where: { $0.0 == name }) else { return "tight-loop-one" }
+        return name
+    }
+
+    func setStrategy(_ name: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: ["strategy": name]) {
+            try? data.write(to: Self.strategyFile, options: .atomic)
+        }
+        objectWillChange.send()
+        render()
+    }
+
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
         run(command)
@@ -219,6 +249,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 NSWorkspace.shared.open(url)
             }
         case "settings": showSettings()
+        case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
         case "mute-toggle":
             // Each test game checks this file about once a second and sets its master volume.
             if FileManager.default.fileExists(atPath: Self.muteFlag.path) {
@@ -317,6 +348,16 @@ struct MushroomSettings: View {
                     .disabled(model.working || web?.available != true)
                 }
             }
+            Section("Strategy") {
+                Picker("How fixes happen", selection: Binding(
+                    get: { MushroomMenu.strategy() },
+                    set: { model.setStrategy($0) }
+                )) {
+                    ForEach(MushroomMenu.strategies, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Text("Tight loop: every finished trial is read like a person would, and a headless Claude fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("QA Loop") {
                 let qa = model.snapshot?.qa
                 LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
@@ -327,7 +368,7 @@ struct MushroomSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 410)
+        .frame(width: 460, height: 540)
     }
 }
 
