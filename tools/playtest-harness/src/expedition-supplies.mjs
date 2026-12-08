@@ -564,8 +564,24 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
       && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
 }) : sendPlayerAction;
 
+let dodgingCreeper = false;
 async function sendPlayerAction(name, args = {}) {
   if (!recoveringWalk) await yieldToWatcher();
+  // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
+  // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
+  // Back off first; the caller sees an unfinished step and replans.
+  const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
+    && lastPlayer.threats?.some(threat => threat.type === 'minecraft:creeper' && threat.distance <= 6);
+  if (creeper) {
+    dodgingCreeper = true;
+    try {
+      if (await retreatFromNearbyMob(playerAction, lastPlayer, [], new Set()).catch(() => false)) {
+        return { arrived: false, reason: 'backed away from a creeper' };
+      }
+    } finally {
+      dodgingCreeper = false;
+    }
+  }
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
