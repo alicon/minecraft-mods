@@ -388,6 +388,8 @@ async function action(name, args = {}) {
   }
 }
 
+const NEUTRAL_ATTACKER = /polar_bear|wolf|iron_golem|bee|llama|panda|piglin|enderman|goat|dolphin/;
+
 let gasping = false;
 let eating = false;
 let lastHealingMeal = -Infinity;
@@ -594,6 +596,18 @@ async function sendPlayerAction(name, args = {}) {
     idleHands.observe(name, observation);
   }
   if (name === 'observe' && !result.isError) {
+    // Whatever just hurt the player is a threat, even a mob the bridge counts as neutral (FxsoUC: a polar bear took the
+    // player from 20 to dead in three seconds while the threat list stayed empty and the route kept walking).
+    if (observation?.inWorld && !observation.dead && !observation.threats?.length
+        && observation.health < (lastPlayer?.health ?? 0) - 1) {
+      const near = await rpc('tools/call', { name: 'get_entities', arguments: { radius: 6, max: 16 } }).catch(() => null);
+      const pos = observation.position;
+      const attacker = (near?.structuredContent?.entities ?? [])
+        .filter(entity => NEUTRAL_ATTACKER.test(entity.type ?? '') && entity.health > 0)
+        .sort((a, b) => a.distance - b.distance)[0];
+      if (attacker) observation.threats = [{ ...attacker, distance: attacker.distance
+        ?? Math.hypot(attacker.pos[0] - pos.x, attacker.pos[1] - pos.y, attacker.pos[2] - pos.z) }];
+    }
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
