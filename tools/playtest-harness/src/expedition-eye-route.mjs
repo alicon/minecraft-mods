@@ -756,6 +756,10 @@ export async function navigateToStronghold(action, uuid, report = logRoute, { st
     await withCompanion(action, OVERWORLD, uuid);
     const here = (await action('observe'))?.position;
     if (here && !near(here)) await travelToward(action, spot, near, 30, walk);
+    // A player checks the dog's nose with one Eye before digging: if it dives straight down, this is the place
+    // (Linux canary seed 14725: found after one throw, ended 3 blocks from his spot, and still failed the goal,
+    // which wants a second Eye thrown).
+    await watchOneThrownEye(action).catch(() => null);
     return spot;
   }
 }
