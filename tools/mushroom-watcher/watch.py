@@ -184,6 +184,10 @@ def offer_skills(body, mailbox):
         body['parallel_tool_calls'] = False
 
 
+# After the watcher hands the wheel back, the autopilot gets this long to play before the watcher may take it again
+# (tWziRx: the watcher retook it about 5 s after every hand-back, 616 s of 807, and the autopilot never got a turn).
+HANDBACK_GRACE_SECONDS = 30
+
 SKILL_PROMPT = ('Use the skill tools in preference to taking the wheel. Rules keeps playing while you think. '
                 'Start a skill only if it helps the current goal. A running skill needs time to finish. '
                 'Cancel it if circumstances change. Set take_wheel to true only for an action the skill list cannot do.\n'
@@ -272,6 +276,11 @@ def main():
     deep = {'thread': None, 'plan': None, 'at': -1e9}
     memory = hippocampus.Hippocampus(report)
     skills = wheel.SkillMailbox(report)
+    returned_at = -HANDBACK_GRACE_SECONDS
+
+    def rested():
+        return mode == 'danger' or time.monotonic() - returned_at >= HANDBACK_GRACE_SECONDS
+
 
     def speak(line, kinds=frozenset()):
         nonlocal spoke_at, spoke_kinds
@@ -326,7 +335,7 @@ def main():
             speak(plan.get('line'), frozenset({'deep'}))
             intent = plan.get('intent')
             raw_fallback = plan.get('take_wheel') is True or not skills.available
-            if (raw_fallback and not skill_requested and not skills.active()
+            if (raw_fallback and not skill_requested and not skills.active() and rested()
                     and isinstance(intent, str) and intent.strip()):
                 intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
@@ -336,6 +345,7 @@ def main():
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)
+                returned_at = time.monotonic()
                 frames.clear()
                 continue
         elif plan:
@@ -378,7 +388,7 @@ def main():
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
                     and not thinking and not skill_requested and not skills.active() and mode != 'danger'
-                    and not patient and budget.allows('drive')):
+                    and not patient and rested() and budget.allows('drive')):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
@@ -387,6 +397,7 @@ def main():
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)
+                returned_at = time.monotonic()
                 frames.clear()
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
