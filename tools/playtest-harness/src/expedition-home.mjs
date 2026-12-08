@@ -1210,7 +1210,10 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       }
       if (player.inWater && !leaveShelf && player.air >= 270 && route && !route.waypoint
           && player.position.y >= route.surface - 0.6) {
-        if (cells && toward && !bank) route = waterExitWaypoint(cells, center, center[1] + 6);
+        // Crossing on purpose (openWaterYaw), the bank we just left is not a way on (tw0fsT: six times the player waded
+        // into a lake toward a stronghold fix 40 blocks off, saw no far bank, and swam back to the near shore).
+        const crossing = Number.isFinite(openWaterYaw);
+        if (cells && toward && !bank && !crossing) route = waterExitWaypoint(cells, center, center[1] + 6);
         if (!route?.waypoint) {
           // From open water the bank can be out of the ordinary walking view.
           // Chart one wider area while the player has air, then reuse it as we swim.
@@ -1220,7 +1223,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
             chartOrigin = center;
           }
           const chart = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank });
-          route = chart?.waypoint ? chart : waterExitWaypoint(widerCells, center, center[1] + 6) ?? route;
+          route = chart?.waypoint || crossing ? chart ?? route : waterExitWaypoint(widerCells, center, center[1] + 6) ?? route;
         }
       }
       if (route?.bank) bank = route.bank;
