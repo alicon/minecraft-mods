@@ -212,8 +212,13 @@ def qualify_main(home, register, *, revision=None):
             release.save(proof, evidence)
             register(home, candidate_id, proof)
         except ForwardCheckFailed as error:
-            release.save(status_path, {**status, 'state': 'failed', 'reason': str(error)})
-            print(f'{candidate_id}: native smoke failed', flush=True)
+            # One retry before a failed smoke is final: a native run can fail in setup before the player acts
+            # (78ecde71 on Linux: 'Expected the find-exposed-iron goal and the same living Mushroom' at 1.3 s).
+            failures = (state.get('failures', 0) if state.get('base') == base else 0) + 1
+            final = failures >= 2
+            release.save(status_path, {**status, 'state': 'failed' if final else 'waiting', 'reason': str(error),
+                                        'failures': failures, **({} if final else {'retry_at': time.time()})})
+            print(f'{candidate_id}: native smoke failed{"" if final else " (retrying once)"}', flush=True)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             release.save(status_path, {**status, 'state': 'waiting', 'reason': str(error),
                                         'retry_at': time.time() + RETRY_DELAY})
