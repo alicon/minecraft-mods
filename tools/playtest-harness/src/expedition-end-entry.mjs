@@ -1,4 +1,5 @@
 import { withScentTargets } from './expedition-scent-follow.mjs';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
@@ -334,7 +335,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       // Within 12 blocks of the portal stance a player finishes the last steps and lets the dog catch up, instead of
       // walking 20 blocks back for him (3S3NLc got to 7.5 blocks, turned back for Mushroom at 25, and never returned).
       if (!dog || dog.distance > (lastGap <= 12 ? 40 : 16)) {
-        lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
+        try {
+          lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
+        } catch (error) {
+          // A dog that is alive and close by but cut off by stone (SSZwPn: 15-19 blocks back through a dug tunnel) is
+          // not lost: a player keeps heading for the portal room and lets him catch up along the lit route.
+          if (!dog || !(error instanceof ExpeditionStall)) throw error;
+          lastDog = dog.pos;
+        }
         continue;
       }
       lastDog = dog.pos;
