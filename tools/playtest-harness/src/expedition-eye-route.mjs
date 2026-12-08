@@ -869,8 +869,14 @@ async function followEyeBearings(action, uuid, report, travel) {
       await report('fix', estimate);
       const coarse = distance >= 180;
       if (!coarse) travel.fix = estimate;
-      const reached = await travelToward(action, estimate, pos => horizontalDistance(pos, estimate) <= (coarse ? 40 : 6),
-        Math.min(700, 80 + Math.ceil(distance * 0.7)), travel);
+      const arrived = pos => horizontalDistance(pos, estimate) <= (coarse ? 40 : 6);
+      const budget = Math.min(700, 80 + Math.ceil(distance * 0.7));
+      let reached = await travelToward(action, estimate, arrived, budget, travel);
+      // Close to a good fix but not on it yet, a player keeps walking to it instead of striding 64+ blocks past
+      // (IaONJQ: the first two Eyes fixed the stronghold in 6 s; hills stopped the walk 15 blocks short, the route
+      // advanced along the bearing to 100 blocks east, and it took 12 minutes to come back).
+      const short = !reached && !coarse ? (await action('observe'))?.position : undefined;
+      if (short && horizontalDistance(short, estimate) <= 40) reached = await travelToward(action, estimate, arrived, budget, travel);
       if (reached) {
         await withCompanion(action, OVERWORLD, uuid);
         if (!coarse) return estimate;
