@@ -49,10 +49,12 @@ class MainQualificationTest(unittest.TestCase):
                   patch.object(release, 'submit', side_effect=submit),
                   patch.object(release, 'git', return_value='tools/playtest-harness/src/expedition-home.mjs'),
                   patch.object(main.subprocess, 'run', return_value=main.subprocess.CompletedProcess([], 0)),
-                  patch.object(main, 'qualify_native', side_effect=[{'revision': revision}, ForwardCheckFailed('failed')]) as smoke):
-                main.qualify_main(home, register, revision=revision)
-                main.qualify_main(home, register, revision=revision)
-                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac'])
+                  patch.object(main, 'qualify_native', side_effect=[{'revision': revision}, ForwardCheckFailed('failed'),
+                                                                    ForwardCheckFailed('failed')]) as smoke):
+                for _ in range(3):  # a failed smoke is retried once, then final
+                    main.qualify_main(home, register, revision=revision)
+                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac', 'mac'])
+                self.assertEqual(release.load(queue / 'main-qualification' / revision / 'mac.json')['state'], 'failed')
                 self.assertTrue((queue / f'linux-java-{revision}/qualification.json').is_file())
                 self.assertFalse((queue / f'mac-java-{revision}/qualification.json').exists())
 
