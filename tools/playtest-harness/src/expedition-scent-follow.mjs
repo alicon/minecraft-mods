@@ -123,8 +123,9 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
         }
         return current;
       } finally {
-        // A follow that gained nothing (he waits across water we won't wade from here) yields to our own route for a while.
-        nextSample = now() + (progressBlocks < 1 && reason !== 'caught up' ? STALLED_FOLLOW_BACKOFF_MS : 1_000);
+        // A follow that gained nothing yields to our own route for a while: he waits across water we won't wade, or he
+        // potters just outside reach so every follow 'catches up' without a step (IcfbId lost two minutes that way).
+        nextSample = now() + (progressBlocks < 1 ? STALLED_FOLLOW_BACKOFF_MS : 1_000);
         report('following_scent', { state: 'finished', dog: uuid, reason, steps, target, progressBlocks,
           elapsedMs: Math.round(performance.now() - start) });
       }
