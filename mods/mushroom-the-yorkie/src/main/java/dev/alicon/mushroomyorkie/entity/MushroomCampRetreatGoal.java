@@ -130,9 +130,12 @@ final class MushroomCampRetreatGoal extends Goal {
 		this.headingToCamp = false;
 		// A frightened dog runs to its owner, not away across the hills (YUODkO: a skeleton hit Mushroom at night and
 		// each replan stepped him five blocks further from it, 45 blocks off the Eye route, until the owner lost him).
-		// Behind the owner is safe enough; the route still must not pass the attacker.
+		// Only when his own spot is not safe, and only to an owner who is clear of the attacker himself; the route still
+		// must not pass the attacker.
 		if (this.dog.getOwner() instanceof Player owner && owner.isAlive() && owner.level() == level
-				&& this.dog.distanceToSqr(owner) <= CAMP_RANGE * CAMP_RANGE && !inBreath(breath, owner.position())
+				&& this.dog.distanceToSqr(owner) <= CAMP_RANGE * CAMP_RANGE
+				&& !this.isSafe(level, this.dog.blockPosition(), breath, attacker)
+				&& this.isSafe(level, owner.blockPosition(), breath, attacker)
 				&& this.moveTo(level, owner.blockPosition(), attacker)) {
 			return;
 		}
