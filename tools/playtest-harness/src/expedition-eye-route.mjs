@@ -205,13 +205,16 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     }
     if (await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
     if (travel.uuid && !travel.protectCompanion && player.gameTime >= travel.nextCareCheck) {
-      travel.nextCareCheck = player.gameTime + (travel.returning ? 45 : 200);
+      travel.nextCareCheck = player.gameTime + (travel.returning || travel.hurtDog ? 45 : 200);
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
       if (dog) travel.lastDog = dog.pos;
+      // A hurt dog gets the short leash of the walk home (qiRGFu: Mushroom stopped at 6.1 HP after zombie bites and the
+      // next leg walked the player from 8 to 43 blocks away in 11 s between 10 s checks; the run ended 9 blocks short).
+      if (dog) travel.hurtDog = dog.health < 10;
       // Outbound too, a player doesn't walk on with the dog 24+ blocks behind in the dark (ihg5gM: Mushroom fell 36-50
       // blocks back in a night jungle and a spider killed him alone). Go back for him first.
-      if ((travel.returning && (!dog || dog.distance > 10)) || (dog && dog.distance > 24)) {
+      if (((travel.returning || travel.hurtDog) && (!dog || dog.distance > 10)) || (dog && dog.distance > 24)) {
         const together = await regroupExpeditionCompanion(action, travel.uuid, travel.lastDog);
         travel.lastDog = together.pos;
         continue;
