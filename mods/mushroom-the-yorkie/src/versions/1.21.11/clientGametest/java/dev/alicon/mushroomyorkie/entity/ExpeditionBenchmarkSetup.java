@@ -105,6 +105,8 @@ final class ExpeditionBenchmarkSetup {
 			inventory.add(new ItemStack(Items.COOKED_MUTTON, 8));
 			inventory.add(new ItemStack(Items.IRON_SWORD));
 			inventory.add(new ItemStack(Items.TORCH, 16)); // #584: a player bound for a stronghold brings light.
+			// ...and a pickaxe: zSG5Or had none, punched stone and coal ore by hand at a block per 40 s, and ran out the clock.
+			inventory.add(new ItemStack(Items.IRON_PICKAXE));
 			return;
 		}
 		if (start.endPortalRung()) {
