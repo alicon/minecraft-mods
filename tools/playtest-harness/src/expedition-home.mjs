@@ -54,7 +54,7 @@ const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
 const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const EXPEDITION_SWORD_DURABILITY = 40;
-const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
+export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
