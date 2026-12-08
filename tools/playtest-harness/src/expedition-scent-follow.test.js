@@ -129,3 +129,16 @@ test('a follow that catches up without a step yields to the route for a while', 
   await follow(owner(0), 'original');
   assert.equal(follows, 2);
 });
+
+test('with the goal in sight the player follows Mushroom only while he is ahead', async () => {
+  const { withWalkHandoff, setWalkHandoffGoal } = await import('./walk-progress.mjs');
+  // 02oTYo: pulled back to Mushroom behind the player over and over, 12 minutes from a known portal room.
+  for (const [goal, known, follows] of [[[20, 64, 0], true, true], [[-20, 64, 0], true, false], [[-20, 64, 0], false, true]]) {
+    const { follow, poses } = await follower();
+    await withWalkHandoff(new Set(), async () => {
+      setWalkHandoffGoal([goal], { known });
+      await follow(owner(0), 'original');
+    });
+    assert.equal(poses.length, follows ? 1 : 0, `goal ${goal} known ${known}`);
+  }
+});
