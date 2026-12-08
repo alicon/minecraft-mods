@@ -58,6 +58,7 @@ async function watchOneThrownEye(action) {
   await action('use_item');
   let thrown;
   let first;
+  let last;
   let bearing;
   for (let sample = 0; sample < 66; sample++) {
     const seen = await action('get_entities', args);
@@ -68,10 +69,16 @@ async function watchOneThrownEye(action) {
         thrown = eye.uuid;
         first = eye.pos;
       }
+      last = eye.pos;
       bearing = eyeBearing(first, eye.pos) ?? bearing;
       if (bearing?.distance >= 4) return { ...bearing, eye: thrown };
     } else if (thrown || sample >= 20) break;
     await setTimeout(70);
+  }
+  // An Eye that rises and sinks straight back down is the game saying "it's right here" (JZDAi8: three Eyes in a row
+  // dropped back within 0.2 blocks of where they were thrown, and the route gave up standing on the stronghold).
+  if (first && last && Math.hypot(last[0] - first[0], last[2] - first[2]) < 1 && first[1] - last[1] >= 2) {
+    throw new StrongholdBelow(first);
   }
   assert.ok(bearing, 'The thrown Eye of Ender did not provide a usable horizontal bearing');
   return { ...bearing, eye: thrown };
@@ -741,6 +748,7 @@ class MushroomFoundStronghold extends Error {
     this.pos = pos;
   }
 }
+class StrongholdBelow extends MushroomFoundStronghold {}
 
 export async function navigateToStronghold(action, uuid, report = logRoute, { strongholdFound } = {}) {
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, strongholdFound };
