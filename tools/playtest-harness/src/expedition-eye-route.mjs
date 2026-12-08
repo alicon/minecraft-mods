@@ -171,6 +171,10 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     // along the bearing and lost him): trust his nose over the next Eye throw.
     const found = travel.strongholdFound && await travel.strongholdFound();
     if (found) throw new MushroomFoundStronghold(found);
+    // A creeper closing in comes before the dog, the camp and the next leg (hCzizQ: a 90-tick leg and a tether walked
+    // the player from 9 blocks to 1.7 of a creeper in the rain). Back off first, then carry on.
+    if (player.threats?.some(threat => threat.type === 'minecraft:creeper' && threat.distance <= 10)
+        && await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
     if (player.onGround && arrived(player.position)) {
       if (travel.atCamp?.(player.position) && await travel.protectCompanion?.(player, { distance: 6, regroupOnly: true })) continue;
       return player.position;
