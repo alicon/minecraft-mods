@@ -566,6 +566,7 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
 
 let dodgingCreeper = false;
 const perchedOn = new Map();
+const longSwing = new Set();
 async function sendPlayerAction(name, args = {}) {
   if (!recoveringWalk) await yieldToWatcher();
   // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
@@ -611,6 +612,14 @@ async function sendPlayerAction(name, args = {}) {
     const delay = hiccup ? 500 : observation?.retryAfterMs;
     if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
+  }
+  // A player keeps swinging at a block that is still there; a short tick budget is not a reason to quit (wMdyno: the
+  // locate-stronghold kit has no pickaxe, the player dropped into a desert pit, and every stone break gave up after 30
+  // ticks where a bare hand needs ~150, so the route could never dig out). One longer try per block.
+  if (name === 'break_block' && !result.isError && observation?.broken === false && /timed out/.test(observation.reason ?? '')
+      && (args.maxTicks ?? 0) < 200 && !longSwing.has(String(args.pos))) {
+    longSwing.add(String(args.pos));
+    return sendPlayerAction(name, { ...args, maxTicks: 200 });
   }
   // A precise step that "arrives" standing a whole block above its target did not arrive (CSrf5p: a step down onto
   // (1488,10,-365) kept landing on top of it at y 11, reported arrived, and the route stepped back and forth for three
