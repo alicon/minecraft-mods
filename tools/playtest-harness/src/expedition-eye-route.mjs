@@ -824,9 +824,10 @@ async function followEyeBearings(action, uuid, report, travel) {
         assert.ok(sight < 3, 'Could not form a dry baseline for a second Eye of Ender bearing');
         continue;
       }
-      await withCompanion(action, OVERWORLD, uuid);
-      first = { origin: along, bearing: await watchThrownEye(action) };
-      continue;
+      // A throw from further along the bearing is still a second sight line: cross it with the first, as a player
+      // would (q8WLGx: throws from z 217 and z 258 crossed near the stronghold at z ~275, but each new throw replaced
+      // the last, the player walked 60 blocks past it, turned back, and ran out the clock 14 minutes later).
+      origin = along;
     }
     await withCompanion(action, OVERWORLD, uuid);
     const second = { origin, bearing: await watchThrownEye(action) };
