@@ -28,7 +28,9 @@ function shouldIntercept(entity, dog, engaging = false) {
   if (!ZOMBIE.test(entity.type)) return false;
   // Start sooner if a pursuing zombie can finish the dog in one or two hits.
   if (dog.health <= 6) return gap <= 6.5 && heightGap <= 2;
-  return dog.distance <= 12 && gap <= 3 && heightGap <= 1.25;
+  // A player draws a sword on a zombie heading for their dog well before it bites, uphill or not (d07bRq: a zombie
+  // climbed a hillside after a full-health Mushroom, never came within 1.25 height, and five bites killed him).
+  return dog.distance <= 12 && gap <= 6 && heightGap <= 3;
 }
 
 export async function defendCompanion(action, player, dogUuid, record = () => {}) {
