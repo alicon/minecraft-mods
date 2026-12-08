@@ -414,8 +414,12 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 8
       || (descending ? drop > 3 || across > 1.8 : Math.hypot(across, drop) > 1.8)) return false;
   const area = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ b }) =>
-    /:(?:water|lava|fire|soul_fire|powder_snow|magma_block)$/.test(b))) return false;
+  // Lava and fire anywhere near the step stop it; water only where it touches the feet, head or floor (qfP8YL).
+  const touchesStep = cell => Math.abs(cell.x - x) + Math.abs(cell.z - z) + (cell.y < y - 1 ? y - 1 - cell.y
+    : cell.y > y + 1 ? cell.y - y - 1 : 0) <= (cell.y === y - 1 ? 0 : 1);
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(cell =>
+    /:(?:lava|fire|soul_fire|powder_snow|magma_block)$/.test(cell.b) || (/:water$/.test(cell.b) && touchesStep(cell))))
+    return false;
   const column = area.cells.filter(cell => cell.x === x && cell.z === z);
   const floor = column.find(cell => cell.y === y - 1)?.b;
   const support = masonry ? hasStrongholdSupport : hasDrySupport;
@@ -502,10 +506,23 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
     if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
     if (alignedStair && rise <= -3) levels.push(-3);
+    // A player keeps lava and fire at arm's length, but water only matters where it can flow into what they open or
+    // stand on, through a face rather than across a corner (qfP8YL: a deepslate tunnel stood 2.5 minutes because water
+    // diagonally above the next cut ruled out every way forward).
+    const hazardCells = volume.cells.filter(cell => /:water$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
+    const burning = volume.cells.filter(cell => hazard(cell.b) && !/:water$/.test(cell.b));
+    const touchesHazard = ([tx, ty, tz], repair) => {
+      if (burning.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
+        && cell.y >= ty - (repair ? 2 : 1) && cell.y <= Math.max(y, ty) + 2)) return true;
+      const opened = [];
+      for (let height = ty; height <= Math.max(y, ty) + 1; height++) opened.push([tx, height, tz]);
+      if (ty > y) opened.push([x, y + 2, z]);
+      const exposed = [[tx, ty - 1, tz], ...(repair ? [[tx, ty - 2, tz]] : [])];
+      return hazardCells.some(([hx, hy, hz]) => exposed.some(([ex, ey, ez]) => hx === ex && hy === ey && hz === ez)
+        || opened.some(([ox, oy, oz]) => Math.abs(hx - ox) + Math.abs(hy - oy) + Math.abs(hz - oz) <= 1));
+    };
     const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
-      .filter(([tx, ty, tz]) => !volume.cells.some(cell => Math.abs(cell.x - tx) <= 1
-        && Math.abs(cell.z - tz) <= 1 && cell.y >= ty - (repair ? 2 : 1)
-        && cell.y <= Math.max(y, ty) + 2 && hazard(cell.b)))
+      .filter(landing => !touchesHazard(landing, repair))
       .flatMap(landing => {
         const [tx, ty, tz] = landing;
         const floor = [tx, ty - 1, tz];
