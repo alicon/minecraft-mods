@@ -85,11 +85,14 @@ async function catchBreath(action, player, visited = [], rejected = new Set(), p
         player = await action('observe');
         continue;
       }
-      if (player.food < 20) {
+      // Never stop to eat with a mob in reach: the meal takes almost two seconds of standing still (gLBRMw ate twice with
+      // a spider at 4-6 blocks and went from 13 to dead). Let the defend reflex swing and try to back off again.
+      const close = player.threats?.some(threat => threat.type !== 'minecraft:creeper' && threat.distance <= 8);
+      if (player.food < 20 && !close) {
         const meal = spareExpeditionMeal(await action('get_inventory'));
         if (meal) await eatExpeditionMeal(action, player, meal).catch(() => false);
       }
-      await setTimeout(1000);
+      await setTimeout(close ? 250 : 1000);
       player = await action('observe');
       if (!player?.inWorld || player.dead) return player;
     }
