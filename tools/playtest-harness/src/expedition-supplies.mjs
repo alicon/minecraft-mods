@@ -587,7 +587,10 @@ async function sendPlayerAction(name, args = {}) {
       ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args,
       observation: recordSurvey(name, observation, !result.isError),
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
-    const delay = observation?.retryAfterMs;
+    // A game-thread hiccup is not a game event either (z21voA: get_entities and get_inventory failed with
+    // 'game-thread call failed' in the first seconds and a null inventory ended the run). Ask again shortly.
+    const hiccup = result.isError && /game-thread call failed/.test(JSON.stringify(observation ?? ''));
+    const delay = hiccup ? 500 : observation?.retryAfterMs;
     if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
