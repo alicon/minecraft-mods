@@ -64,16 +64,21 @@ final class ExpeditionClientLifecycle {
 			}
 			String state = Files.readString(status);
 			if ("finished".equals(state)) {
-				server.runOnServer(minecraft -> {
-					var owner = minecraft.getPlayerList().getPlayer(ownerId);
-					var animal = recovery.dog() == null ? null : owner.level().getEntity(recovery.dog());
-					var dog = animal instanceof MushroomYorkieEntity mushroom ? mushroom : null;
-					if (!owner.isAlive() || !recovery.benchmarkStart().beforeAdoption()
-								&& (dog == null || !dog.isAlive() || !dog.isOwnedBy(owner))
-							|| !passes.test(owner, dog)) {
-						throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
-					}
-				});
+				// A rung can finish within a second of the restore, before Mushroom's entity has loaded back in
+				// (78ecde71 and b240f306 on Linux: the player was looking at the iron, and the check still failed).
+				// Give the goal two seconds to hold before calling it missed.
+				boolean met = false;
+				for (int settle = 0; settle < 40 && !met; settle += 5) {
+					if (settle > 0) context.waitTicks(5);
+					met = server.computeOnServer(minecraft -> {
+						var owner = minecraft.getPlayerList().getPlayer(ownerId);
+						var animal = recovery.dog() == null ? null : owner.level().getEntity(recovery.dog());
+						var dog = animal instanceof MushroomYorkieEntity mushroom ? mushroom : null;
+						return owner.isAlive() && (recovery.benchmarkStart().beforeAdoption()
+								|| dog != null && dog.isAlive() && dog.isOwnedBy(owner)) && passes.test(owner, dog);
+					});
+				}
+				if (!met) throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
 				context.takeScreenshot("expedition-survival-" + label);
 				System.out.println(proof);
 				return;
