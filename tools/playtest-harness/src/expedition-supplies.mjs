@@ -188,6 +188,7 @@ const recoverBlockedWalk = walkBridge
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
+    dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
   })
   : null;
 const followMoving = walkBridge ? async (uuid, player, sampleTarget, options) => {
