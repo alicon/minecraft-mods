@@ -540,10 +540,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       continue;
     }
-    if (alignedStair) {
-      // Without a supported stair or a route to the room, let the existing
-      // progress clock expire instead of walking back to the floor we left.
-      if (measured?.trapped) break;
+    // Without a supported stair, wait for the walker, but once trapped dig as a player would instead of letting
+    // the clock run out (fbh04M stood 3 minutes in the dark, 8 blocks below the stance, pickaxe in the hotbar).
+    if (alignedStair && !(measured?.trapped || stuckHere)) {
       await setTimeout(400);
       continue;
     }
