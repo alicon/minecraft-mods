@@ -565,6 +565,7 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
 }) : sendPlayerAction;
 
 let dodgingCreeper = false;
+const perchedOn = new Map();
 async function sendPlayerAction(name, args = {}) {
   if (!recoveringWalk) await yieldToWatcher();
   // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
@@ -610,6 +611,20 @@ async function sendPlayerAction(name, args = {}) {
     const delay = hiccup ? 500 : observation?.retryAfterMs;
     if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
+  }
+  // A precise step that "arrives" standing a whole block above its target did not arrive (CSrf5p: a step down onto
+  // (1488,10,-365) kept landing on top of it at y 11, reported arrived, and the route stepped back and forth for three
+  // minutes without ever counting itself trapped). Report it as blocked so recovery digs or goes around.
+  // Passing runs land a block high now and then; only the third landing on top of the same target counts.
+  const at = observation?.position;
+  if (name === 'go_to' && !result.isError && observation?.arrived && Array.isArray(args.pos) && Array.isArray(at)
+      && (args.stopDistance ?? 1) <= 0.5 && Math.floor(at[1] + 0.01) - args.pos[1] >= 1) {
+    const key = String(args.pos);
+    perchedOn.set(key, (perchedOn.get(key) ?? 0) + 1);
+    if (perchedOn.get(key) >= 3) {
+      observation = { ...observation, arrived: false,
+        reason: `landed at y ${Math.floor(at[1] + 0.01)} on top of ${args.pos} instead of in it` };
+    }
   }
   if (!result.isError) {
     playerLoop.observe(name, observation);
