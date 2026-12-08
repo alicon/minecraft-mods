@@ -4776,6 +4776,40 @@ function countLedgeRelease(pos) {
   return ledgeReleases.get(key);
 }
 
+// A tunnel along the lip of an open drop into lava gets a block in the gap first, as a player walls off a lava pool
+// before working beside it (OlLJvj: cutting along the open portal room's edge, Mushroom jostled the player off the lip
+// and into the lava pool three blocks down).
+export function lavaDropsBeside(volume, ...tiles) {
+  const cells = new Map((volume?.cells ?? []).map(cell => [String([cell.x, cell.y, cell.z]), cell.b ?? '']));
+  const [ox, oy, oz] = volume?.origin ?? [];
+  const [sx, sy, sz] = volume?.size ?? [];
+  const inside = ([x, y, z]) => x >= ox && x < ox + sx && y >= oy && y < oy + sy && z >= oz && z < oz + sz;
+  const open = pos => inside(pos) && /(^|:)(cave_|void_)?air$/.test(cells.get(String(pos)) ?? 'minecraft:air');
+  const lavaBelow = ([x, y, z]) => {
+    for (let depth = 1; depth <= 4 && inside([x, y - depth, z]); depth++) {
+      const below = cells.get(String([x, y - depth, z])) ?? 'minecraft:air';
+      if (/lava/.test(below)) return true;
+      if (!open([x, y - depth, z])) return false;
+    }
+    return false;
+  };
+  const taken = new Set(tiles.map(String));
+  const gaps = new Map();
+  for (const [x, y, z] of tiles) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const side = [x + dx, y, z + dz];
+      if (!taken.has(String(side)) && open(side) && lavaBelow(side)) gaps.set(String(side), side);
+    }
+  }
+  return [...gaps.values()];
+}
+
+async function wallOffLavaDrops(action, volume, ...tiles) {
+  const gaps = lavaDropsBeside(volume, ...tiles);
+  if (!gaps.length || !await holdBuildingBlock(action)) return;
+  for (const pos of gaps) await action('place_block', { pos }).catch(() => null);
+}
+
 export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   let failures = 0;
   let reached = null;
@@ -4813,6 +4847,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // (CHQUM6 cut into a flooded pocket under deepslate and drowned; 2lyyqF, already standing in water, still digs on).
     const hazard = player.inWater ? TUNNEL_HAZARD : TUNNEL_WATER_HAZARD;
     if (!volume?.cells || volume.cells.some(cell => hazard.test(cell.b ?? '') && touches(cell))) return null;
+    await wallOffLavaDrops(action, volume, here, next);
     // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
     const floorAt = [next[0], next[1] - 1, next[2]];
     const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
