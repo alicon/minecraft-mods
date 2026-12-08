@@ -6,7 +6,8 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, tunnelTowardCompanion, waitForDaylightRecovery, waitForForagingCompanion,
-  WOOD_LOGS,
+  ARCHER, WOOD_LOGS,
+  shelterUnderRangedFire,
   swimToDryGround,
 } from './expedition-home.mjs';
 import { dryStepKey } from './expedition-navigation.mjs';
@@ -89,10 +90,22 @@ async function watchOneThrownEye(action) {
   return { ...bearing, eye: thrown };
 }
 
+// Arrows keep coming while a hurt player walks on, so a player under fire stops at half health, not at eight
+// (q8HZVL: a daytime thunderstorm, two skeletons, and the route walked on from 8 HP, back to 2, and then dead).
+const underFire = player => player.threats?.some(threat => threat.distance <= 18 && ARCHER.test(threat.type));
+const closePursuer = player => player.threats?.some(threat => threat.distance < 7 && !ARCHER.test(threat.type));
+
 async function catchBreath(action, player, visited = [], rejected = new Set(), patience = 90) {
   for (let second = 0; second < patience && player?.inWorld && !player.dead
-      && player.dimension === OVERWORLD && player.health < 8; second++) {
+      && player.dimension === OVERWORLD && (player.health < 8 || player.health < 12 && underFire(player)); second++) {
     while (player.health < 14 && second++ < patience) {
+      // In the open with an archer shooting and nothing at arm's length, a player digs in rather than trading arrows.
+      if (underFire(player) && !closePursuer(player) && player.onGround && !player.inWater
+          && await shelterUnderRangedFire(action, player).catch(() => false)) {
+        player = await action('observe');
+        if (!player?.inWorld || player.dead) return player;
+        continue;
+      }
       if (await retreatFromNearbyMob(action, player, visited, rejected).catch(() => false)) {
         player = await action('observe');
         continue;
