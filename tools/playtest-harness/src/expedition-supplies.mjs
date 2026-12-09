@@ -911,20 +911,20 @@ try {
       assert.ok(portals?.length, 'Could not see the open exit fountain');
       await recallAndExitEnd(action, companion, campaign.endCamp.shelter, portals, reportEndCamp);
     } else if (rung === 'defeat-ender-dragon') {
-      const { mat: camp } = await shelterAtEndArrival(action, companion, reportEndCamp);
+      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp);
       await narrate('Objective', 'Defeat the full-health Ender Dragon while Mushroom stays in shelter.');
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
       await fightEndDragon(action, async (kind, observation) =>
         console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion })),
-      {}, { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true });
+      {}, { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true, campShelter });
     } else {
-      const { mat: camp } = await shelterAtEndArrival(action, companion, reportEndCamp);
+      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp);
       const cageOnly = rung === 'clear-caged-crystals';
       const exposedOnly = rung === 'clear-open-crystals';
       const target = cageOnly ? 'the caged' : exposedOnly ? 'the exposed' : 'all ten';
       await narrate('Objective', `Clear ${target} End crystals.`);
       await clearGeneratedCrystals(action, companion, entry => reportGeneratedCrystal(entry, camp),
-        { cageOnly, ...(cageOnly || exposedOnly ? { targetCount: cageOnly ? 2 : 8 } : {}) });
+        { cageOnly, campShelter, ...(cageOnly || exposedOnly ? { targetCount: cageOnly ? 2 : 8 } : {}) });
     }
   } else if (stage === 'prepared-stronghold') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
@@ -2898,7 +2898,7 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
     const prior = resume
       ? readCrystalProgress(await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8')) : undefined;
     const crystals = await clearGeneratedCrystals(action, uuid,
-      entry => reportGeneratedCrystal(entry, checkpoint.endCamp.mat), { progress: prior });
+      entry => reportGeneratedCrystal(entry, checkpoint.endCamp.mat), { progress: prior, campShelter: checkpoint.endCamp.shelter });
     const center = [0, 2].map(axis => Math.round(crystals.reduce((sum, crystal) => sum + crystal.pos[axis], 0) / crystals.length));
     checkpoint.dragonProgress = { fountain: [center[0], Math.floor((await action('observe')).position.y), center[1]] };
     await next('end-dragon');
@@ -2916,7 +2916,8 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
     await narrate('Objective', 'Fight the original dragon with the earned gear and keep Mushroom at camp.');
     const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
     checkpoint.victory = await fightEndDragon(action, reportFight, checkpoint.dragonProgress,
-      { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true });
+      { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true,
+        campShelter: checkpoint.endCamp.shelter });
     await next('end-return');
   }
   if (checkpoint.phase === 'end-return') {
