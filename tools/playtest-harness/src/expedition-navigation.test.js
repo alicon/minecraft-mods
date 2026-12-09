@@ -2755,11 +2755,11 @@ test('pickup steps down from a ledge only when the drop still has safe footing',
   const stone = [113, 73, 129];
   const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
   const drop = { id: 311, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [113.35, 73.17, 129.27] };
-  const ledge = { x: 113.26, y: 74, z: 129.68 };
   for (const caseName of ['dry', 'gone', 'water']) {
     let position = { x: 113.43, y: 74, z: 131.57 };
     let collected = false;
     let moves = 0;
+    let landingWalks = 0;
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, position,
@@ -2774,10 +2774,15 @@ test('pickup steps down from a ledge only when the drop still has safe footing',
         case 'get_inventory': return { mainHand: pick, slots: collected ? [pick, drop.item] : [pick] };
         case 'get_entities': return { entities: collected ? [] : [drop] };
         case 'go_to':
-          assert.equal(args.entityId, drop.id);
-          position = ledge;
-          collected = caseName === 'gone';
-          return { arrived: true, position: [ledge.x, ledge.y, ledge.z] };
+          if (args.entityId === drop.id) {
+            position = { x: 113.35, y: 74, z: 130.11 };
+            collected = caseName === 'gone';
+          } else {
+            assert.deepEqual(args.pos, stone);
+            landingWalks++;
+            position = { x: 113.26, y: 74, z: 129.68 };
+          }
+          return { arrived: true, position: [position.x, position.y, position.z] };
         case 'move':
           moves++;
           position = { x: 113.5, y: 73, z: 129.5 };
@@ -2789,6 +2794,7 @@ test('pickup steps down from a ledge only when the drop still has safe footing',
     assert.equal(await mineVisible(action, [50, 74, 0], new Set(), new Set(['minecraft:stone']),
       new Set(['minecraft:cobblestone'])), caseName !== 'water');
     assert.equal(moves, caseName === 'dry' ? 1 : 0);
+    assert.equal(landingWalks, caseName === 'dry' ? 1 : 0);
   }
 });
 

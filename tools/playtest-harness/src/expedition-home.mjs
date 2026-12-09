@@ -3205,7 +3205,14 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     if (!safeCompanionWait(player)) return;
     const view = await action('get_entities', { type: 'item', radius: 3 });
     const drop = view?.entities?.find(entity => entity.id === item.id);
-    if (drop?.pos) await nudgeOntoDryQuarryTile(action, player, drop.pos.map(Math.floor), 1);
+    if (!drop?.pos) return;
+    const landing = drop.pos.map(Math.floor);
+    const here = feet(player);
+    if (here[1] !== landing[1] + 1 || Math.abs(here[0] - landing[0]) + Math.abs(here[2] - landing[2]) > 1) return;
+    const ground = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+    if (ground?.cells && !ground.stats?.unloadedChunks && quarryLandingIsClear(ground.cells, landing)) {
+      await reachQuarryLanding(action, landing);
+    }
     return;
   }
   const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
@@ -3409,7 +3416,7 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   // The native lookahead can include the next column beyond this stair.
   // Recheck the actual landing before moving the last fraction of a block.
   const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-  if (!view?.cells || view.stats?.unloadedChunks || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
+  if (!view || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
