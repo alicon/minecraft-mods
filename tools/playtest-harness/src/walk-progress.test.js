@@ -321,7 +321,11 @@ test('stronghold recovery gains one supported step when the room is directly abo
   }
 });
 
-test('stronghold recovery selects a supported stair toward an aligned goal below without a drop refusal', async () => {
+for (const ground of ['stronghold', 'elevation']) {
+  test(`${ground} recovery steps down toward a goal directly below on verified footing`, () => checkStairBelow(ground));
+}
+
+async function checkStairBelow(ground) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
   const goal = [0, 17, 0];
@@ -359,12 +363,12 @@ test('stronghold recovery selects a supported stair toward an aligned goal below
       assert.fail(name);
     };
     const success = condition === 'stone';
-    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
+    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), ground), success, condition);
     assert.deepEqual(cuts, success ? [[1, 23, 0], [1, 22, 0], landing] : [], condition);
     assert.deepEqual(walks, success ? [landing] : [], condition);
     if (success) assert.ok(cells.some(({ x, y, z }) => String([x, y, z]) === String(floor)));
   }
-});
+}
 
 test('recovery places and verifies missing footing before walking on a surveyed landing', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');

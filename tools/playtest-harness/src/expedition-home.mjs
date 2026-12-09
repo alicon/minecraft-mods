@@ -491,7 +491,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
   const destination = targets.reduce((nearest, target) =>
     !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
-  const alignedStair = masonry && destination && needsVerticalStair(center, destination);
+  const alignedStair = destination && needsVerticalStair(center, destination);
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     const rise = destination[1] - y;
@@ -500,12 +500,11 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     const refusedDrop = masonry && rise < 0 && walkNeedsStair(rejected, center);
     const levels = [0];
     if (ascend) levels.push(1);
-    // A player digs a diagonal staircase: step down whenever the room is below, not only once lined up.
-    if (masonry && rise <= -2 && across(center) >= 3) levels.push(-1);
-    else if (rise < 0 && (alignedStair || refusedDrop)) levels.push(-1);
+    // Step down toward a target below our feet, including a companion on a different floor.
+    if ((masonry && rise <= -2 && across(center) >= 3) || (rise < 0 && (alignedStair || refusedDrop))) levels.push(-1);
     // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
-    if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
-    if (alignedStair && rise <= -3) levels.push(-3);
+    if (refusedDrop || (masonry && alignedStair && rise <= -2)) levels.push(-2);
+    if (masonry && alignedStair && rise <= -3) levels.push(-3);
     // A player keeps lava and fire at arm's length, but water only matters where it can flow into what they open or
     // stand on, through a face rather than across a corner (qfP8YL: a deepslate tunnel stood 2.5 minutes because water
     // diagonally above the next cut ruled out every way forward).
@@ -674,7 +673,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       // A walk may have changed our position. Survey again from the actual footing.
       if (traversed !== null) return traversed;
     }
-    if (rise < -1 && (alignedStair || refusedDrop)) {
+    if (masonry && rise < -1 && (alignedStair || refusedDrop)) {
       // If air cannot hold a block, follow the nearby solid edge of this floor
       // to a surveyed stair. Take the whole short approach so the usual
       // goal-seeking path cannot turn back before reaching the lower step.
