@@ -910,14 +910,14 @@ try {
       assert.ok(portals?.length, 'Could not see the open exit fountain');
       await recallAndExitEnd(action, companion, campaign.endCamp.shelter, portals, reportEndCamp);
     } else if (rung === 'defeat-ender-dragon') {
-      const camp = await markExpeditionCamp(action);
+      const { mat: camp } = await shelterAtEndArrival(action, companion, reportEndCamp);
       await narrate('Objective', 'Defeat the full-health Ender Dragon while Mushroom stays in shelter.');
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
       await fightEndDragon(action, async (kind, observation) =>
         console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion })),
       {}, { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true });
     } else {
-      const camp = await markExpeditionCamp(action);
+      const { mat: camp } = await shelterAtEndArrival(action, companion, reportEndCamp);
       const cageOnly = rung === 'clear-caged-crystals';
       const exposedOnly = rung === 'clear-open-crystals';
       const target = cageOnly ? 'the caged' : exposedOnly ? 'the exposed' : 'all ten';
