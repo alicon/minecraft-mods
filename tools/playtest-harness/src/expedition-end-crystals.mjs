@@ -51,7 +51,7 @@ export async function retreatFromDragonThreat(action, player, danger) {
   const restoreInterrupt = (await evade('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
   try {
-    if (player.inWater) return await swimAwayFromDragonBreath(evade, player, danger);
+    if (player.inWater) return await swimAwayFromHazards(evade, player, danger);
     return await stepOut(evade, player, [], away, 'surface', new Set(), undefined,
       danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
   } finally {
@@ -64,18 +64,19 @@ export function endCampHazard([x, , z], height) {
 }
 
 export async function moveAwayFromEndCamp(action, player, shelter) {
-  if (!shelter || !player.onGround || player.inWater) return false;
+  if (!shelter || (!player.onGround && !player.inWater)) return false;
   const { x: px, y: py, z: pz } = player.position;
   const camp = endCampHazard(shelter, py);
   if (hazardClearance(camp, [px, py, pz]) >= 0) return false;
   // Dragon fireballs follow the fighter and their clouds can reach Mushroom through the shelter.
+  if (player.inWater) return swimAwayFromHazards(action, player, [camp]);
   const away = [Math.floor(px) + 8 * Math.sign(px - camp.pos[0]), Math.floor(py),
     Math.floor(pz) + 8 * Math.sign(pz - camp.pos[2])];
   return stepOut(action, player, [], away, 'surface', undefined, undefined, [camp], 35,
     { hazardsUseBlockCenters: true });
 }
 
-async function swimAwayFromDragonBreath(action, player, danger) {
+async function swimAwayFromHazards(action, player, danger) {
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [9, 7, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
