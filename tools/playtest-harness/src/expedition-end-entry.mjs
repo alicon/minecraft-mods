@@ -618,7 +618,13 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
 
-export async function openEndPortal(action, craft, uuid, observedRing) {
+// At the End portal nothing else is worth a detour: follow no structure scent (cnZRR2: Mushroom smelled a mineshaft
+// 11 blocks off, the player trailed him 22 blocks downhill, then surveyed there and never saw the portal at the start).
+export function openEndPortal(action, craft, uuid, observedRing) {
+  return withScentTargets([], () => openEndPortalHere(action, craft, uuid, observedRing));
+}
+
+async function openEndPortalHere(action, craft, uuid, observedRing) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   const area = observedRing ? null : await action('get_blocks', { center: feet(player), size: [19, 11, 19], format: 'json' });
   const ring = observedRing ?? (area && findEndRing(area.cells, player.position));
@@ -631,8 +637,12 @@ export async function openEndPortal(action, craft, uuid, observedRing) {
   return ring;
 }
 
-export async function crossEndPortal(action, craft, uuid, observedRing) {
-  const ring = await openEndPortal(action, craft, uuid, observedRing);
+export function crossEndPortal(action, craft, uuid, observedRing) {
+  return withScentTargets([], () => crossEndPortalHere(action, craft, uuid, observedRing));
+}
+
+async function crossEndPortalHere(action, craft, uuid, observedRing) {
+  const ring = await openEndPortalHere(action, craft, uuid, observedRing);
   for (const stance of ring.approaches.filter(stance => stance[1] >= ring.center[1])) {
     if (!await approach(action, stance)) continue;
     const { position } = await action('observe');
