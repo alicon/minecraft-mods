@@ -115,19 +115,29 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
     return collect_linux_trial(worker, job_id, request, root, stop, pool.parent / 'bench/linux-live')
 
 
+def inspect_linux_trial(worker, job_id):
+    for attempt in range(3):
+        try:
+            return worker.worker('inspect', job_id)
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
+            time.sleep(attempt + 1)
+
+
 def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     unit = f'mushroom-qa-{job_id}.service'
     deadline = time.monotonic() + wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=185)
     view_root = live_root / job_id if request.get('owner_live_view') is True or request.get('owner_thought_view') is True else None
     last_request = None
     try:
-        state = worker.worker('inspect', job_id)
+        state = inspect_linux_trial(worker, job_id)
         while state['state'] not in ('scored', 'interrupted') and time.monotonic() < deadline and not stop.is_set():
             if view_root is not None and 'owner_view' in state:
                 with suppress(OSError):
                     last_request = publish_owner_view(worker, job_id, view_root, state['owner_view'], last_request)
             stop.wait(3)
-            state = worker.worker('inspect', job_id)
+            state = inspect_linux_trial(worker, job_id)
     finally:
         if view_root is not None:
             shutil.rmtree(view_root, ignore_errors=True)
@@ -138,11 +148,11 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
             # --collect can remove the unit between the inspection and stop.
             if error.returncode != 5:
                 raise
-            state = worker.worker('inspect', job_id)
+            state = inspect_linux_trial(worker, job_id)
             if state['state'] not in ('scored', 'interrupted', 'staged'):
                 raise
         else:
-            state = worker.worker('inspect', job_id)
+            state = inspect_linux_trial(worker, job_id)
     fetch_report(worker, job_id, root)
     if state['state'] != 'scored':
         return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
