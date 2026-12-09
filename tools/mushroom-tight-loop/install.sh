@@ -22,7 +22,7 @@ cat > "$plist" <<PLIST
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>StandardOutPath</key><string>$app/../service.out</string>
   <key>StandardErrorPath</key><string>$app/../service.err</string>
 </dict></plist>
