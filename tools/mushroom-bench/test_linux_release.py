@@ -3,10 +3,13 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from fixtures import write_json
 import linux_release
+import linux_storage
 from linux_storage import RELEASE_AFTER_SECONDS, RUNTIME_IDLE_SECONDS, prune_runtimes, release_verified
 
 
@@ -65,6 +68,34 @@ class PruneRuntimeTests(unittest.TestCase):
             os.utime(bench / 'runtime' / ('c' * 40) / 'runtime.json')  # prepared just now
             prune_runtimes(bench)
             self.assertEqual(sorted(p.name for p in (bench / 'runtime').iterdir()), ['a' * 40, 'c' * 40])
+
+
+class FixtureSourceRetentionTests(unittest.TestCase):
+    def test_reclaims_only_the_stopped_builder_saves_when_exported(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            saves = []
+            old = time.time() - linux_storage.FIXTURE_SOURCE_IDLE_SECONDS - 60
+            for index in range(4):
+                batch = bench / 'calibration' / f'mushroom-qa-portal-fixtures-{index:012x}'
+                source = batch / 'game/saves'
+                source.mkdir(parents=True)
+                (source / 'level.dat').write_bytes(b'disposable native world')
+                export = batch / 'exports/portal/seed-1/restore.json'
+                if index != 2:
+                    write_json(export, {'seed': 1})
+                if index != 3:
+                    for path in (batch, source):
+                        os.utime(path, (old, old))
+                saves.append(source)
+            with patch.object(linux_storage, 'volume_has_room', return_value=False), \
+                 patch.object(linux_storage.subprocess, 'run', side_effect=[
+                     SimpleNamespace(stdout='inactive\n'), SimpleNamespace(stdout='active\n'),
+                 ]) as probe:
+                linux_storage.reclaim_fixture_sources(bench)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual([path.exists() for path in saves], [False, True, True, True])
+            self.assertTrue((saves[0].parents[1] / 'exports/portal/seed-1/restore.json').is_file())
 
 
 class MacLedgerTests(unittest.TestCase):
