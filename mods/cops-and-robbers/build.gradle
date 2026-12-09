@@ -6,6 +6,7 @@ ext {
 	modrinth_project_env = 'COPS_ROBBERS_MODRINTH_PROJECT_ID'
 	modrinth_project_fallback = 'cops-and-robbers'
 	modrinth_optional_projects = []
+	enable_game_tests = true
 }
 
 apply from: rootProject.file('gradle/fabric-mod.gradle')
