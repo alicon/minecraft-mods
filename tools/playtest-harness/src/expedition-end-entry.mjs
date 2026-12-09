@@ -274,6 +274,13 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
   return null;
 }
 
+export function strongholdRetreatStep(cells, here, visited, rejected) {
+  const behind = visited.filter(tile =>
+    Math.hypot(...tile.map((value, axis) => value - here[axis])) >= 3);
+  if (!behind.length) return null;
+  return dryWaypoint(cells, here, [], undefined, 'stronghold', rejected, undefined, behind);
+}
+
 export async function surveyPortalRoom(action, here, player) {
   // The bridge scans only loaded blocks and limits the radius to one pair
   // of chunks. Shift the center one chunk when the local cube misses the ring.
@@ -303,6 +310,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   const visited = [];
   const rejectedWalls = new Set();
   const retriedTiles = new Set();
+  const rejectedRetreats = new Set();
   const dugFrom = new Map();
   const droppedFrom = new Set();
   const opened = new Map();
@@ -610,6 +618,22 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         break;
       }
       if (hopped) continue;
+    }
+    // When the local escape attempts are exhausted, back out on known dry
+    // ground. Leave the turn into the dead end rejected for the next plan.
+    if (stuckHere && !room.stats?.unloadedChunks) {
+      const retreat = strongholdRetreatStep(room.cells, here, visited, rejectedRetreats);
+      if (retreat) {
+        rejectedRetreats.add(dryStepKey(here, retreat));
+        const back = await action('go_to', { pos: retreat, stopDistance: 0.3, maxTicks: 45 });
+        if (back?.arrived && await settleOnDryStep(action, retreat, setTimeout, true, 8, strongholdFeet)) {
+          rejected.add(dryStepKey(retreat, here));
+          resetWalkProgress(rejected);
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'backtrack', from: here, toward: retreat, traversed: true }));
+          continue;
+        }
+      }
     }
     // Failed recovery leaves the same room view. Successful moves and cuts
     // continue immediately so the next stair can use the new footing.

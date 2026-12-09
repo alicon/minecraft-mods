@@ -183,6 +183,23 @@ test('portal-room search backs off when the progress window expires and recovery
   assert.ok(surveys[2] - surveys[1] >= 950, 'trapped recovery should wait before surveying again');
 });
 
+test('a stalled portal route backs up toward previously walked dry ground past the local dead end', async () => {
+  const { strongholdRetreatStep } = await import('./expedition-end-entry.mjs');
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
+  const deadEnd = [0, 64, 0];
+  const trail = [[-4, 64, 0], [-1, 64, 0], [0, 64, 4], deadEnd];
+  const ground = [
+    ...Array.from({ length: 5 }, (_, index) => cell(index - 4, 63, 0, 'stone_bricks')),
+    ...Array.from({ length: 4 }, (_, index) => cell(0, 63, index + 1, 'stone_bricks')),
+    cell(0, 64, 2, 'water'),
+  ];
+  const retreat = strongholdRetreatStep(ground, deadEnd, trail, new Set());
+  assert.ok(retreat[0] < 0, 'back out along the dry corridor');
+  assert.deepEqual(retreat.slice(1), [64, 0]);
+  const blocked = new Set([dryStepKey(deadEnd, retreat)]);
+  assert.equal(strongholdRetreatStep(ground, deadEnd, trail, blocked), null);
+});
+
 test('stronghold scouting resamples a missing pose before acting on a doorway', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   let observations = 0;
