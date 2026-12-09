@@ -269,12 +269,20 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
   const rejectedSteps = new Set();
   const useRange = sleeping ? 3 : 4.2;
   const searchRadius = inPlace ? Math.ceil(useRange) : sleeping ? 8 : 24;
-  for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
+  for (let attempt = 0; attempt < (inPlace ? 3 : sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
+    if (inPlace) {
+      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id })) return;
+      const owner = await action('observe');
+      if (!safeInteractionFooting(owner)) return;
+      if (owner.crosshair?.id === dog.id) return dog.id;
+      // Retarget a dog that moved across the crosshair while the camera turned.
+      await setTimeout(35);
+      continue;
+    }
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
-    if (inPlace) return;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
       if (player?.onGround && !player.inWater && player.health >= 12
@@ -299,7 +307,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
     }
     await setTimeout(325);
   }
-  if (!sleeping) throw new Error('Could not reach the original dog to use the expedition gear');
+  if (!sleeping && !inPlace) throw new Error('Could not reach the original dog to use the expedition gear');
 }
 
 async function craftCompanionGear(action, craft, wanted, allowPlacement = true) {
