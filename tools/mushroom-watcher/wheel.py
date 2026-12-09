@@ -466,13 +466,41 @@ def brainstem(report, finished, actions):
             continue
 
 
+def observe_for_takeover(bridge):
+    player = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=3).get('structuredContent')
+    if not isinstance(player, dict) or not player.get('inWorld') or player.get('dead'):
+        return player, 'player unavailable'
+    if player.get('onFire') or player.get('inLava'):
+        return player, 'player burning or in lava'
+    return player, None
+
+
 def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory=''):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
+    bridge = Bridge(report)
+    actions = report / 'actions.jsonl'
+
+    def defer_takeover(blocked):
+        append(actions, {'at': now(), 'action': 'watcher_drive_deferred', 'by': 'watcher', 'reason': blocked})
+        return f'Rules kept control: {blocked}'
+
+    _, blocked = observe_for_takeover(bridge)
+    if blocked:
+        return defer_takeover(blocked)
     heartbeat = ask_for_wheel(report, intent)
     if not heartbeat:
         return 'the controller did not yield'
+    safe_to_drive = False
+    try:
+        player, blocked = observe_for_takeover(bridge)
+        safe_to_drive = blocked is None
+        if blocked:
+            return defer_takeover(blocked)
+    finally:
+        if not safe_to_drive:
+            (report / REQUEST).unlink(missing_ok=True)
     grant = report / GRANT
     finished = threading.Event()
 
@@ -487,15 +515,13 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
 
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
-    actions = report / 'actions.jsonl'
     reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
     reflexes.start()
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
     try:
-        bridge = Bridge(report)
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
-        last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
+        last_seen = where(player)
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
         if plan:

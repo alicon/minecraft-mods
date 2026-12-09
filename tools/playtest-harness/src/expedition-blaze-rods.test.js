@@ -57,7 +57,7 @@ function fortressCamp({ health, portions = 1, startingX = 5.5 }) {
           { id: 7, uuid: original, health, distance: Math.abs(x - 0.5), pos: [0.5, 64, 0.5] },
         ] };
       case 'observe':
-        return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true, health: 20, food: 20, threats: [],
           position: { x, y: 64, z: 0.5 }, crosshair: focused && { id: focused } };
       case 'get_blocks': return { cells };
       case 'go_to':
@@ -102,4 +102,15 @@ test('a blaze hunt regroups with the hungry Mushroom before reporting a missing 
   await assert.rejects(careForFortressCompanion(action, original, camp), /no meal to feed Mushroom/i);
   assert.ok(events.includes('walk'));
   assert.ok(!events.includes('feed'));
+});
+
+test('the Nether shelter cannot be reached by walking toward its coordinates after an Overworld respawn', async () => {
+  const { careForFortressCompanion } = await import('./expedition-blaze-rods.mjs');
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', health: 20,
+      onGround: true, position: { x: 148, y: 63, z: 132 } };
+    assert.fail(`Unexpected Overworld travel action: ${name}`);
+  };
+  await assert.rejects(careForFortressCompanion(action, original, camp), /requires the Nether/);
 });

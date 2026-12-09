@@ -21,7 +21,10 @@ class FakeBridge(BaseHTTPRequestHandler):
                                  'inputSchema': {'type': 'object', 'properties': {'pos': {'type': 'array'}}}}]}
         elif message['method'] == 'tools/call':
             FakeBridge.calls.append(message['params'])
-            result = {'structuredContent': {'broken': True}}
+            if message['params']['name'] == 'observe':
+                result = {'structuredContent': {'inWorld': True, 'onFire': False, 'inLava': False, 'health': 20}}
+            else:
+                result = {'structuredContent': {'broken': True}}
         else:
             result = {}
         body = json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode()
@@ -97,6 +100,39 @@ class WheelTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             self.assertEqual(wheel.drive(Path(folder), 'key', 'm', 'nap', lambda: None, print),
                              'this run predates the wheel')
+
+    def test_a_takeover_leaves_rules_in_control_when_the_player_is_burning(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.return_value = {'structuredContent': {
+                'inWorld': True, 'onFire': True, 'health': 10.3,
+            }}
+            reason = wheel.drive(report, 'key', 'm', 'retreat from the blaze', lambda: None, print)
+            self.assertIn('burning', reason)
+            ask.assert_not_called()
+            self.assertFalse((report / wheel.REQUEST).exists())
+
+    def test_a_granted_takeover_hands_back_if_the_player_caught_fire_while_waiting(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask, \
+                patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.side_effect = [
+                {'structuredContent': {'inWorld': True, 'onFire': False, 'health': 20}},
+                {'structuredContent': {'inWorld': True, 'onFire': True, 'health': 10.3}},
+            ]
+
+            def grant(*_):
+                (report / wheel.REQUEST).touch()
+                return lambda: None
+
+            ask.side_effect = grant
+            reason = wheel.drive(report, 'key', 'm', 'retreat from the blaze', lambda: None, print)
+            self.assertIn('burning', reason)
+            ask.assert_called_once()
+            chat.assert_not_called()
+            self.assertFalse((report / wheel.REQUEST).exists())
 
     def test_linux_frames_keep_their_native_mime_type(self):
         self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
