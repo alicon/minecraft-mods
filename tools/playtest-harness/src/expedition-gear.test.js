@@ -270,7 +270,7 @@ test('fortress recall can take one covered step to aim at the seated dog', async
   const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
   const original = { uuid: 'original', id: 41, health: 12, pos: [17.21, 76, 41.49], sleeping: false };
   const cell = (x, y, z) => ({ x, y, z, b: 'minecraft:netherrack' });
-  for (const covered of [true, false]) {
+  for (const { roofY, covered } of [{ roofY: 78, covered: true }, { roofY: 79, covered: true }, { roofY: 79, covered: false }]) {
     let x = 17.82;
     let sitting = true;
     const steps = [];
@@ -281,8 +281,8 @@ test('fortress recall can take one covered step to aim at the seated dog', async
           position: { x, y: 76, z: 41.62 }, crosshair: x > 18 ? { id: original.id }
             : { block: 'minecraft:netherrack', pos: [17, 75, 41] } };
         case 'get_blocks':
-          return { cells: [cell(17, 75, 41), cell(18, 75, 41), cell(17, 78, 41),
-            ...(covered ? [cell(18, 78, 41)] : [])] };
+          return { cells: [cell(17, 75, 41), cell(18, 75, 41), cell(17, roofY, 41),
+            ...(covered ? [cell(18, roofY, 41)] : [])] };
         case 'look': return {};
         case 'get_inventory': return stock();
         case 'select_slot': return {};
