@@ -44,7 +44,7 @@ async function rig(afterBackStep, cells = []) {
     async sample(nextPlayer, nextDog, destination) {
       player = nextPlayer;
       pet = nextDog;
-      await beforeTravel(player, 'mushroom', destination);
+      return beforeTravel(player, 'mushroom', destination);
     },
   };
 }
@@ -56,8 +56,10 @@ test('the recorded stronghold drop stops the next outbound walk and retraces the
   const { sample, calls, states } = await rig(dog(2.5, [-1800.5, 85, -535.5]), footing);
   await sample(owner(275, -1797.47, 86, -535.45), dog(11.85, [-1804.5, 81.33, -527.13]));
   await sample(owner(282, -1798.30, 86, -535.51), dog(11.02, [-1803.26, 81.69, -526.66]));
-  await sample(owner(313, -1798.50, 87, -540.31), dog(16.79, lowerDip));
+  const result = await sample(owner(313, -1798.50, 87, -540.31), dog(16.79, lowerDip));
 
+  assert.deepEqual(result, { arrived: false, reason: 'interrupted: regrouped with Mushroom',
+    position: [-1798.5, 86, -535.5] });
   assert.deepEqual(calls, [
     { name: 'stop', args: undefined, time: 0 },
     { name: 'go_to', args: { pos: [-1799, 86, -536], stopDistance: 0.4, maxTicks: 30 }, time: 0 },
