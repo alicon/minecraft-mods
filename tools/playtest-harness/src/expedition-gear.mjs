@@ -357,6 +357,7 @@ export async function prepareCompanionGear(action, craft, uuid, equipped = [], r
 async function selectEmptyHand(action, { optional = false } = {}) {
   const stock = await action('get_inventory');
   const occupied = new Set(stock.slots.map(stack => stack.slot));
+  if (Number.isInteger(stock.selectedSlot) && !occupied.has(stock.selectedSlot) && !stock.mainHand?.count) return true;
   let slot = Array.from({ length: 9 }, (_, index) => index).find(index => !occupied.has(index));
   if (slot === undefined) {
     const free = Array.from({ length: 27 }, (_, index) => index + 9).find(index => !occupied.has(index));

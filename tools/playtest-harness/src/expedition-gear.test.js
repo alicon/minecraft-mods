@@ -379,8 +379,7 @@ test('an in-place stay command retargets Mushroom as he moves past the owner', a
   let aims = 0;
   const used = [];
   const action = async (name, args) => {
-    if (name === 'get_inventory') return stock();
-    if (name === 'select_slot') return {};
+    if (name === 'get_inventory') return { slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1 }], selectedSlot: 2 };
     if (name === 'get_entities') {
       const distance = aims === 0 ? 2.97 : aims === 1 ? 3.4 : 4.74;
       return { entities: [{ ...dog, distance }] };
