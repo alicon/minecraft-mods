@@ -228,6 +228,24 @@ for (const z of [163.898, 164.1]) {
   });
 }
 
+test('a dry casting step resumes after regrouping with Mushroom', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [64, 74, 49];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: 64.5, y: 74, z: 47.5 } };
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, tile);
+    if (++walks === 1) return { arrived: false, reason: 'interrupted: regrouped with Mushroom' };
+    player.position.z = 49.5;
+    return { arrived: true };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walks, 2);
+});
+
 test('a dry casting stair can trim the leaves blocking its next descending step', async () => {
   const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
   const tile = [64, 74, 49];
