@@ -236,6 +236,26 @@ test('portal-room completion rechecks the surveyed landing after syncing with Mu
   assert.deepEqual(reports, [{ kind: 'portal_room', center, from: landing }]);
 });
 
+test('portal-room completion waits on dry footing while Mushroom closes the gap', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const distances = [18.5, 18.5, 17, 15];
+  const action = async name => {
+    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 3.5 }, onGround: true, inWorld: true,
+      health: 20, dimension: 'minecraft:overworld', gameTime: 0 };
+    if (name === 'get_blocks') return { cells: [...frame, ...dryFloor] };
+    if (name === 'get_entities') {
+      const distance = distances.shift();
+      return { entities: [{ uuid: 'original', health: 12, distance, pos: [0.5, 64, 3.5 + distance] }] };
+    }
+    assert.fail(name);
+  };
+  const room = await findStrongholdPortalRoom(action, 'original', kind => {
+    assert.equal(kind, 'portal_room');
+    assert.deepEqual(distances, []);
+  });
+  assert.deepEqual(room.center, center);
+});
+
 test('End entry requires all nine vanilla portal blocks when deciding if it can cross', async () => {
   const { findEndRing } = await import('./expedition-end-entry.mjs');
   const portal = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => cell(x, 64, z, 'end_portal')));
