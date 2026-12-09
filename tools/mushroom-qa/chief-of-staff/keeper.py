@@ -68,6 +68,8 @@ def run():
     HERE.mkdir(parents=True, exist_ok=True)
     log('keeper started')
     last_open = 0.0
+    wake = None
+    next_check = 0.0
     while True:
         pid = session_pid()
         if wanted():
@@ -79,6 +81,13 @@ def run():
                     log(f'could not open iTerm: {error}')
         elif pid is not None:
             stop_session(pid)
+        if wake is not None and wake.poll() is not None:
+            if wake.returncode:
+                log(f"trial wake exited {wake.returncode}")
+            wake = None
+        if pid and wanted() and wake is None and time.monotonic() >= next_check:
+            next_check = time.monotonic() + 15
+            wake = subprocess.Popen([sys.executable, "-I", str(HERE / "trial_wake.py")])
         time.sleep(5)
 
 
