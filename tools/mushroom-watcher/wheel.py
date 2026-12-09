@@ -359,6 +359,32 @@ def amygdala(player, history, now_s):
     return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
 
 
+BREATH = 'minecraft:area_effect_cloud'
+
+
+def breath_escape(player, clouds):
+    """Step out of a lingering cloud (dragon's breath, splash potions): any player walks out of the purple at once.
+    Returns move arguments heading straight away from the nearest cloud the player stands in, else None."""
+    here = where(player)
+    if not here:
+        return None
+    inside = []
+    for cloud in clouds:
+        pos, radius = cloud.get('pos'), cloud.get('radius')
+        if not (isinstance(pos, list) and len(pos) == 3 and isinstance(radius, (int, float))):
+            continue
+        dx, dz = here[0] - pos[0], here[2] - pos[2]
+        reach = math.hypot(dx, dz)
+        if reach <= radius + 1 and -1 <= here[1] - pos[1] <= 3:
+            inside.append((reach, dx, dz))
+    if not inside:
+        return None
+    _, dx, dz = min(inside)
+    if abs(dx) + abs(dz) < 0.1:
+        dx = 1.0  # dead centre: any way out is shorter than staying
+    return {'forward': True, 'sprint': True, 'ticks': 20, 'yaw': math.degrees(math.atan2(-dx, dz))}
+
+
 def bridge_reflexes(bridge):
     try:
         result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
@@ -378,8 +404,6 @@ def brainstem(report, finished, actions):
     settings = bridge_reflexes(bridge)
     native_hazards = settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
     native_pressure = settings.get('nativeAmygdalaReflex') is True
-    if native_hazards and native_pressure:
-        return
     history, blocked = [], 0
     while not finished.wait(0.5):
         try:
@@ -387,6 +411,15 @@ def brainstem(report, finished, actions):
             player = reply.get('structuredContent') or {}
             if player.get('dead'):
                 continue  # no reflexes after death
+            found = bridge.call('tools/call', {'name': 'get_entities', 'arguments': {
+                'type': BREATH, 'radius': 12, 'max': 8}}, timeout=5)
+            step = breath_escape(player, (found.get('structuredContent') or {}).get('entities') or [])
+            if step:
+                result = bridge.call('tools/call', {'name': 'move', 'arguments': step}, timeout=8)
+                append(actions, {'at': now(), 'action': 'move', 'args': step, 'by': 'brainstem',
+                                 'reason': 'standing in a lingering cloud: walk out of it',
+                                 'ok': not result.get('isError')})
+                continue
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex

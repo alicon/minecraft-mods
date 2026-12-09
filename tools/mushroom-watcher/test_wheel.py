@@ -101,9 +101,13 @@ class BrainstemTests(unittest.TestCase):
             bridge = connection.return_value
             bridge.call.return_value = {'structuredContent': {
                 'nativeHazardReflex': True, 'escapeFluids': True, 'nativeAmygdalaReflex': True,
+                'health': 4, 'inWater': True, 'air': 0, 'threats': [{'id': 1, 'distance': 2}],
             }}
-            wheel.brainstem(Path('unused'), threading.Event(), Path('unused'))
-            bridge.call.assert_called_once_with('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
+            finished = threading.Event()
+            threading.Timer(1.2, finished.set).start()
+            wheel.brainstem(Path('unused'), finished, Path('unused'))
+            used = {call.args[1]['name'] for call in bridge.call.call_args_list}
+            self.assertEqual(used, {'set_reflexes', 'observe', 'get_entities'})  # only looks for breath clouds
 
     def test_low_air_in_water_swims_up_without_waiting_for_the_slow_brain(self):
         calls = []
@@ -175,3 +179,17 @@ class DropGuardTest(unittest.TestCase):
 
     def test_ignores_moves_that_do_not_walk(self):
         self.assertIsNone(wheel.drop_refusal({'jump': True}, (0.5, 10, 0.5), 0, []))
+
+
+class BreathEscapeTest(unittest.TestCase):
+    cloud = {'type': 'minecraft:area_effect_cloud', 'pos': [16.35, 74.92, 8.15], 'radius': 4.07}  # QhUtzo's
+
+    def test_walks_straight_out_of_a_cloud_it_stands_in(self):
+        step = wheel.breath_escape({'position': {'x': 18.35, 'y': 75.0, 'z': 8.15}}, [self.cloud])
+        self.assertTrue(step['forward'] and step['sprint'])
+        self.assertAlmostEqual(step['yaw'], -90.0)  # cloud is to the west, so head east (+x is yaw -90)
+
+    def test_leaves_the_player_alone_outside_or_far_above(self):
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 30, 'y': 75, 'z': 8}}, [self.cloud]))
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 16, 'y': 85, 'z': 8}}, [self.cloud]))
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 16, 'y': 75, 'z': 8}}, [{'pos': None}]))
