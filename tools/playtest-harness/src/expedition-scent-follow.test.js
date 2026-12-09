@@ -81,6 +81,17 @@ test('a committed route follows scents for its own objective', async () => {
   }
 });
 
+test('at the End portal no scent pulls the player away (cnZRR2)', async () => {
+  const { withScentTargets } = await import('./expedition-scent-follow.mjs');
+  // cnZRR2: Mushroom 10.8 blocks off smelled a mineshaft and the player followed 22 blocks away from the portal.
+  const { follow, phases, poses } = await follower({ notices: [{ at: 9000, target: 'structure.mushroom_yorkie.mineshaft' }],
+    lead: dog(10.8) });
+  const result = await withScentTargets([], () => follow(owner(0), 'original'));
+  assert.equal(result.position.x, 0);
+  assert.deepEqual(poses, []);
+  assert.deepEqual(phases, []);
+});
+
 test('a refreshed notice resumes pursuit only after Mushroom moves on', async () => {
   const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   let now = 10_000;
