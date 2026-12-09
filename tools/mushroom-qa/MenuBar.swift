@@ -305,7 +305,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         guard let data = try? Data(contentsOf: avatarFile),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let name = object["policy"] as? String,
-              avatarPolicies.contains(where: { $0.0 == name }) else { return "hybrid" }
+              avatarPolicies.contains(where: { $0.0 == name }) else { return "search" }
         return name
     }
 
