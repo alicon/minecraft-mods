@@ -402,10 +402,13 @@ final class ExpeditionPortalCastingClientScenario {
 	}
 
 	private static void await(ClientGameTestContext ctx, Path status, String wanted, int limit) throws IOException {
+		Path report = status.getParent();
+		boolean liveView = Files.isRegularFile(report.resolve("live-view-enabled"));
 		for (int ticks = 0; ticks < limit; ticks += 4) {
 			String result = Files.readString(status);
 			if (wanted.equals(result)) return;
 			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(ctx, report);
 			ctx.waitTicks(4);
 		}
 		ctx.takeScreenshot("expedition-survival-cast-portal-failure");
