@@ -38,12 +38,15 @@ def register(home, candidate_id, path):
         raise ValueError('Use the candidate ID returned by submit')
     queue = home / 'releases'
     work = queue / candidate_id
-    candidate = release.load(work / 'release.json')
-    if not candidate or candidate['target'] not in ('mac-java', 'linux-java'):
-        raise ValueError('Register evidence for a submitted Mac or Linux Java release')
-    evidence = release.load(path)
-    qualified(candidate, evidence, release.sha)
     with release.lock(queue / 'release.lock'):
+        candidate = release.load(work / 'release.json')
+        if not candidate or candidate['target'] not in ('mac-java', 'linux-java'):
+            raise ValueError('Register evidence for a submitted Mac or Linux Java release')
+        evidence = release.load(path)
+        qualified(candidate, evidence, release.sha)
+        production = release.load(production_path(home, candidate), {})
+        if candidate['status'] in ('live', 'rolled-back') or production.get('candidate') == candidate_id:
+            return
         release.save(work / 'qualification.json', evidence)
 
 
