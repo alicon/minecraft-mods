@@ -15,8 +15,8 @@ from datetime import datetime
 
 WINDOW = 60            # seconds of recent play the signals look at
 DEEP_AT = 0.7          # stress at which the slow brain is called in
-ROUTINE = {'observe', 'get_blocks', 'scan_blocks', 'get_entities', 'get_inventory', 'get_container', 'look',
-           'select_slot', 'set_reflexes', 'can_reach'}  # aiming and checking are muscle memory, not a stuck loop
+READS = {'observe', 'get_blocks', 'scan_blocks', 'get_entities', 'get_inventory', 'get_container', 'can_reach'}
+ROUTINE = READS | {'look', 'select_slot', 'set_reflexes'}  # aiming and checking are muscle memory, not a stuck loop
 PRODUCTIVE = {'craft', 'interact_entity', 'transfer_items', 'smelt', 'equip', 'sleep', 'eat'}
 
 
@@ -85,6 +85,8 @@ def productive(row):
 
 
 def failed(row):
+    if row.get('action') in READS:
+        return False
     obs = _obs(row)
     reason = str(obs.get('reason') or obs.get('error') or '')
     return row.get('ok') is False or bool(obs.get('error')) or 'blocked' in reason or 'timed out' in reason
