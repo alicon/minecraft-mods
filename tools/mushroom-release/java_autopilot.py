@@ -343,6 +343,9 @@ def reconcile(home, mode):
         if any(candidate['target'] == 'mac-java' for candidate, _, _ in qualified_jobs):
             sync_serial_mac(home)
         return
+    live_revisions = {target: release.load(queue / f'production-{target}.json', {}).get('revision')
+                      for target in ('mac-java', 'linux-java')}
+    qualified_jobs.sort(key=lambda job: live_revisions.get(job[0]['target']) != job[0]['revision'])
     compared = {}
     failed = {}
     for candidate, work, evidence in qualified_jobs:
