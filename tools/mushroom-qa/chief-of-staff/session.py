@@ -5,6 +5,7 @@ Resumes the same conversation every time (one fixed session id), and starts it w
 self-paced /loop. If Claude exits (`exit`, crash), it relaunches after a short pause unless the owner
 has switched the session off. Close the window to kill it; the keeper opens a fresh one.
 """
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -31,7 +32,23 @@ def known(identity):
     return any((Path.home() / '.claude/projects').glob(f'*/{identity}.jsonl'))
 
 
+def hold_the_seat():
+    """Only one chief of staff at a time: every wrapper holds this lock for its whole life, and a second one
+    (a double-opened window, a stray relaunch) exits at once instead of resuming the same conversation."""
+    HERE.mkdir(parents=True, exist_ok=True)
+    seat = open(HERE / 'session.lock', 'w')
+    try:
+        fcntl.flock(seat, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return None
+    return seat
+
+
 def main():
+    seat = hold_the_seat()
+    if seat is None:
+        print('Another chief-of-staff session is already running. This window can be closed.')
+        return 0
     (HERE / 'session.pid').write_text(f'{os.getpid()}\n')
     # Its own folder: Claude trusts the home folder only per session, which would stop every relaunch at a
     # prompt. The folder's memory/ is linked to the owner's main memory, and ~/.claude/CLAUDE.md still applies.
