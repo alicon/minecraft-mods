@@ -2750,6 +2750,48 @@ test('quarry pickup waits for inventory after reaching a freshly mined drop', as
   assert.equal(pickupChecks, 2);
 });
 
+test('pickup steps down from a ledge only when the drop still has safe footing', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [113, 73, 129];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 311, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [113.35, 73.17, 129.27] };
+  const ledge = { x: 113.26, y: 74, z: 129.68 };
+  for (const caseName of ['dry', 'gone', 'water']) {
+    let position = { x: 113.43, y: 74, z: 131.57 };
+    let collected = false;
+    let moves = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+          crosshair: { pos: stone, block: 'minecraft:stone' } };
+        case 'get_blocks':
+          if (args.size[0] === 11) return { cells: [cell(...stone, 'stone')] };
+          assert.deepEqual(args.center, stone);
+          return { cells: [cell(113, 72, 129, 'stone'),
+            ...(caseName === 'water' ? [cell(...stone, 'water')] : [])] };
+        case 'look': return {};
+        case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+        case 'get_inventory': return { mainHand: pick, slots: collected ? [pick, drop.item] : [pick] };
+        case 'get_entities': return { entities: collected ? [] : [drop] };
+        case 'go_to':
+          assert.equal(args.entityId, drop.id);
+          position = ledge;
+          collected = caseName === 'gone';
+          return { arrived: true, position: [ledge.x, ledge.y, ledge.z] };
+        case 'move':
+          moves++;
+          position = { x: 113.5, y: 73, z: 129.5 };
+          collected = true;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await mineVisible(action, [50, 74, 0], new Set(), new Set(['minecraft:stone']),
+      new Set(['minecraft:cobblestone'])), caseName !== 'water');
+    assert.equal(moves, caseName === 'dry' ? 1 : 0);
+  }
+});
+
 test('the starter quarry removes the observed soil cap over nearby stone', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const home = [71, 71, 57];
