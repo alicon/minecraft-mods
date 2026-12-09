@@ -55,6 +55,55 @@ test('the dry bank mold clears low leaf litter when the center ray hits a form b
     error => error === finished);
 });
 
+test('a snow layer on the form can be cleared before breaking the recorded mold', async () => {
+  const { openCastPortalForm } = await import('./expedition-portal-cast.mjs');
+  const site = { origin: [0, 64, 0], front: [0, 1] };
+  const target = [0, 64, 1];
+  const snow = [0, 65, 1];
+  const blocks = new Map([[String(target), 'minecraft:cobblestone'], [String(snow), 'minecraft:snow']]);
+  const form = new Map([[String(target), 'minecraft:cobblestone']]);
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: -6.5, y: 64, z: 2.5 } };
+  const tools = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 0 },
+    { id: 'minecraft:stone_shovel', slot: 1, count: 1, maxDamage: 131, damage: 0 }];
+  const reachedMold = new Error('reached the verified mold block');
+  let selected = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'look': {
+        const pos = blocks.has(String(snow)) ? snow : target;
+        player.crosshair = { pos, block: blocks.get(String(pos)) };
+        return {};
+      }
+      case 'get_blocks': {
+        const [x, y, z] = args.center;
+        const b = blocks.get(String(args.center));
+        return { cells: b ? [{ x, y, z, b }] : [] };
+      }
+      case 'get_inventory': return { slots: tools, mainHand: tools[selected] };
+      case 'select_slot':
+        selected = args.slot;
+        return { selected: true };
+      case 'break_block':
+        if (String(args.pos) === String(target)) {
+          assert.equal(blocks.has(String(snow)), false);
+          throw reachedMold;
+        }
+        assert.deepEqual(args.pos, snow);
+        assert.equal(blocks.delete(String(snow)), true);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(openCastPortalForm(action, site, form), error => error === reachedMold);
+});
+
 test('casting stops if the original companion leaves the dry stay', async () => {
   const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
   const stayAt = [163.25, 113, 167.25];
