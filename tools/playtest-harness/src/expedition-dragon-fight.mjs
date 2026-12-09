@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
 import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
@@ -341,8 +341,19 @@ export async function fightEndDragon(action, report, progress = {},
   const outwardX = bearingLength ? bearingX / bearingLength : 1;
   const outwardZ = bearingLength ? bearingZ / bearingLength : 0;
   const archerRadius = shootWhileFlying ? 13 : 8;
-  const ready = [Math.floor(fx + 0.5 + archerRadius * outwardX), Math.floor(start.position.y),
-    Math.floor(fz + 0.5 + archerRadius * outwardZ)];
+  const firingHeight = Math.floor(start.position.y);
+  const firingPosition = (x, z) => [Math.floor(fx + 0.5 + archerRadius * x), firingHeight,
+    Math.floor(fz + 0.5 + archerRadius * z)];
+  const firstPosition = firingPosition(outwardX, outwardZ);
+  const campAtStart = campShelter && endCampHazard(campShelter, firingHeight);
+  const clearOfCamp = ([x, y, z]) => !campAtStart || hazardClearance(campAtStart, [x + 0.5, y, z + 0.5]) >= 0;
+  const bearing = Math.atan2(outwardZ, outwardX);
+  // If the usual firing position overlaps camp, look around the fountain for another flank.
+  const ready = clearOfCamp(firstPosition) ? firstPosition : [1, -1, 2, -2, 3, -3, 4].map(offset => {
+    const angle = bearing + offset * Math.PI / 4;
+    return firingPosition(Math.cos(angle), Math.sin(angle));
+  }).find(clearOfCamp);
+  const footing = { hazardsUseBlockCenters: true, stayOutsideHazards: true };
   const fallback = bearingLength >= 20 ? feet(start) : [
     Math.floor(fx + 0.5 + 24 * outwardX), Math.floor(start.position.y), Math.floor(fz + 0.5 + 24 * outwardZ),
   ];
@@ -465,6 +476,7 @@ export async function fightEndDragon(action, report, progress = {},
       continue;
     }
     if (await moveAwayFromEndCamp(action, player, campShelter)) continue;
+    const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
     let sheltered = player.inWater && usedRefuge;
     if (player.gameTime < refugeUntil && !sheltered && await enterEndermanRefuge(action, player)) {
       sheltered = true;
@@ -533,8 +545,6 @@ export async function fightEndDragon(action, report, progress = {},
         rearming = false;
         waterTarget = undefined;
       } else {
-        const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
-        const footing = { hazardsUseBlockCenters: true, stayOutsideHazards: true };
         if (!rearming) {
           rearming = true;
           nextWaterSearch = 0;
@@ -616,7 +626,7 @@ export async function fightEndDragon(action, report, progress = {},
       if (!approach.waiting && player.mainHand?.id !== weapon) await hold(action, weapon);
       visited.push(feet(player));
       const moved = await stepOut(action, player, visited.slice(-24), approach.target,
-        approach.waiting ? 'surface' : 'elevation', rejected, undefined, undefined, 26);
+        approach.waiting ? 'surface' : 'elevation', rejected, undefined, camp, 26, footing);
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
     }
@@ -636,10 +646,10 @@ export async function fightEndDragon(action, report, progress = {},
       }
       continue;
     }
-    if (Math.hypot(player.position.x - ready[0] - 0.5, player.position.z - ready[2] - 0.5) > 2
+    if (ready && Math.hypot(player.position.x - ready[0] - 0.5, player.position.z - ready[2] - 0.5) > 2
         && !breathBlocksWalk(player, ready, approachClouds)) {
       visited.push(feet(player));
-      await stepOut(action, player, visited.slice(-24), ready, 'surface', rejected, undefined, undefined, 44);
+      await stepOut(action, player, visited.slice(-24), ready, 'surface', rejected, undefined, camp, 44, footing);
       continue;
     }
     if (player.pitch < 30) await action('look', { pitch: 50 });
