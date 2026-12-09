@@ -1,6 +1,7 @@
 """Qualify recent first-parent main revisions on the existing Java release queue."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 import json
 import os
@@ -195,56 +196,61 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
 
 def qualify_main(home, register, *, revision=None):
     """Save per-host receipts for the exact green main commit. The queue owns promotion."""
-    from forward_pass import ForwardCheckFailed
-
     queue = home / 'releases'
     clear_interrupted_hold(home)
     if application_paused(home):
         return
-    # Linux first: the Mac smoke may wait a whole deep-dive trial for its seat.
     lanes = ('linux', 'mac')
     pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in lanes}
     selected = qualified_source(home, queue, pins, revision)
     if not selected:
         return
     revision, directory, checks = selected
-    for lane in lanes:
-        if application_paused(home):
-            return
-        base = release.load(queue / f'production-{lane}-java.json', {}).get('revision', '')
-        if not advancing(base, revision):
-            continue
-        candidate_id = f'{lane}-java-{revision}'
-        work = queue / candidate_id
-        candidate = release.load(work / 'release.json', {})
-        if (work / 'qualification.json').is_file() or candidate.get('status') in {'live', 'blocked', 'canceled'}:
-            continue
-        status_path = directory / f'{lane}.json'
-        state = release.load(status_path, {})
-        if state.get('base') == base and (state.get('state') == 'failed' or state.get('retry_at', 0) > time.time()):
-            continue
-        if not candidate:
-            release.submit(argparse.Namespace(revision=revision, target=f'{lane}-java',
-                                              owner='Main release', issue=f'{ISSUE} {revision[:12]}'), queue)
-        files = release.git('diff', '--name-only', base, revision, text=True).splitlines()
-        status = {'base': base, 'revision': revision}
-        attempt = mkdtemp(prefix=f'{lane}-', dir=directory)
-        try:
-            evidence = qualify_native(home, Path(attempt), lane, base, revision, files, checks)
-            proof = Path(attempt) / 'qualification.json'
-            release.save(proof, evidence)
-            register(home, candidate_id, proof)
-        except ForwardCheckFailed as error:
-            # One retry before a failed smoke is final: a native run can fail in setup before the player acts
-            # (78ecde71 on Linux: 'Expected the find-exposed-iron goal and the same living Mushroom' at 1.3 s).
-            failures = (state.get('failures', 0) if state.get('base') == base else 0) + 1
-            final = failures >= 2
-            release.save(status_path, {**status, 'state': 'failed' if final else 'waiting', 'reason': str(error),
-                                        'failures': failures, **({} if final else {'retry_at': time.time()})})
-            print(f'{candidate_id}: native smoke failed{"" if final else " (retrying once)"}', flush=True)
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            release.save(status_path, {**status, 'state': 'waiting', 'reason': str(error),
-                                        'retry_at': time.time() + RETRY_DELAY})
-            print(f'{candidate_id}: waiting for native qualification ({type(error).__name__})', flush=True)
-        else:
-            release.save(status_path, {**status, 'state': 'qualified', 'receipt': str(proof)})
+    with ThreadPoolExecutor(max_workers=len(lanes)) as executor:
+        attempts = [executor.submit(qualify_lane, home, register, lane, revision, directory, checks) for lane in lanes]
+        for attempt in attempts:
+            attempt.result()
+
+
+def qualify_lane(home, register, lane, revision, directory, checks):
+    from forward_pass import ForwardCheckFailed
+
+    if application_paused(home):
+        return
+    queue = home / 'releases'
+    base = release.load(queue / f'production-{lane}-java.json', {}).get('revision', '')
+    if not advancing(base, revision):
+        return
+    candidate_id = f'{lane}-java-{revision}'
+    work = queue / candidate_id
+    candidate = release.load(work / 'release.json', {})
+    if (work / 'qualification.json').is_file() or candidate.get('status') in {'live', 'blocked', 'canceled'}:
+        return
+    status_path = directory / f'{lane}.json'
+    state = release.load(status_path, {})
+    if state.get('base') == base and (state.get('state') == 'failed' or state.get('retry_at', 0) > time.time()):
+        return
+    if not candidate:
+        release.submit(argparse.Namespace(revision=revision, target=f'{lane}-java',
+                                          owner='Main release', issue=f'{ISSUE} {revision[:12]}'), queue)
+    files = release.git('diff', '--name-only', base, revision, text=True).splitlines()
+    status = {'base': base, 'revision': revision}
+    attempt = mkdtemp(prefix=f'{lane}-', dir=directory)
+    try:
+        evidence = qualify_native(home, Path(attempt), lane, base, revision, files, checks)
+        proof = Path(attempt) / 'qualification.json'
+        release.save(proof, evidence)
+        register(home, candidate_id, proof)
+    except ForwardCheckFailed as error:
+        # Retry once before final failure. A native canary can fail in setup before the player acts.
+        failures = (state.get('failures', 0) if state.get('base') == base else 0) + 1
+        final = failures >= 2
+        release.save(status_path, {**status, 'state': 'failed' if final else 'waiting', 'reason': str(error),
+                                    'failures': failures, **({} if final else {'retry_at': time.time()})})
+        print(f'{candidate_id}: native smoke failed{"" if final else " (retrying once)"}', flush=True)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        release.save(status_path, {**status, 'state': 'waiting', 'reason': str(error),
+                                    'retry_at': time.time() + RETRY_DELAY})
+        print(f'{candidate_id}: waiting for native qualification ({type(error).__name__})', flush=True)
+    else:
+        release.save(status_path, {**status, 'state': 'qualified', 'receipt': str(proof)})

@@ -379,6 +379,12 @@ def follow_live_pin(home):
     return True
 
 
+def register_and_promote(home, candidate, proof):
+    register(home, candidate, proof)
+    with release.lock(home / 'releases/java-promote.lock'):
+        reconcile(home, 'promote')
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -396,7 +402,7 @@ def main():
     if args.mode == 'promote' and not args.qualify:
         try:
             with release.lock(queue / 'java-main.lock'):
-                qualify_main(args.qa_home, register)
+                qualify_main(args.qa_home, register_and_promote)
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')
