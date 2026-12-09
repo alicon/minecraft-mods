@@ -202,17 +202,36 @@ async function clearCastingGroundCover(action, pos, cover) {
   await waitForBlock(action, pos, 'minecraft:air');
 }
 
+async function castingBreakTarget(action, target) {
+  const inspect = async () => {
+    await action('look', { at: target });
+    await setTimeout(80);
+    return (await safeCastingPlayer(action)).crosshair;
+  };
+  const hit = await inspect();
+  if (hit?.pos && CASTING_GROUND_COVER.test(hit.block)
+      && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - target[axis])) <= 2
+      && await observeBlock(action, hit.pos) === hit.block) {
+    // Weather can add a thin layer to a form that was clear when we built it.
+    await clearCastingGroundCover(action, hit.pos, hit.block);
+    return (await inspect())?.pos;
+  }
+  return hit?.pos;
+}
+
 async function clearCastingFormBlock(action, form, pos) {
   await safeCastingPlayer(action);
   const item = form.get(String(pos));
   assert.ok(item, 'Only temporary casting form blocks may be removed');
+  assert.ok(matchesFormBlock(item, await observeBlock(action, pos)), `Casting form changed at ${pos}`);
+  const hit = await castingBreakTarget(action, pos);
+  assert.ok(hit && sameCell(hit, pos), `Could not clear the mold at ${pos}`);
   if (!SOIL.test(item)) {
     const stock = await action('get_inventory');
     const pick = stock.slots.find(stack => stack.id.endsWith('_pickaxe'));
     assert.ok(pick, 'Missing the pickaxe for the casting form');
     if (stock.mainHand?.id !== pick.id) await hold(action, pick.id);
   }
-  assert.ok(matchesFormBlock(item, await observeBlock(action, pos)), `Casting form changed at ${pos}`);
   assert.ok((await breakVisible(action, pos))?.broken, `Could not clear the mold at ${pos}`);
   form.delete(String(pos));
 }
@@ -262,9 +281,7 @@ export async function openCastPortalForm(action, site, form) {
     await walkToCastingTile(action, at(column, 0, 2));
     for (const target of openingColumns[column]) {
       while (removable.has(String(target))) {
-        await action('look', { at: target });
-        await setTimeout(80);
-        const hit = (await safeCastingPlayer(action)).crosshair?.pos;
+        const hit = await castingBreakTarget(action, target);
         assert.ok(hit && removable.has(String(hit)), `The mold at ${target} is outside the verified break line`);
         // Either end of the column can be occluded from ground level. Remove
         // the actual blocker only when it is part of the recorded opening mold.
