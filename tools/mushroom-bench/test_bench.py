@@ -161,6 +161,7 @@ class AdmissionTests(unittest.TestCase):
                     patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
                     patch('bench.cases', return_value=[('seed-1', 1, None)]), \
                     patch('worker.mac_available_memory_gib', return_value=(12, 1)), \
+                    patch('mac_retention.mac_disk_has_room', return_value=True), \
                     patch('bench.admit_workers', side_effect=admit), \
                     patch('bench.launch_windows_trial', side_effect=launch):
                 result = run_benchmark(args, qa, definitions)
@@ -744,18 +745,23 @@ class MacWorkerTests(unittest.TestCase):
 
             cold = create('a' * 40, 'a' * 40, 100_000 - 2 * 3600)
             recent = create('b' * 40, 'b' * 40, 100_000 - 30 * 60)
+            just_used = create('f' * 40, 'f' * 40, 100_000 - 4 * 60)
             mislabeled = create('c' * 40, 'd' * 40, 1)
             corrupt = create('e' * 40, 'e' * 40, 1)
             with corrupt.open('ab') as output:
                 output.write(b'different payload')
             with patch('mac_retention.time.time', return_value=100_000), \
-                    patch('mac_retention.subprocess.run', return_value=Namespace(returncode=0)), \
-                    patch('mac_retention.volume_has_room', return_value=False):
-                discard_idle_source_archives(qa)
-            self.assertFalse(cold.exists())
-            self.assertTrue(all(path.is_file() for path in (recent, mislabeled, corrupt)))
-            row = json.loads((cache / 'retention.jsonl').read_text())
-            self.assertEqual(row['revision'], 'a' * 40)
+                    patch('mac_retention.subprocess.run', return_value=Namespace(returncode=0)):
+                with patch('mac_retention.volume_has_room', side_effect=lambda _, limit: not cold.exists() and limit == 85):
+                    discard_idle_source_archives(qa)
+                self.assertFalse(cold.exists())
+                self.assertTrue(recent.is_file())
+                with patch('mac_retention.volume_has_room', side_effect=lambda *_: not recent.exists()):
+                    discard_idle_source_archives(qa)
+                self.assertFalse(recent.exists())
+            self.assertTrue(all(path.is_file() for path in (just_used, mislabeled, corrupt)))
+            rows = (cache / 'retention.jsonl').read_text().splitlines()
+            self.assertEqual([json.loads(row)['revision'] for row in rows], ['a' * 40, 'b' * 40])
 
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):
