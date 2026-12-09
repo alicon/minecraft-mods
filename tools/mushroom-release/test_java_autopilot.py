@@ -17,6 +17,27 @@ def git(repo, *argv):
     return subprocess.run(['git', '-C', str(repo), *argv], check=True, capture_output=True, text=True).stdout.strip()
 
 
+class ComparisonRuntimeTest(unittest.TestCase):
+    def test_only_a_live_comparison_rebuilds_an_evicted_candidate_runtime(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,
+              patch.object(java_autopilot, 'catalog'),
+              patch.object(java_autopilot, 'prepare_linux_revisions') as prepare):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            release.save(work / 'summary.json', {'iron': {'pairs': 1}})
+            runtime = {'bridge_sha256': 'bridge', 'baritone_sha256': 'baritone'}
+            benchmark.return_value.worker.side_effect = lambda _, revision: runtime if revision == 'base' else None
+            candidate = {'based_on': 'base', 'revision': 'candidate'}
+            evidence = {'stages': [], **runtime}
+            expected = {'iron': {'pairs': 1}}
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence), expected)
+            prepare.assert_not_called()
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
+            prepare.assert_called_once_with(home, 'base', ['candidate'])
+
+
 class FollowLivePinTest(unittest.TestCase):
     def setUp(self):
         self.scratch = TemporaryDirectory()
