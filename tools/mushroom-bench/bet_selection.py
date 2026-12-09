@@ -8,6 +8,7 @@ from threading import Event
 import subprocess
 import sys
 
+from bench_mix import request_work
 from fixtures import cases, read_json, sha256, unpack
 from forward_pass import ForwardCheckFailed, land_on_main, promote as promote_forward, promotion_matches
 from kb import KNOWLEDGE_DATABASE, writer
@@ -42,8 +43,9 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
         from gate_runtime import prepare_linux_revisions
 
         prepare_linux_revisions(home, gate['base'], [revision])
-    (slot, lease), = admit_workers(pool, 1, slot_wait, lane, defer_to_gate=True,
-                                   gate_priority=release_smoke, release_smoke=release_smoke)
+    with request_work(pool, lane, 'exploration', enabled=release_smoke):
+        (slot, lease), = admit_workers(pool, 1, slot_wait, lane, defer_to_gate=True,
+                                       gate_priority=release_smoke, release_smoke=release_smoke)
     with lease:
         if lane == 'linux':
             result = launch_linux_trial(pool, digest, gate['bridge_sha256'], revision, root, definition, case, slot, 20,
