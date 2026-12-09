@@ -289,7 +289,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
   return coveredExit ?? null;
 }
 
-function quarryBlock(id, masonry) {
+export function quarryBlock(id, masonry = false) {
   return QUARRY_BLOCK.test(id ?? '') || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 
