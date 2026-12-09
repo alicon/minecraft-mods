@@ -181,6 +181,18 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
         let chief = row("Chief of Staff Session", command: "chief-toggle")
         chief.state = FileManager.default.fileExists(atPath: Self.chiefOff.path) ? .off : .on
+        for field in Self.chiefFields {
+            let parent = row("Chief " + field.lowercased() + " · " + chiefValue(field))
+            parent.isEnabled = true
+            let choices = NSMenu()
+            for value in chiefChoices(field) {
+                let entry = choices.addItem(withTitle: value, action: #selector(selectChief(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = [field, value]
+                entry.state = chiefValue(field) == value ? .on : .off
+            }
+            parent.submenu = choices
+        }
         row("Strategy")
         for (name, label) in Self.strategies {
             row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
@@ -213,6 +225,41 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     // The chief-of-staff keeper (launchd) keeps an iTerm Claude session open unless this file exists.
     static let chiefOff = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/chief-of-staff-off")
+
+    static let chiefFields = ["Harness", "Model", "Effort"]
+    static let chiefFile = chiefOff.deletingLastPathComponent().appendingPathComponent("chief-of-staff/profile.json")
+    private var chiefProfile: [String: String] {
+        guard let data = try? Data(contentsOf: Self.chiefFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+    func chiefValue(_ field: String) -> String {
+        let profile = chiefProfile
+        let harness = profile["Harness"] ?? "Claude"
+        return field == "Harness" ? harness : profile[harness + " " + field] ?? "Default"
+    }
+    func chiefChoices(_ field: String) -> [String] {
+        let codex = chiefValue("Harness") == "Codex"
+        switch field {
+        case "Harness": return ["Claude", "Codex"]
+        case "Model": return ["Default"] + (codex ? ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"] : ["opus", "sonnet"])
+        default: return ["Default", "low", "medium", "high", "xhigh", "max"] + (codex ? ["ultra"] : [])
+        }
+    }
+    @objc private func selectChief(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String] else { return }
+        setChief(pair[0], pair[1])
+    }
+    func setChief(_ field: String, _ value: String) {
+        guard chiefValue(field) != value else { return }
+        var profile = chiefProfile
+        profile[field == "Harness" ? field : chiefValue("Harness") + " " + field] = value
+        do {
+            try FileManager.default.createDirectory(at: Self.chiefFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(profile).write(to: Self.chiefFile, options: .atomic)
+        } catch { problem = error.localizedDescription }
+        objectWillChange.send()
+        render()
+    }
 
     // The tight loop service (launchd com.alicon.mushroom-tight-loop) reads this every 15 s: how many headless
     // fix workers look at finished trials at once. More strategies can join this list.
@@ -248,6 +295,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     static let jevSpendFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/jev-spend.json")
     static let avatarPolicies: [(String, String)] = [
+        ("search", "Search · tune the AI mix trial by trial"),
         ("hybrid", "AI control · until the OpenAI credit runs out"),
         ("alternate", "Mix · AI and rules take turns"),
         ("rules", "Rules only"),
@@ -257,7 +305,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         guard let data = try? Data(contentsOf: avatarFile),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let name = object["policy"] as? String,
-              avatarPolicies.contains(where: { $0.0 == name }) else { return "hybrid" }
+              avatarPolicies.contains(where: { $0.0 == name }) else { return "search" }
         return name
     }
 
@@ -392,6 +440,15 @@ struct MushroomSettings: View {
                     }
                     .disabled(model.working || web?.available != true)
                 }
+            }
+            Section("Chief of Staff") {
+                ForEach(MushroomMenu.chiefFields, id: \.self) { field in
+                    Picker(field, selection: Binding(get: { model.chiefValue(field) },
+                                                     set: { model.setChief(field, $0) })) {
+                        ForEach(model.chiefChoices(field), id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Text("Changing a setting relaunches the active chief.").font(.caption)
             }
             Section("Strategy") {
                 Picker("How fixes happen", selection: Binding(
