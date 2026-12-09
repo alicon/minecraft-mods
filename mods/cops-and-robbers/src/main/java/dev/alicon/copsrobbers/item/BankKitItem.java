@@ -61,7 +61,7 @@ public final class BankKitItem extends Item {
 		fill(level, origin, front, right, 0, 1, -4, 0, 2, -4, Blocks.AIR);
 		fill(level, origin, front, right, -1, 1, -4, -1, 2, -4, Blocks.GLASS);
 		fill(level, origin, front, right, 1, 1, -4, 1, 2, -4, Blocks.GLASS);
-		set(level, origin, front, right, 0, 0, -5, Blocks.OAK_PLANKS.defaultBlockState());
+		fill(level, origin, front, right, -2, 0, -6, 2, 0, -5, Blocks.POLISHED_ANDESITE);
 		placeOakDoor(level, origin, front, right, 0, 1, -4, front);
 		set(level, origin, front, right, 0, 1, -5, Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
 		fill(level, origin, front, right, -5, 2, -4, -3, 2, -4, Blocks.GLASS_PANE);
@@ -83,12 +83,16 @@ public final class BankKitItem extends Item {
 		fill(level, origin, front, right, 0, 1, 5, 1, 2, 5, Blocks.AIR);
 
 		// Bank colors and burnable trim.
-		fill(level, origin, front, right, -7, 1, -3, 7, 1, -3, Blocks.OAK_LOG);
+		fill(level, origin, front, right, -7, 1, -4, -7, 3, -4, Blocks.STRIPPED_OAK_LOG);
+		fill(level, origin, front, right, 7, 1, -4, 7, 3, -4, Blocks.STRIPPED_OAK_LOG);
+		fill(level, origin, front, right, -7, 4, -5, 7, 4, -5, Blocks.DARK_OAK_PLANKS);
+		fill(level, origin, front, right, -5, 5, -4, 5, 5, -4, Blocks.CUT_COPPER);
+		fill(level, origin, front, right, -3, 6, -4, 3, 6, -4, Blocks.OAK_SLAB);
 		set(level, origin, front, right, 0, 1, -3, Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
 		set(level, origin, front, right, -1, 5, -4, Blocks.GOLD_BLOCK.defaultBlockState());
 		set(level, origin, front, right, 0, 5, -4, Blocks.WHITE_WOOL.defaultBlockState());
 		set(level, origin, front, right, 1, 5, -4, Blocks.GOLD_BLOCK.defaultBlockState());
-		placeWallSign(level, origin, front, right, 0, 4, -5, front.getOpposite(), "Village", "Bank");
+		placeWallSign(level, origin, front, right, 0, 4, -6, front.getOpposite(), "VILLAGE BANK", "VAULT & TELLERS");
 
 		// Warm old-school lantern lighting.
 		BlockState lantern = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true);

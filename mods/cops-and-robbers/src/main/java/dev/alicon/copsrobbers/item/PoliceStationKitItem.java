@@ -56,17 +56,12 @@ public final class PoliceStationKitItem extends Item {
 		placeIronDoor(level, origin, front, right, 0, 1, -4, front);
 		placePressurePlate(level, origin, front, right, 0, 1, -5);
 		placePressurePlate(level, origin, front, right, 0, 1, -3);
-		placeWallSign(level, origin, front, right, 0, 4, -5, front.getOpposite(), "Police", "Station");
 
-		// Garage and prisoner drop-off lane on the right.
-		fill(level, origin, front, right, 3, 0, -3, 7, 0, 12, Blocks.LIGHT_GRAY_CONCRETE);
-		fill(level, origin, front, right, 3, 1, -4, 7, 3, -4, Blocks.QUARTZ_BLOCK);
-		fill(level, origin, front, right, 3, 2, -4, 4, 2, -4, Blocks.GLASS);
-		fill(level, origin, front, right, 6, 2, -4, 7, 2, -4, Blocks.GLASS);
-		set(level, origin, front, right, 5, 0, -5, Blocks.SMOOTH_STONE.defaultBlockState());
-		placeIronDoor(level, origin, front, right, 5, 1, -4, front);
-		placePressurePlate(level, origin, front, right, 5, 1, -5);
-		placePressurePlate(level, origin, front, right, 5, 1, -3);
+		// Flush drive-through bay on the right, clear for the cruiser collision box.
+		fill(level, origin, front, right, 3, 0, -9, 7, 0, 12, Blocks.LIGHT_GRAY_CONCRETE);
+		fill(level, origin, front, right, 3, 1, -4, 7, 3, -4, Blocks.AIR);
+		set(level, origin, front, right, 3, 0, -7, Blocks.YELLOW_CONCRETE.defaultBlockState());
+		set(level, origin, front, right, 7, 0, -7, Blocks.YELLOW_CONCRETE.defaultBlockState());
 		fill(level, origin, front, right, -4, -1, 14, 4, -1, 20, Blocks.LIGHT_GRAY_CONCRETE);
 		fill(level, origin, front, right, -1, -1, 15, 1, -1, 19, Blocks.YELLOW_CONCRETE);
 
@@ -95,10 +90,16 @@ public final class PoliceStationKitItem extends Item {
 		placePressurePlate(level, origin, front, right, 0, 1, 12);
 		placeWallSign(level, origin, front, right, 0, 3, 14, front, "Prisoner", "Drop Off");
 
-		// Police colors.
+		// Blue awning, roof lights and columns frame the lobby and the open bay.
+		fill(level, origin, front, right, -8, 4, -5, 8, 4, -5, Blocks.BLUE_CONCRETE);
+		fill(level, origin, front, right, -8, 5, -4, 8, 5, -4, Blocks.POLISHED_ANDESITE);
+		fill(level, origin, front, right, -8, 1, -4, -8, 3, -4, Blocks.BLUE_CONCRETE);
+		fill(level, origin, front, right, 8, 1, -4, 8, 3, -4, Blocks.BLUE_CONCRETE);
+		placeWallSign(level, origin, front, right, 0, 4, -6, front.getOpposite(), "PATROL", "HEADQUARTERS");
+		placeWallSign(level, origin, front, right, 5, 4, -6, front.getOpposite(), "CRUISER", "BAY");
 		set(level, origin, front, right, -1, 5, -4, Blocks.BLUE_CONCRETE.defaultBlockState());
 		set(level, origin, front, right, 0, 5, -4, Blocks.WHITE_CONCRETE.defaultBlockState());
-		set(level, origin, front, right, 1, 5, -4, Blocks.RED_CONCRETE.defaultBlockState());
+		set(level, origin, front, right, 1, 5, -4, Blocks.BLUE_CONCRETE.defaultBlockState());
 	}
 
 	/** Places a police station structure at the supplied origin. */

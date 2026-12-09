@@ -53,14 +53,18 @@ public final class FireStationKitItem extends Item {
 		fill(level, origin, front, right, 8, 2, -5, 8, 4, 10, Blocks.RED_CONCRETE);
 		fill(level, origin, front, right, -8, 5, -5, 8, 5, 10, Blocks.SMOOTH_QUARTZ);
 		fill(level, origin, front, right, -7, 2, -4, 7, 4, 9, Blocks.AIR);
-		fill(level, origin, front, right, -4, 2, -5, 4, 4, -5, Blocks.GLASS_PANE);
-		fill(level, origin, front, right, -1, 2, -5, 1, 4, -5, Blocks.WHITE_CONCRETE);
-		set(level, origin, front, right, 0, 1, -6, Blocks.SMOOTH_STONE.defaultBlockState());
-		placeIronDoor(level, origin, front, right, 0, 2, -5, front);
-		placePressurePlate(level, origin, front, right, 0, 2, -6);
-		placePressurePlate(level, origin, front, right, 0, 2, -4);
+		// Two one-block steps bring the truck from the terrain up to the raised bay floor.
+		fill(level, origin, front, right, -3, 0, -12, 3, 0, -10, Blocks.POLISHED_ANDESITE);
+		fill(level, origin, front, right, -3, 1, -9, 3, 1, -6, Blocks.SMOOTH_STONE);
+		fill(level, origin, front, right, -3, 2, -5, 3, 4, -5, Blocks.AIR);
+		fill(level, origin, front, right, -4, 2, -5, -4, 4, -5, Blocks.WHITE_CONCRETE);
+		fill(level, origin, front, right, 4, 2, -5, 4, 4, -5, Blocks.WHITE_CONCRETE);
 		fill(level, origin, front, right, -7, 3, -5, -5, 3, -5, Blocks.GLASS_PANE);
-		fill(level, origin, front, right, 5, 3, -5, 7, 3, -5, Blocks.GLASS_PANE);
+		set(level, origin, front, right, 6, 1, -6, Blocks.SMOOTH_STONE.defaultBlockState());
+		placeIronDoor(level, origin, front, right, 6, 2, -5, front);
+		placePressurePlate(level, origin, front, right, 6, 2, -6);
+		placePressurePlate(level, origin, front, right, 6, 2, -4);
+		set(level, origin, front, right, 7, 3, -5, Blocks.GLASS_PANE.defaultBlockState());
 		fill(level, origin, front, right, -8, 3, 0, -8, 3, 3, Blocks.GLASS_PANE);
 		fill(level, origin, front, right, 8, 3, 0, 8, 3, 3, Blocks.GLASS_PANE);
 		fill(level, origin, front, right, -7, 2, 3, -5, 4, 8, Blocks.WHITE_WOOL);
@@ -68,10 +72,12 @@ public final class FireStationKitItem extends Item {
 		fill(level, origin, front, right, 1, 4, 0, 5, 4, 0, Blocks.SEA_LANTERN);
 		fill(level, origin, front, right, -5, 4, 6, -1, 4, 6, Blocks.SEA_LANTERN);
 		fill(level, origin, front, right, 1, 4, 6, 5, 4, 6, Blocks.SEA_LANTERN);
-		placeWallSign(level, origin, front, right, 0, 6, -6, front.getOpposite(), "Fire", "Station");
-		set(level, origin, front, right, 0, 6, -5, Blocks.WHITE_CONCRETE.defaultBlockState());
-		set(level, origin, front, right, -1, 6, -5, Blocks.RED_CONCRETE.defaultBlockState());
-		set(level, origin, front, right, 1, 6, -5, Blocks.RED_CONCRETE.defaultBlockState());
+		fill(level, origin, front, right, -8, 5, -6, 8, 5, -6, Blocks.RED_CONCRETE);
+		fill(level, origin, front, right, -4, 6, -5, 4, 6, -5, Blocks.RED_CONCRETE);
+		fill(level, origin, front, right, -4, 7, -5, 4, 7, -5, Blocks.SMOOTH_QUARTZ);
+		set(level, origin, front, right, -3, 6, -5, Blocks.SEA_LANTERN.defaultBlockState());
+		set(level, origin, front, right, 3, 6, -5, Blocks.SEA_LANTERN.defaultBlockState());
+		placeWallSign(level, origin, front, right, 0, 6, -6, front.getOpposite(), "FIRE & RESCUE", "ENGINE BAY");
 	}
 
 	private static void spawnFireCrew(ServerLevel level, BlockPos origin, Direction front) {
