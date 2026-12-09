@@ -242,7 +242,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       continue;
     }
     const here = feet(player);
-    let danger = await dragonBreathThreat(action, undefined, player.position);
+    const clouds = (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 24, max: 12 }))?.entities ?? [];
+    let danger = await dragonBreathThreat(action, clouds, player.position);
     if (!danger && player.health < 16) {
       const dragons = await action('get_entities', { type: 'minecraft:ender_dragon', radius: 24, max: 4 });
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
@@ -394,7 +395,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       detourSteps = 5;
     }
     visited.push(here);
-    await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected);
+    await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected,
+      undefined, clouds.length ? clouds : undefined, 90, { hazardsUseBlockCenters: true, stayOutsideHazards: true });
     detourSteps--;
   }
   assert.equal(broken.size, goal, cageOnly || tallestOnly
