@@ -275,7 +275,8 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
     if (inPlace) {
-      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id })) return;
+      // An eased turn can outlast the chance to click a running dog.
+      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id, fastAim: !sleeping })) return;
       const owner = await action('observe');
       if (!safeInteractionFooting(owner)) return;
       if (owner.crosshair?.id === dog.id) return dog.id;
