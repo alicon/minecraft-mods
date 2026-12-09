@@ -320,7 +320,7 @@ async function parkAtShelter(action, uuid, opening, shelter) {
           const step = ground && !ground.stats?.unloadedChunks && dryWaypoint(ground.cells, here, [], dog.pos,
             undefined, undefined, undefined, undefined, { searchSteps: 1, acceptEndpoint: ([x, y, z]) => {
               const center = [x + 0.5, y, z + 0.5];
-              return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= 2.8;
+              return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= dog.distance - 0.5;
             } });
           if (step) {
             steppedCloser = true;
