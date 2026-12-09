@@ -399,6 +399,21 @@ def bridge_reflexes(bridge):
         return {}
 
 
+def enderman_recovery(player):
+    """Leave a nearby Enderman and the player's water refuge to the End controller."""
+    if player.get('dimension') != 'minecraft:the_end':
+        return False
+    if not any(threat.get('type') == 'minecraft:enderman'
+               and isinstance(threat.get('distance'), (int, float)) and threat['distance'] < 5
+               for threat in player.get('threats') or []):
+        return False
+    if player.get('inWater'):
+        air = player.get('air')
+        return not isinstance(air, (int, float)) or air >= AIR_LOW
+    health = player.get('health')
+    return isinstance(health, (int, float)) and health < 16
+
+
 def brainstem(report, finished, actions, hand_back=None):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
@@ -429,6 +444,9 @@ def brainstem(report, finished, actions, hand_back=None):
                                  'reason': 'standing in a lingering cloud: walk out of it',
                                  'ok': not result.get('isError')})
                 continue
+            if hand_back and enderman_recovery(player):
+                hand_back('player recovering from Endermen')
+                return
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
@@ -474,6 +492,8 @@ def drive_boundary(player, dimension=None):
         return 'player unavailable'
     if dimension and player.get('dimension') and player['dimension'] != dimension:
         return 'player changed dimension'
+    if enderman_recovery(player):
+        return 'player recovering from Endermen'
     return None
 
 
