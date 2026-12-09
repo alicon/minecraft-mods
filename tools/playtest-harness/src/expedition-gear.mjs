@@ -371,7 +371,14 @@ export async function markExpeditionCamp(action, target) {
   }
   await selectEmptyHand(action);
   await setTimeout(180);
-  assert.ok((await action('interact_block', { pos, face: 'up' }))?.success, 'The owner could not mark the placed camp mat');
+  let marked = await action('interact_block', { pos, face: 'up' });
+  // Out of reach, a player steps up to the mat and taps it again (uaZq2N and every End and blaze start on e91d3d02:
+  // the mat went down 1.5 blocks away on a diagonal and the bridge answered out_of_range).
+  if (!marked?.success && /range|reach|sight/.test(marked?.reason ?? marked?.status ?? '')) {
+    await action('go_to', { pos, stopDistance: 1.2, maxTicks: 60 }).catch(() => null);
+    marked = await action('interact_block', { pos, face: 'up' });
+  }
+  assert.ok(marked?.success, `The owner could not mark the placed camp mat: ${marked?.reason ?? marked?.status ?? 'no answer'}`);
   return pos;
 }
 
