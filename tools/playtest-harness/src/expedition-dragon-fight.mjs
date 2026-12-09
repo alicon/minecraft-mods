@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { dragonBreathThreat, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
 import { movingBowAim } from './expedition-ballistics.mjs';
@@ -533,6 +533,8 @@ export async function fightEndDragon(action, report, progress = {},
         rearming = false;
         waterTarget = undefined;
       } else {
+        const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
+        const footing = { hazardsUseBlockCenters: true, stayOutsideHazards: true };
         if (!rearming) {
           rearming = true;
           nextWaterSearch = 0;
@@ -569,14 +571,14 @@ export async function fightEndDragon(action, report, progress = {},
             waterTarget = undefined;
             continue;
           }
-          if (waterSteps++ < 8 && await stepOut(action, player, [], water, 'surface', rejected, undefined, undefined, 36)) continue;
+          if (waterSteps++ < 8 && await stepOut(action, player, [], water, 'surface', rejected, undefined, camp, 36, footing)) continue;
           triedWater.add(String(water));
         }
         waterTarget = undefined;
         if (player.onGround && Math.hypot(player.position.x - fallback[0] - 0.5, player.position.z - fallback[2] - 0.5) > 2
             && !breathBlocksWalk(player, fallback, clouds)) {
           retreatTrail.push(feet(player));
-          if (await stepOut(action, player, retreatTrail.slice(-24), fallback, 'surface', rejected, undefined, undefined, 32)) continue;
+          if (await stepOut(action, player, retreatTrail.slice(-24), fallback, 'surface', rejected, undefined, camp, 32, footing)) continue;
         }
         await setTimeout(300);
         continue;

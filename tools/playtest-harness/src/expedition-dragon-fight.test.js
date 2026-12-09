@@ -486,6 +486,34 @@ test('a neutral Enderman beside the water route does not send the player back to
     error => error === continued);
 });
 
+test('the next water approach preserves the distance already made from Mushroom’s camp', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 300, position: { x: 22.5, y: 61, z: 0.5 } };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 23 }, (_, i) => Array.from({ length: 9 }, (_, j) =>
+    ({ x: i + 11, y: 60, z: j - 4, b: 'minecraft:end_stone' }))).flat();
+  const pathObserved = new Error('Approached the water while staying outside camp');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:diamond_sword', slot: 0 },
+      { id: 'minecraft:bucket', slot: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'scan_blocks') return { matches: args.blocks[0] === 'bedrock'
+      ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+      : [{ name: 'minecraft:water', positions: [[10, 61, 0]] }], waterSourcesOnly: true };
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < 22, 'Expected progress toward the water');
+      assert.ok(Math.hypot(args.pos[0], args.pos[2]) >= 13.25, 'The water route led back into camp');
+      throw pathObserved;
+    }
+    assert.fail(`Unexpected ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, campShelter: [0, 61, 0] }),
+    error => error === pathObserved);
+});
+
 test('leaving an Enderman refuge keeps the full bucket out of the working slot', async () => {
   const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
   const full = { id: 'minecraft:water_bucket', slot: 1 };
