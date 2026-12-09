@@ -149,3 +149,5 @@ while time.monotonic() < deadline:
             java_autopilot.reconcile(self.home, 'compare')
         self.assertEqual([call.args[2]['id'] for call in compare.call_args_list],
                          ['linux-current', 'mac-current', 'mac-old', 'linux-old'])
+        self.assertEqual([call.kwargs.get('priority', False) for call in compare.call_args_list],
+                         [True, True, False, False])

@@ -2,6 +2,7 @@
 """Reconcile qualified Java releases and collect their fresh-start checks."""
 
 import argparse
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event
+from time import monotonic, sleep
 
 import release
 from fixture_runner import FixtureDrainError, run_builder
@@ -21,12 +23,16 @@ from main_qualification import MAC_STOP, REVISION, application_paused, qualify_m
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
+from bench_mix import waiting
 from fixtures import add_practice_fixtures, practice_cases, unpack
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark, launch_budget
 from linux_worker import collect_linux_trial, launch_linux_trial
-from worker import mac_trial_disk_has_room, pool_lock, snapshot
+from worker import mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
+
+
+CURRENT_FIXTURE_SEAT_WAIT_SECONDS = 20 * 60
 
 
 def production_path(home, candidate):
@@ -118,7 +124,34 @@ def unpaired_case(cases, paired):
     return next((case for case in cases if release.load(case[2] / 'fixture.json')['sha256_of_tar'] not in paired), None)
 
 
-def fresh_cases(stage, work, home, revision, count, *, paired=None):
+@contextmanager
+def fixture_seat(home, *, priority):
+    """Current releases can queue for the next Mac seat; backfill uses an idle seat."""
+    pool = home / 'dads-beast'
+    with ExitStack() as leases:
+        if priority:
+            try:
+                leases.enter_context(queue_gate_trials(pool, 'mac', 0, Event()))
+            except TimeoutError:
+                yield None
+                return
+        seat = leases.enter_context((pool / 'bench-mac-0.lock').open('a'))
+        deadline = monotonic() + (CURRENT_FIXTURE_SEAT_WAIT_SECONDS if priority else 0)
+        while not (home / MAC_STOP).exists() and mac_trial_disk_has_room(home):
+            try:
+                fcntl.flock(seat, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                sleep(min(1, remaining))
+            else:
+                yield seat
+                return
+        yield None
+
+
+def fresh_cases(stage, work, home, revision, count, *, paired=None, priority=False):
     """Build named public starts on new seeds and preserve the exact paired archives."""
     root = work / 'fixtures'
     directory = root / stage['id']
@@ -127,12 +160,8 @@ def fresh_cases(stage, work, home, revision, count, *, paired=None):
     cases = {case[1]: case for case in practice_cases(root, stage)}
     if len(cases) >= count or (paired is not None and unpaired_case(cases.values(), paired)):
         return list(cases.values())
-    with (home / 'dads-beast' / 'bench-mac-0.lock').open('a') as seat:
-        try:
-            fcntl.flock(seat, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return list(cases.values())
-        if (home / MAC_STOP).exists() or not mac_trial_disk_has_room(home):
+    with fixture_seat(home, priority=priority) as seat:
+        if seat is None or (home / MAC_STOP).exists():
             return list(cases.values())
         batches = release.load(pick_path, [])
         previous = len(cases)
@@ -205,7 +234,7 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
         return result
 
 
-def compare(home, work, candidate, evidence):
+def compare(home, work, candidate, evidence, *, priority=False):
     work.mkdir(parents=True, exist_ok=True)
     previous, current = candidate['based_on'], candidate['revision']
     plan = work / 'plan.json'
@@ -242,7 +271,7 @@ def compare(home, work, candidate, evidence):
         if count > 2 * PAIR_COUNT:
             raise RuntimeError(f'Too many unscored {name} trials')
         used = {p['fixture_sha256'] for p in pairs}
-        cases = fresh_cases(definition, work, home, current, count, paired=used)
+        cases = fresh_cases(definition, work, home, current, count, paired=used, priority=priority)
         next_case = unpaired_case(cases, used)
         if next_case is None:
             return results
@@ -270,7 +299,7 @@ def compare(home, work, candidate, evidence):
 
 
 def sync_serial_mac(home):
-    """Drain the existing serial Mac runner before picking up the new pin."""
+    """Drain the serial Mac runner for a new pin or a waiting benchmark exam."""
     deep = home / 'feature-evidence/deep-dive-mode-191'
     script, pid_file = deep / 'run.py', deep / 'pid'
     if not (script.is_file() and pid_file.exists()) or (deep / 'stop').exists():
@@ -283,12 +312,15 @@ def sync_serial_mac(home):
     pid = int(pid_file.read_text())
     args = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'command='],
                           capture_output=True, text=True, check=False).stdout
+    exam_waiting = waiting(home / 'dads-beast', 'mac', 'exam')
     if str(script) in args:
-        if recorded.get('revision') != production.get('revision'):
+        if exam_waiting or recorded.get('revision') != production.get('revision'):
             try:
                 os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+        return
+    if exam_waiting:
         return
     with (deep / 'sequence.lock').open('a') as serial:
         try:
@@ -359,7 +391,8 @@ def reconcile(home, mode):
                 raise RuntimeError(failed[check])
             if check not in compared:
                 with release.lock(check / 'comparison.lock'):
-                    compared[check] = compare(home, check, candidate, evidence)
+                    priority = live_revisions.get(candidate['target']) == candidate['revision']
+                    compared[check] = compare(home, check, candidate, evidence, priority=priority)
             results = compared[check]
             finish_comparison(receipt, check, evidence['stages'], results)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
