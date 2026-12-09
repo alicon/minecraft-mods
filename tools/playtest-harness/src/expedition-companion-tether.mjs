@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { dryWaypoint, hasStrongholdSupport as hasFooting } from './expedition-navigation.mjs';
+import { knownWalkGoals } from './walk-progress.mjs';
 
 // The tile a creature stands in. On a slab (y 16.5) that is the cell above the slab, not the slab itself.
 export function standingTile([x, y, z]) {
@@ -9,6 +10,7 @@ export function standingTile([x, y, z]) {
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const MAX_GAP = 12;
+const SHORT_ROUTE_GAP = 24;
 const RESUME_GAP = 8;
 const WAIT_MS = 10_000;
 const SIGHT_WINDOW_TICKS = 60;
@@ -55,7 +57,7 @@ export async function hasCompanionWalkRoute(action, player, dog) {
 }
 
 export function createCompanionTether(action, regroup, report, {
-  now = () => performance.now(), wait = setTimeout,
+  now = () => performance.now(), wait = setTimeout, knownGoals = knownWalkGoals,
 } = {}) {
   let context;
   let recovering = false;
@@ -75,8 +77,10 @@ export function createCompanionTether(action, regroup, report, {
     if (!following(dog)) {
       context.sightings.length = 0;
       context.trail.length = 0;
+      context.lastRegroup = undefined;
       return;
     }
+    if (context.lastRegroup?.tile !== String(standingTile(dog.pos))) context.lastRegroup = undefined;
 
     const sameWindow = context.sightings.filter(({ tick }) => player.gameTime - tick <= SIGHT_WINDOW_TICKS);
     const growing = sameWindow.some(({ gap }) => dog.distance - gap >= 2);
@@ -92,10 +96,14 @@ export function createCompanionTether(action, regroup, report, {
     if (player.onGround && String(point) !== String(context.trail.at(-1))) {
       context.trail = [...context.trail.slice(-31), point];
     }
-    const nearLimit = dog.distance >= MAX_GAP - 2;
+    // Repeated backtracking to the same safe spot cannot bring the dog through
+    // an unfinished passage. Finish a short known route, then regroup.
+    const finishingShortRoute = context.lastRegroup?.count >= 2 && dog.health > 8 && knownGoals()?.length;
+    const limit = finishingShortRoute ? SHORT_ROUTE_GAP : MAX_GAP;
+    const nearLimit = dog.distance >= limit - 2;
     const farther = destination && nearLimit ? distanceTo(destination, dog) : dog.distance;
-    const wouldSeparate = farther > MAX_GAP && farther - dog.distance >= 2;
-    if (wouldSeparate || (dog.distance > MAX_GAP && growing)) return dog;
+    const wouldSeparate = farther > limit && farther - dog.distance >= 2;
+    if (wouldSeparate || (dog.distance > limit && (growing || finishingShortRoute))) return dog;
   }
 
   async function pausePath(player, uuid) {
@@ -128,6 +136,16 @@ export function createCompanionTether(action, regroup, report, {
     }
   }
 
+  function recordRegroup(uuid, dog) {
+    if (dog?.pos) {
+      const tile = String(standingTile(dog.pos));
+      const previous = context.lastRegroup;
+      context.lastRegroup = { tile, count: previous?.tile === tile ? previous.count + 1 : 1 };
+    }
+    report('companion_tether', { state: 'regrouped', dog: uuid, gap: dog?.distance,
+      position: dog?.pos, evidence: 'walkable_route' });
+  }
+
   async function catchUp(player, dog, trail) {
     const uuid = dog.uuid;
     const started = now();
@@ -136,8 +154,7 @@ export function createCompanionTether(action, regroup, report, {
     if (!safeToWait(player)) {
       report('companion_tether', { state: 'return', dog: uuid, threats: true });
       const returned = await regroup(uuid, dog.pos, trail);
-      report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned?.distance,
-        position: returned?.pos, evidence: 'walkable_route' });
+      recordRegroup(uuid, returned);
       return;
     }
     const step = player.onGround && backStep(trail, player, dog);
@@ -156,8 +173,7 @@ export function createCompanionTether(action, regroup, report, {
         lastPosition = followingDog.pos;
         if (followingDog.distance <= RESUME_GAP && Math.abs(current.position.y - followingDog.pos[1]) <= 3
             && await hasCompanionWalkRoute(action, current, followingDog)) {
-          report('companion_tether', { state: 'regrouped', dog: uuid, gap: followingDog.distance,
-            position: followingDog.pos, evidence: 'walkable_route' });
+          recordRegroup(uuid, followingDog);
           return;
         }
       }
@@ -168,8 +184,7 @@ export function createCompanionTether(action, regroup, report, {
 
     report('companion_tether', { state: 'return', dog: uuid });
     const returned = await regroup(uuid, lastPosition, trail);
-    report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned.distance,
-      position: returned.pos, evidence: 'walkable_route' });
+    recordRegroup(uuid, returned);
   }
 
   return { beforeTravel, pausePath };
