@@ -174,24 +174,47 @@ def outcomes(home, request, rows, previous=()):
     return list(reviewed.values())
 
 
+def occurrence_bounds(reviews):
+    confirmed = sum(row['outcome'] == 'present' for row in reviews)
+    return confirmed, confirmed + sum(row['outcome'] == 'unclear' for row in reviews)
+
+
+def visual_disposition(before, after):
+    if len(before) != SAMPLE or len(after) != SAMPLE:
+        return None
+    old_low, old_high = occurrence_bounds(before)
+    new_low, new_high = occurrence_bounds(after)
+    if old_low == 0:
+        return None
+    if new_high < old_low:
+        return 'closed'
+    if new_low >= old_high:
+        return 'open'
+    return None
+
+
 def publish_result(github, case, batch, author):
     before, after = batch['before'], batch['after']
-    if len(before) != SAMPLE or len(after) != SAMPLE or any(r['outcome'] == 'unclear' for r in before + after):
+    state = visual_disposition(before, after)
+    if state is None:
         return None
-    old, new = (sum(row['outcome'] == 'present' for row in arm) for arm in (before, after))
-    if old == 0:
-        return None
-    state = 'closed' if new < old else 'open'
+
+    def count(reviews):
+        low, high = occurrence_bounds(reviews)
+        return f'{low}/{SAMPLE}' if low == high else f'{low}–{high}/{SAMPLE}'
+
     issue = case['issue']
     marker = f'<!-- mushroom-visual-outcome:{batch["id"]} -->'
     if not any((comment.get('body') or '').startswith(marker) and comment['user']['login'] == author
                for comment in pages(github, f'issues/{issue}/comments')):
         pin = batch['pin']
         lines = [f'{marker}\nCodex for {author} measured {case["slug"]} on {case["anchor"]["rung"]}.',
-                 f'Baseline {case["anchor"]["revision"]} had **{old}/{SAMPLE}** occurrences. '
-                 f'Qualified Mac build {pin["revision"]} after #{pin["pr"]} had **{new}/{SAMPLE}**. '
+                 f'Baseline {case["anchor"]["revision"]} had **{count(before)}** occurrences. '
+                 f'Qualified Mac build {pin["revision"]} after #{pin["pr"]} had **{count(after)}**. '
                  f'Mac native pin smoke {pin["native_run"]}.',
                  'The observed rate fell.' if state == 'closed' else 'The observed rate held or rose. Recheck the rule and the remaining frame evidence.']
+        if any(row['outcome'] == 'unclear' for row in before + after):
+            lines.append('The ranges include every possible outcome for unclear frames. Each gives the same direction.')
         if case.get('baseline_after_merge'):
             lines.append(f'{case["baseline_after_merge"]} baseline starts ran after merge using the exact pre-fix revision.')
         lines.extend(f'- {arm} {row["run"]} · {row["outcome"]} · [public frame review]({row["url"]})'
@@ -270,7 +293,11 @@ def advance(github, home, path, case, author, now):
         return
     case['status'] = 'waiting for verified live pin'
     pin = verified_pin(github, home, fix)
-    pending = batches[-1] if batches and not batches[-1].get('finished') else None
+    previous = batches[-1] if batches else {}
+    can_reassess = (previous.get('disposition') == 'inconclusive'
+                    and previous['pin']['fix'] == fix['merge_commit_sha']
+                    and visual_disposition(previous['before'], previous['after']))
+    pending = previous if previous and (not previous.get('finished') or can_reassess) else None
     if pending:
         # A frozen cohort remains attributable even if production advances while reviews run.
         batch = pending
@@ -278,7 +305,6 @@ def advance(github, home, path, case, author, now):
         if not pin:
             return
         case['verified_pin'] = pin
-        previous = batches[-1] if batches else {}
         case['status'] = 'waiting for comparable live opportunities'
         if previous.get('pin', {}).get('fix') == pin['fix'] and now < previous['finished'] + WINDOW:
             case['status'] = ('inconclusive frame evidence' if previous.get('disposition') == 'inconclusive'
