@@ -38,3 +38,29 @@ test('reachability is available to skills with the same entity and projectile ar
   }, { entity_id: 2, item: 'minecraft:bow', charge_ticks: 9 });
   assert.deepEqual(result.blockedAt, [0, 4, 4]);
 });
+
+test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', async () => {
+  const { fireAtTarget } = await import('./expedition-target-reach.mjs');
+  const { surveyedCrystalShot } = await import('./expedition-end-crystals.mjs');
+  // QhUtzo: standing at 16,61,32 with the crystal on the -41.5,104,-0.5 spike; every can_reach was "unknown tool".
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 16.5, y: 61, z: 32.4 } };
+  const crystal = { uuid: '4dc365bd', pos: [-41.5, 104, -0.5] };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'get_inventory') return { mainHand: { id: 'minecraft:bow' }, slots: [{ id: 'minecraft:bow', slot: 0 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:bow' } };
+    if (name === 'observe') return player;
+    if (name === 'look') return args;
+    if (name === 'use_item') return { completed: true, health: 20 };
+    assert.fail(name);
+  };
+  const shot = await surveyedCrystalShot(action, player, crystal, [1], new Set());
+  assert.ok(shot, 'an unknown reach tool must not veto the shot');
+  const fired = await fireAtTarget(action, { x: shot.target[0], y: shot.target[1], z: shot.target[2] }, 'minecraft:bow');
+  assert.equal(fired.completed, true);
+  const look = calls.find(([name]) => name === 'look')[1];
+  assert.ok(Number.isFinite(look.pitch) && look.pitch < 0, 'aims up at the spike');
+  assert.deepEqual(calls.find(([name]) => name === 'use_item')[1], { ticks: 24 });
+});
