@@ -216,6 +216,7 @@ for (const z of [163.898, 164.1]) {
     const action = async name => {
       actions.push(name);
       if (name === 'observe') return player;
+      if (name === 'get_blocks') return { cells: [] };
       assert.equal(name, 'go_to');
       player.position.z = z;
       return { arrived: false, reason: 'lava ahead, stopped' };
@@ -265,6 +266,41 @@ test('a dry casting step is retried when the player is moved after arrival', asy
   };
   await walkToCastingTile(action, tile);
   assert.equal(walks, 2);
+});
+
+test('a casting step routes around surveyed lava after the direct approach is refused', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-2, 108, 0];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: 4.5, y: 108, z: 0.5 } };
+  const lava = (x, z) => x >= 0 && x <= 2 && Math.abs(z) <= 1;
+  const cells = [];
+  for (let x = -8; x <= 9; x++) {
+    for (let z = -8; z <= 8; z++) {
+      cells.push({ x, y: 107, z, b: lava(x, z) ? 'minecraft:lava' : 'minecraft:stone' });
+    }
+  }
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    if (walks.length === 1) return { arrived: false, reason: 'lava ahead, stopped' };
+    const [x, y, z] = args.pos;
+    const fromX = Math.floor(player.position.x);
+    const fromZ = Math.floor(player.position.z);
+    const length = Math.abs(x - fromX) + Math.abs(z - fromZ);
+    assert.ok(fromX === x || fromZ === z);
+    for (let index = 1; index <= length; index++) {
+      assert.equal(lava(fromX + index * Math.sign(x - fromX), fromZ + index * Math.sign(z - fromZ)), false);
+    }
+    player.position = { x: x + 0.5, y, z: z + 0.5 };
+    return { arrived: true, position: [player.position.x, y, player.position.z] };
+  };
+  await walkToCastingTile(action, tile);
+  assert.ok(walks.length > 2);
+  assert.deepEqual(walks.at(-1), tile);
 });
 
 test('a dry casting stair can trim the leaves blocking its next descending step', async () => {

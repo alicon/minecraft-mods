@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, settleOnDryStep, usablePortalPickaxe } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { CASTING_GROUND_COVER, portalSiteBlock } from './expedition-portal-site.mjs';
 
 const WATER_BUCKET = 'minecraft:water_bucket';
@@ -192,6 +192,23 @@ export async function walkToCastingTile(action, tile) {
     if (pausedForMushroom || !sameCell(feet(current), tile)) {
       result = await walk();
       if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+    }
+  }
+  if (result?.reason === 'lava ahead, stopped') {
+    const rejectedSteps = new Set();
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const center = feet(await safeCastingPlayer(action));
+      const volume = await action('get_blocks', { center, size: [29, 13, 29], format: 'json' });
+      if (!volume?.cells || volume.stats?.unloadedChunks) break;
+      const waypoint = dryWaypoint(volume.cells, center, [], tile, 'surface', rejectedSteps, undefined, [tile]);
+      if (!waypoint) break;
+      const approach = await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 50 });
+      if (await settleOnDryStep(inspect, waypoint, setTimeout, true, 14)) {
+        if (sameCell(waypoint, tile)) return;
+      } else {
+        rejectedSteps.add(dryStepKey(center, waypoint));
+        if (approach?.reason) result = approach;
+      }
     }
   }
   const blocked = result?.reason?.match(/blocked by (minecraft:\w+_leaves) at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
