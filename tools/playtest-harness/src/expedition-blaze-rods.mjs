@@ -38,7 +38,8 @@ export async function craftBlazePowder(action, craft, wanted) {
 }
 
 export async function shootBlaze(action, blaze) {
-  const release = await fireAtTarget(action, { entityId: blaze.id }, BOW, { ticks: 24 });
+  const fallbackPoint = blaze.pos && [blaze.pos[0], blaze.pos[1] + 0.9, blaze.pos[2]];
+  const release = await fireAtTarget(action, { entityId: blaze.id }, BOW, { ticks: 24, fallbackPoint });
   if (!release?.completed) return false;
   await setTimeout(450);
   const view = await action('get_entities', { type: BLAZE, radius: 28 });

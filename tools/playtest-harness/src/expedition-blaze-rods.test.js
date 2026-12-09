@@ -64,6 +64,33 @@ for (const status of ['blocked', 'ok', 'closed-during-draw']) {
   });
 }
 
+test('a blaze shot uses the observed body when the bridge cannot calculate reach', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const blaze = { id: 164, uuid: 'blaze', health: 20, pos: [23.5, 73.02, 23.5] };
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  const inputs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [bow], mainHand: bow };
+      case 'select_slot': return { mainHand: bow };
+      case 'can_reach': return { error: 'unknown tool: can_reach' };
+      case 'observe': return { position: { x: 20.488, y: 73, z: 16.5 } };
+      case 'look':
+        assert.ok(args.yaw < -20 && args.yaw > -30 && Number.isFinite(args.pitch));
+        inputs.push('aim');
+        return {};
+      case 'use_item':
+        assert.deepEqual(args, { ticks: 24 });
+        inputs.push('draw');
+        return { completed: true };
+      case 'get_entities': return { entities: [{ ...blaze, health: 7 }] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shootBlaze(action, blaze), true);
+  assert.deepEqual(inputs, ['aim', 'draw']);
+});
+
 function fortressCamp({ health, portions = 1, startingX = 5.5 }) {
   let x = startingX;
   let focused;
