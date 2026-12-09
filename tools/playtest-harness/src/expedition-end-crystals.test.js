@@ -123,8 +123,36 @@ test('a fighter moves away from Mushroom’s shelter on observed dry footing', a
     assert.fail(name);
   };
   assert.equal(await moveAwayFromEndCamp(action, player, camp), true);
-  const far = { ...player, position: { x: 13.5, y: 60, z: 0.5 } };
+  const far = { ...player, position: { x: 14.5, y: 60, z: 0.5 } };
   assert.equal(await moveAwayFromEndCamp(() => assert.fail('Already clear of camp'), far, camp), false);
+});
+
+test('a crystal detour does not walk back through the cleared camp radius', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, food: 20,
+    position: { x: 22.5, y: 60, z: 0.5 }, gameTime: 1 };
+  const dog = { uuid: 'original', health: 12, pos: [0.5, 60, 0.5] };
+  const crystal = { uuid: 'caged', pos: [16, 80, -18] };
+  const routeObserved = new Error('Observed the new firing approach');
+  const terrain = [];
+  for (let x = 11; x <= 33; x++) {
+    for (let z = -5; z <= 5; z++) terrain.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+  }
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: {
+      'mushroom_yorkie:mushroom_yorkie': [dog], 'minecraft:end_crystal': [crystal],
+    }[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 5 ? [{ b: 'minecraft:iron_bars' }] : terrain };
+    if (name === 'go_to') {
+      assert.ok(Math.hypot(args.pos[0], args.pos[2]) >= 13.25, 'the new shot route led back into camp');
+      throw routeObserved;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}, { campShelter: [0, 60, 0] }),
+    error => error === routeObserved);
 });
 
 test('a fighter in dragon breath swims toward observed support when the dry route is flooded', async () => {
