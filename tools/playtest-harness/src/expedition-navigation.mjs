@@ -532,7 +532,7 @@ export function saferHazardStep(hazards, from, to) {
 
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
+      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, stayOutsideHazards = false, smoothFrom,
       searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
@@ -614,6 +614,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
+  const safeHazardStep = stayOutsideHazards
+    ? (_from, to) => hazards.every(hazard => hazardClearance(hazard, hazardPoint(to)) >= 0)
+    : (from, to) => saferHazardStep(hazards, hazardPoint(from), hazardPoint(to));
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
@@ -670,7 +673,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
               && /_(?:leaves|log)$/.test(support))
-            || (hazards.length && !saferHazardStep(hazards, hazardPoint(pos), hazardPoint(step)))
+            || (hazards.length && !safeHazardStep(pos, step))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))

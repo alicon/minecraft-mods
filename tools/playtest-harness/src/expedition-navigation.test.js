@@ -5,6 +5,26 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a firing route approaches its target without stepping back into a known breath cloud', async () => {
+  const { dryWaypoint, hazardClearance } = await import('./expedition-navigation.mjs');
+  const start = [0, 60, 0];
+  const target = [8, 60, 0];
+  const cloud = { pos: [4.5, 60, 0.5], radius: 1.5 };
+  const floor = [];
+  for (let x = 0; x <= 8; x++) {
+    for (let z = -4; z <= 4; z++) floor.push(cell(x, 59, z, 'end_stone'));
+  }
+  let route;
+  assert.ok(dryWaypoint(floor, start, [], target, 'surface', new Set(), [cloud], [target], {
+    hazardsUseBlockCenters: true,
+    stayOutsideHazards: true,
+    plannedRoute: path => { route = path; },
+  }));
+  assert.deepEqual(route.at(-1), target);
+  assert.ok(route.some(([, , z]) => Math.abs(z) >= 3));
+  assert.ok(route.every(([x, y, z]) => hazardClearance(cloud, [x + 0.5, y, z + 0.5]) >= 0));
+});
+
 test('a quarry route recognizes the placed cobbled deepslate stair above a cavern', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [448, -37, -287];

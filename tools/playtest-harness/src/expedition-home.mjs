@@ -790,7 +790,8 @@ export async function cutCobweb(action, pos) {
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, guardProgress = false, finalGoal, onProgress,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
+    guardProgress = false, finalGoal, onProgress,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -815,7 +816,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     && !chooseRoute && !avoidOverheadCover && !preferInland
     ? [player.position.x, player.position.z] : undefined;
   const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
-    explorationSector, hazardsUseBlockCenters, smoothFrom, survey: longDryRoute ? volume : undefined };
+    explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: longDryRoute ? volume : undefined };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside
