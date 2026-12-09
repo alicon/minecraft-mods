@@ -1,0 +1,1074 @@
+{
+  "format_version": "1.26.60",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "mushroom_yorkie:mushroom_yorkie",
+      "is_spawnable": true,
+      "is_summonable": true,
+      "properties": {
+        "mushroom_yorkie:woodland_cue": {
+          "type": "enum",
+          "values": ["none", "recall", "reward", "heel"],
+          "default": "none",
+          "client_sync": true
+        },
+        "mushroom_yorkie:woodland_chase": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        },
+        "mushroom_yorkie:wearing_harness": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        },
+        "mushroom_yorkie:vest_kind": {
+          "type": "enum",
+          "values": ["none", "padded", "plated"],
+          "default": "none",
+          "client_sync": true
+        },
+        "mushroom_yorkie:vest_cracked": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        },
+        "mushroom_yorkie:home_goal": {
+          "type": "enum",
+          "values": [
+            "idle",
+            "food",
+            "water",
+            "house",
+            "bed",
+            "sleep",
+            "camp",
+            "trail"
+          ],
+          "default": "idle",
+          "client_sync": true
+        },
+        "mushroom_yorkie:ordered_sit": {
+          "type": "bool",
+          "default": false
+        },
+        "mushroom_yorkie:fetch_seeking": {
+          "type": "bool",
+          "default": false
+        },
+        "mushroom_yorkie:fetch_busy": {
+          "type": "bool",
+          "default": false
+        },
+        "mushroom_yorkie:flight_mode": {
+          "type": "enum",
+          "values": [
+            "ground",
+            "flying",
+            "landing"
+          ],
+          "default": "ground",
+          "client_sync": true
+        },
+        "mushroom_yorkie:walking_after_stay": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        }
+      }
+    },
+    "component_groups": {
+      "mushroom_yorkie:untamed": {
+        "minecraft:tameable": {
+          "probability": 1,
+          "tame_items": [
+            "mushroom_yorkie:yorkie_treat"
+          ],
+          "tame_event": {
+            "event": "mushroom_yorkie:on_tame",
+            "target": "self"
+          }
+        }
+      },
+      "mushroom_yorkie:tamed": {
+        "minecraft:is_tamed": {},
+        "minecraft:dimension_bound": {},
+        "minecraft:sittable": {
+          "sit_event": {
+            "event": "mushroom_yorkie:ordered_sit",
+            "target": "self"
+          },
+          "stand_event": {
+            "event": "mushroom_yorkie:ordered_stand",
+            "target": "self"
+          }
+        },
+        "minecraft:behavior.stay_while_sitting": {
+          "priority": 1
+        },
+        "minecraft:interact": {
+          "interactions": [
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    {
+                      "test": "enum_property",
+                      "domain": "mushroom_yorkie:woodland_cue",
+                      "value": "reward"
+                    },
+                    {
+                      "test": "has_equipment",
+                      "subject": "other",
+                      "domain": "main_hand",
+                      "value": "mushroom_yorkie:yorkie_treat"
+                    },
+                    {
+                      "test": "is_owner",
+                      "subject": "other"
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:training_treat",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "test": "has_equipment",
+                  "subject": "other",
+                  "domain": "main_hand",
+                  "value": "mushroom_yorkie:yorkie_treat"
+                },
+                "event": "mushroom_yorkie:feed_3",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:beetroot" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:chicken" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cod" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cookie" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:dried_kelp" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:glow_berries" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:melon_slice" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:mutton" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:poisonous_potato" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:potato" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:pufferfish" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:salmon" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:spider_eye" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:sweet_berries" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:tropical_fish" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_1",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:beef" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:carrot" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:porkchop" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:rabbit" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_1_5",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:apple" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:chorus_fruit" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:enchanted_golden_apple" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:golden_apple" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:rotten_flesh" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_2",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:baked_potato" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:bread" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_cod" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_rabbit" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_2_5",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:beetroot_soup" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_chicken" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_mutton" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_salmon" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:golden_carrot" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:honey_bottle" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:mushroom_stew" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:suspicious_stew" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_3",
+                "target": "self"
+              }
+            },
+            {
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_feed",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_beef" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:cooked_porkchop" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:pumpkin_pie" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:rabbit_stew" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:feed_4",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.5,
+              "use_item": true,
+              "interact_text": "action.interact.mushroom_equip_harness",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    {
+                      "test": "is_owner",
+                      "subject": "other"
+                    },
+                    {
+                      "test": "has_equipment",
+                      "subject": "other",
+                      "domain": "main_hand",
+                      "value": "mushroom_yorkie:yorkie_harness"
+                    },
+                    {
+                      "test": "bool_property",
+                      "domain": "mushroom_yorkie:wearing_harness",
+                      "value": false
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:equip_harness",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.25,
+              "interact_text": "action.interact.mushroom_camp_cue",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other", "value": true },
+                    { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "mushroom_yorkie:field_guide" }
+                  ]
+                },
+                "event": "mushroom_yorkie:camp_cue",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.25,
+              "interact_text": "action.interact.mushroom_vest_equip",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other", "value": true },
+                    {
+                      "any_of": [
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "mushroom_yorkie:padded_vest" },
+                        { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "mushroom_yorkie:plated_vest" }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:use_expedition_vest",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.25,
+              "interact_text": "action.interact.mushroom_vest_maintain",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other", "value": true },
+                    {
+                      "any_of": [
+                        {
+                          "all_of": [
+                            { "test": "enum_property", "domain": "mushroom_yorkie:vest_kind", "value": "padded" },
+                            { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:leather" }
+                          ]
+                        },
+                        {
+                          "all_of": [
+                            { "test": "enum_property", "domain": "mushroom_yorkie:vest_kind", "operator": "!=", "value": "none" },
+                            { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:armadillo_scute" }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:maintain_expedition_vest",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.25,
+              "interact_text": "action.interact.mushroom_vest_remove",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other", "value": true },
+                    { "test": "enum_property", "domain": "mushroom_yorkie:vest_kind", "operator": "!=", "value": "none" },
+                    { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "minecraft:shears" }
+                  ]
+                },
+                "event": "mushroom_yorkie:unclip_expedition_vest",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.5,
+              "interact_text": "action.interact.mushroom_remove_harness",
+              "spawn_items": {
+                "table": "loot_tables/alicon/mushroom_yorkie/harness.json",
+                "y_offset": 0.25
+              },
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    {
+                      "test": "is_owner",
+                      "subject": "other"
+                    },
+                    {
+                      "test": "has_equipment",
+                      "subject": "other",
+                      "domain": "main_hand",
+                      "value": "minecraft:shears"
+                    },
+                    {
+                      "test": "bool_property",
+                      "domain": "mushroom_yorkie:wearing_harness",
+                      "value": true
+                    },
+                    {
+                      "test": "enum_property",
+                      "domain": "mushroom_yorkie:vest_kind",
+                      "value": "none"
+                    }
+                  ]
+                },
+                "event": "mushroom_yorkie:remove_harness",
+                "target": "self"
+              }
+            }
+          ]
+        }
+      },
+      "mushroom_yorkie:harnessed": {
+        "minecraft:leashable": {
+          "can_be_cut": false,
+          "can_be_stolen": false,
+          "unleash_on_removal": true
+        }
+      },
+      "mushroom_yorkie:look_around": {
+        "minecraft:behavior.look_at_player": {
+          "priority": 6,
+          "look_distance": 6
+        },
+        "minecraft:behavior.random_look_around": {
+          "priority": 7
+        }
+      },
+      "mushroom_yorkie:awake": {
+        "minecraft:behavior.follow_owner": {
+          "priority": 2,
+          "speed_multiplier": 1.15,
+          "start_distance": 4,
+          "stop_distance": 2
+        },
+        "minecraft:behavior.random_stroll": {
+          "priority": 5,
+          "speed_multiplier": 0.75
+        }
+      },
+      "mushroom_yorkie:seek_food": {
+        "minecraft:behavior.move_to_block": {
+          "priority": 1,
+          "tick_interval": 8,
+          "start_chance": 1,
+          "speed_multiplier": 1.05,
+          "search_range": 8,
+          "search_height": 3,
+          "target_blocks": [
+            "mushroom_yorkie:dog_food_bowl"
+          ],
+          "goal_radius": 0.45,
+          "stay_duration": 25
+        }
+      },
+      "mushroom_yorkie:seek_water": {
+        "minecraft:behavior.move_to_block": {
+          "priority": 1,
+          "tick_interval": 8,
+          "start_chance": 1,
+          "speed_multiplier": 1.05,
+          "search_range": 8,
+          "search_height": 3,
+          "target_blocks": [
+            "mushroom_yorkie:dog_water_bowl"
+          ],
+          "goal_radius": 0.45,
+          "stay_duration": 25
+        }
+      },
+      "mushroom_yorkie:seek_house": {
+        "minecraft:behavior.move_to_block": {
+          "priority": 1,
+          "tick_interval": 8,
+          "start_chance": 1,
+          "speed_multiplier": 1.05,
+          "search_range": 8,
+          "search_height": 3,
+          "target_blocks": [
+            "mushroom_yorkie:doghouse"
+          ],
+          "goal_radius": 0.45,
+          "stay_duration": 25
+        }
+      },
+      "mushroom_yorkie:seek_bed": {
+        "minecraft:behavior.move_to_block": {
+          "priority": 1,
+          "tick_interval": 8,
+          "start_chance": 1,
+          "speed_multiplier": 1.05,
+          "search_range": 8,
+          "search_height": 3,
+          "target_blocks": [
+            "mushroom_yorkie:dog_bed"
+          ],
+          "goal_radius": 0.45,
+          "stay_duration": 25
+        }
+      },
+      "mushroom_yorkie:air_physics": {
+        "minecraft:physics": {
+          "has_gravity": false
+        }
+      },
+      "mushroom_yorkie:ground_physics": {
+        "minecraft:physics": {}
+      },
+      "mushroom_yorkie:flight_fall_protection": {
+        "minecraft:damage_sensor": {
+          "triggers": {
+            "cause": "fall",
+            "deals_damage": "no"
+          }
+        }
+      },
+      "mushroom_yorkie:clearing_native_sit": {
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 0.1,
+            "max": 0.1
+          },
+          "time_down_event": {
+            "event": "mushroom_yorkie:restore_after_stay",
+            "target": "self"
+          }
+        }
+      }
+    },
+    "components": {
+      "minecraft:type_family": {
+        "family": [
+          "mushroom_yorkie",
+          "mob"
+        ]
+      },
+      "minecraft:health": {
+        "value": 20,
+        "max": 20
+      },
+      "minecraft:collision_box": {
+        "width": 0.42,
+        "height": 0.46
+      },
+      "minecraft:persistent": {},
+      "minecraft:nameable": {},
+      "minecraft:physics": {},
+      "minecraft:movement": {
+        "value": 0.25
+      },
+      "minecraft:movement.basic": {},
+      "minecraft:navigation.walk": {
+        "avoid_water": true,
+        "can_path_over_water": true
+      },
+      "minecraft:jump.static": {},
+      "minecraft:behavior.float": {
+        "priority": 0
+      },
+      "minecraft:environment_sensor": {
+        "triggers": [
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "enum_property",
+                  "domain": "mushroom_yorkie:home_goal",
+                  "operator": "!=",
+                  "value": "sleep"
+                },
+                {
+                  "test": "has_component",
+                  "operator": "!=",
+                  "value": "minecraft:behavior.look_at_player"
+                }
+              ]
+            },
+            "event": "mushroom_yorkie:restore_look"
+          },
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "enum_property",
+                  "value": "sleep",
+                  "domain": "mushroom_yorkie:home_goal",
+                  "operator": "!="
+                },
+                {
+                  "test": "enum_property",
+                  "domain": "mushroom_yorkie:home_goal",
+                  "value": "camp",
+                  "operator": "!="
+                },
+                {
+                  "test": "enum_property",
+                  "domain": "mushroom_yorkie:home_goal",
+                  "value": "trail",
+                  "operator": "!="
+                },
+                {
+                  "test": "has_component",
+                  "value": "minecraft:behavior.random_stroll",
+                  "operator": "!="
+                },
+                {
+                  "test": "bool_property",
+                  "domain": "mushroom_yorkie:fetch_seeking",
+                  "value": false
+                },
+                {
+                  "test": "bool_property",
+                  "domain": "mushroom_yorkie:woodland_chase",
+                  "value": false
+                },
+                {
+                  "test": "enum_property",
+                  "domain": "mushroom_yorkie:woodland_cue",
+                  "value": "none"
+                },
+                {
+                  "test": "enum_property",
+                  "domain": "mushroom_yorkie:flight_mode",
+                  "value": "ground"
+                },
+                {
+                  "test": "bool_property",
+                  "domain": "mushroom_yorkie:walking_after_stay",
+                  "value": false
+                }
+              ]
+            },
+            "event": "mushroom_yorkie:restore_awake"
+          },
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "is_sitting",
+                  "value": true
+                },
+                {
+                  "test": "bool_property",
+                  "value": false,
+                  "domain": "mushroom_yorkie:ordered_sit"
+                }
+              ]
+            },
+            "event": "mushroom_yorkie:ordered_sit"
+          },
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "is_sitting",
+                  "value": false
+                },
+                {
+                  "test": "bool_property",
+                  "value": true,
+                  "domain": "mushroom_yorkie:ordered_sit"
+                }
+              ]
+            },
+            "event": "mushroom_yorkie:ordered_stand"
+          }
+        ]
+      },
+      "minecraft:inventory": {
+        "inventory_size": 1,
+        "container_type": "inventory",
+        "private": false,
+        "restrict_to_owner": true
+      }
+    },
+    "events": {
+      "mushroom_yorkie:camp_cue": {},
+      "mushroom_yorkie:use_expedition_vest": {},
+      "mushroom_yorkie:maintain_expedition_vest": {},
+      "mushroom_yorkie:unclip_expedition_vest": {},
+      "mushroom_yorkie:feed_1": {},
+      "mushroom_yorkie:feed_1_5": {},
+      "mushroom_yorkie:feed_2": {},
+      "mushroom_yorkie:feed_2_5": {},
+      "mushroom_yorkie:feed_3": {},
+      "mushroom_yorkie:training_treat": {},
+      "mushroom_yorkie:feed_4": {},
+      "minecraft:entity_spawned": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:untamed",
+            "mushroom_yorkie:awake",
+            "mushroom_yorkie:look_around"
+          ]
+        }
+      },
+      "mushroom_yorkie:on_tame": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:untamed"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:tamed"
+          ]
+        }
+      },
+      "mushroom_yorkie:equip_harness": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:harnessed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:wearing_harness": true
+        }
+      },
+      "mushroom_yorkie:remove_harness": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:harnessed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:wearing_harness": false
+        }
+      },
+      "mushroom_yorkie:ordered_sit": {
+        "set_property": {
+          "mushroom_yorkie:ordered_sit": true
+        }
+      },
+      "mushroom_yorkie:ordered_stand": {
+        "set_property": {
+          "mushroom_yorkie:ordered_sit": false
+        }
+      },
+      "mushroom_yorkie:restore_awake": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        }
+      },
+      "mushroom_yorkie:restore_look": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:look_around"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_food": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "food"
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_water": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "water"
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:seek_water"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_house": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "house"
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:seek_house"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_bed": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "bed"
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:seek_bed"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_idle": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "idle"
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        }
+      },
+      "mushroom_yorkie:home_sleep": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed",
+            "mushroom_yorkie:awake",
+            "mushroom_yorkie:look_around"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "sleep"
+        }
+      },
+      "mushroom_yorkie:woodland_chase_begin": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:woodland_chase": true
+        }
+      },
+      "mushroom_yorkie:home_camp": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:awake",
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "camp"
+        }
+      },
+      "mushroom_yorkie:home_trail": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:home_goal": "trail"
+        }
+      },
+      "mushroom_yorkie:woodland_cue_none": {
+        "set_property": {
+          "mushroom_yorkie:woodland_cue": "none"
+        }
+      },
+      "mushroom_yorkie:woodland_cue_recall": {
+        "remove": {
+          "component_groups": ["mushroom_yorkie:awake"]
+        },
+        "set_property": {
+          "mushroom_yorkie:woodland_cue": "recall"
+        }
+      },
+      "mushroom_yorkie:woodland_cue_reward": {
+        "remove": {
+          "component_groups": ["mushroom_yorkie:awake"]
+        },
+        "set_property": {
+          "mushroom_yorkie:woodland_cue": "reward"
+        }
+      },
+      "mushroom_yorkie:woodland_cue_heel": {
+        "remove": {
+          "component_groups": ["mushroom_yorkie:awake"]
+        },
+        "set_property": {
+          "mushroom_yorkie:woodland_cue": "heel"
+        }
+      },
+      "mushroom_yorkie:woodland_chase_end": {
+        "set_property": {
+          "mushroom_yorkie:woodland_chase": false
+        }
+      },
+      "mushroom_yorkie:fetch_seek_on": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:fetch_seeking": true
+        }
+      },
+      "mushroom_yorkie:fetch_seek_off": {
+        "set_property": {
+          "mushroom_yorkie:fetch_seeking": false
+        }
+      },
+      "mushroom_yorkie:flight_start": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:ground_physics",
+            "mushroom_yorkie:awake",
+            "mushroom_yorkie:seek_food",
+            "mushroom_yorkie:seek_water",
+            "mushroom_yorkie:seek_house",
+            "mushroom_yorkie:seek_bed"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:air_physics",
+            "mushroom_yorkie:flight_fall_protection"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:flight_mode": "flying",
+          "mushroom_yorkie:home_goal": "idle"
+        }
+      },
+      "mushroom_yorkie:flight_descend": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:air_physics"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:ground_physics"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:flight_mode": "landing"
+        }
+      },
+      "mushroom_yorkie:flight_end": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:flight_fall_protection"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:flight_mode": "ground"
+        }
+      },
+      "mushroom_yorkie:leave_stay": {
+        "sequence": [
+          {
+            "remove": {
+              "component_groups": [
+                "mushroom_yorkie:tamed"
+              ]
+            }
+          },
+          {
+            "add": {
+              "component_groups": [
+                "mushroom_yorkie:clearing_native_sit"
+              ]
+            }
+          },
+          {
+            "remove": {
+              "component_groups": [
+                "mushroom_yorkie:awake"
+              ]
+            }
+          },
+          {
+            "set_property": {
+              "mushroom_yorkie:walking_after_stay": true
+            }
+          },
+          {
+            "set_property": {
+              "mushroom_yorkie:ordered_sit": false
+            }
+          }
+        ]
+      },
+      "mushroom_yorkie:finish_stay_walk": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:walking_after_stay": false
+        }
+      },
+      "mushroom_yorkie:restore_after_stay": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:clearing_native_sit"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:tamed"
+          ]
+        }
+      }
+    }
+  }
+}

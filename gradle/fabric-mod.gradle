@@ -10,32 +10,31 @@ def modrinthProjectEnv = project.ext.modrinth_project_env
 def modrinthProjectFallback = project.ext.modrinth_project_fallback
 def optionalModrinthProjects = project.ext.modrinth_optional_projects
 def changelogFile = rootProject.file("docs/release-notes/${project.name}/${modVersion}.md")
-def supportedVersions = project.ext.has('supported_minecraft_versions') ? project.ext.supported_minecraft_versions : []
+def versionMatrix = project.ext.has('supported_minecraft_versions') ? project.ext.supported_minecraft_versions : [:]
 def requestedMinecraftVersion = project.findProperty('target_minecraft_version')
-if (requestedMinecraftVersion && !supportedVersions.isEmpty() && !supportedVersions.contains(requestedMinecraftVersion)) {
-	throw new GradleException("${project.path} does not support Minecraft ${requestedMinecraftVersion}; supported versions: ${supportedVersions.join(', ')}")
+if (requestedMinecraftVersion && !versionMatrix.isEmpty() && !versionMatrix.containsKey(requestedMinecraftVersion)) {
+	throw new GradleException("${project.path} does not support Minecraft ${requestedMinecraftVersion}; supported versions: ${versionMatrix.keySet().join(', ')}")
 }
-def activeMinecraftVersion = requestedMinecraftVersion && !supportedVersions.isEmpty()
+def activeMinecraftVersion = requestedMinecraftVersion && !versionMatrix.isEmpty()
 		? requestedMinecraftVersion
 		: project.minecraft_version
-def legacyTarget = activeMinecraftVersion == project.legacy_minecraft_version
-def activeFabricApiVersion = legacyTarget ? project.legacy_fabric_api_version : project.fabric_api_version
-def activeLoaderVersion = legacyTarget ? project.legacy_loader_version : project.loader_version
+def activeVersionConfig = versionMatrix.get(activeMinecraftVersion) ?: [:]
+def activeFabricApiVersion = activeVersionConfig.fabric_api_version ?: project.fabric_api_version
+def activeLoaderVersion = activeVersionConfig.loader_version ?: project.loader_version
 def versionedSourceRoot = "src/versions/${activeMinecraftVersion}"
-def releaseVersion = { target -> supportedVersions.isEmpty() ? modVersion : "${modVersion}+mc${target}" }
-def publishedVersionNumber = releaseVersion(activeMinecraftVersion)
-def excludedSources = ['common': 'main', 'client': 'client'].collectMany { environment, sourceSet ->
-	def propertyName = "versioned_${environment}_excludes"
-	def excludes = project.ext.has(propertyName) ? project.ext.get(propertyName).get(activeMinecraftVersion, []) : []
-	excludes.collect { path -> project.file("src/${sourceSet}/java/${path}") }
-} as Set
+def publishedVersionNumber = versionMatrix.isEmpty()
+		? modVersion
+		: "${modVersion}+mc${activeMinecraftVersion}"
+def versionedCommonExcludes = project.ext.has('versioned_common_excludes')
+		? project.ext.versioned_common_excludes.get(activeMinecraftVersion, [])
+		: []
+def versionedClientExcludes = project.ext.has('versioned_client_excludes')
+		? project.ext.versioned_client_excludes.get(activeMinecraftVersion, [])
+		: []
 
 project.ext.active_minecraft_version = activeMinecraftVersion
 project.ext.active_fabric_api_version = activeFabricApiVersion
 project.ext.active_loader_version = activeLoaderVersion
-project.ext.releaseTargets = (supportedVersions ?: [project.minecraft_version]).collect { target ->
-	[project.name, target, modVersion, archiveName, releaseVersion(target)]
-}
 
 version = modVersion
 group = project.maven_group
@@ -71,11 +70,16 @@ sourceSets {
 }
 
 if (project.ext.has('enable_game_tests') && project.ext.enable_game_tests) {
+	def enableClientTests = project.hasProperty('client_game_tests') && project.ext.has('client_game_test_version') &&
+			activeMinecraftVersion == project.ext.client_game_test_version
 	fabricApi {
 		configureTests {
 			createSourceSet = true
 			modId = "${modId}_gametest"
-			enableClientGameTests = false
+			enableClientGameTests = enableClientTests
+			if (project.ext.mod_id == 'mushroom_yorkie' && project.hasProperty('yorkie_daycare_owner_test')) {
+				username = 'DaycareGuest'
+			}
 			eula = true
 		}
 	}
@@ -83,6 +87,25 @@ if (project.ext.has('enable_game_tests') && project.ext.enable_game_tests) {
 	sourceSets {
 		gametest {
 			java.setSrcDirs(["src/gametest/java", "${versionedSourceRoot}/gametest/java"])
+			if (enableClientTests) java.srcDir "${versionedSourceRoot}/clientGametest/java"
+		}
+	}
+	if (enableClientTests) {
+		tasks.named('runClientGameTest') {
+			// Fabric's in-process packet synchronizer cannot coordinate a second Minecraft process.
+			systemProperty 'fabric.client.gametest.disableNetworkSynchronizer', 'true'
+		}
+	}
+
+	def gameTestFilter = findProperty('game_test_filter')
+	def gameTestVerify = findProperty('game_test_verify')
+	if (gameTestFilter != null || gameTestVerify != null) {
+		if (activeMinecraftVersion == '1.21.1') {
+			throw new GradleException('GameTest filtering and rotation verification require the 1.21.11 Fabric runner')
+		}
+		tasks.named('runGameTest') {
+			if (gameTestFilter != null) systemProperty 'fabric-api.gametest.filter', gameTestFilter
+			if (gameTestVerify != null) systemProperty 'fabric-api.gametest.verify', gameTestVerify
 		}
 	}
 
@@ -138,8 +161,15 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach {
-	if (!excludedSources.empty) {
-		source = source.filter { file -> !excludedSources.contains(file) }
+	if (!versionedCommonExcludes.isEmpty() || !versionedClientExcludes.isEmpty()) {
+		source = source.filter { file ->
+			def path = file.path
+			!versionedCommonExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}main${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			} && !versionedClientExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}client${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			}
+		}
 	}
 	options.release = 21
 }
@@ -149,8 +179,15 @@ tasks.withType(Test).configureEach {
 }
 
 tasks.withType(Javadoc).configureEach {
-	if (!excludedSources.empty) {
-		source = source.filter { file -> !excludedSources.contains(file) }
+	if (!versionedCommonExcludes.isEmpty() || !versionedClientExcludes.isEmpty()) {
+		source = source.filter { file ->
+			def path = file.path
+			!versionedCommonExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}main${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			} && !versionedClientExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}client${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			}
+		}
 	}
 	failOnError = true
 	options.encoding = 'UTF-8'
@@ -168,8 +205,15 @@ java {
 }
 
 tasks.named('sourcesJar') {
-	if (!excludedSources.empty) {
-		exclude { details -> excludedSources.contains(details.file) }
+	if (!versionedCommonExcludes.isEmpty() || !versionedClientExcludes.isEmpty()) {
+		exclude { details ->
+			def path = details.file.path
+			versionedCommonExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}main${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			} || versionedClientExcludes.any { excluded ->
+				path.endsWith("${File.separator}src${File.separator}client${File.separator}java${File.separator}${excluded.replace('/', File.separator)}")
+			}
+		}
 	}
 }
 

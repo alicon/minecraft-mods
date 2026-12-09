@@ -9,3 +9,14 @@ ext {
 }
 
 apply from: rootProject.file('gradle/fabric-mod.gradle')
+
+if (project.hasProperty('yorkie_expedition_baritone_bridge_port')) {
+	def baritoneJar = project.findProperty('yorkie_expedition_baritone_jar')
+	if (baritoneJar == null || !file(baritoneJar).isFile()) {
+		throw new GradleException('The expedition bridge requires the pinned Baritone Fabric API JAR')
+	}
+	sourceSets.client.java.srcDir 'src/baritone/java'
+	dependencies {
+		modCompileOnly files(baritoneJar)
+	}
+}

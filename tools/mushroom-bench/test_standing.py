@@ -1,0 +1,226 @@
+import tempfile
+from random import Random
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from bench import DEFINITIONS
+from creative_rotation import CreativeRotation
+from fixtures import read_json, write_json
+from java_information import java_inputs
+from kb import KNOWLEDGE_DATABASE, creative_findings
+from results import LAUNCH_PASS
+from standing import NATURAL_ROUTE, Backlog, Trial, roster
+
+
+class StandingBacklogTests(unittest.TestCase):
+    def test_natural_route_uses_one_exploration_seat_after_prepared_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = ('iron-smelt', 'portal')
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = root
+            backlog.core = {}
+            backlog.bridge_digest = 'bridge'
+            backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
+            backlog.ladders = {'linux': SimpleNamespace(version=3, definitions={name: {'label': name} for name in names})}
+            trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None))
+                      for name in names for seed in (1, 2)]
+            state = {'next': 0, 'live': {}}
+            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
+                  patch('standing.from_scratch_ready', side_effect=[False, True]),
+                  patch('standing.fresh_seed', return_value=55)):
+                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {})
+                self.assertIn(practice.name, names)
+                self.assertNotIn('natural_route', practice_entry)
+                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {})
+                self.assertEqual((full.name, full.case), (NATURAL_ROUTE, ('seed-55', 55, None)))
+                state['live']['natural'] = entry
+                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {})
+                self.assertIn(spare.name, names)
+                self.assertNotEqual(spare.name, practice.name)
+
+    def test_prepared_rungs_are_capped_across_dispatcher_handoffs_and_vary_seeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = root
+            backlog.bridge_digest = 'bridge'
+            names = ('iron', 'portal', 'gather')
+            backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
+            backlog.ladders = {'linux': SimpleNamespace(version=2, definitions={name: {'label': name} for name in names})}
+            trials = [Trial('rung', 'a' * 40, 20, name, (fixture, seed, None))
+                      for name in names for fixture, seed in (('start-a', 1), ('start-b', 1), ('start-c', 2))]
+            state = {'next': 0, 'live': {}}
+            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
+                  patch('standing.Random', side_effect=lambda _: Random(1))):
+                first, _ = backlog.rung_trial('linux', state, trials, 'first', {})
+                second, _ = backlog.rung_trial('linux', state, trials, 'second', {})
+                third, _ = backlog.rung_trial('linux', state, trials, 'third', {})
+                self.assertEqual([first.name, second.name, third.name], list(names))
+                fourth, _ = backlog.rung_trial('linux', state, trials, 'fourth', {})
+                self.assertEqual(fourth.name, 'iron')
+                self.assertNotEqual(fourth.case[1], first.case[1])
+
+    def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            backlog = Backlog.__new__(Backlog)
+            backlog.bench = root
+            backlog.bridge_digest = 'bridge'
+            backlog.suite_digest = 'suite'
+            backlog.archives = {revision: (root / 'archive', 'snapshot')}
+            trial = Trial('linux-control', revision, 20, 'S1', ('seed-1', 1, None))
+            fingerprints = []
+            for label, environment, expected in (('default', {}, True),
+                                                   ('muted', {'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0'}, False)):
+                definition = {'stage': 'stone', 'start': {'origin': 'natural'}, 'environment': environment}
+                backlog.definitions = {'S1': definition}
+                with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+                    fingerprints.append(java_inputs(trial, definition, 'linux', 'bridge')['fixture'])
+                backlog.publish('linux', trial, label, '2026-12-05T00:00:00+00:00', None)
+                receipt = read_json(backlog.receipt_path(trial, label))
+                self.assertEqual(receipt['chat_debug'], expected)
+                self.assertFalse(receipt['live_view'])
+            self.assertNotEqual(*fingerprints)
+
+    def test_first_seed_of_each_segment_is_queued_before_the_second(self):
+        revision = 'a' * 40
+        plan = [{'label': 'visible', 'revision': revision, 'tick_rate': 20, 'segments': ['S2', 'S4']},
+                {'label': 'cadence', 'revision': revision, 'tick_rate': 40, 'segments': ['S1']}]
+        definitions = {name: {'id': name} for name in ('S1', 'S2', 'S4')}
+        with patch('standing.cases', return_value=[('seed-1', 1, None), ('seed-2', 2, None)]):
+            queued = roster(plan, definitions, Path('fixtures'))
+        self.assertEqual([(trial.name, trial.case[1]) for trial in queued],
+                         [('S2', 1), ('S4', 1), ('S1', 1), ('S2', 2), ('S4', 2), ('S1', 2)])
+
+    def test_guard_runs_less_often_but_rotates_all_original_fixtures(self):
+        guard, ordinary = 'S6-end-entry', 'S1-stone'
+        definitions = {item['id']: item for item in read_json(DEFINITIONS)}
+        plan = [{'label': 'visible', 'revision': 'a' * 40, 'tick_rate': 20, 'segments': [ordinary, guard]}]
+        starts = [(f'seed-{seed}', seed, None) for seed in range(1, 11)]
+        with patch('standing.cases', return_value=starts):
+            normal = roster(plan, definitions, Path('fixtures'), host='mac')
+            mac = roster(plan, definitions, Path('fixtures'), host='mac', reduce_regression_guards=True)
+            windows = roster(plan, definitions, Path('fixtures'), host='windows', reduce_regression_guards=True)
+            modified = {**definitions, guard: {**definitions[guard], 'max_ticks': 1}}
+            changed = roster(plan, modified, Path('fixtures'), host='mac', reduce_regression_guards=True)
+        self.assertEqual(len(normal), 20)
+        self.assertEqual(normal, windows)
+        self.assertEqual(normal, changed)
+        self.assertEqual([trial.case[1] for trial in mac if trial.name == guard],
+                         [1, 4, 7, 10, 2, 5, 8, 3, 6, 9])
+        self.assertEqual([trial.case[1] for trial in mac if trial.name == ordinary], list(range(1, 11)) * 3)
+
+    def test_refills_the_first_free_slot_while_a_trial_is_still_in_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = ('seed-1', 1, None)
+            trial_a, trial_b, trial_c = (Trial(label, 'a' * 40, 20, 'S2', case) for label in ('a', 'b', 'c'))
+            long_job_may_finish = Event()
+            drained = Event()
+            recycled = Event()
+            old_lease = Mock()
+            old_lease.close.side_effect = recycled.set
+            backlog = Backlog.__new__(Backlog)
+            backlog.bench = backlog.pool = backlog.state_dir = root
+            backlog.rosters = {'mac': [trial_a, trial_b, trial_c]}
+            backlog.archives = {'a' * 40: (root/'archive', 'digest')}
+            backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
+            backlog.guard_digest = None
+            backlog.creative = None
+            backlog.may_admit = lambda: not drained.is_set()
+            backlog.publish = Mock()
+            leases = [Mock(), old_lease, Mock()]
+            claims = []
+
+            def admit(*_args, **options):
+                self.assertTrue(options['defer_to_gate'])
+                if not claims:
+                    claims.append('initial')
+                    return [(0, leases[0]), (1, leases[1])]
+                if recycled.is_set() and len(claims) == 1:
+                    claims.append('refill')
+                    return [(1, leases[2])]
+                raise TimeoutError
+
+            def native(_host, slot, _lease, trial, _run_id):
+                if trial == trial_a:
+                    if not long_job_may_finish.wait(4):
+                        drained.set()
+                        raise AssertionError('The backlog left a free slot waiting for the long trial')
+                elif trial == trial_c:
+                    self.assertEqual(slot, 1)
+                    self.assertFalse(long_job_may_finish.is_set())
+                    drained.set()
+                    long_job_may_finish.set()
+                return {'outcome': 'pass'}
+
+            backlog.native_trial = native
+            with patch('standing.admit_workers', side_effect=admit):
+                backlog.run_host('mac')
+            self.assertEqual(claims, ['initial', 'refill'])
+            self.assertEqual(read_json(root/'mac-trials.json')['next'], 3)
+            self.assertEqual(backlog.publish.call_count, 3)
+
+    def test_scout_cycle_runs_once_and_imports_native_proof_outside_benchmark_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            standard = Trial('ordinary', revision, 20, 'S2', ('seed-1', 1, None))
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = backlog.pool = backlog.state_dir = root
+            backlog.rosters = {'mac': [standard]}
+            backlog.archives = {revision: (root / 'archive', 'digest')}
+            backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
+            backlog.guard_digest = None
+            backlog.observer_thread = None
+            backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
+            backlog.definitions = {'S2': {'stage': 'iron'}}
+            write_json(backlog.creative.selection_path, {
+                'catalog_version': backlog.creative.version, 'cycle': 42,
+                'scenario': 'companion-feed', 'platform': 'Mac · Java', 'adapter': 'java:feeding',
+            })
+            drain = Event()
+            backlog.may_admit = lambda: not drain.is_set()
+            pending = [(0, Mock()), (1, Mock())]
+
+            def admit(*_args, **_kwargs):
+                if pending:
+                    return [pending.pop(0)]
+                drain.set()
+                return []
+
+            def native(_host, _slot, _lease, trial, run_id):
+                report = backlog.trial_path(trial, run_id) / f'expedition-survival.{run_id}'
+                report.mkdir(parents=True)
+                if trial.creative:
+                    (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+                    (report / 'campaign-launch').write_text('stage=feeding\n')
+                    (report / 'playtest.log').write_text(f'[2026-12-04T12:00:00Z] {LAUNCH_PASS}\n')
+                    (report / 'game.log').write_text('Expedition native feeding passed: dog=example\n')
+                return {'host': 'mac', 'outcome': 'pass', 'category': None, 'report': str(report)}
+
+            backlog.native_trial = native
+            with patch('standing.admit_workers', side_effect=admit):
+                backlog.run_host('mac')
+
+            state = read_json(root / 'mac-trials.json')
+            self.assertEqual(state['next'], 1)
+            self.assertEqual(state['creative_cycle'], 42)
+            self.assertFalse(state['creative_imports'])
+            receipt, = (root / 'creative').rglob('creative-result.json')
+            self.assertEqual(read_json(receipt)['scenario'], 'companion-feed')
+            self.assertEqual(read_json(receipt.with_name('knowledge-import.json'))['creative_evidence_added'], 1)
+            restarted = {'creative_imports': {'unacknowledged-import': str(receipt)}}
+            backlog.sync_creative(restarted)
+            self.assertFalse(restarted['creative_imports'])
+            self.assertEqual(read_json(receipt.with_name('knowledge-import.json'))['creative_evidence_added'], 0)
+            ordinary, = (root / 'results').rglob('*.json')
+            self.assertEqual(list(read_json(ordinary)['segments']), ['S2'])
+            findings = creative_findings(root / KNOWLEDGE_DATABASE)
+            self.assertEqual([(row['failure_kind'], row['outcome']) for row in findings],
+                             [('companion-feeding', 'pass')])

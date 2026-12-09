@@ -1,18 +1,40 @@
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import groovy.json.JsonOutput
+
 ext {
 	mod_id = 'mushroom_yorkie'
 	mod_archive_name = 'mushroom-the-yorkie'
 	mod_display_name = 'Mushroom the Yorkie'
-	mod_version = '0.1.5'
+	mod_version = '0.1.3'
 	modrinth_project_env = 'MUSHROOM_MODRINTH_PROJECT_ID'
 	modrinth_project_fallback = 'mushroom-the-yorkie'
 	modrinth_optional_projects = []
 	enable_game_tests = true
-	supported_minecraft_versions = [project.minecraft_version, project.legacy_minecraft_version]
+	client_game_test_version = '1.21.11'
+	supported_minecraft_versions = [
+			'1.21.11': [
+					fabric_api_version: '0.141.4+1.21.11',
+					loader_version    : '0.19.3'
+			],
+			'1.21.1' : [
+					fabric_api_version: '0.116.12+1.21.1',
+					loader_version    : '0.16.14'
+			]
+	]
 	versioned_common_excludes = [
 			'1.21.1': [
 					'dev/alicon/mushroomyorkie/MushroomTheYorkie.java',
+					'dev/alicon/mushroomyorkie/entity/MushroomTrustState.java',
+					'dev/alicon/mushroomyorkie/entity/MushroomYorkieEntity.java',
 					'dev/alicon/mushroomyorkie/item/MushroomYorkieSpawnEggItem.java',
 					'dev/alicon/mushroomyorkie/item/SquirrelSpawnEggItem.java',
+					'dev/alicon/mushroomyorkie/item/FieldGuideItem.java',
 					'dev/alicon/mushroomyorkie/item/YorkieBallItem.java',
 					'dev/alicon/mushroomyorkie/item/YorkieChewToyItem.java',
 					'dev/alicon/mushroomyorkie/item/YorkieToyThrowHandler.java'
@@ -33,3 +55,168 @@ ext {
 apply from: rootProject.file('gradle/fabric-mod.gradle')
 
 apply from: rootProject.file('gradle/legacy-crafting-recipes.gradle')
+
+tasks.named('processGametestResources') {
+	from(rootProject.file('scripts/fixtures/mushroom-treat-cases.json'))
+	from(rootProject.file('scripts/fixtures/mushroom-food-cases.json'))
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_expedition_client')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.clientTest', 'true'
+	}
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_expedition_invariants')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.invariantTest', 'true'
+	}
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_player_vitals')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.playerVitalsTest', 'true'
+	}
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_benchmark_fixtures')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.benchmarkFixtures', 'true'
+	}
+}
+
+def expeditionBaritoneJar = project.findProperty('yorkie_expedition_baritone_jar')
+def expeditionBaritoneSmoke = project.hasProperty('yorkie_expedition_baritone_smoke')
+def expeditionBaritoneBridgePort = project.findProperty('yorkie_expedition_baritone_bridge_port')
+if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
+	if (tasks.findByName('runClientGameTest') == null ||
+			(!expeditionBaritoneSmoke && !project.hasProperty('yorkie_expedition_survival'))) {
+		throw new GradleException('Baritone is available only in the 1.21.11 expedition client test profile')
+	}
+	def baritoneJar = expeditionBaritoneJar == null ? null : file(expeditionBaritoneJar)
+	if (baritoneJar == null || !baritoneJar.isFile()) {
+		throw new GradleException('Set yorkie_expedition_baritone_jar to the official Baritone v1.17.0 Fabric API JAR')
+	}
+	def digest = MessageDigest.getInstance('SHA-256').digest(baritoneJar.bytes).encodeHex().toString()
+	if (digest != 'a1646893c2a6338ea6bf1a3bdecf2cd743ede61e31a4324bd79a82f3d03360f9') {
+		throw new GradleException('Baritone JAR must match the pinned 1.17.0 Fabric release')
+	}
+	dependencies {
+		modGametestRuntimeOnly files(baritoneJar)
+	}
+	// Loom's development remap omits nested mods. Load the exact copy shipped in the pinned release.
+	def baritoneLibraries = layout.buildDirectory.dir('expedition-baritone')
+	def netherPathfinderJar = baritoneLibraries.map { it.file('nether-pathfinder-1.6.jar') }
+	def unpackNetherPathfinder = tasks.register('unpackExpeditionNetherPathfinder', Copy) {
+		from({ zipTree(baritoneJar) }) {
+			include 'META-INF/jars/nether-pathfinder-1.6.jar'
+			eachFile { path = name }
+			includeEmptyDirs = false
+		}
+		into baritoneLibraries
+	}
+	if (expeditionBaritoneBridgePort != null) {
+		if (!expeditionBaritoneBridgePort.isInteger() || !(1024..65535).contains(expeditionBaritoneBridgePort.toInteger())) {
+			throw new GradleException('Set yorkie_expedition_baritone_bridge_port to a dedicated loopback port')
+		}
+		def bridgeJar = evaluationDependsOn(':playtest-bridge').tasks.named('jar', Jar).flatMap { it.archiveFile }
+		tasks.named('runClientGameTest') {
+			classpath files(bridgeJar)
+			systemProperty 'playtest.bridge.baritone', 'true'
+			systemProperty 'playtest.bridge.port', expeditionBaritoneBridgePort
+		}
+	}
+	tasks.named('runClientGameTest') {
+		dependsOn unpackNetherPathfinder
+		classpath files(netherPathfinderJar)
+		systemProperty 'mushroom.expedition.baritoneSha256', digest
+		if (expeditionBaritoneSmoke) systemProperty 'mushroom.expedition.baritoneSmoke', 'true'
+	}
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_expedition_survival')) {
+	def agentJarPath = project.findProperty('yorkie_expedition_agent_jar')
+	if (agentJarPath == null || !file(agentJarPath).isFile()) {
+		throw new GradleException("Set yorkie_expedition_agent_jar to the named development JAR from mc-agent-mcp")
+	}
+	def agentJar = file(agentJarPath)
+	configurations.configureEach {
+		resolutionStrategy.force('net.fabricmc:fabric-loader:0.19.5')
+	}
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.survivalTest', 'true'
+		systemProperty 'fabric.addMods', agentJar.absolutePath
+		def startupLock = providers.environmentVariable('MUSHROOM_EXPEDITION_CLIENT_STARTUP_LOCK').getOrNull()
+		if (startupLock != null) {
+			def statusFile = providers.environmentVariable('MUSHROOM_EXPEDITION_STATUS').getOrNull()
+			if (statusFile == null || !Path.of(startupLock).isAbsolute() || !Path.of(statusFile).isAbsolute()) {
+				throw new GradleException('Side quest startup needs absolute lock and run status paths')
+			}
+			doFirst {
+				def ready = Path.of(statusFile)
+				if (Files.exists(ready)) throw new GradleException('Side quest startup requires a fresh run status')
+				def channel = FileChannel.open(Path.of(startupLock), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+				try {
+					long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(8)
+					while (channel.tryLock() == null) {
+						if (System.nanoTime() >= deadline) throw new GradleException('Side quest client startup lock timed out')
+						Thread.sleep(250)
+					}
+					Files.writeString(ready.resolveSibling('client-startup-lock'), Instant.now().toString())
+					// Dependencies can build in parallel. Only the native client launch waits for the previous world to be ready.
+					Thread.startDaemon('mushroom-client-startup-lock') {
+						try {
+							while (!Files.exists(ready)) Thread.sleep(250)
+						} finally {
+							channel.close()
+						}
+					}
+				} catch (Throwable failure) {
+					channel.close()
+					throw failure
+				}
+			}
+		}
+		def port = providers.environmentVariable('MUSHROOM_EXPEDITION_BRIDGE_PORT').getOrNull()
+		def restore = providers.environmentVariable('MUSHROOM_EXPEDITION_RESTORE_MANIFEST').getOrNull()
+		if (port != null || restore) {
+			if (port != null && (!port.isInteger() || port.toInteger() < 1024 || port.toInteger() > 65535)) {
+				throw new GradleException('MUSHROOM_EXPEDITION_BRIDGE_PORT must be an integer between 1024 and 65535')
+			}
+			def bridgeConfig = project.file('build/run/clientGameTest/config/mcagent.json').toPath()
+			def status = providers.environmentVariable('MUSHROOM_EXPEDITION_STATUS').getOrNull()
+			doFirst {
+				def config = [bindAddress: '127.0.0.1', allowCommands: false]
+				if (port != null) config.port = port.toInteger()
+				if (restore && status) {
+					// Gameplay input starts after the archived player, companion and inventory are verified.
+					def reflexes = ['autoDefend', 'evadeCreepers', 'chargeRanged', 'autoEat', 'autoArmor', 'escapeFluids']
+					config.reflexes = reflexes.collectEntries { name -> [(name): false] }
+					def handoff = Path.of(status).resolveSibling('restored-reflexes.json')
+					Files.writeString(handoff, JsonOutput.toJson(reflexes.collectEntries { name -> [(name): true] }))
+				}
+				// Loom clears this disposable run directory before launching the client.
+				Files.createDirectories(bridgeConfig.parent)
+				Files.writeString(bridgeConfig, JsonOutput.toJson(config))
+			}
+		}
+	}
+}
+
+if (project.hasProperty('yorkie_daycare_guest')) {
+	def profile = layout.buildDirectory.dir('daycare-client-guest').get().asFile
+	tasks.named('runClient') {
+		doFirst {
+			Files.createDirectories(profile.toPath())
+			Files.writeString(profile.toPath().resolve('options.txt'), 'onboardAccessibility:false\njoinedFirstServer:true\n')
+		}
+		args '--gameDir', profile.absolutePath, '--username', 'DaycareGuest',
+				'--quickPlayMultiplayer', '127.0.0.1:57341'
+	}
+}
+
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_daycare_owner_test')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.daycare.ownerTest', 'true'
+	}
+}

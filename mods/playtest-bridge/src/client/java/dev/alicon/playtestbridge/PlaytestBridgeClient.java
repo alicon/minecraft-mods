@@ -9,7 +9,6 @@ import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.world.level.storage.LevelResource;
-import org.lwjgl.glfw.GLFW;
 
 /** Client entrypoint that exposes local screenshot capture to the playtest bridge. */
 public final class PlaytestBridgeClient implements ClientModInitializer {
@@ -18,9 +17,21 @@ public final class PlaytestBridgeClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		BridgeClientInput.register();
+		if (Boolean.getBoolean("playtest.bridge.baritone")) {
+			registerPathProvider();
+		}
 		BridgeClientHooks.registerScreenshotProvider(this::captureScreenshot);
 		BridgeClientHooks.registerQuitProvider(this::requestQuit);
 		PlaytestBridge.LOGGER.info("Playtest bridge client screenshot hook initialized");
+	}
+
+	private static void registerPathProvider() {
+		try {
+			Class.forName("dev.alicon.playtestbridge.BridgeBaritonePath")
+					.asSubclass(Runnable.class).getConstructor().newInstance().run();
+		} catch (ReflectiveOperationException failure) {
+			throw new IllegalStateException("The expedition path commands require a bridge built with Baritone", failure);
+		}
 	}
 
 	private CompletableFuture<JsonObject> requestQuit(String expectedSave) {
@@ -82,7 +93,6 @@ public final class PlaytestBridgeClient implements ClientModInitializer {
 		try {
 			String fileName = screenshotName(name);
 			File screenshot = new File(new File(client.gameDirectory, Screenshot.SCREENSHOT_DIR), fileName);
-			boolean cursorFree = GLFW.glfwGetInputMode(client.getWindow().handle(), GLFW.GLFW_CURSOR) == GLFW.GLFW_CURSOR_NORMAL;
 			Screenshot.grab(client.gameDirectory, fileName, client.getMainRenderTarget(), 1, message -> {
 				if (hideGui) {
 					client.options.hideGui = previousHideGui;
@@ -92,7 +102,6 @@ public final class PlaytestBridgeClient implements ClientModInitializer {
 				response.addProperty("file", screenshot.getAbsolutePath());
 				response.addProperty("message", message.getString());
 				response.addProperty("resumed", resumed);
-				response.addProperty("cursorFree", cursorFree);
 				response.addProperty("hideGui", hideGui);
 				response.addProperty("clearChat", clearChat);
 				future.complete(response);

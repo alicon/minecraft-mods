@@ -1,0 +1,17 @@
+# Mushroom tight loop
+
+The launchd service reviews finished trials. Failures, slow passes and stuck runs get a durable claim and a headless Codex worker. The worker reads the contact sheet and trial logs. By default it can fix the controller in its own worktree and submit a PR. The service publishes the worker’s disposition on #553.
+
+- Install or update with `tools/mushroom-tight-loop/install.sh`.
+- The Mushroom QA menu writes `MushroomQA/strategy.json`. Choose `tight-loop-one` for one concurrent review, `tight-loop-fleet` for parallel rungs, or `off` to keep recording without launching workers.
+- Under `~/Library/Application Support/MushroomQA/tight-loop/`, create `PAUSE` to suspend dispatch. Create `REVIEW_ONLY` to give newly claimed trials a read-only Codex review and publish the next action for #553. Each claim retains its original mode through retries.
+- Inspect `claims/<claim>.json` for the trial, disposition and public URL, and `workers/<claim>/worker.log` for worker errors. Provider failures retry with backoff up to an hour. Existing worker leases survive service restarts. Before publishing, the service checks #553 for its stable claim marker under the authenticated account.
+- On upgrade, unfinished entries in the original ledger are imported once. Previous worker logs and worktrees remain available. The six-hour pending queue expiry still applies.
+- Run `python3 -m unittest discover` in this folder to include the service interruption test. For a disposable installation, set `TIGHT_LOOP_HOME`, `TIGHT_LOOP_REPO`, `TIGHT_LOOP_WORKTREES`, `TIGHT_LOOP_GH` and `TIGHT_LOOP_CODEX`. The `tick` command runs one normal service cycle and `once` scans without dispatch.
+
+The same worker response can include one public visual judgment. When it cites existing
+native frames, the worker writes `visual-review.json` in the public trial directory and
+includes its JSON in the #553 receipt. The schema is in `tools/mushroom-qa/visual_review.py`.
+Frame names refer to `progress-screenshots/`. A null judgment records only the disposition.
+Private and text-only trials are excluded before review. The existing incident supervisor
+groups a class after three distinct public trials finish within a rolling 24 hours.

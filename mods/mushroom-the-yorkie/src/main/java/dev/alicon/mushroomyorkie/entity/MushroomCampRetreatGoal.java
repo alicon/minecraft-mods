@@ -1,0 +1,326 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import dev.alicon.mushroomyorkie.block.ModBlocks;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+final class MushroomCampRetreatGoal extends Goal {
+	private static final int CAMP_RANGE = 24;
+	private static final int SEARCH_RANGE = 5;
+	private static final int MAX_FALLBACK_PATHS = 8;
+	private static final int REPLAN_TICKS = 12;
+	private static final double HOSTILE_CLEARANCE_SQR = 25;
+	private static final double HOSTILE_DESTINATION_CLEARANCE_SQR = 36;
+	private static final double VISIBLE_THREAT_RANGE = 8;
+	private static final double VISIBLE_THREAT_RANGE_SQR = VISIBLE_THREAT_RANGE * VISIBLE_THREAT_RANGE;
+	private static final double VISIBLE_CREEPER_WARNING_SQR = 49;
+	private static final double BANK_STROKE_PER_TICK = 0.15;
+
+	private final MushroomYorkieEntity dog;
+	private BlockPos destination;
+	private LivingEntity retreatAttacker;
+	private boolean headingToCamp;
+	private boolean headingToBank;
+	private int replanTicks;
+
+	MushroomCampRetreatGoal(MushroomYorkieEntity dog) {
+		this.dog = dog;
+		// Floating still supplies the jump input while the retreat chooses a route to shore.
+		this.setFlags(EnumSet.of(Flag.MOVE));
+	}
+
+	@Override
+	public boolean canUse() {
+		if (!(this.dog.level() instanceof ServerLevel level) || !canRetreat(this.dog)) {
+			return false;
+		}
+		var camp = this.dog.expeditionCamp;
+		boolean onMagma = this.dog.onGround() && level.getBlockState(this.dog.getOnPos()).is(Blocks.MAGMA_BLOCK);
+		var attacker = this.hostileAttacker(level);
+		boolean attackerNearby = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR;
+		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
+				&& this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR;
+		boolean danger = onMagma || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
+				|| woundedThreat || this.creeperInWarningRange(attacker)
+				|| inBreath(this.breathAt(level), this.dog.position());
+		if (!camp.holding()) {
+			return danger;
+		}
+		BlockPos mat = markedMat(level, this.dog);
+		if (!danger && !attackerNearby && this.dog.getOwner() instanceof Player owner && owner.isAlive() && this.dog.distanceToSqr(owner) <= 4
+				&& (mat == null || this.at(level, mat))) {
+			camp.setHolding(false);
+			return false;
+		}
+		return true;
+	}
+
+	@Override
+	public boolean canContinueToUse() {
+		return this.dog.expeditionCamp.holding() && this.canUse();
+	}
+
+	@Override
+	public void start() {
+		if (!this.dog.expeditionCamp.holding()) {
+			this.dog.expeditionCamp.setHolding(true);
+			MushroomYorkieSounds.bark(this.dog);
+			if (this.dog.getOwner() instanceof Player owner) {
+				MushroomCampInteractions.notice(owner, "camp_retreat");
+			}
+		}
+		this.dog.setSleeping(false);
+		this.replanTicks = 0;
+	}
+
+	@Override
+	public void stop() {
+		this.destination = null;
+		this.retreatAttacker = null;
+		this.dog.getNavigation().stop();
+	}
+
+	@Override
+	public void tick() {
+		if (!(this.dog.level() instanceof ServerLevel level)) {
+			return;
+		}
+		var breath = this.breathAt(level);
+		var attacker = this.hostileAttacker(level);
+		BlockPos camp = markedMat(level, this.dog);
+		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
+				&& (this.isSafe(level, this.destination, breath, attacker)
+						|| this.headingToBank && this.canKeepSwimming(level, this.destination, breath, attacker))) {
+			if (this.at(level, this.destination)) {
+				this.dog.getNavigation().stop();
+			} else if (this.headingToBank && this.dog.horizontalCollision && this.dog.isInWater()) {
+				this.swimUpToBank(this.destination);
+			}
+			if (--this.replanTicks > 0) {
+				return;
+			}
+		}
+		this.replanTicks = REPLAN_TICKS;
+		this.destination = null;
+		this.headingToBank = false;
+		this.dog.getNavigation().stop();
+		if (camp != null && this.tryReach(level, camp, breath, attacker)) {
+			this.headingToCamp = true;
+			return;
+		}
+		this.headingToCamp = false;
+		this.holdAtSafeFooting(level, breath, attacker);
+	}
+
+	private void holdAtSafeFooting(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		BlockPos center = this.dog.blockPosition();
+		if (this.isSafe(level, center, breath, attacker)) {
+			this.destination = center;
+			return;
+		}
+		List<BlockPos> alternatives = new ArrayList<>();
+		List<BlockPos> banks = new ArrayList<>();
+		boolean swimming = this.swimming(level);
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-SEARCH_RANGE, -1, -SEARCH_RANGE),
+				center.offset(SEARCH_RANGE, 1, SEARCH_RANGE))) {
+			if (!this.isDryFooting(level, pos, breath)) {
+				continue;
+			}
+			if (hasHostileClearance(pos, attacker)) {
+				alternatives.add(pos.immutable());
+			} else if (swimming && this.increasesClearance(pos, attacker)) {
+				banks.add(pos.immutable());
+			}
+		}
+		if (!this.reachClosest(level, alternatives, attacker)) {
+			// A closing hostile can rule out every fully safe destination.
+			// Leave the water on a dry step away from it, then keep retreating on land.
+			this.headingToBank = this.reachClosest(level, banks, attacker);
+		}
+	}
+
+	private boolean reachClosest(ServerLevel level, List<BlockPos> destinations, LivingEntity attacker) {
+		destinations.sort(Comparator.comparingDouble(pos -> this.dog.distanceToSqr(Vec3.atBottomCenterOf(pos))));
+		for (int i = 0; i < Math.min(MAX_FALLBACK_PATHS, destinations.size()); i++) {
+			if (this.moveTo(level, destinations.get(i), attacker)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean tryReach(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		return this.isSafe(level, pos, breath, attacker) && this.moveTo(level, pos, attacker);
+	}
+
+	private boolean moveTo(ServerLevel level, BlockPos pos, LivingEntity attacker) {
+		if (!this.at(level, pos)) {
+			Path path = this.dog.getNavigation().createPath(pos, 0);
+			double speed = isPrimedCreeper(attacker) || this.swimming(level) ? 1.75D : 1.25D;
+			if (path == null || !path.canReach() || !this.safeRoute(level, path, attacker)
+					|| !this.dog.getNavigation().moveTo(path, speed)) {
+				return false;
+			}
+		}
+		this.destination = pos;
+		return true;
+	}
+
+	private boolean safeRoute(ServerLevel level, Path path, LivingEntity attacker) {
+		BlockPos previous = this.dog.blockPosition();
+		// An already cornered dog can walk out of danger without approaching the attacker again.
+		double minimumClearance = attacker == null ? 0
+				: Math.min(HOSTILE_CLEARANCE_SQR, attacker.distanceToSqr(Vec3.atBottomCenterOf(previous)));
+		for (int node = 0; node < path.getNodeCount(); node++) {
+			BlockPos step = path.getNode(node).asBlockPos();
+			if (!previous.equals(step) && (MushroomExpeditionFooting.unsafeStep(level, previous, step)
+					|| attacker != null && attacker.distanceToSqr(Vec3.atBottomCenterOf(step)) < minimumClearance)) {
+				return false;
+			}
+			previous = step;
+		}
+		return true;
+	}
+
+	static boolean canRetreat(MushroomYorkieEntity dog) {
+		return dog.isTame() && !dog.isOrderedToSit() && !dog.isPassenger() && !dog.isLeashed()
+				&& !MushroomYorkieStateQueries.ownerIsCreative(dog);
+	}
+
+	static BlockPos markedMat(ServerLevel level, MushroomYorkieEntity dog) {
+		var mark = dog.expeditionCamp.anchor();
+		if (mark == null || !mark.dimension().equals(level.dimension())
+				|| !mark.pos().closerThan(dog.blockPosition(), CAMP_RANGE)
+				|| !level.hasChunkAt(mark.pos()) || !level.getBlockState(mark.pos()).is(ModBlocks.CAMP_MAT)) {
+			return null;
+		}
+		return mark.pos();
+	}
+
+	private boolean at(ServerLevel level, BlockPos pos) {
+		return !this.swimming(level) && this.dog.onGround()
+				&& this.dog.distanceToSqr(Vec3.atBottomCenterOf(pos)) <= 0.64;
+	}
+
+	private LivingEntity hostileAttacker(ServerLevel level) {
+		var attacker = this.dog.getLastHurtByMob();
+		if (attacker instanceof Enemy && attacker.isAlive() && attacker.level() == level) {
+			this.retreatAttacker = attacker;
+		} else if (!this.dog.expeditionCamp.holding()) {
+			this.retreatAttacker = null;
+		}
+		if (this.retreatAttacker != null && (!this.retreatAttacker.isAlive() || this.retreatAttacker.level() != level)) {
+			this.retreatAttacker = null;
+		}
+		AABB range = this.dog.getBoundingBox().inflate(VISIBLE_THREAT_RANGE, 3, VISIBLE_THREAT_RANGE);
+		// Warn before the fuse when the terrain puts Mushroom above a visible creeper.
+		var creeper = level.getEntitiesOfClass(Creeper.class, this.dog.getBoundingBox().inflate(VISIBLE_THREAT_RANGE),
+				candidate -> this.creeperInWarningRange(candidate) && this.dog.getSensing().hasLineOfSight(candidate))
+				.stream().min(Comparator.<Creeper>comparingInt(candidate -> isPrimedCreeper(candidate) ? 0 : 1)
+						.thenComparingDouble(this.dog::distanceToSqr)).orElse(null);
+		if (creeper != null) {
+			this.retreatAttacker = creeper;
+			return creeper;
+		}
+		if (MushroomYorkieStateQueries.badlyHurt(this.dog)) {
+			var nearbyThreat = level.getEntitiesOfClass(Monster.class, range, monster ->
+					this.dog.distanceToSqr(monster) <= VISIBLE_THREAT_RANGE_SQR
+					&& MushroomYorkieStateQueries.isHostileThreat(this.dog, monster)
+					&& this.dog.getSensing().hasLineOfSight(monster)).stream()
+					.min(Comparator.comparingDouble(monster -> this.dog.distanceToSqr(monster))).orElse(null);
+			if (nearbyThreat != null && (this.retreatAttacker == null
+					|| this.dog.distanceToSqr(nearbyThreat) < this.dog.distanceToSqr(this.retreatAttacker))) {
+				this.retreatAttacker = nearbyThreat;
+			}
+		}
+		return this.retreatAttacker;
+	}
+
+	private boolean creeperInWarningRange(LivingEntity entity) {
+		return entity instanceof Creeper && entity.isAlive()
+				&& this.dog.distanceToSqr(entity) <= (isPrimedCreeper(entity) ? VISIBLE_THREAT_RANGE_SQR : VISIBLE_CREEPER_WARNING_SQR);
+	}
+
+	private static boolean isPrimedCreeper(LivingEntity entity) {
+		return entity instanceof Creeper creeper && creeper.isAlive() && (creeper.isIgnited() || creeper.getSwellDir() > 0);
+	}
+
+	private boolean isSafe(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		return hasHostileClearance(pos, attacker) && this.isDryFooting(level, pos, breath);
+	}
+
+	private boolean isDryFooting(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath) {
+		return MushroomExpeditionFooting.standable(level, this.dog, pos) && !inBreath(breath, Vec3.atBottomCenterOf(pos));
+	}
+
+	private static boolean hasHostileClearance(BlockPos pos, LivingEntity attacker) {
+		return attacker == null || attacker.distanceToSqr(Vec3.atBottomCenterOf(pos)) >= HOSTILE_DESTINATION_CLEARANCE_SQR;
+	}
+
+	private boolean canKeepSwimming(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		return this.swimming(level) && attacker != null && this.increasesClearance(pos, attacker)
+				&& this.isDryFooting(level, pos, breath);
+	}
+
+	private boolean swimming(ServerLevel level) {
+		// The collision box can catch the edge of the bank while his feet are still over water.
+		BlockPos below = this.dog.blockPosition().below();
+		var floor = level.getBlockState(below);
+		return this.dog.isInWater() || floor.getFluidState().is(FluidTags.WATER)
+				&& !floor.isFaceSturdy(level, below, Direction.UP);
+	}
+
+	private void swimUpToBank(BlockPos bank) {
+		Vec3 position = this.dog.position();
+		Vec3 step = Vec3.atBottomCenterOf(bank).subtract(position);
+		if (step.y > 0 && step.y <= 1 && step.horizontalDistanceSqr() <= 1
+				&& MushroomClearAscent.canReach(this.dog, position, step.y)) {
+			Vec3 velocity = this.dog.getDeltaMovement();
+			this.dog.setDeltaMovement(velocity.x, Math.max(velocity.y, BANK_STROKE_PER_TICK), velocity.z);
+		}
+	}
+
+	private boolean increasesClearance(BlockPos pos, LivingEntity attacker) {
+		return attacker.distanceToSqr(Vec3.atBottomCenterOf(pos)) > attacker.distanceToSqr(this.dog);
+	}
+
+	private List<AreaEffectCloud> breathAt(ServerLevel level) {
+		if (!level.dimension().equals(Level.END)) {
+			return List.of();
+		}
+		AABB area = this.dog.getBoundingBox().inflate(CAMP_RANGE + 6);
+		return level.getEntitiesOfClass(AreaEffectCloud.class, area,
+				cloud -> cloud.getOwner() instanceof EnderDragon);
+	}
+
+	private static boolean inBreath(List<AreaEffectCloud> clouds, Vec3 position) {
+		for (AreaEffectCloud cloud : clouds) {
+			double radius = cloud.getRadius() + 0.75;
+			double dx = position.x - cloud.getX();
+			double dz = position.z - cloud.getZ();
+			if (Math.abs(position.y - cloud.getY()) < 2 && dx * dx + dz * dz <= radius * radius) {
+				return true;
+			}
+		}
+		return false;
+	}
+}

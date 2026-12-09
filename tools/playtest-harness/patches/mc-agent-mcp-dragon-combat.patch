@@ -1,0 +1,141 @@
+--- a/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/AttackTool.java
+@@ -15,0 +16,2 @@
++import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
++import net.minecraft.world.phys.EntityHitResult;
+@@ -72,0 +75,6 @@
++			if (!interact && mc.hitResult instanceof EntityHitResult hit
++					&& hit.getEntity() instanceof EnderDragonPart part && part.getId() == id) {
++				target = part;
++			} else if (target instanceof EnderDragonPart) {
++				throw new ToolException("aim the crosshair at the dragon part before attacking");
++			}
+@@ -92,0 +101,2 @@
++				} else if (target instanceof EnderDragonPart part) {
++					o.addProperty("targetHealth", part.parentMob.getHealth());
+--- a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
+@@ -14,0 +15,2 @@
++import net.minecraft.world.entity.AreaEffectCloud;
++import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+@@ -86,0 +89,16 @@
++				if (e instanceof AreaEffectCloud cloud) {
++					o.addProperty("radius", cloud.getRadius());
++				}
++				if ("minecraft:ender_dragon".equals(typeId) && e instanceof EnderDragon dragon) {
++					o.addProperty("perched", dragon.getPhaseManager().getCurrentPhase().isSitting());
++					var parts = new JsonArray();
++					for (var part : dragon.getSubEntities()) {
++						var entry = new JsonObject();
++						entry.addProperty("id", part.getId());
++						entry.addProperty("name", part.name);
++						entry.add("center", Json.vec(part.getBoundingBox().getCenter()));
++						entry.addProperty("inReach", p.isWithinEntityInteractionRange(part, 0.0));
++						parts.add(entry);
++					}
++					o.add("parts", parts);
++				}
+diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+index c6e24bc..61f6ee0 100644
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -12,0 +13 @@ import net.minecraft.core.component.DataComponents;
++import net.minecraft.core.Direction;
+@@ -27,0 +29 @@ import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
+@@ -28,0 +31,3 @@ import net.minecraft.world.item.equipment.Equippable;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.HitResult;
+@@ -102,0 +108 @@ public final class Reflexes {
++		if (settings.waterLanding && catchWaterLanding(mc, p)) return;
+@@ -121,0 +128,32 @@ public final class Reflexes {
++	private boolean catchWaterLanding(Minecraft mc, LocalPlayer p) {
++		if (p.level().dimension().equals(Level.NETHER) || p.onGround() || p.isInWater() || p.isFallFlying()
++				|| p.getAbilities().flying || p.fallDistance < 4 || p.getDeltaMovement().y > -0.65
++				|| !allowed("look", ToolCategory.MOVEMENT) || !allowed("select_slot", ToolCategory.INVENTORY)
++				|| !allowed("use_item", ToolCategory.INTERACTION)) return false;
++		var inventory = p.getInventory();
++		int bucket = -1;
++		for (int slot = 0; slot < 9; slot++) {
++			if (inventory.getItem(slot).is(Items.WATER_BUCKET)) {
++				bucket = slot;
++				break;
++			}
++		}
++		if (bucket < 0) return false;
++		int previousSlot = inventory.getSelectedSlot();
++		float previousPitch = p.getXRot();
++		p.setXRot(90);
++		try {
++			var hit = p.pick(p.blockInteractionRange(), 1.0F, false);
++			if (!(hit instanceof BlockHitResult block) || hit.getType() != HitResult.Type.BLOCK
++					|| block.getDirection() != Direction.UP) return false;
++			inventory.setSelectedSlot(bucket);
++			if (!mc.gameMode.useItem(p, InteractionHand.MAIN_HAND).consumesAction()) return false;
++			p.swing(InteractionHand.MAIN_HAND);
++			events.add("reflex", null, "placed water beneath a dangerous fall");
++			return true;
++		} finally {
++			p.setXRot(previousPitch);
++			inventory.setSelectedSlot(previousSlot);
++		}
++	}
++
+@@ -211 +249 @@ private boolean defend(Minecraft mc, LocalPlayer p, List<Entity> hostiles) {
+-			if (p.isWithinEntityInteractionRange(e, 0)) {
++			if (p.isWithinEntityInteractionRange(e, 0) && p.hasLineOfSight(e)) {
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java b/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
+index 669fd52..d76d90f 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
+@@ -35 +35 @@ public final class SetReflexesTool implements McpTool {
+-				+ "eatBelowFood. All on by default; turn autoDefend off to fight manually. Call with no "
++				+ "eatBelowFood. Opt in to waterLanding for bucket landings. Turn autoDefend off to fight manually. Call with no "
+@@ -47,0 +48 @@ public final class SetReflexesTool implements McpTool {
++				.bool("waterLanding", "Use a hotbar water bucket when falling toward reachable ground.")
+@@ -57 +58 @@ public final class SetReflexesTool implements McpTool {
+-				"interruptOnDamage"}) {
++				"interruptOnDamage", "waterLanding"}) {
+diff --git a/src/main/java/com/mcagent/mcp/config/ReflexSettings.java b/src/main/java/com/mcagent/mcp/config/ReflexSettings.java
+index 789105d..3a4ab32 100644
+--- a/src/main/java/com/mcagent/mcp/config/ReflexSettings.java
++++ b/src/main/java/com/mcagent/mcp/config/ReflexSettings.java
+@@ -23,0 +24,2 @@ public final class ReflexSettings {
++	/** Use a hotbar water bucket when landing from a dangerous fall. */
++	public volatile boolean waterLanding = false;
+@@ -35,0 +38 @@ public final class ReflexSettings {
++		if (o.has("waterLanding")) waterLanding = o.get("waterLanding").getAsBoolean();
+@@ -47,0 +51 @@ public final class ReflexSettings {
++		o.addProperty("waterLanding", waterLanding);
+diff --git a/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java b/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
+index 7d6c847..fb619d5 100644
+--- a/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
++++ b/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
+@@ -107 +107 @@ public final class BlockScanner {
+-									java.util.Set<String> wanted, int maxPerName) {
++									java.util.Set<String> wanted, int maxPerName, boolean waterSourcesOnly) {
+@@ -134 +134,2 @@ public final class BlockScanner {
+-								String name = idOf(section.getBlockState(x & 15, y & 15, z & 15));
++								BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
++								String name = idOf(state);
+@@ -135,0 +137,2 @@ public final class BlockScanner {
++								if (waterSourcesOnly && "minecraft:water".equals(name)
++										&& !state.getFluidState().isSource()) continue;
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/ScanBlocksTool.java b/src/client/java/com/mcagent/mcp/client/tools/ScanBlocksTool.java
+index 732cd6a..34092d5 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/ScanBlocksTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/ScanBlocksTool.java
+@@ -84,0 +85,5 @@ public final class ScanBlocksTool implements McpTool {
++		JsonObject sources = new JsonObject();
++		sources.addProperty("type", "boolean");
++		sources.addProperty("description", "Return only scoopable source blocks for minecraft:water.");
++		props.add("waterSourcesOnly", sources);
++
+@@ -98,0 +104 @@ public final class ScanBlocksTool implements McpTool {
++		boolean waterSourcesOnly = args.has("waterSourcesOnly") && args.get("waterSourcesOnly").getAsBoolean();
+@@ -130 +136 @@ public final class ScanBlocksTool implements McpTool {
+-			List<BlockScanner.MatchGroup> groups = scanner.scanFor(level, center, radius, wanted, max);
++			List<BlockScanner.MatchGroup> groups = scanner.scanFor(level, center, radius, wanted, max, waterSourcesOnly);
+@@ -133,0 +140 @@ public final class ScanBlocksTool implements McpTool {
++			if (waterSourcesOnly) out.addProperty("waterSourcesOnly", true);

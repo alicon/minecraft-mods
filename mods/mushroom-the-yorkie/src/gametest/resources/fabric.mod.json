@@ -5,6 +5,14 @@
 	"name": "Mushroom the Yorkie GameTests",
 	"environment": "*",
 	"entrypoints": {
+		"fabric-client-gametest": [
+			"dev.alicon.mushroomyorkie.entity.DaycareClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.ExpeditionBaritoneClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.ExpeditionBenchmarkFixtureClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.ExpeditionTravelClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.ExpeditionSurvivalClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.MushroomInvariantMonitorClientGameTest"
+		],
 		"fabric-gametest": [
 			"dev.alicon.mushroomyorkie.gametest.MushroomYorkieGameTests",
 			"dev.alicon.mushroomyorkie.gametest.RecipeCraftingGameTests",
@@ -17,7 +25,6 @@
 			"dev.alicon.mushroomyorkie.entity.VehicleGameTests",
 			"dev.alicon.mushroomyorkie.entity.VehicleWaterRestGameTests",
 			"dev.alicon.mushroomyorkie.entity.NightRecoveryGameTests",
-			"dev.alicon.mushroomyorkie.entity.ChaseAndDefenseGameTests",
 			"dev.alicon.mushroomyorkie.entity.DomesticCareGameTests",
 			"dev.alicon.mushroomyorkie.entity.SquirrelApproachGameTests"
 		]

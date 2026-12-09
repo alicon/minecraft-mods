@@ -1,0 +1,319 @@
+"""Public class filing and measurement on the existing incident worker cadence."""
+import base64
+import hashlib
+from pathlib import Path
+import re
+from urllib.error import HTTPError
+
+from incidents import read_packet
+from steward import GitHub, REPO, stamp
+from supervisor import write_json
+from visual_review import (REVIEW_PROTOCOL, SHA, SLUG, WINDOW, measurement_claim, opportunity,
+                           public_trial, validate, validate_measurement)
+
+API = f'/repos/{REPO}'
+REF = 'qa/visual-class-proofs'
+SAMPLE = 3
+COMMENT = re.compile(r'https://github\.com/alicon/minecraft-mods/issues/553#issuecomment-[0-9]+')
+
+
+def pages(github, route):
+    for page in range(1, 101):
+        separator = '&' if '?' in route else '?'
+        rows = github.call(f'{API}/{route}{separator}per_page=100&page={page}')
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise ValueError('GitHub listing exceeded its pagination limit')
+
+
+def frame_proofs(home, item):
+    rows = {}
+    for event in item['history']:
+        trial = (home / event['report']).parent
+        path = trial / 'visual-review.json'
+        if (not public_trial(home / 'bench/runs', trial) or path.is_symlink()
+                or trial.name != event['run'] or path != home / event['report']):
+            continue
+        try:
+            review = validate(read_packet(path), trial)
+            if review['class'] != item['scenario']:
+                continue
+            frame = trial / 'progress-screenshots' / review['evidence_frames'][0]
+            with frame.open('rb') as source:
+                pixels = source.read(2_000_001)
+            if pixels.startswith(b'\x89PNG\r\n\x1a\n') and len(pixels) <= 2_000_000:
+                rows[trial.name] = (trial, frame.name, pixels, event['at'])
+        except (OSError, ValueError):
+            continue
+    last = max((row[3] for row in rows.values()), default=0)
+    return sorted((row for row in rows.values() if last - WINDOW <= row[3] <= last), key=lambda row: row[3])
+
+
+def publish_frames(github, slug, proofs):
+    # Use an evidence-only ref. URLs point to an immutable commit and need no Multiverse credentials.
+    try:
+        parent = github.call(f'{API}/git/ref/heads/{REF}')['object']['sha']
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        parent = None
+    entries = []
+    for trial, frame, pixels, _ in proofs:
+        name = f'{slug}/{trial.name}-{frame}'
+        blob = github.call(f'{API}/git/blobs', {'content': base64.b64encode(pixels).decode(), 'encoding': 'base64'})
+        entries.append({'path': name, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
+    tree = {'tree': entries}
+    if parent:
+        tree['base_tree'] = github.call(f'{API}/git/commits/{parent}')['tree']['sha']
+    root = github.call(f'{API}/git/trees', tree)['sha']
+    commit = parent
+    if root != tree.get('base_tree'):
+        commit = github.call(f'{API}/git/commits', {'tree': root, 'parents': [parent] if parent else [],
+                                                    'message': f'Public frame proofs for {slug}'})['sha']
+        ref = f'refs/heads/{REF}'
+        if parent:
+            github.call(f'{API}/git/{ref}', {'sha': commit, 'force': False}, 'PATCH')
+        else:
+            github.call(f'{API}/git/refs', {'ref': ref, 'sha': commit})
+    return [f'https://raw.githubusercontent.com/{REPO}/{commit}/{row["path"]}' for row in entries]
+
+
+def file_class(github, item, author, proofs):
+    slug = item['scenario']
+    marker = f'<!-- mushroom-visual-class:{slug} -->'
+    # Direct listing recovers an already accepted create even before search indexing catches up.
+    for issue in pages(github, f'issues?state=all&creator={author}&sort=created&direction=desc'):
+        if 'pull_request' not in issue and (issue.get('body') or '').startswith(marker):
+            return issue
+    if len(proofs) < SAMPLE:
+        return None
+    chosen = proofs[-SAMPLE:]
+    urls = publish_frames(github, slug, chosen)
+    images = '\n'.join(f'- {trial.name} · {trial.parents[3].name}\n\n  ![Native frame]({url})'
+                       for (trial, _, _, _), url in zip(chosen, urls))
+    body = (f'{marker}\nPart of #191 and #553. Filed by Codex for {author}.\n\n'
+            f'**{len(proofs)} distinct public trial occurrences with retained frame evidence within 24 hours.**\n\n'
+            f'{images}\n\nIn the fix PR body, reference this issue and include '
+            f'`<!-- mushroom-visual-fix:{slug} -->` on its own line. The incident worker will compare '
+            'public trials with the same stage and launch conditions after a verified Mac Java pin includes the fix.')
+    return github.call(f'{API}/issues', {'title': f'Visual QA · {slug}', 'body': body})
+
+
+def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False):
+    """Select trials independently of their visual judgments and gameplay verdict."""
+    runs = home / 'bench/runs'
+    rows = []
+    for trial in (runs / revision / anchor['rung']).glob('*/*/expedition-survival.*'):
+        row = opportunity(runs, trial)
+        if (row and row['context'] == anchor['context']
+                and lower <= row['started'] <= row['at'] <= upper):
+            rows.append(row)
+    chosen = {}
+    for row in sorted(rows, key=lambda row: (row['at'], row['trial']), reverse=newest):
+        chosen.setdefault(row['seed'], row)
+        if len(chosen) == SAMPLE:
+            break
+    return list(chosen.values())
+
+
+def linked_fix(github, issue, slug):
+    marker = f'<!-- mushroom-visual-fix:{slug} -->'
+    candidates = set()
+    for event in pages(github, f'issues/{issue}/timeline'):
+        source = (event.get('source') or {}).get('issue') or {}
+        if (event.get('event') == 'cross-referenced' and source.get('repository_url') == f'https://api.github.com{API}'
+                and 'pull_request' in source):
+            candidates.add(source['number'])
+    fixes = []
+    for number in candidates:
+        pr = github.call(f'{API}/pulls/{number}')
+        if (pr.get('merged_at') and pr['base']['ref'] == 'main'
+                and marker in (pr.get('body') or '').splitlines() and re.fullmatch(SHA, pr.get('merge_commit_sha') or '')):
+            fixes.append(pr)
+    return max(fixes, key=lambda pr: pr['merged_at'], default=None)
+
+
+def verified_pin(github, home, fix):
+    pin = read_packet(home / 'releases/production-mac-java.json')
+    live = read_packet(home / 'dads-beast/pool-config.json').get('fleet_campaign_rollout', {}).get('mac', {})
+    revision, at = pin.get('revision', ''), stamp(pin.get('at'))
+    native = pin.get('native') or {}
+    if (not re.fullmatch(SHA, revision) or not at or at < stamp(fix['merged_at'])
+            or live.get('exact_revision') != revision or not live.get('enabled') or live != pin.get('pin')
+            or native.get('verified') is not True or not native.get('run')):
+        return None
+    comparison = github.call(f'{API}/compare/{fix["merge_commit_sha"]}...{revision}')
+    if comparison.get('status') not in {'identical', 'ahead'}:
+        return None
+    return {'revision': revision, 'at': at, 'native_run': native['run'], 'fix': fix['merge_commit_sha'],
+            'pr': fix['number']}
+
+
+def outcomes(home, request, rows, previous=()):
+    # A public receipt already verified against native frames survives evidence retention.
+    reviewed = {row['run']: row for row in previous}
+    for row in rows:
+        trial = Path(row['trial'])
+        if trial.name in reviewed:
+            continue
+        claim = measurement_claim(request, trial)
+        worker = home / 'tight-loop/workers' / claim
+        url = read_packet(worker / 'receipt.json').get('result', '')
+        if not COMMENT.fullmatch(url) or opportunity(home / 'bench/runs', trial) != row:
+            continue
+        try:
+            review = validate_measurement(read_packet(worker / 'measurement.json'), trial, request['slug'])
+        except ValueError:
+            continue
+        reviewed[trial.name] = {'run': trial.name, 'outcome': review['outcome'], 'url': url,
+                                'frames': review['evidence_frames']}
+    return list(reviewed.values())
+
+
+def publish_result(github, case, batch, author):
+    before, after = batch['before'], batch['after']
+    if len(before) != SAMPLE or len(after) != SAMPLE or any(r['outcome'] == 'unclear' for r in before + after):
+        return None
+    old, new = (sum(row['outcome'] == 'present' for row in arm) for arm in (before, after))
+    if old == 0:
+        return None
+    state = 'closed' if new < old else 'open'
+    issue = case['issue']
+    marker = f'<!-- mushroom-visual-outcome:{batch["id"]} -->'
+    if not any((comment.get('body') or '').startswith(marker) and comment['user']['login'] == author
+               for comment in pages(github, f'issues/{issue}/comments')):
+        pin = batch['pin']
+        lines = [f'{marker}\nCodex for {author} measured {case["slug"]} on {case["anchor"]["rung"]}.',
+                 f'Baseline {case["anchor"]["revision"]} had **{old}/{SAMPLE}** occurrences. '
+                 f'Live {pin["revision"]} after #{pin["pr"]} had **{new}/{SAMPLE}**. '
+                 f'Mac native pin smoke {pin["native_run"]}.',
+                 'The observed rate fell.' if state == 'closed' else 'The observed rate held or rose. Recheck the rule and the remaining frame evidence.']
+        lines.extend(f'- {arm} {row["run"]} · {row["outcome"]} · [public frame review]({row["url"]})'
+                     for arm, rows in (('Baseline', before), ('Live', after)) for row in rows)
+        github.call(f'{API}/issues/{issue}/comments', {'body': '\n\n'.join(lines)})
+    if github.call(f'{API}/issues/{issue}')['state'] != state:
+        github.call(f'{API}/issues/{issue}', {'state': state, 'state_reason': 'completed' if state == 'closed' else 'reopened'}, 'PATCH')
+    return state
+
+
+def advance(github, home, path, case, author, now):
+    if not case.get('anchor'):
+        return
+    fix = linked_fix(github, case['issue'], case['slug'])
+    anchor = case['anchor']
+    baseline = case.get('baseline', [])
+    if len(baseline) < SAMPLE:
+        cutoff = stamp(fix['merged_at']) if fix else now
+        baseline = cohort(home, anchor, anchor['revision'], lower=anchor['at'] - WINDOW,
+                          upper=cutoff, newest=True)
+        if len(baseline) == SAMPLE:
+            case['baseline'] = baseline
+    batches = case.setdefault('batches', [])
+    previous = batches[-1] if batches else {}
+    if case.get('request', {}).get('protocol') != REVIEW_PROTOCOL:
+        case['baseline_reviews'] = [row for row in case.get('baseline_reviews', ()) if row['outcome'] != 'unclear']
+        after = [row for row in previous.get('after', ()) if row['outcome'] != 'unclear']
+        if previous.get('disposition') == 'inconclusive':
+            # Better evidence reopens the same comparison once. Keep the original observations.
+            identity = hashlib.sha256(f'{previous["id"]}|{REVIEW_PROTOCOL}'.encode()).hexdigest()[:24]
+            batches.append({'id': identity, 'pin': previous['pin'], 'trials': previous['trials'], 'after': after})
+        elif previous and not previous.get('finished'):
+            previous['after'] = after
+    request = {'slug': case['slug'], 'rule': case['rule'], 'id': path.stem,
+               'protocol': REVIEW_PROTOCOL, 'reference_trial': anchor['trial']}
+    case['request'] = dict(request, trials=[row['trial'] for row in case.get('baseline', [])])
+    case['status'] = 'waiting for comparable baseline'
+    if len(baseline) < SAMPLE:
+        return
+    case['baseline_reviews'] = outcomes(home, request, baseline, case.get('baseline_reviews', ()))
+    case['status'] = 'waiting for linked merged fix'
+    if not fix:
+        return
+    case['status'] = 'waiting for verified live pin'
+    pin = verified_pin(github, home, fix)
+    pending = batches[-1] if batches and not batches[-1].get('finished') else None
+    if pending:
+        # A frozen cohort remains attributable even if production advances while reviews run.
+        batch = pending
+    else:
+        if not pin:
+            return
+        case['verified_pin'] = pin
+        previous = batches[-1] if batches else {}
+        case['status'] = 'waiting for comparable live opportunities'
+        if previous.get('pin', {}).get('fix') == pin['fix'] and now < previous['finished'] + WINDOW:
+            case['status'] = ('inconclusive frame evidence' if previous.get('disposition') == 'inconclusive'
+                              else 'measured; surveillance due after 24 hours')
+            return
+        lower = max(pin['at'], previous.get('finished', 0))
+        identity = hashlib.sha256(f'{path.stem}|{pin["revision"]}|{pin["fix"]}|{lower}'.encode()).hexdigest()[:24]
+        collections = case.setdefault('collecting', {})
+        collection = collections.setdefault(identity, {'pin': pin, 'trials': []})
+        selected = {row['seed']: row for row in collection['trials']}
+        for row in cohort(home, anchor, pin['revision'], lower=lower, upper=now):
+            if len(selected) == SAMPLE:
+                break
+            selected.setdefault(row['seed'], row)
+        trials = collection['trials'] = list(selected.values())
+        case['available_live_opportunities'] = len(trials)
+        if len(trials) < SAMPLE:
+            case['request']['trials'].extend(row['trial'] for row in trials)
+            collection['after'] = outcomes(home, request, trials, collection.get('after', ()))
+            return
+        batch = {'id': identity, **collections.pop(identity)}
+        batches.append(batch)
+    case['request']['trials'].extend(row['trial'] for row in batch['trials'])
+    batch['before'] = case['baseline_reviews']
+    batch['after'] = outcomes(home, request, batch['trials'], batch.get('after', ()))
+    case['status'] = 'waiting for explicit frame reviews'
+    # Persist the observations before making any issue state change.
+    write_json(path, case)
+    state = publish_result(github, case, batch, author)
+    if state:
+        batch.update(finished=now, disposition=state)
+        case['status'] = f'measured; issue {state}'
+    elif len(batch['before']) == len(batch['after']) == SAMPLE:
+        batch.update(finished=now, disposition='inconclusive')
+        case['status'] = 'inconclusive frame evidence'
+
+
+def step(home, incidents, now, *, github_factory=GitHub):
+    """Process one due class under the incident worker lock."""
+    folder = home / 'meta-supervisor/visual-classes'
+    items = {item['scenario']: item for item in incidents.values()
+             if item.get('scope') == 'visual' and re.fullmatch(SLUG, item['scenario'])}
+    paths = {path.stem: path for path in folder.glob('*.json') if re.fullmatch(SLUG, path.stem)}
+    paths.update({slug: folder / f'{slug}.json' for slug in items if slug not in paths})
+    due = sorted((read_packet(path).get('check_after', 0), slug, path) for slug, path in paths.items())
+    if not due or due[0][0] > now:
+        return
+    _, slug, path = due[0]
+    folder.mkdir(parents=True, exist_ok=True)
+    case = read_packet(path) or {'slug': slug}
+    case['check_after'] = now + 300
+    try:
+        proofs = frame_proofs(home, items[slug]) if slug in items else []
+        if not case.get('issue') and len(proofs) < SAMPLE:
+            return
+        checkout = read_packet(home / 'meta-supervisor/config.json').get('checkout')
+        github = github_factory(checkout or Path.home() / 'Documents/Codex/tight-loop/repo')
+        author = github.call('/user')['login']
+        if not case.get('issue'):
+            issue = file_class(github, items[slug], author, proofs)
+            case['issue'] = issue['number']
+            case['filed_proofs'] = [trial.name for trial, _, _, _ in proofs[-SAMPLE:]]
+            write_json(path, case)
+        if not case.get('anchor'):
+            for trial, _, _, _ in reversed(proofs):
+                anchor = opportunity(home / 'bench/runs', trial)
+                if anchor:
+                    case.update(anchor=anchor, rule=validate(read_packet(trial / 'visual-review.json'), trial)['rule'])
+                    break
+        case['status'] = 'waiting for a qualifying public baseline trial'
+        advance(github, home, path, case, author, now)
+        case.pop('error', None)
+    except (OSError, ValueError, KeyError, StopIteration) as error:
+        case['error'] = f'GitHub HTTP {error.code}' if isinstance(error, HTTPError) else type(error).__name__
+    finally:
+        write_json(path, case)

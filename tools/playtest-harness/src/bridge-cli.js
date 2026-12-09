@@ -3136,8 +3136,7 @@ async function runCopsStructuresSmoke(baseUrl, args) {
       (entity) => entity.custom && entity.custom.stolenGold === true,
       12000
     );
-    // The robber must leave the vault's eight-block chest search to trigger the fire.
-    await checkedCommand(`tp @e[type=${robberType},limit=1,sort=nearest] ${bankOrigin.x + 8.5} ${bankOrigin.y + 1} ${bankOrigin.z + 2.5}`);
+    await checkedCommand(`tp @e[type=${robberType},limit=1,sort=nearest] ${bankOrigin.x + 8.5} ${bankOrigin.y + 1} ${bankOrigin.z - 4.5}`);
     const arsonist = await waitForEntityState(
       baseUrl,
       robberType,
@@ -3414,6 +3413,7 @@ Actions:
 	  set-block-near-entity, set-block, block, use-block, count-blocks, terrain-scan
 	  client-input (--expected-save <copied save>, --mode walk|boat|dismount|jump, --ticks <1-100; dismount/jump 2-5>, --forward true)
 	  yorkie-matrix (--expected-save <copied save>), yorkie-smoke, yorkie-water-smoke, yorkie-adventure-smoke, yorkie-home-squirrel, yorkie-visual-sweep, yorkie-biome-scout, yorkie-natural-gallery
+	  yorkie-daycare (--expected-save <copied save>, --seconds <90-28800>, --client-log <launch log>)
 	  cops-smoke, cops-structures-smoke, cops-visual-sweep, screenshot
 
 Common options:
@@ -3424,7 +3424,12 @@ Common options:
   --item <id>          Namespaced item id for give/use-block/use-entity
   --block <id>         Namespaced block id or block state for set-block actions
   --report-file <path> Write the full JSON result to a file
-  --investigate       Matrix only: stop at first failure and retain its frozen fixture
+
+Yorkie matrix selection:
+  --seed <0-4294967295> Replay a shuffled case order
+  --limit <count>      Bound the number of selected cases
+  --prior-report <path> Visit gameplay failures and similar cases first
+  --investigate        Stop at first failure and retain its frozen fixture
 `);
 }
 
@@ -3599,6 +3604,9 @@ async function main() {
   } else if (action === 'yorkie-crafting') {
     result = await require('./yorkie-crafting').runCraftingChecks(baseUrl, args);
     if (!result.ok) process.exitCode = 1;
+  } else if (action === 'yorkie-daycare') {
+    result = await require('./yorkie-daycare').runDaycare(baseUrl, args);
+    if (!result.ok) process.exitCode = 1;
   } else if (action === 'yorkie-matrix') {
     result = await require('./yorkie-matrix').runMatrix(baseUrl, args);
     if (!result.ok) process.exitCode = 1;
@@ -3645,7 +3653,7 @@ async function main() {
   }
 
   // Scenario suites own atomic incremental reports, including any post-run phase.
-  if (!['yorkie-matrix', 'yorkie-crafting', 'yorkie-smoke', 'client-input', 'respawn', 'yorkie-squirrel-restart'].includes(action)) writeReportFile(option(args, 'reportFile', 'BRIDGE_REPORT_FILE', ''), result);
+  if (!['yorkie-daycare', 'yorkie-matrix', 'yorkie-crafting', 'yorkie-smoke', 'client-input', 'respawn', 'yorkie-squirrel-restart'].includes(action)) writeReportFile(option(args, 'reportFile', 'BRIDGE_REPORT_FILE', ''), result);
   console.log(JSON.stringify(result, null, 2));
 }
 

@@ -27,7 +27,7 @@
 		"narwhal_together.client.mixins.json"
 	],
 	"depends": {
-		"fabricloader": ">=${loader_dependency}",
+		"fabricloader": ">=0.19.3",
 		"minecraft": "${minecraft_dependency}",
 		"java": ">=21",
 		"fabric-api": "*"

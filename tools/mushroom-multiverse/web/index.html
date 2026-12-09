@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1a1511">
+  <title>Mushroom Multiverse</title>
+  <meta name="description" content="Mushroom expedition timelines, playtest evidence and the QA review queue.">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+  <script type="module" src="./fleet.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true">🍄</span> Mushroom Multiverse</a>
+    <span class="sync" id="sync" role="status">Loading audit store</span>
+  </header>
+  <section class="fleet" id="fleet" aria-label="Fleet status" aria-live="polite"></section>
+  <nav class="tabs" id="tabs" aria-label="Audit views">
+    <div class="tabs-primary">
+      <a href="#overview" data-view="overview">Overview</a>
+      <a href="#timeline" data-view="timeline">Timeline</a>
+      <a href="#live" data-view="live">Live gameplay</a>
+      <a href="#dojo" data-view="dojo">Skill dojo</a>
+      <a href="#incidents" data-view="incidents">QA work queue</a>
+      <a href="#scenarios" data-view="scenarios">Scenarios</a>
+      <a href="#agents" data-view="agents">Agents</a>
+      <a href="#harness" data-view="harness">Harness history</a>
+      <a href="#approvals" data-view="approvals">Agent requests</a>
+      <a href="#control" data-view="control">Runner control</a>
+      <a href="#reviews" data-view="reviews">Review queue <span id="queue-count" class="count"></span></a>
+    </div>
+    <details class="tabs-more">
+      <summary aria-label="More views">…</summary>
+      <div class="tabs-menu">
+        <a href="#jobs" data-view="jobs">QA jobs</a>
+        <a href="#pokes" data-view="pokes" hidden>Pokes</a>
+        <a href="#rungs" data-view="rungs">Expedition rungs</a>
+        <a href="#failures" data-view="failures">Failures</a>
+        <a href="#guidance" data-view="guidance">Hourly guidance</a>
+        <a href="#lessons" data-view="lessons">Lessons learned</a>
+      </div>
+    </details>
+  </nav>
+  <main id="main">
+    <form id="search-form" class="searchbar" role="search">
+      <label class="sr-only" for="search">Search the audit trail</label>
+      <input id="search" type="search" placeholder="Search a run, failure, fix or decision…" maxlength="240" autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <div id="content" aria-live="polite"><p class="empty">Loading Mushroom Multiverse…</p></div>
+  </main>
+  <footer class="footer"><img class="footer-photo" src="./media/tiny-barrel-roll.jpg" alt="" loading="lazy"><span>Mushroom Multiverse · QA audit</span><a href="./api/export" download>Export audit records</a></footer>
+  <dialog id="detail" aria-labelledby="detail-heading"><div id="detail-content"></div></dialog>
+</body>
+</html>

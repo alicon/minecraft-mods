@@ -63,7 +63,7 @@ make bridge-set-block BRIDGE_X=0 BRIDGE_Y=100 BRIDGE_Z=0 BRIDGE_BLOCK=minecraft:
 make bridge-use-block BRIDGE_X=0 BRIDGE_Y=99 BRIDGE_Z=0 BRIDGE_ITEM=cops_robbers:bank_kit
 make bridge-count-blocks BRIDGE_X1=-8 BRIDGE_Y1=100 BRIDGE_Z1=-8 BRIDGE_X2=8 BRIDGE_Y2=106 BRIDGE_Z2=8
 make bridge-screenshot BRIDGE_SCREENSHOT_NAME=playtest.png
-make bridge-yorkie-smoke PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437" BRIDGE_SCREENSHOT_NAME=yorkie-smoke.png
+make bridge-yorkie-smoke PLAYTEST_WORLD="Codex Test Copy" BRIDGE_SCREENSHOT_NAME=yorkie-smoke.png
 make bridge-yorkie-home-squirrel BRIDGE_SCREENSHOT_NAME=yorkie-home-squirrel
 make bridge-cops-smoke BRIDGE_SCREENSHOT_NAME=cops-smoke.png
 make bridge-cops-structures-smoke BRIDGE_SCREENSHOT_NAME=cops-structures.png
@@ -73,7 +73,7 @@ make bridge-cops-visual-sweep BRIDGE_SCREENSHOT_NAME=cops-visual
 For a normal saved client shutdown before installing rebuilt jars:
 
 ```shell
-make bridge-quit PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437"
+make bridge-quit PLAYTEST_WORLD="Codex Test Copy"
 ```
 
 The quit endpoint requires the exact loaded disposable save name, a single-player
@@ -168,7 +168,7 @@ Set `PLAYTEST_SCREENSHOT_DELAY_SECONDS=0` to skip the default post-smoke screens
 Run the matrix only in a disposable copy, with exactly one player connected:
 
 ```shell
-make bridge-yorkie-matrix PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437" BRIDGE_REPORT_FILE=build/playtest-reports/yorkie-matrix.json
+make bridge-yorkie-matrix PLAYTEST_WORLD="Codex Test Copy" BRIDGE_REPORT_FILE=build/playtest-reports/yorkie-matrix.json
 ```
 
 It requires an exact save-name match and a disposable prefix (`Codex `,
@@ -213,6 +213,11 @@ never in skippable fixture cleanup. Ordinary runs keep their existing policy.
 and executed cases before claiming the selected coverage passed. Other commands
 reject this matrix-only flag instead of silently ignoring it.
 
+The case summary counts each failed case once under its first failure. If fixture
+cleanup also fails, the case keeps its `setup_failed` or `failed` status and
+records the cleanup error in `cleanupError`. A case that passes its assertions
+and then fails cleanup is counted as `cleanup_failed`.
+
 The 144 base cases combine four times (day, dusk, night, dawn), three shelter types
 (open sky, roof only, enclosed room), fed/hungry needs, sit/follow orders,
 and three owner states (survival walking, creative walking, creative flying). Each fresh-pet fixture checks sleep, orders,
@@ -228,7 +233,7 @@ branch blocks the nearest face (`--case squirrel-clear-tree-face`).
 Replay them by name with `--case fetch-sit-yorkie_ball` or
 `--case sleep-flight-sleep-90`, or `--case starving-night-food-bowl`, or `--case fetch-owner-mode-yorkie_ball`.
 
-Before each fresh pet, the fixture clears the arena, verifies the staging floor, and waits for the owner to hold a stable position on the verified block across three server ticks before advancing past the 1800-tick builder-focus window. The bridge reports the owner's last native movement input when available. The fixture requires neutral input and dry, grounded support at the settled position before and after the reset. A staging failure retains the owner samples and stops as a setup failure. The audit records the owner's supported position and health after a successful reset. A dead owner during vehicle observation is a setup failure.
+Before each fresh pet, the fixture advances an empty arena past the owner’s 1800-tick builder-focus window. Replacing the pet alone does not clear that owner activity. The audit records this reset so case ordering cannot silently trigger a leftover creative nap.
 
 The terrain group adds 36 cases: dry ground, open water, covered water, and a
 six-block drop for each toy and owner locomotion state. It requires ordinary
@@ -432,14 +437,15 @@ Tick sprint advances real server ticks with a bounded wait; this is a fast
 state check, not a substitute for watching animation or movement over normal time.
 
 Each case is independent and failures do not skip later cases. Reports are
-atomically saved after each case, including failed setup, last observed state,
-and screenshots on failure. An interrupted report has `complete: false`.
+atomically saved after each case. On failure, the runner saves the error and
+last observations before collecting evidence, then saves the evidence or
+capture error before fixture cleanup. An interrupted report has `complete: false`.
 Treat setup failures as harness problems until investigated.
 
 Replay one numbered case directly:
 
 ```shell
-node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "Mushroom Abel Noelle 20261115-075437" --case 19 --report-file build/playtest-reports/replay-19.json
+node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "Codex Test Copy" --case 19 --report-file build/playtest-reports/replay-19.json
 npm --prefix tools/playtest-harness test
 ```
 
@@ -483,7 +489,7 @@ wrong vehicle or changed save/player prevents input or releases an active burst.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js client-input \
-  --expected-save "Mushroom Abel Noelle 20261115-075437" \
+  --expected-save "Codex Test Copy" \
   --mode walk --ticks 20 --forward true \
   --report-file build/playtest-reports/native-walk.json
 ```
@@ -608,7 +614,7 @@ of an observer that has already failed.
 ## Fetch across a saved restart
 
 ```shell
-make bridge-yorkie-fetch-restart PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437"
+make bridge-yorkie-fetch-restart PLAYTEST_WORLD="Codex Test Copy"
 ```
 
 This destructive test requires Python 3, the updated bridge and Mushroom jars,
@@ -711,7 +717,7 @@ Mineflayer caches Microsoft auth tokens locally after the first login.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js yorkie-crafting \
-  --expected-save 'Mushroom Abel Noelle 20261115-075437' \
+  --expected-save 'Codex Test Copy' \
   --report-file build/playtest-reports/yorkie-crafting.json
 ```
 
@@ -740,7 +746,7 @@ cleanup; neither case receives success-only pet care.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js yorkie-squirrel-restart \
-  --expected-save "Mushroom Abel Noelle 20261115-075437" --lower-face-block
+  --expected-save "Codex Test Copy" --lower-face-block
 ```
 
 Omit `--lower-face-block` for the unchanged-perch control. This destructive check keeps one mutation lock across its matrix fixture and
@@ -787,3 +793,22 @@ before assertions and cleanup unfreezes the world. No squirrel care runs.
 Entity snapshots now include server-side `velocity` in blocks per native tick,
 rounded to two decimals like positions. This read-only field exposes supplied
 momentum separately from actual displacement; it does not itself prove movement.
+
+### Headless Bedrock join and rejoin
+
+`bedrock-rejoin` starts two independent visits with the same player. On each visit the Bedrock protocol client waits for spawn, reads a terrain chunk, closes the connection and exits. The harness writes a separate case for each visit in `artifacts/bedrock-rejoin-*/report.json`, including failures. A passing report covers connectivity and terrain delivery. Player movement, add-on behavior and rendered controls need their own scenarios.
+
+On macOS, run `tools/playtest-harness/bedrock/install-mac.sh` from the repository with the Go version in `bedrock/go.mod` and an Apple Development signing identity. Set `PICKLES_SIGN_IDENTITY` to select a specific signer. The installer keeps the client's Keychain identity stable. On Linux, build the module with `go build -o /path/to/bedrock-visit .` inside the module directory and set `BEDROCK_VISIT_BIN` to that absolute path.
+
+From the repository root, run either command with your disposable server port or test Realm ID.
+
+```sh
+BEDROCK_BDS_PORT=19491 make harness-run HARNESS_SCENARIO=bedrock-rejoin
+BEDROCK_TEST_REALM_ID="$QA_REALM_ID" make harness-run HARNESS_SCENARIO=bedrock-rejoin
+```
+
+The BDS route requires a loopback NetherNet server with offline login. The macOS Realm route uses the saved Xbox account from the PicklesBot Bedrock Realm Keychain item. For first-time setup, run `"$HOME/Library/Application Support/MushroomQA/bin/bedrock-visit" -setup-realm-login` and sign in as a test account invited to the test Realm. Normal runs disable Keychain prompts. Supply exactly one target for every run.
+
+The Linux smoke runner creates a disposable world on Mojang's 26.70.3 dedicated server and checks both spawn/disconnect pairs in the server log. With the built client on disk, run `python3 scripts/smoke-bedrock-headless.py /path/to/bedrock-server.zip --artifacts-dir build/headless-bedrock` with `BEDROCK_VISIT_BIN` set.
+
+The fleet's existing background Bedrock scheduler runs this check every six hours on Dad's Beast Linux, with a one-hour retry after a blocked run. It uses loopback BDS and writes its scheduler receipt, CLI report, and server log under `MushroomQA/background-bedrock/evidence/bedrock-server-*/` on the Mac. To install from the merged checkout on the Mac, put the Go version from `bedrock/go.mod` on PATH and run `python3 tools/mushroom-qa/background-bedrock/install.py --rejoin-archive /path/to/bedrock-server-1.26.70.3.zip`.

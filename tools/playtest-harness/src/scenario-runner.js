@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { CLIENT_PAUSED } = require('./yorkie-clock');
 
 // Shared atomic writer also preserves a completed failed report if world reset fails afterward.
 function saveReport(reportFile, report) {
@@ -30,26 +29,27 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
       result.status = 'passed';
     } catch (error) {
       if (result.observed === undefined && error.observed !== undefined) result.observed = error.observed;
-      if (error.code === CLIENT_PAUSED) {
-        result.status = 'interrupted';
-        result.interruption = 'client_paused';
-      } else {
-        result.status = phase === 'setup' || error.phase === 'setup' ? 'setup_failed' : 'failed';
-      }
-      if (error.tickInterruption) result.tickInterruption = error.tickInterruption;
+      const fault = phase === 'setup' ? phase : error.phase;
+      result.status = error.name === 'AbortError' ? 'interrupted'
+        : ['setup', 'input', 'observation'].includes(fault) ? `${fault}_failed` : 'failed';
       result.error = error.message;
+      save();
       try { result.evidence = await capture(scenario, error); }
       catch (captureError) { result.captureError = captureError.message; }
+      if (scenario.cleanup) save();
     } finally {
-      if (scenario.cleanup && result.status !== 'interrupted') {
+      if (scenario.cleanup) {
         try { await scenario.cleanup(result); }
-        catch (error) { result.cleanupError = error.message; result.status = 'cleanup_failed'; }
+        catch (error) {
+          result.cleanupError = error.message;
+          if (result.status === 'passed') result.status = 'cleanup_failed';
+        }
       }
       save();
     }
     onResult(result);
     // Keep failed investigative actors available instead of replacing their fixture.
-    if ((result.status === 'interrupted' || scenario.stopOnFailure && result.status !== 'passed') && report.cases.length < cases.length) {
+    if (scenario.stopOnFailure && result.status !== 'passed' && report.cases.length < cases.length) {
       report.stoppedAfterFailure = true;
       break;
     }
@@ -72,7 +72,7 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
         report.postRun.status = 'failed'; report.postRun.error = error.message;
         if (error.observed) report.postRun.observed = error.observed;
       }
-    } else report.postRun.reason = report.summary.interrupted ? 'interrupted' : 'gameplay_failed';
+    } else report.postRun.reason = 'gameplay_failed';
     report.postRun.finishedAt = new Date().toISOString();
   }
   report.ok = report.gameplayOk && report.postRun?.status !== 'failed';

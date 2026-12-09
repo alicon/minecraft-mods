@@ -1,0 +1,102 @@
+import { hold } from './expedition-home.mjs';
+import { bowAim } from './expedition-ballistics.mjs';
+
+const PROJECTILE_DRAW = new Map([
+  ['minecraft:bow', 24],
+  ['minecraft:trident', 12],
+]);
+const BLOCKS = ['minecraft:cobblestone', 'minecraft:end_stone', 'minecraft:dirt', 'minecraft:netherrack'];
+const DIRECT = new Map([
+  ['attack_entity', 'melee'], ['interact_entity', 'melee'],
+  ['break_block', 'block'], ['interact_block', 'block'], ['place_block', 'place'],
+]);
+
+export const targetPoint = ([x, y, z]) => ({ x, y, z });
+export const needsClearance = result => ['blocked', 'out_of_range'].includes(result?.status);
+const missingReach = observation => observation?.error === 'unknown tool: can_reach';
+const uncheckedReach = new WeakSet();
+
+export function bridgeActionObservation(name, result, observation) {
+  return !result.isError || (name === 'can_reach' && missingReach(observation)) ? observation : null;
+}
+
+export function feltTarget(result) {
+  return result?.status === 'blocked' && Array.isArray(result.blockedAt)
+    ? `target line hit terrain at ${result.blockedAt.join(',')}`
+    : undefined;
+}
+
+// A bridge without the reach tool cannot veto an action (QhUtzo: the pinned bridge answered every can_reach with
+// "unknown tool", so 16 crystal shots were never fired and the player stood under the dragon until it died). A player
+// with no way to predict the line still takes the shot and judges by what happens.
+export async function askReach(action, args) {
+  if (!uncheckedReach.has(action)) {
+    const reach = await action('can_reach', args);
+    if (!missingReach(reach)) return reach;
+    uncheckedReach.add(action);
+  }
+  return { ok: true, status: 'unchecked' };
+}
+
+export async function findClearTarget(action, args, { allowStep = true, allowPillar = true, accept } = {}) {
+  let reach = await askReach(action, { ...args, suggest: allowStep });
+  if (!needsClearance(reach) || !reach.reposition || !allowStep) return reach;
+  const { reposition, pillar } = reach;
+  const pose = await action('observe');
+  if (!pose?.onGround || pose.inWater || pose.onFire || pose.health < 8
+      || (accept && !accept(reposition)) || (pillar && !allowPillar)) return reach;
+  if (pillar) {
+    const stock = await action('get_inventory');
+    const block = BLOCKS.find(id => stock?.slots?.some(stack => stack.id === id && stack.count > 1));
+    if (!block || !Number.isInteger(pose.selectedSlot)) return reach;
+    let placed;
+    try {
+      if (await hold(action, block)) {
+        const { x, y, z } = pose.position;
+        placed = await action('place_block', { pos: [x, y, z].map(Math.floor) });
+      }
+    } finally {
+      await action('select_slot', { slot: pose.selectedSlot });
+      if (stock.mainHand?.id && stock.mainHand.id !== block) {
+        await hold(action, stock.mainHand.id, { allowConsumed: true });
+      }
+    }
+    if (!placed?.placed) return reach;
+  } else {
+    const moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
+    if (!moved?.arrived) return reach;
+  }
+  reach = await askReach(action, args);
+  return reach;
+}
+
+export async function retryTargetedAction(action, name, args, first) {
+  if (!DIRECT.has(name) || !needsClearance(first)) return first;
+  const target = { ...args, operation: DIRECT.get(name) };
+  const reach = await findClearTarget(action, target, { allowPillar: name !== 'place_block' });
+  return reach?.ok ? action(name, args) : first;
+}
+
+export async function fireAtTarget(action, target, item, options = {}) {
+  if (!await hold(action, item)) return null;
+  const ticks = options.ticks ?? PROJECTILE_DRAW.get(item) ?? 0;
+  const shot = { ...target, highArc: options.highArc };
+  const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
+  if (!reach?.ok) return reach;
+  let aim = reach.aim;
+  if (reach.status === 'unchecked' && item === 'minecraft:bow') {
+    // Unchecked: aim with our own arrow ballistics, as the harness did before the bridge could.
+    const point = Number.isFinite(target.x) ? [target.x, target.y, target.z] : options.fallbackPoint;
+    if (!point) return null;
+    const player = await action('observe');
+    aim = player?.position && bowAim(player, point, options.highArc ? 'high' : 'low');
+    if (!aim) return null;
+  }
+  if (aim) await action('look', aim);
+  // An older bridge's use_item knows no target, so the unchecked shot goes where we look.
+  const release = reach.status === 'unchecked' ? { ticks } : { ...shot, ticks };
+  const result = await action('use_item', release);
+  if (result?.status !== 'uncharged') return result;
+  if (!(await action('use_item', { ticks: 30 }))?.completed) return result;
+  return action('use_item', release);
+}
