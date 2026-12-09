@@ -482,7 +482,7 @@ export async function fightEndDragon(action, report, progress = {},
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    if (await moveAwayFromEndCamp(action, player, campShelter)) continue;
+    if (await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
     const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
     let sheltered = player.inWater && usedRefuge;
     if (player.gameTime < refugeUntil && !sheltered && await enterEndermanRefuge(action, player)) {

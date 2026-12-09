@@ -127,6 +127,27 @@ test('a fighter moves away from Mushroom’s shelter on observed dry footing', a
   assert.equal(await moveAwayFromEndCamp(() => assert.fail('Already clear of camp'), far, camp), false);
 });
 
+test('an End camp detour keeps the fighter out of the cloud just escaped', async () => {
+  const { moveAwayFromEndCamp, withinDragonBreath } = await import('./expedition-end-crystals.mjs');
+  const player = { onGround: true, position: { x: 11.67195, y: 61, z: 1.53108 } };
+  const camp = [20, 61, 3];
+  const cloud = { pos: [6.54, 61, 1.51], radius: 3.2266665 };
+  const cells = [];
+  for (let x = 0; x <= 22; x++) {
+    for (let z = -10; z <= 12; z++) cells.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+  }
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      assert.equal(withinDragonBreath(cloud, [x + 0.5, y, z + 0.5]), false);
+      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await moveAwayFromEndCamp(action, player, camp, [cloud]), true);
+});
+
 test('a fighter landing in water beside camp swims away before fighting', async () => {
   const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
   const camp = [20, 62, 3];
