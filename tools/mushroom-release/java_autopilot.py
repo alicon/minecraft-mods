@@ -17,7 +17,7 @@ from threading import Event
 import release
 from fixture_runner import FixtureDrainError, run_builder
 from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
-from main_qualification import MAC_STOP, application_paused, qualify_main
+from main_qualification import MAC_STOP, REVISION, application_paused, qualify_main
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
@@ -382,6 +382,47 @@ def follow_live_pin(home):
     return True
 
 
+def follow_linux_scorer(home):
+    """Keep the shared Linux scoring code on the verified Linux production revision."""
+    if application_paused(home):
+        return
+    queue = home / 'releases'
+    pin = release.load(queue / 'production-linux-java.json', {})
+    revision = pin.get('revision', '')
+    if not REVISION.fullmatch(revision) or (pin.get('native') or {}).get('verified') is not True:
+        return
+    fleet = release.load(release.pool_config(home), {})
+    if fleet.get('fleet_campaign_rollout', {}).get('linux', {}).get('exact_revision') != revision:
+        return
+    receipt = queue / 'linux-scorer.json'
+    if release.load(receipt, {}).get('revision') == revision:
+        return
+    source = release.git('show', f'{revision}:tools/mushroom-bench/results.py', timeout=15)
+    worker = LinuxBenchmark(fleet['linux_benchmark'])
+    target = worker.runner.with_name('results.py')
+    installer = """import hashlib, os, pathlib, sys, tempfile
+target = pathlib.Path(sys.argv[1])
+source = sys.stdin.buffer.read()
+compile(source, str(target), 'exec')
+if target.read_bytes() != source:
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as pending:
+        staged = pathlib.Path(pending.name)
+        try:
+            os.fchmod(pending.fileno(), target.stat().st_mode & 0o777)
+            pending.write(source)
+            pending.flush()
+            os.fsync(pending.fileno())
+            staged.replace(target)
+        finally:
+            staged.unlink(missing_ok=True)
+print(hashlib.sha256(target.read_bytes()).hexdigest())
+"""
+    actual = worker.command('/usr/bin/python3', '-B', '-c', installer, target, payload=source, timeout=20).decode().strip()
+    if actual != hashlib.sha256(source).hexdigest():
+        raise RuntimeError('The Linux scorer did not match the live Git source')
+    release.save(receipt, {'revision': revision, 'sha256': actual})
+
+
 def register_and_promote(home, candidate, proof):
     register(home, candidate, proof)
     with release.lock(home / 'releases/java-promote.lock'):
@@ -406,6 +447,7 @@ def main():
         try:
             with release.lock(queue / 'java-main.lock'):
                 qualify_main(args.qa_home, register_and_promote)
+                follow_linux_scorer(args.qa_home)
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')
