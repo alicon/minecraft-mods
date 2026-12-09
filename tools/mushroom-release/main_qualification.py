@@ -1,4 +1,4 @@
-"""Qualify the current main snapshot on the existing Java release queue."""
+"""Qualify recent first-parent main revisions on the existing Java release queue."""
 
 import argparse
 from contextlib import closing, contextmanager, suppress
@@ -18,6 +18,7 @@ REPOSITORY = 'alicon/minecraft-mods'
 ISSUE = '#564'
 REVISION = re.compile(r'[0-9a-f]{40}')
 RETRY_DELAY = 300
+MAIN_WINDOW = 8
 CHECKS = {'build (1.21.11, build)': 'build', 'harness': 'harness'}
 SMOKE_PATHS = {
     'expedition-eye-route.mjs': 'locate-stronghold',
@@ -42,24 +43,55 @@ def main_tip():
     return tip
 
 
-def source_checks(home, revision, directory):
+def workflow_request(home, *arguments):
     gh = shutil.which('gh') or home / 'hourly-review/gh'
+    result = subprocess.check_output([str(gh), 'run', *arguments, '--repo', REPOSITORY],
+                                     stdin=subprocess.DEVNULL, text=True, timeout=30)
+    return json.loads(result)
 
-    def request(*arguments):
-        result = subprocess.check_output([str(gh), 'run', *arguments, '--repo', REPOSITORY],
-                                         stdin=subprocess.DEVNULL, text=True, timeout=30)
-        return json.loads(result)
 
-    runs = request('list', '--branch', 'main', '--commit', revision, '--event', 'push',
-                   '--workflow', 'build.yml', '--limit', '10', '--json', 'databaseId,headSha')
-    if not runs or runs[0]['headSha'] != revision:
+def advancing(base, revision):
+    if not base or not REVISION.fullmatch(base) or base == revision:
+        return False
+    result = subprocess.run(['git', '-C', str(release.REPO), 'merge-base', '--is-ancestor', base, revision],
+                            check=False)
+    return result.returncode == 0
+
+
+def qualified_source(home, queue, pins, revision=None):
+    tip = revision or main_tip()
+    if not any(advancing(base, tip) for base in pins):
         return None
-    run = request('view', str(runs[0]['databaseId']), '--json', 'headSha,jobs')
-    if run['headSha'] != revision:
-        raise ValueError('The release checks belong to a different commit')
-    jobs = {job['name']: job for job in run['jobs']}
-    if any(jobs.get(name, {}).get('conclusion') != 'success' for name in CHECKS):
-        return None
+    history = [tip] if revision else release.git(
+        'rev-list', '--first-parent', f'--max-count={MAIN_WINDOW}', tip, text=True).splitlines()
+    commit_filter = ['--commit', revision] if revision else []
+    runs = workflow_request(home, 'list', '--branch', 'main', '--event', 'push', '--workflow', 'build.yml',
+                            *commit_filter, '--limit', str(MAIN_WINDOW), '--json', 'databaseId,headSha')
+    latest = {}
+    for run in runs:  # gh returns newest first, including runs whose rerun is still pending.
+        latest.setdefault(run['headSha'], run['databaseId'])
+    for sha in history:
+        if sha != tip and not any(advancing(base, sha) for base in pins):
+            break  # No earlier first parent can advance either host.
+        if sha not in latest:
+            continue
+        run = workflow_request(home, 'view', str(latest[sha]), '--json', 'headSha,status,attempt,jobs')
+        if run['headSha'] != sha:
+            raise ValueError('The release checks belong to a different commit')
+        jobs = {job['name']: job for job in run['jobs']}
+        conclusions = [jobs.get(name, {}).get('conclusion') for name in CHECKS]
+        if all(result == 'success' for result in conclusions):
+            directory = queue / 'main-qualification' / sha
+            # Reruns must not overwrite evidence already registered for the other host.
+            attempt = directory / f"ci-{latest[sha]}-{run['attempt']}"
+            return sha, directory, record_source_checks(sha, attempt, jobs)
+        if sha == tip and (run['status'] == 'completed' or any(
+                result and result != 'success' for result in conclusions)):
+            break  # Only a pending tip permits fallback.
+    return None
+
+
+def record_source_checks(revision, directory, jobs):
     records = {}
     for name, kind in CHECKS.items():
         job = jobs[name]
@@ -169,32 +201,23 @@ def qualify_main(home, register, *, revision=None):
     clear_interrupted_hold(home)
     if application_paused(home):
         return
-    revision = revision or main_tip()
     # Linux first: the Mac smoke may wait a whole deep-dive trial for its seat.
     lanes = ('linux', 'mac')
-    production = {lane: release.load(queue / f'production-{lane}-java.json', {}) for lane in lanes}
-    if all(production[lane].get('revision') == revision for lane in lanes):
+    pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in lanes}
+    selected = qualified_source(home, queue, pins, revision)
+    if not selected:
         return
-    directory = queue / 'main-qualification' / revision
-    directory.mkdir(parents=True, exist_ok=True)
-    checks = source_checks(home, revision, directory)
-    if not checks:
-        return
+    revision, directory, checks = selected
     for lane in lanes:
         if application_paused(home):
             return
-        base = production[lane].get('revision', '')
-        if not REVISION.fullmatch(base) or base == revision:
+        base = release.load(queue / f'production-{lane}-java.json', {}).get('revision', '')
+        if not advancing(base, revision):
             continue
         candidate_id = f'{lane}-java-{revision}'
         work = queue / candidate_id
         candidate = release.load(work / 'release.json', {})
         if (work / 'qualification.json').is_file() or candidate.get('status') in {'live', 'blocked', 'canceled'}:
-            continue
-        if subprocess.run(['git', '-C', str(release.REPO), 'merge-base', '--is-ancestor', base, revision],
-                          check=False).returncode != 0:
-            release.save(directory / f'{lane}.json', {'state': 'blocked', 'reason': 'Main must contain the current pin',
-                                                      'base': base, 'revision': revision})
             continue
         status_path = directory / f'{lane}.json'
         state = release.load(status_path, {})
