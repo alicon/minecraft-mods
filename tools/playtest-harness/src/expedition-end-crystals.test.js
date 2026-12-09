@@ -132,6 +132,34 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('a dragon breath retreat considers the larger cloud beyond the first one', async () => {
+  const { dragonBreathThreat, retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, onGround: true, position: { x: 62.35, y: 59, z: 22.21 } };
+  const nearby = { pos: [64.98, 58, 23.5], radius: 3.33, distance: 2.91 };
+  const larger = { pos: [54.52, 61, 23.54], radius: 6.19, distance: 8.1 };
+  const cells = [];
+  for (let x = 51; x <= 73; x++) {
+    for (let z = 11; z <= 33; z++) cells.push({ x, y: 58, z, b: 'minecraft:end_stone' });
+  }
+  let waypoint;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [nearby, larger] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      waypoint = args.pos;
+      return { arrived: false };
+    }
+    assert.fail(name);
+  };
+  const danger = await dragonBreathThreat(action, undefined, player.position);
+  assert.deepEqual(danger, [nearby, larger]);
+  await retreatFromDragonThreat(action, player, danger);
+  assert.ok(waypoint && waypoint[2] < 22, 'the escape must step sideways out of both clouds');
+  assert.ok(Math.hypot(waypoint[0] + 0.5 - larger.pos[0], waypoint[2] + 0.5 - larger.pos[2]) > larger.radius + 1.25,
+    'the escape must keep clear of the larger cloud');
+});
+
 test('an Enderman hit interrupts crystal work until the player is protected by water', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 3, count: 1 };
