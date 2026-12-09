@@ -35,6 +35,7 @@ class RestartService(unittest.TestCase):
             trial = qa / 'bench/runs/rev/rung/seed/stamp/expedition-survival.realpath'
             trial.mkdir(parents=True)
             (trial / 'status').write_text('failed')
+            (trial / 'contact-sheet.png').touch()
             remote = root / 'remote'
             repo = root / 'repo'
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(remote)], check=True)
@@ -54,6 +55,8 @@ esac
 """)
             codex = root / 'codex'
             codex.write_text("""#!/bin/sh
+case "$(cat)" in *expedition-survival.realpath*) ;; *) exit 22 ;; esac
+case "$*" in *"-i "*"contact-sheet.png -- -") ;; *) exit 23 ;; esac
 echo ran >> "$STUB/invocations"
 while test ! -e "$STUB/continue"; do sleep .1; done
 while test "$1" != "-o"; do shift; done
