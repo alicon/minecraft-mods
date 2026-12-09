@@ -405,7 +405,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       if (spawner && (await breakVisible(action, [spawner.x, spawner.y, spawner.z]))?.broken) {
         await report('disabled_spawner', { position: [spawner.x, spawner.y, spawner.z] });
       }
-      await withCompanion(action, OVERWORLD, uuid);
+      await withCompanion(action, OVERWORLD, uuid, { maxDistance: 16 });
       if (!await settleOnDryStep(action, landing, setTimeout, true, 8, strongholdFeet)) continue;
       await report('portal_room', { center: ring.center, from: landing });
       return ring;

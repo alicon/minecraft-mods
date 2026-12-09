@@ -1052,21 +1052,21 @@ async function waitFor(action, predicate, description) {
   throw typeof description === 'function' ? await description() : new Error(description);
 }
 
-export function withCompanion(action, dimension, uuid) {
+export function withCompanion(action, dimension, uuid, { maxDistance = 24 } = {}) {
   let fetchedFarDog = false;
   return withScentTargets([], () => waitFor(action, async player => {
     if (player.dimension !== dimension) return false;
     const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 64 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (!dog) return false;
-    if (!(dog.distance > 24) || !dog.pos) return true;
+    if (!(dog.distance > maxDistance) || !dog.pos) return true;
     // He ran off or lagged far behind: a player walks back to their dog instead of waiting, minding lava and
     // drops on the way (a raw walk once crossed a portal-room lava pool), so use the careful regroup route.
     if (dimension === 'minecraft:overworld' && !fetchedFarDog) {
       fetchedFarDog = true;
       try {
         await regroupExpeditionCompanion(action, uuid, dog.pos);
-        return true;
+        return false;
       } catch {
         return false;
       }
