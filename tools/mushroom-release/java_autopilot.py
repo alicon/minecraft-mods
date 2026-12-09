@@ -28,6 +28,7 @@ from fixtures import add_practice_fixtures, practice_cases, unpack
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark, launch_budget
 from linux_worker import collect_linux_trial, launch_linux_trial
+from mac_retention import make_room_for_mac_trial
 from worker import mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
 
@@ -137,7 +138,9 @@ def fixture_seat(home, *, priority):
                 return
         seat = leases.enter_context((pool / 'bench-mac-0.lock').open('a'))
         deadline = monotonic() + (CURRENT_FIXTURE_SEAT_WAIT_SECONDS if priority else 0)
-        while not (home / MAC_STOP).exists() and mac_trial_disk_has_room(home):
+        while not (home / MAC_STOP).exists():
+            if not mac_trial_disk_has_room(home) and not (priority and make_room_for_mac_trial(home)):
+                break
             try:
                 fcntl.flock(seat, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
