@@ -189,7 +189,7 @@ def publish_result(github, case, batch, author):
         pin = batch['pin']
         lines = [f'{marker}\nCodex for {author} measured {case["slug"]} on {case["anchor"]["rung"]}.',
                  f'Baseline {case["anchor"]["revision"]} had **{old}/{SAMPLE}** occurrences. '
-                 f'Live {pin["revision"]} after #{pin["pr"]} had **{new}/{SAMPLE}**. '
+                 f'Qualified Mac build {pin["revision"]} after #{pin["pr"]} had **{new}/{SAMPLE}**. '
                  f'Mac native pin smoke {pin["native_run"]}.',
                  'The observed rate fell.' if state == 'closed' else 'The observed rate held or rose. Recheck the rule and the remaining frame evidence.']
         if case.get('baseline_after_merge'):
@@ -200,6 +200,34 @@ def publish_result(github, case, batch, author):
     if github.call(f'{API}/issues/{issue}')['state'] != state:
         github.call(f'{API}/issues/{issue}', {'state': state, 'state_reason': 'completed' if state == 'closed' else 'reopened'}, 'PATCH')
     return state
+
+
+def collect_after(home, path, case, pin, previous_finish, now):
+    def collection_key(verified):
+        lower = max(verified['at'], previous_finish)
+        return hashlib.sha256(f'{path.stem}|{verified["revision"]}|{verified["fix"]}|{lower}'.encode()).hexdigest()[:24]
+
+    collections = case.setdefault('collecting', {})
+    current = collection_key(pin)
+    collections.setdefault(current, {'pin': pin, 'trials': []})
+    best = current
+    # A newer ship can land before the first replay of an already qualified build finishes.
+    # Keep each build's trials together and use the collection furthest along.
+    for identity, collection in collections.items():
+        verified = collection['pin']
+        if verified['fix'] != pin['fix'] or identity != collection_key(verified):
+            continue
+        selected = {row['seed']: row for row in collection['trials']}
+        if len(selected) < SAMPLE:
+            lower = max(verified['at'], previous_finish)
+            for row in cohort(home, case['anchor'], verified['revision'], lower=lower, upper=now):
+                selected.setdefault(row['seed'], row)
+                if len(selected) == SAMPLE:
+                    break
+        collection['trials'] = list(selected.values())
+        if len(selected) > len(collections[best]['trials']):
+            best = identity
+    return best, collections[best]
 
 
 def advance(github, home, path, case, author, now):
@@ -256,22 +284,14 @@ def advance(github, home, path, case, author, now):
             case['status'] = ('inconclusive frame evidence' if previous.get('disposition') == 'inconclusive'
                               else 'measured; surveillance due after 24 hours')
             return
-        lower = max(pin['at'], previous.get('finished', 0))
-        identity = hashlib.sha256(f'{path.stem}|{pin["revision"]}|{pin["fix"]}|{lower}'.encode()).hexdigest()[:24]
-        collections = case.setdefault('collecting', {})
-        collection = collections.setdefault(identity, {'pin': pin, 'trials': []})
-        selected = {row['seed']: row for row in collection['trials']}
-        for row in cohort(home, anchor, pin['revision'], lower=lower, upper=now):
-            if len(selected) == SAMPLE:
-                break
-            selected.setdefault(row['seed'], row)
-        trials = collection['trials'] = list(selected.values())
+        identity, collection = collect_after(home, path, case, pin, previous.get('finished', 0), now)
+        trials = collection['trials']
         case['available_live_opportunities'] = len(trials)
         if len(trials) < SAMPLE:
             case['request']['trials'].extend(row['trial'] for row in trials)
             collection['after'] = outcomes(home, request, trials, collection.get('after', ()))
             return
-        batch = {'id': identity, **collections.pop(identity)}
+        batch = {'id': identity, **case['collecting'].pop(identity)}
         batches.append(batch)
     case['request']['trials'].extend(row['trial'] for row in batch['trials'])
     batch['before'] = case['baseline_reviews']

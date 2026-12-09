@@ -14,6 +14,7 @@ from visual_review import REVIEW_PROTOCOL, measurement_claim, measurement_refere
 BASE = 'a' * 40
 LIVE = 'b' * 40
 FIX = 'c' * 40
+NEWER = 'f' * 40
 FRAME = '95-deep-0001.png'
 SLUG = 'example-class'
 
@@ -48,7 +49,7 @@ class GitHub:
                 'repository_url': 'https://api.github.com' + API, 'pull_request': {}, 'number': 43}}}] if self.fix else []
         if route == 'pulls/43':
             return self.fix
-        if route == f'compare/{FIX}...{LIVE}':
+        if route in (f'compare/{FIX}...{LIVE}', f'compare/{FIX}...{NEWER}'):
             return {'status': self.compare}
         if route == 'issues/42/comments':
             if body:
@@ -106,12 +107,12 @@ class OutcomesTest(unittest.TestCase):
         self.save(folder / 'measurement.json', {'class': SLUG, 'outcome': result,
                                                  'evidence_frames': [FRAME] if result != 'unclear' else []})
 
-    def pin(self):
+    def pin(self, revision=LIVE, at='1970-01-01T00:06:40Z'):
         self.github.fix = {'number': 43, 'merged_at': '1970-01-01T00:05:00Z', 'merge_commit_sha': FIX,
                            'base': {'ref': 'main'}, 'body': f'Refs #42\n\n<!-- mushroom-visual-fix:{SLUG} -->'}
-        live = {'enabled': True, 'exact_revision': LIVE}
+        live = {'enabled': True, 'exact_revision': revision}
         self.save(self.home / 'releases/production-mac-java.json',
-                  {'revision': LIVE, 'at': '1970-01-01T00:06:40Z', 'pin': live,
+                  {'revision': revision, 'at': at, 'pin': live,
                    'native': {'verified': True, 'run': 'smoke-123'}})
         self.save(self.home / 'dads-beast/pool-config.json', {'fleet_campaign_rollout': {'mac': live}})
 
@@ -193,6 +194,27 @@ class OutcomesTest(unittest.TestCase):
         case = self.check(500)
         self.assertEqual([row['trial'] for row in case['baseline']], list(map(str, (baseline, second, first))))
         self.assertEqual(case['baseline_after_merge'], 2)
+
+    def test_exact_after_replays_can_finish_after_the_live_pin_advances(self):
+        before = [self.trial(BASE, n, 100 + n) for n in range(3)]
+        self.check(200, self.incident(before))
+        self.pin()
+        self.assertEqual(self.check(500)['available_live_opportunities'], 0)
+
+        self.pin(NEWER, '1970-01-01T00:10:00Z')
+        first = self.trial(LIVE, 3, 650)
+        newer = self.trial(NEWER, 4, 660)
+        collecting = self.check(800)
+        self.assertEqual(collecting['verified_pin']['revision'], NEWER)
+        self.assertEqual(collecting['available_live_opportunities'], 1)
+        self.assertEqual(collecting['batches'], [])
+
+        remaining = [self.trial(LIVE, 5, 900), self.trial(LIVE, 6, 910)]
+        case = self.check(1100)
+        batch = case['batches'][0]
+        self.assertEqual(batch['pin']['revision'], LIVE)
+        self.assertEqual([row['trial'] for row in batch['trials']], list(map(str, [first, *remaining])))
+        self.assertNotIn(str(newer), case['request']['trials'])
 
     def test_reopens_inconclusive_legacy_cohort_once_and_keeps_its_proof(self):
         baseline = [self.trial(BASE, n, 100 + n) for n in range(3)]
