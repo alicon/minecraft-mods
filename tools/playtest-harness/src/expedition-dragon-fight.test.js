@@ -365,10 +365,11 @@ test('a dragon launch keeps checking until a water landing is in reach', async (
         if (observations === 1) return state;
         if (observations < 60) return { ...state, onGround: false,
           position: { ...state.position, y: observations < 10 ? 154 : 100 } };
-        if (observations === 60) return { ...state, onGround: false,
+        if (observations === 60) return { ...state, onGround: false, mainHand: bucket,
           crosshair: { type: 'block', block: 'minecraft:end_stone', face: 'up' } };
         return { ...state, inWater: poured, health: poured ? 20 : 0 };
       }
+      case 'set_reflexes': return {};
       case 'look': assert.equal(args.pitch, 90); return {};
       case 'get_inventory': return { slots: [sword, bucket] };
       case 'select_slot': assert.equal(args.slot, bucket.slot); return { mainHand: bucket };
