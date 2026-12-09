@@ -25,6 +25,20 @@ async function current(path, now) {
 }
 
 /**
+ * A player finishes the bite before reaching for another item. The watcher can hand back mid-use (a 32-tick eat), and
+ * the bridge keeps holding use on whatever is in hand, so the controller waits for the held use to end before it acts
+ * (5gnMeW: the wheel timed out with useTicksLeft 19 on cooked beef, the refuge swapped a water bucket into that hand,
+ * the held use poured it on the end stone, and hold() asserted water_bucket against an empty bucket).
+ */
+export async function letHeldUseFinish(observe, { wait = sleep, maxPolls = 40 } = {}) {
+  for (let poll = 0; poll < maxPolls; poll++) {
+    if (!((await observe())?.agent?.useTicksLeft > 0)) return poll;
+    await wait(50);
+  }
+  return maxPolls;
+}
+
+/**
  * The rules are muscle memory; the live watcher (tools/mushroom-watcher) is the prefrontal cortex. Whenever it
  * asks for the wheel, the controller yields between actions until handback, a stale heartbeat, or the time limit. The watcher drives with the same bridge tools as the controller, with no restrictions.
  */

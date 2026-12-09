@@ -6,7 +6,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
-import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
+import { letHeldUseFinish, shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -604,7 +604,7 @@ let diggingOut = false;
 const perchedOn = new Map();
 const longSwing = new Set();
 async function sendPlayerAction(name, args = {}) {
-  if (!recoveringWalk) await yieldToWatcher();
+  if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
   // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
   // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
   // Back off first; the caller sees an unfinished step and replans.
