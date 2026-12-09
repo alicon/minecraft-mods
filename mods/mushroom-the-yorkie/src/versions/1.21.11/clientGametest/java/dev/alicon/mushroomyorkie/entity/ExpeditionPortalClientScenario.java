@@ -125,7 +125,7 @@ final class ExpeditionPortalClientScenario {
 						throw new AssertionError("Expected the portal goal and the same living equipped Mushroom");
 					}
 				});
-				context.takeScreenshot("expedition-survival-" + start.id);
+				ExpeditionClientLifecycle.captureGoal(context, cross ? Level.NETHER : Level.OVERWORLD, start.id);
 				System.out.println("Expedition native prepared Nether portal passed: " + start.id);
 				return;
 			}
@@ -303,7 +303,7 @@ final class ExpeditionPortalClientScenario {
 								fixture.dogId(), owner.getInventory().countItem(Items.BLAZE_POWDER));
 						}
 				});
-				context.takeScreenshot("expedition-survival-nether-return");
+				ExpeditionClientLifecycle.captureGoal(context, Level.OVERWORLD, "nether-return");
 				if (prebuilt) {
 					System.out.printf("Expedition ladder prebuilt portal round trip passed: dog=%s owner=%s%n", fixture.dogId(), ownerId);
 				}
