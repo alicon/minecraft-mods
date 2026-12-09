@@ -1,16 +1,10 @@
 # Mushroom tight loop
 
-The fix loop that worked by hand on 2026-12-08, made into a service: every finished trial gets a contact sheet and
-trace stats, and each failure or plainly slow pass goes to a headless Claude worker. The worker reads the trial like a
-person would, fixes what a player would plainly do differently with one general rule, runs the harness tests, opens a
-PR and merges it when CI is green. Release promotion then puts main live.
+The launchd service reviews finished trials. Failures, slow passes and stuck runs get a durable claim and a headless Codex worker. The worker reads the contact sheet and trial logs. By default it can fix the controller in its own worktree and submit a PR. The service publishes the worker’s disposition on #553.
 
-- Strategy: the Mushroom QA menu (Strategy, or Settings > Strategy) writes `MushroomQA/strategy.json`.
-  `tight-loop-one` runs one worker at a time, `tight-loop-fleet` runs several in parallel (one per rung), `off` only
-  records and reviews.
-- Install or update: `tools/mushroom-tight-loop/install.sh` (launchd `com.alicon.mushroom-tight-loop`, KeepAlive,
-  survives reboots).
-- State: `~/Library/Application Support/MushroomQA/tight-loop/` holds `ledger.jsonl` (every trial and worker result),
-  `heartbeat.json`, `sheets/` and `workers/*.log`. Create `tight-loop/PAUSE` to stop new workers.
-- Workers use a private clone at `~/Documents/Codex/tight-loop/repo` with one worktree per slot.
-- Tests: `python3 -m unittest test_tight_loop` in this folder.
+- Install or update with `tools/mushroom-tight-loop/install.sh`.
+- The Mushroom QA menu writes `MushroomQA/strategy.json`. Choose `tight-loop-one` for one concurrent review, `tight-loop-fleet` for parallel rungs, or `off` to keep recording without launching workers.
+- Under `~/Library/Application Support/MushroomQA/tight-loop/`, create `PAUSE` to suspend dispatch. Create `REVIEW_ONLY` to give newly claimed trials a read-only Codex review and publish the next action for #553. Each claim retains its original mode through retries.
+- Inspect `claims/<claim>.json` for the trial, disposition and public URL, and `workers/<claim>/worker.log` for worker errors. Provider failures retry with backoff up to an hour. Existing worker leases survive service restarts. Before publishing, the service checks #553 for its stable claim marker under the authenticated account.
+- On upgrade, unfinished entries in the original ledger are imported once. Previous worker logs and worktrees remain available. The six-hour pending queue expiry still applies.
+- Run `python3 -m unittest discover` in this folder to include the service interruption test. For a disposable installation, set `TIGHT_LOOP_HOME`, `TIGHT_LOOP_REPO`, `TIGHT_LOOP_WORKTREES`, `TIGHT_LOOP_GH` and `TIGHT_LOOP_CODEX`. The `tick` command runs one normal service cycle and `once` scans without dispatch.

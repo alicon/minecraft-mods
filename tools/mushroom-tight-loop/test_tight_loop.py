@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import tight_loop as tl
@@ -42,6 +43,21 @@ class ScheduleTest(unittest.TestCase):
         item, rest = tl.pick_next([dict(rung='a', queued=0, id='old')], set(), now=7 * 3600)
         self.assertIsNone(item)
         self.assertEqual(rest, [])
+
+
+class RestartTest(unittest.TestCase):
+    def test_discovery_survives_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = root / 'runs'
+            trial = runs / 'rev/rung/seed/stamp/expedition-survival.sample'
+            trial.mkdir(parents=True)
+            (trial / 'status').write_text('failed')
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+                loop = tl.Loop()
+                with patch.object(loop, 'review', return_value=FAILED_LINE):
+                    loop.scan()
+                self.assertEqual([item['id'] for item in tl.Loop().queue], ['sample'])
 
 
 class StrategyTest(unittest.TestCase):
