@@ -15,7 +15,7 @@ for (const [name, args, statuses] of [
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bedrock-rejoin-test-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const mock = path.join(dir, 'client');
-    fs.writeFileSync(mock, `#!${process.execPath}
+    fs.writeFileSync(mock, `#!/usr/bin/env node
 const fs = require('node:fs');
 const state = __filename + '.visited';
 const receipt = {world: 'fixture', protocol: 2259, route: 'loopback NetherNet'};
@@ -25,7 +25,13 @@ console.log(JSON.stringify(receipt));
 `, { mode: 0o700 });
     const run = spawnSync(process.execPath, [path.join(__dirname, 'cli.js'), '--scenario', 'bedrock-rejoin',
       '--artifacts-dir', dir, ...args], {
-      env: { ...process.env, BEDROCK_VISIT_BIN: mock, BEDROCK_TEST_REALM_ID: '', BEDROCK_BDS_PORT: '' },
+      env: {
+        ...process.env,
+        PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
+        BEDROCK_VISIT_BIN: mock,
+        BEDROCK_TEST_REALM_ID: '',
+        BEDROCK_BDS_PORT: ''
+      },
       encoding: 'utf8'
     });
     assert.equal(run.status, 1, run.stderr);
