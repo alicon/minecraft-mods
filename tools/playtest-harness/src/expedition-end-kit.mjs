@@ -6,6 +6,7 @@ import { openExpeditionTable } from './expedition-gear.mjs';
 import { refillEndBucket } from './expedition-dragon-fight.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { cookExpeditionFood } from './expedition-furnace.mjs';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const ARROW = 'minecraft:arrow';
 const BOW = 'minecraft:bow';
@@ -151,7 +152,12 @@ async function forageCombatKit(action, uuid, config, report) {
   throw new Error('Could not earn the bow materials, arrow supplies, and rations for the expedition');
 }
 
-export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false } = {}) {
+export function fillExpeditionBuckets(action, wanted, options) {
+  // Water has no scent target. Stay on the water search until bucket work ends.
+  return withScentTargets([], () => fillBuckets(action, wanted, options));
+}
+
+async function fillBuckets(action, wanted, { nearbyOnly = false } = {}) {
   const visited = [];
   const rejected = new Set();
   const tried = new Set();

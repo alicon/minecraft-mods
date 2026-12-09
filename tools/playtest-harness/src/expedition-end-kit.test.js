@@ -181,12 +181,13 @@ test('End preparation crafts a missing bucket from iron and fills it', async () 
 
 test('overworld departure can fill one reachable source without turning it into a new scouting trip', async () => {
   const { fillExpeditionBuckets } = await import('./expedition-end-kit.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   for (const source of [[2, 63, 0], [5, 63, 0]]) {
     const inventory = { selectedSlot: 1, slots: [stack('bucket', 1, 2)] };
     const action = async (name, args) => {
       switch (name) {
-        case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
-          health: 20, position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
+        case 'observe': return followScent({ inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+          health: 20, position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 }, 'scout');
         case 'scan_blocks':
           assert.equal(args.radius, 6);
           assert.equal(args.waterSourcesOnly, true);
@@ -204,6 +205,8 @@ test('overworld departure can fill one reachable source without turning it into 
         default: assert.fail(`Unexpected scouting action ${name}`);
       }
     };
+    const followScent = createScentFollower({ action, now: () => 1,
+      readNotice: () => ({ at: 1, target: 'structure.mushroom_yorkie.mineshaft' }) });
     assert.equal(await fillExpeditionBuckets(action, 1, { nearbyOnly: true }), source[0] === 2);
     assert.equal(inventory.slots[0].id, source[0] === 2 ? 'minecraft:water_bucket' : 'minecraft:bucket');
   }
