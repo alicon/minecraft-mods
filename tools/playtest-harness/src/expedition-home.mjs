@@ -3197,7 +3197,24 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     throw error;
   });
   const outcome = await approach();
-  if (![RAW_IRON, COBBLESTONE].includes(item.item.id) || outcome?.arrived) return;
+  if (![RAW_IRON, COBBLESTONE].includes(item.item.id)) return;
+  if (outcome?.arrived) {
+    // The entity walker can stop at the lip above a drop that is just below its feet.
+    if (Math.floor(outcome.position?.[1]) !== Math.floor(item.pos?.[1]) + 1) return;
+    const player = await action('observe');
+    if (!safeCompanionWait(player)) return;
+    const view = await action('get_entities', { type: 'item', radius: 3 });
+    const drop = view?.entities?.find(entity => entity.id === item.id);
+    if (!drop?.pos) return;
+    const landing = drop.pos.map(Math.floor);
+    const here = feet(player);
+    if (here[1] !== landing[1] + 1 || Math.abs(here[0] - landing[0]) + Math.abs(here[2] - landing[2]) > 1) return;
+    const ground = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+    if (ground?.cells && !ground.stats?.unloadedChunks && quarryLandingIsClear(ground.cells, landing)) {
+      await reachQuarryLanding(action, landing);
+    }
+    return;
+  }
   const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
   if (!block) return;
   const player = await action('observe');
