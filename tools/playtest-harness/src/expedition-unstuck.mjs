@@ -10,12 +10,3 @@ export function canHopToward(result) {
   const reason = String(result?.reason ?? '');
   return !result?.arrived && HOPPABLE.test(reason) && !HAZARD.test(reason);
 }
-
-export function headingTo(from, to) {
-  return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-}
-
-/** One forward jump toward `target` ({x, z}); returns the move result. */
-export function hopToward(action, from, target, ticks = 12) {
-  return action('move', { yaw: headingTo(from, target), forward: true, jump: true, ticks });
-}

@@ -48,13 +48,12 @@ const productionControl = sharedControl
   && Object.entries(sharedControl.params).every(([key, value]) => production[key] === value)
   ? sharedControl : null;
 const practiceKnobs = {
-  walk: ['preTurn', 'waypointSpacing', 'sprint', 'unstuck'],
+  walk: ['preTurn', 'waypointSpacing', 'sprint', 'pathfinder'],
   'reach-log': ['logRoute', 'approachTicks'],
   survive: ['retreatAt', 'warningDistance', 'eatAt', 'eatSafeRadius', 'survivalPolicy'],
 };
 const practiceSpace = Object.fromEntries((practiceKnobs[drill] ?? Object.keys(space)).map(key =>
   [key, { ...space[key], structural: space[key].type === 'enum' }]));
-if (drill === 'walk') practiceSpace.unstuck.values = ['none', 'jump', 'detour', 'step_or_dig'];
 const strategyAxis = approachAxis(practiceSpace);
 const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);

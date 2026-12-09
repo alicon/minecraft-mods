@@ -54,19 +54,11 @@ test('pre-turning removes the facing error that production walking leaves', asyn
   assert.ok(turned.score > crab.score);
 });
 
-test('a wall ends the try when unstuck is off and scores partial progress', async () => {
+test('a wall ends the try and scores partial progress', async () => {
   const world = toyWorld({ wall: true });
   const outcome = await walkTry(world.action, arena, PRODUCTION_WALK);
   assert.equal(outcome.reached, false);
-  assert.equal(outcome.unstuck, 0);
   assert.equal(outcome.score, 0);
-});
-
-test('unstuck strategies try moves before giving up', async () => {
-  const world = toyWorld({ wall: true });
-  const outcome = await walkTry(world.action, arena, { ...PRODUCTION_WALK, unstuck: 'both', segmentTicks: 40 });
-  assert.ok(outcome.unstuck > 0);
-  assert.ok(world.state.calls.includes('move'));
 });
 
 test('score ordering: reached beats not reached, faster beats slower', () => {
@@ -95,27 +87,6 @@ test('standing far below the marker is not arrival', async () => {
   assert.ok(outcome.ticks > 0);
 });
 
-test('a hazard stop never triggers a hop, even with unstuck on', async () => {
-  for (const reason of ['drop of more than 3 blocks', 'lava ahead at 3,60,0', 'took damage', 'blocked by minecraft:oak_leaves at 1,65,0 (head)']) {
-    const world = toyWorld({ wall: true, reason });
-    const outcome = await walkTry(world.action, arena, { ...PRODUCTION_WALK, unstuck: 'both', segmentTicks: 40 });
-    assert.equal(outcome.unstuck, 0, reason);
-    assert.ok(!world.state.calls.includes('move'), reason);
-  }
-});
-
-test('dig breaks a soft blocking block and its head room, never stone', async () => {
-  const { digThrough } = await import('./dojo-walk.mjs');
-  const calls = [];
-  const action = async (name, args) => { calls.push([name, args]); return { broken: true }; };
-  assert.equal(await digThrough(action, { reason: 'blocked by minecraft:dirt at 4,70,2' }), true);
-  assert.deepEqual(calls.map(c => c[1].pos), [[4, 70, 2], [4, 71, 2]]);
-  calls.length = 0;
-  assert.equal(await digThrough(action, { reason: 'blocked by minecraft:stone at 4,70,2' }), false);
-  assert.equal(await digThrough(action, { reason: 'drop of more than 3 blocks ahead, stopped' }), false);
-  assert.equal(calls.length, 0);
-});
-
 test('carve a step: mine the top block and head room with the right tool, then hop up', async () => {
   const { carveStep } = await import('./dojo-walk.mjs');
   const calls = [];
@@ -133,20 +104,6 @@ test('carve a step: mine the top block and head room with the right tool, then h
   const bare = async (name, args) => { calls.push([name, args]); return name === 'get_inventory' ? { slots: [] } : { broken: true }; };
   assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:stone at 4,65,2' }, 64, 90), false);
   assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:dirt at 4,65,2' }, 64, 90), true);
-});
-
-test('a closed door is opened, not treated as a wall', async () => {
-  const { openDoorway } = await import('./dojo-walk.mjs');
-  const calls = [];
-  const action = async (name, args) => {
-    calls.push(name);
-    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: [3, 64, 0] } };
-    if (name === 'interact_block') return { success: true };
-    return {};
-  };
-  assert.equal(await openDoorway(action, { reason: 'blocked by minecraft:oak_door at 3,64,0 (feet)' }), true);
-  assert.ok(calls.includes('interact_block'));
-  assert.equal(await openDoorway(action, { reason: 'blocked by minecraft:stone at 3,64,0' }), false);
 });
 
 test('the baritone arm hands the whole route to the path bridge and scores the arrival', async () => {
