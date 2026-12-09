@@ -153,6 +153,19 @@ class FollowLinuxScorerTest(unittest.TestCase):
 
 
 class FixtureAdmissionTest(unittest.TestCase):
+    def test_only_live_fixture_builders_reclaim_disk_space(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'dads-beast').mkdir()
+            with patch.object(java_autopilot, 'mac_trial_disk_has_room', return_value=False), \
+                    patch.object(java_autopilot, 'make_room_for_mac_trial', return_value=True) as reclaim:
+                with java_autopilot.fixture_seat(home, priority=False) as seat:
+                    self.assertIsNone(seat)
+                reclaim.assert_not_called()
+                with java_autopilot.fixture_seat(home, priority=True) as seat:
+                    self.assertIsNotNone(seat)
+                reclaim.assert_called_once_with(home)
+
     def test_live_fixture_builder_requests_the_next_mac_seat(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
