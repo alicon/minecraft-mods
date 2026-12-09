@@ -295,6 +295,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     static let jevSpendFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/jev-spend.json")
     static let avatarPolicies: [(String, String)] = [
+        ("search", "Search · tune the AI mix trial by trial"),
         ("hybrid", "AI control · until the OpenAI credit runs out"),
         ("alternate", "Mix · AI and rules take turns"),
         ("rules", "Rules only"),
