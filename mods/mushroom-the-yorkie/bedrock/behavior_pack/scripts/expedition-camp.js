@@ -17,6 +17,7 @@ const RECALL_RANGE = 2;
 const STEP_TICKS = 3;
 const REPLAN_TICKS = 15;
 const DAMAGE_COOLDOWN = 40;
+const CREEPER_WARNING_RANGE = 7;
 const retreats = new Map();
 
 function validMat(dimension, location) {
@@ -80,9 +81,27 @@ function canRetreat(dog, owner) {
 }
 
 function activeAttackerLocation(dog, state) {
-  const attacker = state?.attacker;
-  return attacker?.isValid && attacker.dimension.id === dog.dimension.id
-    && attacker.getComponent("minecraft:health")?.currentValue > 0 ? attacker.location : undefined;
+  for (const attacker of [state?.creeper, state?.attacker]) {
+    if (attacker?.isValid && attacker.dimension.id === dog.dimension.id
+        && attacker.getComponent("minecraft:health")?.currentValue > 0) return attacker.location;
+  }
+}
+
+function visibleCreeper(dog) {
+  const nearby = dog.dimension.getEntities({
+    type: "minecraft:creeper", location: dog.location, maxDistance: CREEPER_WARNING_RANGE,
+  });
+  return nearby.sort((a, b) => distanceSquared(dog.location, a.location)
+    - distanceSquared(dog.location, b.location)).find(creeper => {
+    if (creeper.getComponent("minecraft:health")?.currentValue <= 0) return false;
+    const start = dog.getHeadLocation();
+    const head = creeper.getHeadLocation();
+    const offset = { x: head.x - start.x, y: head.y - start.y, z: head.z - start.z };
+    const distance = Math.hypot(offset.x, offset.y, offset.z);
+    return distance === 0 || !dog.dimension.getBlockFromRay(start,
+      { x: offset.x / distance, y: offset.y / distance, z: offset.z / distance },
+      { maxDistance: distance, includePassableBlocks: false });
+  });
 }
 
 function campRefuge(dog, clouds, attacker) {
@@ -102,7 +121,7 @@ function sendToMat(dog) {
   }
   const retreat = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
   const clouds = dragonClouds(dog);
-  const attacker = activeAttackerLocation(dog, retreat);
+  const attacker = visibleCreeper(dog)?.location ?? activeAttackerLocation(dog, retreat);
   const mat = campRefuge(dog, clouds, attacker);
   if (!mat) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_no_mat" });
@@ -138,14 +157,20 @@ function updateRetreat(dog, tick) {
     return;
   }
   const clouds = dragonClouds(dog);
-  const attackerLocation = activeAttackerLocation(dog, state);
-  const threatened = !outsideClouds(clouds, dog.location) || !outsideAttackerRange(attackerLocation, dog.location)
+  const creeper = visibleCreeper(dog);
+  const attackerLocation = creeper?.location ?? activeAttackerLocation(dog, state);
+  const threatened = !!creeper || !outsideClouds(clouds, dog.location)
+    || !outsideAttackerRange(attackerLocation, dog.location)
     || tick < (state?.hurtUntil ?? 0);
   if (!holding && !threatened) {
     if (state) retreats.delete(dog.id);
     return;
   }
   const retreat = state ?? { nextPlan: 0, route: [] };
+  if (creeper && creeper.id !== retreat.creeper?.id) {
+    retreat.creeper = creeper;
+    retreat.nextPlan = 0;
+  }
   retreats.set(dog.id, retreat);
   if (!holding) {
     dog.triggerEvent(storage("home_camp"));
