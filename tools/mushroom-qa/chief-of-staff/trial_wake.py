@@ -49,7 +49,7 @@ def tick():
     for path in pending[:8]:
         receipt = json.loads(path.read_text())
         report = Path(receipt["report"]).resolve()
-        if not report.is_relative_to(QA / "bench/runs"):
+        if not report.is_relative_to((QA / "bench/runs").resolve()):
             raise ValueError(f"unexpected public report in {path}")
         result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
                                 check=True, timeout=120)
