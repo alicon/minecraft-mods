@@ -63,7 +63,7 @@ make bridge-set-block BRIDGE_X=0 BRIDGE_Y=100 BRIDGE_Z=0 BRIDGE_BLOCK=minecraft:
 make bridge-use-block BRIDGE_X=0 BRIDGE_Y=99 BRIDGE_Z=0 BRIDGE_ITEM=cops_robbers:bank_kit
 make bridge-count-blocks BRIDGE_X1=-8 BRIDGE_Y1=100 BRIDGE_Z1=-8 BRIDGE_X2=8 BRIDGE_Y2=106 BRIDGE_Z2=8
 make bridge-screenshot BRIDGE_SCREENSHOT_NAME=playtest.png
-make bridge-yorkie-smoke PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437" BRIDGE_SCREENSHOT_NAME=yorkie-smoke.png
+make bridge-yorkie-smoke PLAYTEST_WORLD="Codex Test Copy" BRIDGE_SCREENSHOT_NAME=yorkie-smoke.png
 make bridge-yorkie-home-squirrel BRIDGE_SCREENSHOT_NAME=yorkie-home-squirrel
 make bridge-cops-smoke BRIDGE_SCREENSHOT_NAME=cops-smoke.png
 make bridge-cops-structures-smoke BRIDGE_SCREENSHOT_NAME=cops-structures.png
@@ -73,7 +73,7 @@ make bridge-cops-visual-sweep BRIDGE_SCREENSHOT_NAME=cops-visual
 For a normal saved client shutdown before installing rebuilt jars:
 
 ```shell
-make bridge-quit PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437"
+make bridge-quit PLAYTEST_WORLD="Codex Test Copy"
 ```
 
 The quit endpoint requires the exact loaded disposable save name, a single-player
@@ -168,7 +168,7 @@ Set `PLAYTEST_SCREENSHOT_DELAY_SECONDS=0` to skip the default post-smoke screens
 Run the matrix only in a disposable copy, with exactly one player connected:
 
 ```shell
-make bridge-yorkie-matrix PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437" BRIDGE_REPORT_FILE=build/playtest-reports/yorkie-matrix.json
+make bridge-yorkie-matrix PLAYTEST_WORLD="Codex Test Copy" BRIDGE_REPORT_FILE=build/playtest-reports/yorkie-matrix.json
 ```
 
 It requires an exact save-name match and a disposable prefix (`Codex `,
@@ -445,7 +445,7 @@ Treat setup failures as harness problems until investigated.
 Replay one numbered case directly:
 
 ```shell
-node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "Mushroom Abel Noelle 20261115-075437" --case 19 --report-file build/playtest-reports/replay-19.json
+node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "Codex Test Copy" --case 19 --report-file build/playtest-reports/replay-19.json
 npm --prefix tools/playtest-harness test
 ```
 
@@ -489,7 +489,7 @@ wrong vehicle or changed save/player prevents input or releases an active burst.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js client-input \
-  --expected-save "Mushroom Abel Noelle 20261115-075437" \
+  --expected-save "Codex Test Copy" \
   --mode walk --ticks 20 --forward true \
   --report-file build/playtest-reports/native-walk.json
 ```
@@ -614,7 +614,7 @@ of an observer that has already failed.
 ## Fetch across a saved restart
 
 ```shell
-make bridge-yorkie-fetch-restart PLAYTEST_WORLD="Mushroom Abel Noelle 20261115-075437"
+make bridge-yorkie-fetch-restart PLAYTEST_WORLD="Codex Test Copy"
 ```
 
 This destructive test requires Python 3, the updated bridge and Mushroom jars,
@@ -717,7 +717,7 @@ Mineflayer caches Microsoft auth tokens locally after the first login.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js yorkie-crafting \
-  --expected-save 'Mushroom Abel Noelle 20261115-075437' \
+  --expected-save 'Codex Test Copy' \
   --report-file build/playtest-reports/yorkie-crafting.json
 ```
 
@@ -746,7 +746,7 @@ cleanup; neither case receives success-only pet care.
 
 ```shell
 node tools/playtest-harness/src/bridge-cli.js yorkie-squirrel-restart \
-  --expected-save "Mushroom Abel Noelle 20261115-075437" --lower-face-block
+  --expected-save "Codex Test Copy" --lower-face-block
 ```
 
 Omit `--lower-face-block` for the unchanged-perch control. This destructive check keeps one mutation lock across its matrix fixture and

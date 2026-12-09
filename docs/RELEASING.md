@@ -114,13 +114,14 @@ Run **Sync Modrinth Metadata** from the repository's Actions tab whenever the na
 6. Preview the local release plan:
 
    ```shell
-   make release-dry-run
+   make release-dry-run RELEASE_MODS=cops-and-robbers RELEASE_SKIP_PROFILE=1
    ```
 
-7. Publish the release:
+7. To publish the exact tested JAR, upload that file in Modrinth's **Create version** form. Select its Minecraft target and changelog, and declare Fabric API as required. Publish a separate file for each supported Minecraft target. Compare the published file hash with the tested artifact.
+8. For a scripted release that rebuilds the selected mod before publishing, use:
 
    ```shell
-   make release MODRINTH_VERSION_TYPE=alpha
+   make release RELEASE_MODS=cops-and-robbers RELEASE_SKIP_PROFILE=1 MODRINTH_VERSION_TYPE=alpha
    ```
 
 The local release command:

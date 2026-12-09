@@ -30,8 +30,8 @@ Each Java mod has its own `fabric.mod.json`, Java package, assets, and JAR. Shar
 
 - Minecraft Java Edition 1.21.11 by default
 - NARwhal Together and Mushroom the Yorkie also support Minecraft Java Edition 1.21.1
-- Fabric Loader 0.19.3 or newer
-- Fabric API
+- Fabric Loader 0.19.3 or newer for 1.21.11, or 0.16.14 or newer for 1.21.1
+- Fabric API for the selected Minecraft version
 - Java 21 or newer
 
 ## Build
