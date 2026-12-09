@@ -185,6 +185,10 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         for (name, label) in Self.strategies {
             row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
         }
+        row("Avatar control · \(Self.jevSpendLabel())")
+        for (name, label) in Self.avatarPolicies {
+            row("  \(label)", command: "avatar:\(name)").state = Self.avatarPolicy() == name ? .on : .off
+        }
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -236,6 +240,46 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         render()
     }
 
+    // Who steers the test player. The deep-dive launcher reads this before every trial. "hybrid" adds the campaign
+    // coach (Codex, ChatGPT plan) and Jev (fast choices on OpenRouter credit, shared ledger jev-spend.json); when the
+    // credit runs out Jev stands down and rules choose.
+    static let avatarFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/avatar-policy.json")
+    static let jevSpendFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/jev-spend.json")
+    static let avatarPolicies: [(String, String)] = [
+        ("hybrid", "AI control · until the OpenAI credit runs out"),
+        ("alternate", "Mix · AI and rules take turns"),
+        ("rules", "Rules only"),
+    ]
+
+    static func avatarPolicy() -> String {
+        guard let data = try? Data(contentsOf: avatarFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["policy"] as? String,
+              avatarPolicies.contains(where: { $0.0 == name }) else { return "hybrid" }
+        return name
+    }
+
+    // Today's OpenAI API spend by the watcher's fast brain (brain/spend/<date>.json), the credit AI control uses.
+    static func jevSpendLabel() -> String {
+        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MushroomQA/brain/spend/\(day).json")
+        guard let data = try? Data(contentsOf: file),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let spent = object["usd"] as? Double else { return "no OpenAI credit used today" }
+        return String(format: "$%.2f of OpenAI credit today", spent)
+    }
+
+    func setAvatarPolicy(_ name: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: ["policy": name]) {
+            try? data.write(to: Self.avatarFile, options: .atomic)
+        }
+        objectWillChange.send()
+        render()
+    }
+
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
         run(command)
@@ -249,6 +293,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 NSWorkspace.shared.open(url)
             }
         case "settings": showSettings()
+        case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
         case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
         case "mute-toggle":
             // Each test game checks this file about once a second and sets its master volume.
@@ -358,6 +403,16 @@ struct MushroomSettings: View {
                 Text("Tight loop: every finished trial is read like a person would, and a headless Claude fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Avatar control") {
+                Picker("Who steers the test player", selection: Binding(
+                    get: { MushroomMenu.avatarPolicy() },
+                    set: { model.setAvatarPolicy($0) }
+                )) {
+                    ForEach(MushroomMenu.avatarPolicies, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Text("AI control lets the watcher's fast brain (OpenAI API credit) take the wheel, with the slow brain and coach on Codex and Jev's quick choices on OpenRouter. \(MushroomMenu.jevSpendLabel()). When the credit runs out, rules take over on their own.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("QA Loop") {
                 let qa = model.snapshot?.qa
                 LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
@@ -368,7 +423,7 @@ struct MushroomSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 540)
+        .frame(width: 460, height: 660)
     }
 }
 
