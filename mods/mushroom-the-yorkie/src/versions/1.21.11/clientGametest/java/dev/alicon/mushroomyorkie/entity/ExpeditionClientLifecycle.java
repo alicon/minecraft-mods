@@ -88,11 +88,11 @@ final class ExpeditionClientLifecycle {
 				System.out.println(proof);
 				return;
 			}
-			if ("failed".equals(state)) break;
+			if ("failed".equals(state)) throw new AssertionError("The prepared rung did not finish: " + label);
 			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
-		throw new AssertionError("The prepared rung did not finish: " + label);
+		throw new AssertionError("The prepared rung exceeded its native tick budget: " + label);
 	}
 
 	static void configureClient(ClientGameTestContext context, Path report) {
