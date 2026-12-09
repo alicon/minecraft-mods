@@ -25,22 +25,43 @@ def wait_for(read):
 
 class RestartService(unittest.TestCase):
     def test_interrupt_and_reconcile_one_public_review(self):
+        self.exercise_restart(targeted=False)
+
+    def test_targeted_quick_pass_reuses_worker_and_recovers_one_receipt(self):
+        self.exercise_restart(targeted=True)
+
+    def exercise_restart(self, *, targeted):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             qa = root / 'qa'
             state = qa / 'tight-loop'
             state.mkdir(parents=True)
-            (state / 'REVIEW_ONLY').touch()
+            if not targeted:
+                (state / 'REVIEW_ONLY').touch()
             (qa / 'strategy.json').write_text('{"strategy":"off"}')
-            trial = qa / 'bench/runs/rev/rung/seed/stamp/expedition-survival.realpath'
+            revision = 'a' * 40
+            trial = qa / 'bench/runs' / revision / 'rung/seed-1-abc/stamp/expedition-survival.realpath'
             trial.mkdir(parents=True)
-            (trial / 'status').write_text('failed')
+            (trial / 'status').write_text('passed' if targeted else 'failed')
             (trial / 'contact-sheet.png').touch()
             (trial / 'progress-screenshots').mkdir()
-            (trial / 'progress-screenshots/95-deep-0012.png').touch()
+            (trial / 'progress-screenshots/95-deep-0012.png').write_bytes(b'\x89PNG\r\n\x1a\nfixture')
             review = {'class': 'dark-tunnel', 'evidence_frames': ['95-deep-0012.png'],
                       'player_would': 'Place a torch.', 'rule': 'Light the working face.', 'confidence': .9}
-            (root / 'model.json').write_text(json.dumps({'visual_review': review, 'disposition': 'QA owns replay.'}))
+            response = {'visual_review': review, 'disposition': 'QA owns replay.'}
+            if targeted:
+                (state / 'seen.txt').write_text(str(trial) + '\n')
+                (trial / 'source-build.txt').write_text(f'Revision {revision}\n')
+                (trial / 'campaign-launch').write_text('mode=fresh\nstage=wood\nwalk_driver=baritone\n')
+                (trial / 'playtest.log').write_text('Started the Survival controller. Stage wood, policy rules.\n')
+                (trial / 'start').touch()
+                request = qa / 'meta-supervisor/visual-classes/dark-tunnel.json'
+                request.parent.mkdir(parents=True)
+                request.write_text(json.dumps({'request': {'slug': 'dark-tunnel', 'id': 'dark-tunnel',
+                                                           'rule': review['rule'], 'trials': [str(trial)]}}))
+                review = {'class': 'dark-tunnel', 'outcome': 'absent', 'evidence_frames': ['95-deep-0012.png']}
+                response = {'measurement': review, 'disposition': 'Compare the cited frames.'}
+            (root / 'model.json').write_text(json.dumps(response))
             remote = root / 'remote'
             repo = root / 'repo'
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(remote)], check=True)
@@ -115,5 +136,12 @@ cat "$STUB/model.json" > "$2"
             self.assertEqual((root / 'result').read_text().splitlines(), [job()['result']])
             self.assertEqual(job()['claim'], claim_path.stem)
             self.assertEqual(job()['evidence'], str(trial))
-            self.assertEqual(json.loads((trial / 'visual-review.json').read_text()), review)
-            self.assertIn(review['rule'], (state / 'workers' / job()['claim'] / 'public.md').read_text())
+            folder = state / 'workers' / job()['claim']
+            if targeted:
+                self.assertTrue(job()['public_only'])
+                self.assertEqual(json.loads((folder / 'measurement.json').read_text()), review)
+                self.assertIn('"outcome": "absent"', (folder / 'public.md').read_text())
+                self.assertFalse((trial / 'visual-review.json').exists())
+            else:
+                self.assertEqual(json.loads((trial / 'visual-review.json').read_text()), review)
+                self.assertIn(review['rule'], (folder / 'public.md').read_text())
