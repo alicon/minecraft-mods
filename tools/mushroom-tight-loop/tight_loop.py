@@ -357,7 +357,9 @@ def worker(job, folder, lock_fd):
         if sheet.is_file():
             args.extend(['-i', str(sheet)])
         env = dict(os.environ, PATH=f"{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
-        subprocess.run(args + [prompt], cwd=tree, env=env, check=True, pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+        # --image accepts multiple arguments. End its list before selecting stdin.
+        subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
+                       pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
         if not tmp.read_text().strip():
             raise ValueError('Codex returned an empty review')
         os.replace(tmp, answer)
