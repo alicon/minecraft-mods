@@ -20,6 +20,7 @@ const WOOL = /^minecraft:[a-z_]+_wool$/;
 const GEAR = [HARNESS, VEST, MAT];
 const GEAR_SEARCH_ROUNDS = 160;
 export const COMPANION_WEARABLES = [HARNESS, VEST];
+export const COMPANION_USE_RANGE = 4.2;
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const awakeAndSeated = dog => dog?.sitting === true && dog.sleeping === false;
@@ -178,7 +179,7 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   return bed;
 }
 
-const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
+export const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
@@ -267,14 +268,15 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
 async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
   const triedStances = new Set();
   const rejectedSteps = new Set();
-  const useRange = sleeping ? 3 : 4.2;
+  const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
   const searchRadius = inPlace ? Math.ceil(useRange) : sleeping ? 8 : 24;
   for (let attempt = 0; attempt < (inPlace ? 3 : sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
     if (inPlace) {
-      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id })) return;
+      // An eased turn can outlast the chance to click a running dog.
+      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id, fastAim: !sleeping })) return;
       const owner = await action('observe');
       if (!safeInteractionFooting(owner)) return;
       if (owner.crosshair?.id === dog.id) return dog.id;

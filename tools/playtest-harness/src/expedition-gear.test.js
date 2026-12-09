@@ -386,6 +386,7 @@ test('an in-place stay command retargets Mushroom as he moves past the owner', a
     }
     if (name === 'look') {
       assert.equal(args.entityId, dog.id);
+      assert.equal(args.fastAim, true);
       aims++;
       return {};
     }
