@@ -137,7 +137,16 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   assert.ok(await hasItem(action, LAVA_BUCKET), 'Could not scoop a reachable lava source');
 
   await toTarget();
-  assert.equal(await observeBlock(action, well), 'minecraft:water', 'The casting water was lost');
+  const castingWater = await observeBlock(action, well);
+  if (castingWater === 'minecraft:ice') {
+    // Water left behind during a one-bucket lava trip can freeze in cold weather.
+    assert.ok((await breakVisible(action, well, undefined, { requirePickaxe: true }))?.broken,
+      'Could not clear ice from the casting well');
+    await waitForBlock(action, well, 'minecraft:water');
+    if (!openGate) await waitForBlock(action, target, 'minecraft:water');
+  } else {
+    assert.equal(castingWater, 'minecraft:water', 'The casting water was lost');
+  }
   if (!openGate) assert.equal(await observeBlock(action, target), 'minecraft:water', 'The target is no longer wet');
   await useBucket(action, LAVA_BUCKET, support(target));
   assert.ok(await hasItem(action, EMPTY_BUCKET), 'The lava bucket did not empty into the mold');

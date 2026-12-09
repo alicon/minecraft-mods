@@ -263,11 +263,12 @@ test('a dry casting stair can trim the leaves blocking its next descending step'
   assert.equal(walked, 2);
 });
 
-for (const layout of ['gated mold', 'water beside the frame', 'previously filled well']) {
+for (const layout of ['gated mold', 'water beside the frame', 'previously filled well', 'a well that freezes during the lava trip']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {
     const { castPortalCell } = await import('./expedition-portal-cast.mjs');
     const gated = layout === 'gated mold';
     const resumed = layout === 'previously filled well';
+    const freezes = layout === 'a well that freezes during the lava trip';
     const target = [2, 64, 0];
     const well = [gated ? 0 : 1, 64, 0];
     const flowing = [3, 64, 4];
@@ -276,15 +277,18 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
     const route = [];
     let aimed;
     let bucket = resumed ? 'minecraft:bucket' : 'minecraft:water_bucket';
+    const pick = { id: 'minecraft:stone_pickaxe', slot: 1, count: 1, maxDamage: 131, damage: 0 };
+    let selected = 0;
     if (resumed) {
       blocks.set(String(well), 'minecraft:water');
       blocks.set(String(target), 'minecraft:water');
     }
     const action = async (name, args) => {
-      if (name === 'get_inventory') return { mainHand: { id: bucket }, slots: [{ id: bucket, slot: 0, count: 1 }] };
+      if (name === 'get_inventory') return { mainHand: selected === 0 ? { id: bucket } : pick,
+        slots: [{ id: bucket, slot: 0, count: 1 }, pick] };
       if (name === 'select_slot') {
-        assert.equal(args.slot, 0);
-        return { mainHand: { id: bucket } };
+        selected = args.slot;
+        return { mainHand: selected === 0 ? { id: bucket } : pick };
       }
       if (name === 'get_blocks') {
         const b = blocks.get(String(args.center));
@@ -294,7 +298,17 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
         aimed = args.at;
         return {};
       }
+      if (name === 'observe') return { crosshair: { pos: aimed, block: blocks.get(String(aimed)) } };
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, well);
+        assert.equal(blocks.get(String(well)), 'minecraft:ice');
+        assert.equal(selected, 1);
+        blocks.set(String(well), 'minecraft:water');
+        blocks.set(String(target), 'minecraft:water');
+        return { broken: true };
+      }
       assert.equal(name, 'use_item');
+      assert.equal(selected, 0);
       if (bucket === 'minecraft:water_bucket') {
         assert.deepEqual(aimed, [well[0], 63, 0]);
         blocks.set(String(well), 'minecraft:water');
@@ -317,7 +331,13 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
     };
     const result = await castPortalCell(action, {
       target, well, sources: [flowing, source],
-      toWell: () => route.push('well'), toLava: () => route.push('source'), toTarget: () => route.push('target'),
+      toWell: () => route.push('well'), toLava: () => {
+        route.push('source');
+        if (freezes) {
+          blocks.set(String(well), 'minecraft:ice');
+          blocks.delete(String(target));
+        }
+      }, toTarget: () => route.push('target'),
       toSource: pos => route.push(`source:${pos}`),
       openGate: gated ? () => {
         assert.equal(blocks.get(String(target)), 'minecraft:lava');
