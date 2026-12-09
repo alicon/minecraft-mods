@@ -7,8 +7,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -25,6 +27,8 @@ REPORT_TRANSFER_GRACE_SECONDS = 600
 RELEASE_AFTER_SECONDS = 3 * 3600
 # Pins can advance several times a day. Prepared runtimes with no recent jobs can be rebuilt on demand.
 RUNTIME_IDLE_SECONDS = 12 * 3600
+FIXTURE_SOURCE_IDLE_SECONDS = 4 * 3600
+FIXTURE_UNIT = re.compile(r'mushroom-qa-[a-z-]+-fixtures-[a-f0-9]{12}')
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 
@@ -151,6 +155,31 @@ def prune_runtimes(bench, now_seconds=None):
             discard_tree(bench, bench / 'runtime', runtime.name)
 
 
+def reclaim_fixture_sources(bench):
+    """Discard idle, exported builder saves and report whether the disk has room."""
+    cutoff = time.time() - FIXTURE_SOURCE_IDLE_SECONDS
+    for work in sorted((bench / 'calibration').glob('mushroom-qa-*-fixtures-*')):
+        if not FIXTURE_UNIT.fullmatch(work.name) or work.is_symlink() or (work / 'game').is_symlink():
+            continue
+        saves = work / 'game/saves'
+        exports = work / 'exports'
+        if not saves.is_dir() or saves.is_symlink() or not exports.is_dir() or exports.is_symlink():
+            continue
+        with suppress(OSError, subprocess.SubprocessError):
+            if max(work.stat().st_mtime, saves.stat().st_mtime) >= cutoff:
+                continue
+            if not any(receipt.is_file() for receipt in exports.glob('*/seed-*/restore.json')):
+                continue
+            state = subprocess.run(['/usr/bin/systemctl', 'show', '--property=ActiveState', '--value',
+                                    f'{work.name}.service'],
+                                   capture_output=True, text=True, timeout=5).stdout.strip()
+            if state in ('inactive', 'failed'):
+                discard_tree(bench, work, 'game/saves')
+                if volume_has_room(bench, RETENTION_TARGET_PERCENT):
+                    return True
+    return False
+
+
 def reclaim(bench):
     """Bring the volume back toward RETENTION_TARGET_PERCENT. Call with the storage lock held."""
     scored = sorted(scored_jobs(bench))
@@ -159,7 +188,7 @@ def reclaim(bench):
             if volume_has_room(bench, RETENTION_TARGET_PERCENT):
                 break
             discard_job_workspace(bench, job)
-    if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
+    if not volume_has_room(bench, RETENTION_TARGET_PERCENT) and not reclaim_fixture_sources(bench):
         prune_runtimes(bench)
     cutoff = time.time() - REPORT_TRANSFER_GRACE_SECONDS
     for _, job, score in scored:
