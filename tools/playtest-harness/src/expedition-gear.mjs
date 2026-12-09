@@ -179,7 +179,7 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   return bed;
 }
 
-const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
+export const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {

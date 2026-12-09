@@ -19,7 +19,9 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
-test('the Nether camp uses the brief moment Mushroom is within interaction reach', async () => {
+for (const missedFirstAim of [false, true]) test(missedFirstAim
+  ? 'the Nether camp steps closer on verified dry footing if the stay click cannot reach'
+  : 'the Nether camp uses the brief moment Mushroom is within interaction reach', async () => {
   const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
   const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
   const dog = { id: 63, uuid: original, health: 12, distance: 3.51, pos: [-1.25, 68, 20.73], sleeping: false };
@@ -28,12 +30,14 @@ test('the Nether camp uses the brief moment Mushroom is within interaction reach
   let sampled = false;
   let aiming = false;
   let sitting = false;
+  let z = 17.46;
   const action = async (name, args) => {
     if (name === 'observe') return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether',
-      health: 20, position: { x: -2.49, y: 68, z: 17.46 }, crosshair: aiming ? { id: dog.id } : {} };
+      health: 20, position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {} };
     if (name === 'get_inventory') return { selectedSlot: 2, slots: placed ? [] : [mat] };
     if (name === 'select_slot') return { mainHand: mat };
-    if (name === 'get_blocks') return { cells: [{ x: -2, y: 67, z: 16, b: 'minecraft:nether_bricks' }] };
+    if (name === 'get_blocks') return { cells: (placed ? [[-3, 17], [-3, 18]] : [[-2, 16]])
+      .map(([x, z]) => ({ x, y: 67, z, b: 'minecraft:nether_bricks' })) };
     if (name === 'place_block') {
       placed = args.pos;
       return { placed: true, blockAtPos: mat.id };
@@ -45,7 +49,7 @@ test('the Nether camp uses the brief moment Mushroom is within interaction reach
     if (name === 'get_entities') {
       const missed = args.radius === 12 && sampled && !sitting;
       if (args.radius === 12) sampled = true;
-      return { entities: [{ ...dog, sitting, distance: missed ? 4.81 : dog.distance }] };
+      return { entities: [{ ...dog, sitting, distance: z > 18 ? 2.51 : missed ? 4.81 : dog.distance }] };
     }
     if (name === 'look') {
       aiming = true;
@@ -57,10 +61,16 @@ test('the Nether camp uses the brief moment Mushroom is within interaction reach
       sitting = true;
       return { success: true };
     }
+    if (name === 'go_to') {
+      assert.ok(missedFirstAim && aiming);
+      assert.deepEqual(args.pos, [-3, 68, 18]);
+      z = 18.5;
+      return { arrived: true };
+    }
     assert.fail(name);
   };
   assert.deepEqual(await parkCompanion(action, original, [-2, 68, 12], [-3, 68, 17]),
-    { mat: [-2, 68, 16], dog: { ...dog, sitting: true } });
+    { mat: [-2, 68, 16], dog: { ...dog, sitting: true, distance: missedFirstAim ? 2.51 : dog.distance } });
 });
 
 test('fortress scouting reports a deliberate wait for the original companion', async () => {

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
-import { COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
+  useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -299,12 +300,29 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
 export async function parkCompanion(action, uuid, opening, shelter) {
   await returnToShelter(action, shelter, 0, uuid);
   const mat = await markExpeditionCamp(action);
+  let steppedCloser = false;
   for (let attempt = 0; attempt < 60; attempt++) {
     const nearby = await action('get_entities', { type: DOG, radius: 12 });
     const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog?.distance <= COMPANION_USE_RANGE && distance(dog.pos, opening) >= 4) {
       if (dog.sitting && !dog.sleeping) return { mat, dog };
-      if (!dog.sleeping) await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
+      if (!dog.sleeping && !await useEmptyHandOnCompanion(action, uuid, { inPlace: true }) && !steppedCloser) {
+        const owner = await action('observe');
+        if (owner?.dimension === NETHER && safeInteractionFooting(owner) && !owner.onFire) {
+          const here = feet(owner);
+          const ground = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
+          // Step into reach from the shelter when a dog paces just beyond the crosshair.
+          const step = ground && !ground.stats?.unloadedChunks && dryWaypoint(ground.cells, here, [], dog.pos,
+            undefined, undefined, undefined, undefined, { searchSteps: 1, acceptEndpoint: ([x, y, z]) => {
+              const center = [x + 0.5, y, z + 0.5];
+              return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= 2.8;
+            } });
+          if (step) {
+            steppedCloser = true;
+            await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 18 });
+          }
+        }
+      }
     }
     await setTimeout(100);
   }
