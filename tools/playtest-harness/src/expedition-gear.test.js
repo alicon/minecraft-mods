@@ -377,6 +377,7 @@ test('an in-place stay command retargets Mushroom as he moves past the owner', a
   const owner = { inWorld: true, onGround: true, health: 20, position: { x: -2.5, y: 68, z: 17.59 } };
   const dog = { id: 63, uuid: 'original', health: 12 };
   let aims = 0;
+  let seenAtCrosshair = false;
   const used = [];
   const action = async (name, args) => {
     if (name === 'get_inventory') return { slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1 }], selectedSlot: 2 };
@@ -391,7 +392,9 @@ test('an in-place stay command retargets Mushroom as he moves past the owner', a
       return {};
     }
     if (name === 'observe') {
-      return { ...owner, crosshair: aims === 2 ? { id: dog.id } : { block: 'minecraft:nether_bricks' } };
+      const aimed = aims === 2 && !seenAtCrosshair;
+      seenAtCrosshair ||= aimed;
+      return { ...owner, crosshair: aimed ? { id: dog.id } : { block: 'minecraft:nether_bricks' } };
     }
     if (name === 'interact_entity') {
       used.push(args.entityId);
