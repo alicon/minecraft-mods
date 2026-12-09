@@ -108,6 +108,25 @@ test('the crystal run takes a dry route away from an incoming dragon fireball be
   assert.deepEqual(changes, [false, true]);
 });
 
+test('a fighter moves away from Mushroom’s shelter on observed dry footing', async () => {
+  const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
+  const camp = [0, 60, 0];
+  const player = { onGround: true, position: { x: 4.5, y: 60, z: 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return {
+      cells: Array.from({ length: 18 }, (_, x) => ({ x, y: 59, z: 0, b: 'minecraft:end_stone' })),
+    };
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] > player.position.x && args.pos[1] === 60 && args.pos[2] === 0);
+      return { arrived: true, position: [args.pos[0] + 0.5, 60, 0.5] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await moveAwayFromEndCamp(action, player, camp), true);
+  const far = { ...player, position: { x: 13.5, y: 60, z: 0.5 } };
+  assert.equal(await moveAwayFromEndCamp(() => assert.fail('Already clear of camp'), far, camp), false);
+});
+
 test('a fighter in dragon breath swims toward observed support when the dry route is flooded', async () => {
   const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, inWater: true, onGround: false,

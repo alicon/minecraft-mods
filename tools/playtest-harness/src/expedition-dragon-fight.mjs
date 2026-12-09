@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
 import { movingBowAim } from './expedition-ballistics.mjs';
@@ -330,7 +330,8 @@ export function chooseEndWater(scan, player, fountain, triedWater,
 }
 
 export async function fightEndDragon(action, report, progress = {},
-    { useCarriedPickaxe = false, nativeWaterLanding = false, shootWhileFlying = false, stopAfterRefuge = false } = {}) {
+    { useCarriedPickaxe = false, nativeWaterLanding = false, shootWhileFlying = false, stopAfterRefuge = false,
+      campShelter } = {}) {
   const start = await action('observe');
   assert.equal(start?.dimension, END);
   const stock = await action('get_inventory');
@@ -473,6 +474,7 @@ export async function fightEndDragon(action, report, progress = {},
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
+    if (await moveAwayFromEndCamp(action, player, campShelter)) continue;
     let sheltered = player.inWater && usedRefuge;
     if (player.gameTime < refugeUntil && !sheltered && await enterEndermanRefuge(action, player)) {
       sheltered = true;

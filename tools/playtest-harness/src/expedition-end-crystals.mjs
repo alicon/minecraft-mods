@@ -58,6 +58,19 @@ export async function retreatFromDragonThreat(action, player, danger) {
   }
 }
 
+export async function moveAwayFromEndCamp(action, player, shelter) {
+  if (!shelter || !player.onGround || player.inWater) return false;
+  const [x, y, z] = shelter;
+  const camp = { pos: [x + 0.5, y, z + 0.5], radius: 12 };
+  const { x: px, y: py, z: pz } = player.position;
+  if (Math.hypot(px - camp.pos[0], pz - camp.pos[2]) >= camp.radius) return false;
+  // Dragon fireballs follow the fighter and their clouds can reach Mushroom through the shelter.
+  const away = [Math.floor(px) + 8 * Math.sign(px - camp.pos[0]), Math.floor(py),
+    Math.floor(pz) + 8 * Math.sign(pz - camp.pos[2])];
+  return stepOut(action, player, [], away, 'surface', undefined, undefined, [camp], 35,
+    { hazardsUseBlockCenters: true });
+}
+
 async function swimAwayFromDragonBreath(action, player, danger) {
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [9, 7, 9], format: 'json' });
@@ -193,7 +206,7 @@ export async function observeMissingCrystal(action, player, crystal, observation
   return false;
 }
 
-export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = false, tallestOnly = false, progress,
+export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = false, tallestOnly = false, progress, campShelter,
   targetCount = cageOnly || tallestOnly ? 1 : SPIKE_COUNT } = {}) {
   // The bridge classifies neutral Endermen as enemies even before they attack.
   await action('set_reflexes', { autoDefend: false });
@@ -252,6 +265,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
+    if (await moveAwayFromEndCamp(action, player, campShelter)) continue;
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player);
     if (sheltered) usedRefuge = true;
     if (usedRefuge && player.gameTime >= refugeUntil) {
