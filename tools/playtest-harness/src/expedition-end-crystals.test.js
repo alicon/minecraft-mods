@@ -127,6 +127,26 @@ test('a fighter moves away from Mushroom’s shelter on observed dry footing', a
   assert.equal(await moveAwayFromEndCamp(() => assert.fail('Already clear of camp'), far, camp), false);
 });
 
+test('a fighter landing in water beside camp swims away before fighting', async () => {
+  const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
+  const camp = [20, 62, 3];
+  const player = { inWater: true, onGround: false, position: { x: 26.05, y: 60, z: 6.15 } };
+  const cells = [25, 26, 27].flatMap(x => [
+    { x, y: 59, z: 6, b: 'minecraft:end_stone' },
+    { x, y: 60, z: 6, b: 'minecraft:water' },
+  ]);
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.yaw < -45 && args.yaw > -135, 'The safe swim goes east, away from camp');
+      assert.ok(args.forward && args.jump);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await moveAwayFromEndCamp(action, player, camp), true);
+});
+
 test('a crystal detour does not walk back through the cleared camp radius', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, food: 20,
