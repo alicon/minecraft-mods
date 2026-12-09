@@ -336,6 +336,10 @@ def reconcile(home, mode):
                 release.save(work / 'automation-error.json', {'error': str(error), 'at': release.timestamp()})
                 print(f"{candidate['id']}: {error}", file=sys.stderr)
     if mode == 'promote':
+        try:
+            follow_linux_scorer(home)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            print(f'Linux scorer sync: {error}', file=sys.stderr)
         if any(candidate['target'] == 'mac-java' for candidate, _, _ in qualified_jobs):
             sync_serial_mac(home)
         return
@@ -447,7 +451,6 @@ def main():
         try:
             with release.lock(queue / 'java-main.lock'):
                 qualify_main(args.qa_home, register_and_promote)
-                follow_linux_scorer(args.qa_home)
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')

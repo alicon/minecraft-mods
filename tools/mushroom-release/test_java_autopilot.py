@@ -90,6 +90,33 @@ class QualificationReceiptTest(unittest.TestCase):
 
 
 class FollowLinuxScorerTest(unittest.TestCase):
+    def test_reconciles_the_scorer_as_soon_as_the_linux_pin_is_live(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            queue = home / 'releases'
+            revision = 'a' * 40
+            candidate_id = f'linux-java-{revision}'
+            work = queue / candidate_id
+            proof = home / 'native-smoke.json'
+            pin = queue / 'production-linux-java.json'
+            release.save(proof, {'smoke': {'run': 'linux-native-smoke'}})
+            release.save(work / 'release.json', {'id': candidate_id, 'target': 'linux-java',
+                                               'revision': revision, 'status': 'queued',
+                                               'submitted_at': release.timestamp()})
+
+            def publish_pin(home, candidate, work, evidence):
+                release.save(pin, {'revision': candidate['revision'], 'native': {'verified': True}})
+
+            def check_scorer_pin(home):
+                self.assertEqual(release.load(pin)['revision'], revision)
+                self.assertEqual(release.load(work / 'release.json')['status'], 'live')
+
+            with patch.object(java_autopilot, 'qualified'), \
+                    patch.object(java_autopilot, 'promote', side_effect=publish_pin), \
+                    patch.object(java_autopilot, 'follow_linux_scorer', side_effect=check_scorer_pin) as follow:
+                java_autopilot.register_and_promote(home, candidate_id, proof)
+                follow.assert_called_once_with(home)
+
     def test_installs_the_verified_revision_and_records_the_checked_source(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
