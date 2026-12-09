@@ -302,6 +302,9 @@ export function startAutoplay(seconds, seed, onlyCase) {
       const from = { x: 256, y: FLOOR, z: 0 };
       const to = { x: from.x + 48, y: FLOOR + 34, z: 21 };
       await world.tickingAreaManager.createTickingArea("mushroom_autoplay", { dimension, from, to });
+      const arena = new BlockVolume(from, to);
+      const [stray] = dimension.getEntities({ type: YORKIE, location: from, volume: arena.getSpan() });
+      if (stray) throw new Error(`autoplay platform already contains a Yorkie from another scenario: ${stray.id}`);
       dimension.fillBlocks(new BlockVolume(from, { ...to, y: FLOOR }), "minecraft:stone");
       world.gameRules.doMobSpawning = false;
       world.setTimeOfDay(1000);
