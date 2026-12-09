@@ -12,6 +12,7 @@ const BLAZE = 'minecraft:blaze';
 const BOW = 'minecraft:bow';
 const ARROW = 'minecraft:arrow';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const NETHER = 'minecraft:the_nether';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
@@ -50,6 +51,7 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
   for (let attempt = 0; attempt < 36; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player is no longer in the Nether shelter route');
+    assert.equal(player.dimension, NETHER, 'Returning to Mushroom at the shelter requires the Nether');
     const here = feet(player);
     if (escortUuid) {
       const view = await action('get_entities', { type: DOG, radius: 24 });
