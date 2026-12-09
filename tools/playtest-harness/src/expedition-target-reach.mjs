@@ -13,6 +13,12 @@ const DIRECT = new Map([
 
 export const targetPoint = ([x, y, z]) => ({ x, y, z });
 export const needsClearance = result => ['blocked', 'out_of_range'].includes(result?.status);
+const missingReach = observation => observation?.error === 'unknown tool: can_reach';
+const uncheckedReach = new WeakSet();
+
+export function bridgeActionObservation(name, result, observation) {
+  return !result.isError || (name === 'can_reach' && missingReach(observation)) ? observation : null;
+}
 
 export function feltTarget(result) {
   return result?.status === 'blocked' && Array.isArray(result.blockedAt)
@@ -24,8 +30,12 @@ export function feltTarget(result) {
 // "unknown tool", so 16 crystal shots were never fired and the player stood under the dragon until it died). A player
 // with no way to predict the line still takes the shot and judges by what happens.
 export async function askReach(action, args) {
-  const reach = await action('can_reach', args);
-  return /unknown tool/.test(reach?.error ?? '') ? { ok: true, status: 'unchecked' } : reach;
+  if (!uncheckedReach.has(action)) {
+    const reach = await action('can_reach', args);
+    if (!missingReach(reach)) return reach;
+    uncheckedReach.add(action);
+  }
+  return { ok: true, status: 'unchecked' };
 }
 
 export async function findClearTarget(action, args, { allowStep = true, allowPillar = true, accept } = {}) {
@@ -74,10 +84,12 @@ export async function fireAtTarget(action, target, item, options = {}) {
   const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
   if (!reach?.ok) return reach;
   let aim = reach.aim;
-  if (reach.status === 'unchecked' && item === 'minecraft:bow' && Number.isFinite(target.x)) {
+  if (reach.status === 'unchecked' && item === 'minecraft:bow') {
     // Unchecked: aim with our own arrow ballistics, as the harness did before the bridge could.
+    const point = Number.isFinite(target.x) ? [target.x, target.y, target.z] : options.fallbackPoint;
+    if (!point) return null;
     const player = await action('observe');
-    aim = player?.position && bowAim(player, [target.x, target.y, target.z], options.highArc ? 'high' : 'low');
+    aim = player?.position && bowAim(player, point, options.highArc ? 'high' : 'low');
     if (!aim) return null;
   }
   if (aim) await action('look', aim);
