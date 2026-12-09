@@ -378,12 +378,19 @@ def reconcile(home, mode):
         if any(candidate['target'] == 'mac-java' for candidate, _, _ in qualified_jobs):
             sync_serial_mac(home)
         return
-    live_revisions = {target: release.load(queue / f'production-{target}.json', {}).get('revision')
-                      for target in ('mac-java', 'linux-java')}
+    def live_pins():
+        return {target: release.load(queue / f'production-{target}.json', {}).get('revision')
+                for target in ('mac-java', 'linux-java')}
+
+    live_revisions = live_pins()
     qualified_jobs.sort(key=lambda job: live_revisions.get(job[0]['target']) != job[0]['revision'])
     compared = {}
     failed = {}
     for candidate, work, evidence in qualified_jobs:
+        if live_pins() != live_revisions:
+            # The current pair is already durable. Rebuild priority from the
+            # new live pins on the next tick before admitting more backfill.
+            return
         receipt = work / 'post-release.json'
         if receipt.exists() or evidence.get('forwarded_gate'):
             continue
