@@ -10,7 +10,7 @@ function dog(distance, pos, extra = {}) {
   return { uuid: 'mushroom', distance, pos, health: 12, sitting: false, sleeping: false, ...extra };
 }
 
-async function rig(afterBackStep, cells = []) {
+async function rig(afterBackStep, cells = [], knownGoals) {
   const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
   let time = 0;
   let player;
@@ -33,7 +33,7 @@ async function rig(afterBackStep, cells = []) {
   }, (event, { state }) => {
     assert.equal(event, 'companion_tether');
     states.push(state);
-  }, { now: () => time, wait: async ms => { time += ms; } });
+  }, { now: () => time, wait: async ms => { time += ms; }, knownGoals });
   return {
     calls, states,
     async pollPath(nextPlayer, nextDog) {
@@ -87,6 +87,26 @@ test('after ten seconds apart on flat ground, call the existing regroup route', 
   assert.deepEqual(calls.at(-1).at, [-8.5, 64, 0.5]);
   assert.deepEqual(calls.at(-1).trail, [[0, 64, 0], [5, 64, 0]]);
   assert.deepEqual(states, ['hold', 'return', 'regrouped']);
+});
+
+test('repeated returns to a stationary dog allow one bounded approach to a known goal', async () => {
+  const { sample, states } = await rig(undefined, [], () => [[19, 64, 0]]);
+  const here = (tick, x) => owner(tick, x, 64, 0.5);
+  const fixedDog = gap => dog(gap, [0.5, 64, 0.5]);
+  await sample(here(200, 9.5), fixedDog(9));
+  await sample(here(240, 14.5), fixedDog(14));
+  await sample(here(260, 9.5), fixedDog(9));
+  await sample(here(300, 14.5), fixedDog(14));
+  assert.equal(states.filter(state => state === 'hold').length, 2);
+
+  await sample(here(340, 14.5), fixedDog(14), [19, 64, 0]);
+  assert.equal(states.filter(state => state === 'hold').length, 2);
+
+  await sample(here(380, 23.5), fixedDog(23), [26, 64, 0]);
+  assert.equal(states.filter(state => state === 'hold').length, 3);
+
+  await sample(here(420, 15.5), dog(12, [3.5, 64, 0.5]), [19, 64, 0]);
+  assert.equal(states.filter(state => state === 'hold').length, 4);
 });
 
 test('a narrowing gap, explicit stay, and an unsafe place to stop leave travel alone', async () => {
