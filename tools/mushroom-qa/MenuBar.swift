@@ -248,7 +248,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     static let jevSpendFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/jev-spend.json")
     static let avatarPolicies: [(String, String)] = [
-        ("hybrid", "AI control · until the credit runs out"),
+        ("hybrid", "AI control · until the OpenAI credit runs out"),
         ("alternate", "Mix · AI and rules take turns"),
         ("rules", "Rules only"),
     ]
@@ -261,11 +261,15 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         return name
     }
 
+    // Today's OpenAI API spend by the watcher's fast brain (brain/spend/<date>.json), the credit AI control uses.
     static func jevSpendLabel() -> String {
-        guard let data = try? Data(contentsOf: jevSpendFile),
+        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MushroomQA/brain/spend/\(day).json")
+        guard let data = try? Data(contentsOf: file),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let spent = object["spentUsd"] as? Double else { return "no AI credit used yet" }
-        return String(format: "$%.2f of AI credit used", spent)
+              let spent = object["usd"] as? Double else { return "no OpenAI credit used today" }
+        return String(format: "$%.2f of OpenAI credit today", spent)
     }
 
     func setAvatarPolicy(_ name: String) {
@@ -406,7 +410,7 @@ struct MushroomSettings: View {
                 )) {
                     ForEach(MushroomMenu.avatarPolicies, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Text("AI control adds the campaign coach (Codex) and Jev's quick choices (OpenRouter credit). \(MushroomMenu.jevSpendLabel()). When the credit runs out, rules take over on their own.")
+                Text("AI control lets the watcher's fast brain (OpenAI API credit) take the wheel, with the slow brain and coach on Codex and Jev's quick choices on OpenRouter. \(MushroomMenu.jevSpendLabel()). When the credit runs out, rules take over on their own.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("QA Loop") {
