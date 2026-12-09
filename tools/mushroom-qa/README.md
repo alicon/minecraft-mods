@@ -146,3 +146,20 @@ A closed restart can become the latest saved attempt while the campaign keeps
 its highest verified milestone. Fault-injection reports can be marked
 `verification-fixture` so they remain evidence without becoming the selected
 campaign save.
+
+## Owner digest
+
+The healthy, enabled QA application reconciles measurement every five minutes.
+The chief reads `MushroomQA/meta-supervisor/owner-digest.json` on its existing wake.
+The file records each verified Java pin and smoke, the latest completed matched
+ship comparison with both revisions, the declared research gate, and public
+visual issues and reviews. The worst filed visual issue is the open measurement
+case with the most distinct observed trials, with recency breaking ties.
+An absent score-versus-screen example means no qualifying public evidence was found.
+
+The declared round in `declared-round.json` names its external controller's public
+aggregate and the commitments published before scoring. Only the gate owner
+collects trials and forwards a passing candidate. Missing or incomplete evidence
+remains pending across application restarts. The existing convergence phase owns
+standing candidate assignment and the release coordinator owns paired post-ship
+checks. The measure tick reads both, even as pins advance past the research base.
