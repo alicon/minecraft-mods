@@ -57,6 +57,11 @@ class WheelTests(unittest.TestCase):
         replies = iter([
             {'role': 'assistant', 'tool_calls': [
                 {'id': '1', 'function': {'name': 'say', 'arguments': '{"line": "time for a nap hole"}'}},
+                {'id': 'move-long', 'function': {'name': 'move', 'arguments': '{"back": true, "ticks": 40}'}},
+                {'id': 'move-batch', 'function': {
+                    'name': 'batch',
+                    'arguments': '{"steps": [{"tool": "move", "args": {"back": true, "ticks": 4}}]}',
+                }},
                 {'id': '2', 'function': {'name': 'break_block', 'arguments': '{"pos": [1, 63, 2]}'}}]},
             {'role': 'assistant', 'tool_calls': [
                 {'id': '3', 'function': {'name': 'hand_back', 'arguments': '{"reason": "cozy now"}'}},
@@ -81,9 +86,11 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(outcome, 'cozy now')
         self.assertEqual(said, ['time for a nap hole'])
         self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
-        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'set_reflexes')]
+        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'get_blocks', 'set_reflexes')]
         self.assertEqual(actions, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
-        self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'break_block', 'watcher_hand_back'])
+        self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'move', 'batch', 'break_block', 'watcher_hand_back'])
+        self.assertFalse(rows[1]['ok'])
+        self.assertFalse(rows[2]['ok'])
         self.assertTrue(all(row['by'] == 'watcher' for row in rows))
 
     def test_old_runs_without_a_shared_bridge_are_left_alone(self):
@@ -167,6 +174,13 @@ class DropGuardTest(unittest.TestCase):
 
     def test_walks_on_solid_ground(self):
         self.assertIsNone(wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, self.floor()))
+
+    def test_refuses_a_long_backstep_even_when_the_nearby_ground_is_solid(self):
+        refusal = wheel.drop_refusal({'back': True, 'ticks': 40}, (0.5, 10, 0.5), 0, self.floor())
+        self.assertIn('go_to', refusal)
+
+    def test_refuses_horizontal_movement_without_a_terrain_sample(self):
+        self.assertIn('footing', wheel.drop_refusal({'forward': True, 'ticks': 4}, (0.5, 10, 0.5), 0, None))
 
     def test_refuses_a_hole_ahead(self):
         cells = [c for c in self.floor() if not (c['x'] == 0 and c['z'] in (1, 2))]
