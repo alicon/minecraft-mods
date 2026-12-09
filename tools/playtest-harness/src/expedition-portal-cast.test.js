@@ -216,6 +216,7 @@ for (const z of [163.898, 164.1]) {
     const action = async name => {
       actions.push(name);
       if (name === 'observe') return player;
+      if (name === 'get_blocks') return { cells: [] };
       assert.equal(name, 'go_to');
       player.position.z = z;
       return { arrived: false, reason: 'lava ahead, stopped' };
@@ -236,7 +237,6 @@ test('a dry casting step resumes after regrouping with Mushroom', async () => {
   let walks = 0;
   const action = async (name, args) => {
     if (name === 'observe') return player;
-      if (name === 'get_blocks') return { cells: [] };
     assert.equal(name, 'go_to');
     assert.deepEqual(args.pos, tile);
     if (++walks === 1) return { arrived: false, reason: 'interrupted: regrouped with Mushroom' };
