@@ -246,6 +246,27 @@ test('a dry casting step resumes after regrouping with Mushroom', async () => {
   assert.equal(walks, 2);
 });
 
+test('a dry casting step is retried when the player is moved after arrival', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-127, 108, -203];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: -127.5, y: 108, z: -204.5 } };
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, tile);
+    if (++walks === 1) {
+      player.position = { x: -115.79, y: 108, z: -204.26 };
+      return { arrived: true, position: [-126.55, 108, -202.61] };
+    }
+    player.position = { x: -126.5, y: 108, z: -202.5 };
+    return { arrived: true, position: [-126.5, 108, -202.5] };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walks, 2);
+});
+
 test('a dry casting stair can trim the leaves blocking its next descending step', async () => {
   const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
   const tile = [64, 74, 49];
