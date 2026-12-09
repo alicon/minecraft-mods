@@ -2695,6 +2695,47 @@ test('a visible basalt lip is removed safely to collect the mined raw iron', asy
   assert.deepEqual(cut, [ore, lip]);
 });
 
+test('a miner follows the same iron drop through successive visible headroom blockers', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [3, 1, 0];
+  const blockers = [[1, 2, 0], [2, 2, 0]];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 17, item: { id: 'minecraft:raw_iron', count: 1 }, pos: [3.2, 1.1, 0.5] };
+  const removed = new Set();
+  let x = 0.5;
+  let aim = ore;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y: 1, z: 0.5 },
+        crosshair: { pos: aim, block: String(aim) === String(ore) ? 'minecraft:iron_ore' : 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [
+        ...[0, 1, 2, 3].map(i => cell(i, 0, 0)),
+        ...[...blockers, ore].filter(pos => !removed.has(String(pos)))
+          .map(pos => cell(...pos, String(pos) === String(ore) ? 'iron_ore' : 'stone')),
+      ] };
+      case 'get_inventory': return { mainHand: pick, slots: collected ? [pick, drop.item] : [pick] };
+      case 'look': aim = args.at; return {};
+      case 'break_block': removed.add(String(args.pos)); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to': {
+        assert.equal(args.entityId, drop.id);
+        const blocked = blockers.find(pos => !removed.has(String(pos)));
+        if (blocked) {
+          x = blocked[0] - 0.5;
+          return { arrived: false, reason: `blocked by minecraft:stone at ${blocked} (head); break it or go around` };
+        }
+        collected = true;
+        return { arrived: true };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [50, 1, 0], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
+  assert.deepEqual([...removed], [ore, ...blockers].map(String));
+});
+
 test('quarry pickup still counts cobblestone that enters inventory before the walk request', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [-6, 76, 204];

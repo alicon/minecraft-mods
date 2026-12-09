@@ -3196,40 +3196,42 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     if (missing && Number(missing[1]) === item.id) return;
     throw error;
   });
-  const outcome = await approach();
+  let outcome = await approach();
   if (![RAW_IRON, COBBLESTONE].includes(item.item.id)) return;
-  if (outcome?.arrived) {
-    // The entity walker can stop at the lip above a drop that is just below its feet.
-    if (Math.floor(outcome.position?.[1]) !== Math.floor(item.pos?.[1]) + 1) return;
+  const cleared = new Set();
+  // Each retry must open new, surveyed headroom on the same short approach to the drop.
+  for (let opening = 0; opening < 3 && !outcome?.arrived; opening++) {
+    const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
+    if (!block) return;
     const player = await action('observe');
-    if (!safeCompanionWait(player)) return;
-    const view = await action('get_entities', { type: 'item', radius: 3 });
-    const drop = view?.entities?.find(entity => entity.id === item.id);
-    if (!drop?.pos) return;
-    const landing = drop.pos.map(Math.floor);
+    if (!player?.onGround || player.inWater || player.health < 14 || player.threats?.some(threat => threat.distance < 6)) return;
     const here = feet(player);
-    if (here[1] !== landing[1] + 1 || Math.abs(here[0] - landing[0]) + Math.abs(here[2] - landing[2]) > 1) return;
-    const ground = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-    if (ground?.cells && !ground.stats?.unloadedChunks && quarryLandingIsClear(ground.cells, landing)) {
-      await reachQuarryLanding(action, landing);
+    if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
+    const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
+    const pocket = area && !area.stats?.unloadedChunks
+      && quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
+    if (!pocket?.clear.some(pos => String(pos) === block.slice(1).join(','))
+        || pocket.clear.some(pos => protectedGround.has(String(pos)) || cleared.has(String(pos)))) return;
+    for (const pos of pocket.clear) {
+      if (!(await breakVisible(action, pos))?.broken) return;
+      cleared.add(String(pos));
     }
-    return;
+    outcome = await approach();
   }
-  const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
-  if (!block) return;
+  // The entity walker can stop at the lip above a drop that is just below its feet.
+  if (!outcome?.arrived || Math.floor(outcome.position?.[1]) !== Math.floor(item.pos?.[1]) + 1) return;
   const player = await action('observe');
-  if (!player?.onGround || player.inWater || player.health < 14 || player.threats?.some(threat => threat.distance < 6)) return;
+  if (!safeCompanionWait(player)) return;
+  const view = await action('get_entities', { type: 'item', radius: 3 });
+  const drop = view?.entities?.find(entity => entity.id === item.id);
+  if (!drop?.pos) return;
+  const landing = drop.pos.map(Math.floor);
   const here = feet(player);
-  if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
-  const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
-  const pocket = area && !area.stats?.unloadedChunks
-    && quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
-  if (!pocket?.clear.some(pos => String(pos) === block.slice(1).join(','))
-      || pocket.clear.some(pos => protectedGround.has(String(pos)))) return;
-  for (const pos of pocket.clear) {
-    if (!(await breakVisible(action, pos))?.broken) return;
+  if (here[1] !== landing[1] + 1 || Math.abs(here[0] - landing[0]) + Math.abs(here[2] - landing[2]) > 1) return;
+  const ground = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+  if (ground?.cells && !ground.stats?.unloadedChunks && quarryLandingIsClear(ground.cells, landing)) {
+    await reachQuarryLanding(action, landing);
   }
-  await approach();
 }
 
 export async function recycleGravelForFlint(action, stock, avoidColumns) {
