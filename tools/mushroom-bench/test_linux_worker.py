@@ -1,14 +1,39 @@
+from io import BytesIO
 from pathlib import Path
 from subprocess import CalledProcessError
+import tarfile
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from linux_worker import collect_linux_trial
+from linux_worker import collect_linux_trial, fetch_report
 
 
 class LinuxCollectionTests(unittest.TestCase):
+    def test_report_transfer_retries_with_a_clean_archive(self):
+        worker = Mock(root=Path('/qa'))
+        content = b'native proof\n'
+        archive = BytesIO()
+        with tarfile.open(fileobj=archive, mode='w') as report:
+            entry = tarfile.TarInfo('playtest.log')
+            entry.size = len(content)
+            report.addfile(entry, BytesIO(content))
+
+        def transfer(*args, stdout, **kwargs):
+            if worker.command.call_count == 1:
+                stdout.write(b'partial transfer')
+                raise CalledProcessError(1, args)
+            stdout.write(archive.getvalue())
+
+        worker.command.side_effect = transfer
+        with TemporaryDirectory() as temp, patch('linux_worker.time.sleep') as wait:
+            root = Path(temp)
+            fetch_report(worker, 'linux-fixture', root)
+            self.assertEqual((root / 'playtest.log').read_bytes(), content)
+        self.assertEqual(worker.command.call_count, 2)
+        wait.assert_called_once_with(1)
+
     def collect(self, worker, stop):
         with TemporaryDirectory() as temp:
             root = Path(temp)

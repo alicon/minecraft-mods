@@ -40,17 +40,25 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 
 def fetch_report(worker, job_id, root):
-    with tempfile.TemporaryFile() as payload:
-        worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
-                       '--exclude=session.lock',
-                       '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
-        payload.seek(0)
-        with tarfile.open(fileobj=payload) as archive:
-            for member in archive.getmembers():
-                path = Path(member.name)
-                if path.is_absolute() or '..' in path.parts or not (member.isfile() or member.isdir()):
-                    raise ValueError('The Linux report contains an unexpected archive member')
-            archive.extractall(root)
+    for attempt in range(3):
+        with tempfile.TemporaryFile() as payload:
+            try:
+                worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
+                               '--exclude=session.lock',
+                               '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt == 2:
+                    raise
+                time.sleep(attempt + 1)
+                continue
+            payload.seek(0)
+            with tarfile.open(fileobj=payload) as archive:
+                for member in archive.getmembers():
+                    path = Path(member.name)
+                    if path.is_absolute() or '..' in path.parts or not (member.isfile() or member.isdir()):
+                        raise ValueError('The Linux report contains an unexpected archive member')
+                archive.extractall(root)
+            return
 
 
 def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segment, case, slot, tick_rate, stop,
