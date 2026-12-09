@@ -172,6 +172,7 @@ let session;
 // Scored comparisons use the same controller without watcher intervention in either arm.
 const watchRun = process.env.MUSHROOM_EXPEDITION_WATCHER !== '0'
   && process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN !== '1';
+const trialBrainKnobs = await recordBrainKnobs(dirname(statusFile));
 if (watchRun) await shareBridge(dirname(statusFile), config.port, config.authToken);
 else await writeFile(join(dirname(statusFile), 'watcher-disabled'), '1');
 const yieldToWatcher = watchRun ? watcherWheel(dirname(statusFile)) : async () => false;
@@ -1637,8 +1638,7 @@ async function playExpedition(start, stage, continued, takeover) {
   });
   const inventory = await action('get_inventory');
   const policyMode = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
-  const policy = await expeditionPolicy(policyMode, coachingFile, narrate,
-    await recordBrainKnobs(dirname(statusFile)));
+  const policy = await expeditionPolicy(policyMode, coachingFile, narrate, trialBrainKnobs);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
   const designHome = await expeditionHomeDesignRequests(dirname(statusFile), action);
