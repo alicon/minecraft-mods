@@ -139,23 +139,28 @@ class OutcomesTest(unittest.TestCase):
         for i, trial in enumerate(before):
             self.review(trial, i, 'absent' if i == 0 else 'present')
         self.pin()
-        after = [self.trial(LIVE, n, 450 + n) for n in range(3, 6)]
+        first = self.trial(LIVE, 3, 453)
+        self.review(first, 3, 'absent')
+        collecting = self.check(500)
+        self.assertEqual(collecting['status'], 'waiting for comparable live opportunities')
+        self.assertEqual(collecting['available_live_opportunities'], 1)
+        self.assertEqual(next(iter(collecting['collecting'].values()))['trials'][0]['trial'], str(first))
+        after = [first, *(self.trial(LIVE, n, 600 + n) for n in range(4, 6))]
         self.trial(LIVE, 6, 450, stage='other')
         self.trial(LIVE, 7, 390)
         self.trial(LIVE, 8, 450, status='blocked')
-        self.review(after[0], 3, 'absent')
-        case = self.check(500)
+        case = self.check(800)
         self.assertEqual(case['status'], 'waiting for explicit frame reviews')
         self.assertEqual(case['verified_pin']['revision'], LIVE)
         self.assertEqual(len(case['batches'][0]['after']), 1)
         self.assertEqual(self.github.writes, [])
         for i, trial in enumerate(after):
             self.review(trial, i + 3, 'absent')
-        self.assertEqual(self.check(800)['status'], 'measured; issue closed')
+        self.assertEqual(self.check(1100)['status'], 'measured; issue closed')
         # Public baseline reviews remain measurable after the original native frames age out.
         for trial in before:
             (trial / 'progress-screenshots' / FRAME).unlink()
-        later = [self.trial(LIVE, n, 900 + n) for n in range(9, 12)]
+        later = [self.trial(LIVE, n, 1200 + n) for n in range(9, 12)]
         for i, trial in enumerate(later):
             self.review(trial, i + 9, 'present')
         self.assertEqual(self.check(88_000)['status'], 'measured; issue open')

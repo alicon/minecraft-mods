@@ -234,12 +234,20 @@ def advance(github, home, path, case, author, now):
             case['status'] = 'measured; surveillance due after 24 hours'
             return
         lower = max(pin['at'], previous.get('finished', 0))
-        trials = cohort(home, anchor, pin['revision'], lower=lower)
+        identity = hashlib.sha256(f'{path.stem}|{pin["revision"]}|{pin["fix"]}|{lower}'.encode()).hexdigest()[:24]
+        collections = case.setdefault('collecting', {})
+        collection = collections.setdefault(identity, {'pin': pin, 'trials': []})
+        selected = {row['seed']: row for row in collection['trials']}
+        for row in cohort(home, anchor, pin['revision'], lower=lower, upper=now):
+            if len(selected) == SAMPLE:
+                break
+            selected.setdefault(row['seed'], row)
+        trials = collection['trials'] = list(selected.values())
+        case['request']['trials'].extend(row['trial'] for row in trials)
         case['available_live_opportunities'] = len(trials)
         if len(trials) < SAMPLE:
             return
-        identity = hashlib.sha256(f'{path.stem}|{pin["revision"]}|{trials[0]["trial"]}'.encode()).hexdigest()[:24]
-        batch = {'id': identity, 'pin': pin, 'trials': trials}
+        batch = {'id': identity, **collections.pop(identity)}
         batches.append(batch)
     case['request']['trials'].extend(row['trial'] for row in batch['trials'])
     batch['before'] = case['baseline_reviews']
