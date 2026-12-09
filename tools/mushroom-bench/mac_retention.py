@@ -22,9 +22,9 @@ from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room, volume_has_roo
 MAC_WORKSPACE = Path('/private/tmp') if Path('/private/tmp').is_dir() else Path(tempfile.gettempdir())
 REPO = Path(__file__).resolve().parents[2]
 SOURCE_ARCHIVE = re.compile(r'([a-f0-9]{40})-([a-f0-9]{64})\.zip')
-# A stalled ship qualification can rebuild exact sources from Git. Keep an hour
-# of nearby retries warm while leaving older verified archives available for reclaim.
+# Keep an hour of retries warm when older archives can reopen admission.
 SOURCE_ARCHIVE_IDLE_SECONDS = 3600
+SOURCE_ARCHIVE_RETRY_SECONDS = 300
 
 
 @contextmanager
@@ -39,16 +39,19 @@ def discard_idle_source_archives(qa_home):
     root = qa_home / 'bench/snapshots'
     if root.is_symlink() or not root.is_dir():
         return
-    cutoff = time.time() - SOURCE_ARCHIVE_IDLE_SECONDS
+    now_seconds = time.time()
+    cold_cutoff = now_seconds - SOURCE_ARCHIVE_IDLE_SECONDS
+    retry_cutoff = now_seconds - SOURCE_ARCHIVE_RETRY_SECONDS
     with source_cache_lock(root):
-        cold = []
+        idle = []
         for path in root.glob('*.zip'):
             with suppress(OSError):
                 info = path.lstat()
-                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
-                    cold.append((info.st_mtime, path, info.st_size))
-        for _, path, size in sorted(cold):
-            if volume_has_room(qa_home, MAC_DISK_CEILING_PERCENT - 1):
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < retry_cutoff:
+                    idle.append((info.st_mtime, path, info.st_size))
+        for modified, path, size in sorted(idle):
+            ceiling = MAC_DISK_CEILING_PERCENT - 1 if modified < cold_cutoff else MAC_DISK_CEILING_PERCENT
+            if volume_has_room(qa_home, ceiling):
                 break
             match = SOURCE_ARCHIVE.fullmatch(path.name)
             if not match:
