@@ -194,6 +194,40 @@ test('a portal supplies chest is opened only when the player can actually see it
   assert.equal(result, false);
 });
 
+test('a visible portal supplies chest is looted before following another scent', async () => {
+  const { collectPortalLoot } = await import('./expedition-nether.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const chest = [6, 110, 2];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 9859,
+    position: { x: 8.14, y: 110, z: 2.5 }, crosshair: { pos: chest, block: 'minecraft:chest' } };
+  const dog = { uuid: 'original', health: 12, sitting: false, sleeping: false, pos: [1.25, 110, 0.49] };
+  const scent = createScentFollower({
+    action: async () => ({ entities: [dog] }), now: () => 5000,
+    readNotice: async () => ({ at: 4800, target: 'structure.mushroom_yorkie.buried_treasure' }),
+    followMoving: async () => ({ player: { ...player, crosshair: null }, reason: 'caught up' }),
+    report: () => {},
+  });
+  let moved = 0;
+  const action = async (name, args) => {
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'observe') return player;
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, chest);
+      if ((await scent(player, dog.uuid)).crosshair) return { screenOpened: 'ContainerScreen' };
+      return {};
+    }
+    if (name === 'get_container') return { slots: [{ section: 'container', id: 'minecraft:obsidian', count: 10 }] };
+    if (name === 'transfer_items') {
+      assert.deepEqual(args, { to: 'player', item: 'minecraft:obsidian' });
+      moved += 10;
+      return { moved: 10 };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await collectPortalLoot(action, chest), true);
+  assert.equal(moved, 10);
+});
+
 test('a portal scout picks up gravel and recycles the same block until it earns flint', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const gravel = 'minecraft:gravel';
