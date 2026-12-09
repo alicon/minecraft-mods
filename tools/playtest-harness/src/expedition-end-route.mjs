@@ -110,7 +110,12 @@ export function planEndBridge(area, start, camp) {
 
 async function walkStair(action, tile) {
   const moved = await action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 40 });
-  assert.ok(moved?.arrived && await settleOnDryStep(action, tile),
+  // The walker can stop at a drop after entering the supported destination
+  // tile, before it gets within centering distance. Verify the actual landing.
+  const position = moved?.position;
+  const stoppedOnTile = Array.isArray(position) && position.length === 3
+    && position.every((axis, index) => Math.floor(axis) === tile[index]);
+  assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, tile, undefined, !moved?.arrived),
     `The player did not reach the supported End stair at ${tile}: ${moved?.reason ?? moved?.error ?? 'landing unverified'}`);
 }
 

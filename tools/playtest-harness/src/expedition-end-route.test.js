@@ -40,6 +40,28 @@ test('End route rejects an unloaded survey and a platform with no supported exit
   assert.equal(planEndStairs({ ...surveyed, cells: [{ x: 0, y: 0, z: 0, b: 'minecraft:obsidian' }] }, start, camp), null);
 });
 
+test('an End step can finish when the walker stops on the supported tile before the void', async () => {
+  const { placeBridgeStep } = await import('./expedition-end-route.mjs');
+  const next = [64, 56, 6];
+  const cobble = 'minecraft:cobblestone';
+  function bridge(position) {
+    return name => {
+      switch (name) {
+        case 'place_block': return { blockAtPos: cobble };
+        case 'go_to': return { arrived: false, position, reason: 'drop of more than 3 blocks ahead, stopped' };
+        case 'observe': {
+          const [x, y, z] = position;
+          return { inWorld: true, onGround: true, health: 20, position: { x, y, z } };
+        }
+        default: assert.fail(name);
+      }
+    };
+  }
+  const step = { next, place: [[64, 55, 6]] };
+  await placeBridgeStep(bridge([64.16, 56, 6.5]), step, cobble);
+  await assert.rejects(placeBridgeStep(bridge([63.95, 55, 6.5]), step, cobble), /drop of more than 3 blocks/);
+});
+
 test('planEndBridge spans a void gap from a floating obsidian platform with a 2-wide companion deck', async () => {
   const { planEndBridge } = await import('./expedition-end-route.mjs');
   const cells = [];
