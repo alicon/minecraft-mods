@@ -141,6 +141,32 @@ test('a follow that catches up without a step yields to the route for a while', 
   assert.equal(follows, 2);
 });
 
+test('catching up on foot also completes the stationary scent lead', async () => {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  let now = 10_000;
+  let lead = dog(7);
+  let position = owner(3.5);
+  const phases = [];
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'stronghold_portal_room' }),
+    action: async name => name === 'observe' ? position : { entities: [lead] },
+    followMoving: async (_uuid, player) => ({ player, fallback: true, reason: 'no gain toward moving target' }),
+    advance: async (_before, [x]) => { position = owner(x - 2); },
+    report: (_phase, evidence) => phases.push(evidence),
+  });
+
+  assert.deepEqual(await follow(owner(3.5), 'original'), owner(5));
+  assert.equal(phases[1].reason, 'caught up');
+  now += 2_000;
+  assert.deepEqual(await follow(owner(3.5), 'original'), owner(3.5));
+  assert.equal(phases.length, 2);
+  lead = dog(11);
+  now += 2_000;
+  assert.deepEqual(await follow(owner(5), 'original'), owner(9));
+  assert.equal(phases[3].reason, 'caught up');
+});
+
 test('with the goal in sight the player follows Mushroom only while he is ahead', async () => {
   const { withWalkHandoff, setWalkHandoffGoal } = await import('./walk-progress.mjs');
   // 02oTYo: pulled back to Mushroom behind the player over and over, 12 minutes from a known portal room.

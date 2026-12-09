@@ -99,6 +99,7 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
           const separation = gap(current, dog.pos);
           if (separation <= 2.5) {
             reason = 'caught up';
+            reachedLead = { uuid, target, pos: dog.pos };
             break;
           }
           visited.push([x, y, z].map(Math.floor));
