@@ -59,12 +59,15 @@ export async function retreatFromDragonThreat(action, player, danger) {
   }
 }
 
+function endCampHazard([x, , z], height) {
+  return { pos: [x + 0.5, height, z + 0.5], radius: 12 };
+}
+
 export async function moveAwayFromEndCamp(action, player, shelter) {
   if (!shelter || !player.onGround || player.inWater) return false;
-  const [x, y, z] = shelter;
-  const camp = { pos: [x + 0.5, y, z + 0.5], radius: 12 };
   const { x: px, y: py, z: pz } = player.position;
-  if (Math.hypot(px - camp.pos[0], pz - camp.pos[2]) >= camp.radius) return false;
+  const camp = endCampHazard(shelter, py);
+  if (hazardClearance(camp, [px, py, pz]) >= 0) return false;
   // Dragon fireballs follow the fighter and their clouds can reach Mushroom through the shelter.
   const away = [Math.floor(px) + 8 * Math.sign(px - camp.pos[0]), Math.floor(py),
     Math.floor(pz) + 8 * Math.sign(pz - camp.pos[2])];
@@ -425,8 +428,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       detourSteps = 5;
     }
     visited.push(here);
+    // A new firing route has to keep the separation the fighter just made from camp.
+    const hazards = campShelter ? [...clouds, endCampHazard(campShelter, here[1])] : clouds;
     await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected,
-      undefined, clouds.length ? clouds : undefined, 90, { hazardsUseBlockCenters: true, stayOutsideHazards: true });
+      undefined, hazards.length ? hazards : undefined, 90, { hazardsUseBlockCenters: true, stayOutsideHazards: true });
     detourSteps--;
   }
   assert.equal(broken.size, goal, cageOnly || tallestOnly
