@@ -1,14 +1,31 @@
 """Build a reusable native Linux benchmark runtime from an exact pool archive."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 
 from fixtures import read_json, sha256, unpack, write_json
 from linux_storage import linux_disk_has_room, sweep
+
+
+@contextmanager
+def source_archive(bench, archive):
+    if archive != Path('-'):
+        yield archive.resolve()
+        return
+    # The kernel releases this private inode even if the SSH session or prepare process dies.
+    # Reopen via procfs so digest verification and ZIP extraction each start at offset zero.
+    with tempfile.TemporaryFile(dir=bench) as staged:
+        shutil.copyfileobj(sys.stdin.buffer, staged)
+        staged.flush()
+        yield Path('/proc/self/fd') / str(staged.fileno())
 
 
 def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, node, node_digest,
@@ -72,6 +89,7 @@ if __name__ == '__main__':
     parser.add_argument('--baritone', type=Path)
     parser.add_argument('--baritone-sha256')
     args = parser.parse_args()
-    print(prepare(args.bench.resolve(), args.archive.resolve(), args.revision, args.archive_sha256,
-                  args.bridge.resolve(), args.bridge_sha256, args.node.resolve(), args.node_sha256,
-                  args.baritone.resolve() if args.baritone else None, args.baritone_sha256))
+    with source_archive(args.bench, args.archive) as archive:
+        print(prepare(args.bench.resolve(), archive, args.revision, args.archive_sha256,
+                      args.bridge.resolve(), args.bridge_sha256, args.node.resolve(), args.node_sha256,
+                      args.baritone.resolve() if args.baritone else None, args.baritone_sha256))
