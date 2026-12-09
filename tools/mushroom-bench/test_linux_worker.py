@@ -7,7 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, call, patch
 
-from linux_worker import collect_linux_trial, fetch_report
+from linux_worker import collect_linux_trial, fetch_report, recover_linux_trial
 
 
 class LinuxCollectionTests(unittest.TestCase):
@@ -83,6 +83,27 @@ class LinuxCollectionTests(unittest.TestCase):
         self.collect(worker, stop)
         worker.command.assert_called_once()
         self.assertEqual(worker.worker.call_count, 2)
+
+    def test_recovery_starts_only_the_existing_staged_job(self):
+        pool = Path('/qa/dads-beast')
+        root = Path('/qa/bench/runs/frozen-attempt')
+        request = {'display': 'xvfb'}
+        identity = {'job': 'linux-fixture', 'request': request}
+        for state in ('staged', 'running', 'scored', 'interrupted'):
+            with self.subTest(state=state), patch('linux_worker.read_json', side_effect=[
+                    identity, {'linux_benchmark': {}}
+            ]), patch('linux_worker.LinuxBenchmark') as remote, patch('linux_worker.collect_linux_trial') as collect:
+                worker = remote.return_value
+                worker.worker.return_value = {'state': state}
+                stop = Event()
+                recover_linux_trial(pool, root, stop)
+                if state == 'staged':
+                    worker.command.assert_called_once()
+                    self.assertIn('--unit=mushroom-qa-linux-fixture.service', worker.command.call_args.args)
+                    self.assertEqual(worker.command.call_args.args[-1], identity['job'])
+                else:
+                    worker.command.assert_not_called()
+                collect.assert_called_once_with(worker, identity['job'], request, root, stop, Path('/qa/bench/linux-live'))
 
 
 if __name__ == '__main__':

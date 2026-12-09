@@ -101,18 +101,21 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
                    or request['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'):
         request['owner_thought_view'] = True
     job_id = 'linux-' + hashlib.sha256(str(root).encode()).hexdigest()[:24]
-    unit = f'mushroom-qa-{job_id}.service'
     root.mkdir(parents=True, exist_ok=False)
     write_json(root / 'linux-job.json', {'job': job_id, 'slot': slot, 'request': request})
     state = worker.worker('stage', job_id, inputs=request)
     if state['state'] == 'staged':
-        environment = []
-        if settings['display'] == 'nvidia':
-            environment = [f"--setenv=DISPLAY={settings['display_name']}", f"--setenv=XAUTHORITY={settings['xauthority']}"]
-        worker.command('sudo', '-n', 'systemd-run', '--quiet', '--collect', f'--unit={unit}',
-                       f'--uid={worker.user}', '--property=UMask=0077', '--property=KillMode=control-group',
-                       *environment, '/usr/bin/python3', '-B', worker.runner, worker.root, job_id)
+        start_staged_job(worker, job_id, request['display'], settings)
     return collect_linux_trial(worker, job_id, request, root, stop, pool.parent / 'bench/linux-live')
+
+
+def start_staged_job(worker, job_id, display, settings):
+    environment = []
+    if display == 'nvidia':
+        environment = [f"--setenv=DISPLAY={settings['display_name']}", f"--setenv=XAUTHORITY={settings['xauthority']}"]
+    worker.command('sudo', '-n', 'systemd-run', '--quiet', '--collect', f'--unit=mushroom-qa-{job_id}.service',
+                   f'--uid={worker.user}', '--property=UMask=0077', '--property=KillMode=control-group',
+                   *environment, '/usr/bin/python3', '-B', worker.runner, worker.root, job_id)
 
 
 def inspect_linux_trial(worker, job_id):
@@ -186,5 +189,9 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
 
 def recover_linux_trial(pool, root, stop):
     identity = read_json(root / 'linux-job.json')
-    worker = LinuxBenchmark(read_json(pool / 'pool-config.json')['linux_benchmark'])
-    return collect_linux_trial(worker, identity['job'], identity['request'], root, stop, pool.parent / 'bench/linux-live')
+    job_id, request = identity['job'], identity['request']
+    settings = read_json(pool / 'pool-config.json')['linux_benchmark']
+    worker = LinuxBenchmark(settings)
+    if not stop.is_set() and inspect_linux_trial(worker, job_id)['state'] == 'staged':
+        start_staged_job(worker, job_id, request['display'], settings)
+    return collect_linux_trial(worker, job_id, request, root, stop, pool.parent / 'bench/linux-live')
