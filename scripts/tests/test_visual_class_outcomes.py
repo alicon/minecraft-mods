@@ -125,6 +125,7 @@ class OutcomesTest(unittest.TestCase):
         item = self.incident(trials)
         self.assertEqual(len(frame_proofs(self.home, item)), 3)
         self.assertEqual(self.check(200, item)['issue'], 42)
+        self.factory.assert_called_once_with(self.home)
         body = self.github.issue['body']
         self.assertEqual(body.count('https://raw.githubusercontent.com/'), 3)
         self.assertNotIn('run0', body)
