@@ -157,9 +157,10 @@ visual issues and reviews. The worst filed visual issue is the open measurement
 case with the most distinct observed trials, with recency breaking ties.
 An absent score-versus-screen example means no qualifying public evidence was found.
 
-The declared round in `declared-round.json` names its external controller's public
-aggregate and the commitments published before scoring. Only the gate owner
-collects trials and forwards a passing candidate. Missing or incomplete evidence
-remains pending across application restarts. The existing convergence phase owns
-standing candidate assignment and the release coordinator owns paired post-ship
-checks. The measure tick reads both, even as pins advance past the research base.
+After posting a pre-score declaration, the gate controller atomically writes its
+public aggregate location and roster commitments to
+`MushroomQA/meta-supervisor/declared-round.json`. This file is runtime state and
+survives application installs and restarts. The gate owner collects trials and
+forwards passing candidates. Incomplete evidence remains pending. The convergence
+phase owns standing candidate assignment and the release coordinator owns paired
+post-ship checks. The measure tick reads both as pins advance past the research base.

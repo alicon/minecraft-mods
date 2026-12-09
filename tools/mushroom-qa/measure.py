@@ -42,6 +42,8 @@ def counts(cohort, stage, pairs):
 
 
 def declared_round(home, spec):
+    if not spec:
+        return None
     stage, base, candidate = (spec[key] for key in ('stage', 'base', 'candidate'))
     host, pairs = spec['host'], spec['pairs']
     root = Path(spec['gate_home'])
@@ -194,11 +196,11 @@ def candidate_queue(home):
     return queue
 
 
-def reconcile(home, spec):
+def reconcile(home):
     meta = home / 'meta-supervisor'
     with (meta / 'measure.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        gate = declared_round(home, spec)
+        gate = declared_round(home, aggregate(home, meta / 'declared-round.json'))
         pins = read_json(home / 'dads-beast/pool-config.json').get('fleet_campaign_rollout', {})
         worst, drift = visual_findings(home, aggregate)
         result = dict(declared_gate=gate, candidate_queue=candidate_queue(home),
@@ -215,4 +217,4 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     args = parser.parse_args()
-    reconcile(args.qa_home, read_json(Path(__file__).with_name('declared-round.json')))
+    reconcile(args.qa_home)
