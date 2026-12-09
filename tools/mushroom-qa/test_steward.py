@@ -1,0 +1,99 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import steward
+
+LANE = 'Switch · Bedrock'
+
+
+def result(home, index, at, status, reason='', scenario='causeway', seed=None):
+    folder = home / 'switch-evidence' / f'run-{index}{f"-s{seed}" if seed else ""}'
+    folder.mkdir(parents=True)
+    (folder / 'lane-result.json').write_text(json.dumps({
+        'run': folder.name, 'status': status, 'reason': reason, 'scenario_id': scenario,
+        'finished_utc': steward.datetime.fromtimestamp(at, steward.timezone.utc).isoformat()}))
+
+
+class RuleTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.home = Path(self.folder.name)
+        (self.home / 'meta-supervisor').mkdir()
+        (self.home / 'switch-supervisor/source').mkdir(parents=True)
+        (self.home / 'switch-supervisor/source/lane.py').write_text('v1')
+        self.now = steward.time.time()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def verdict(self):
+        return steward.loop_verdict(steward.runs(self.home, LANE, self.now - steward.HISTORY), self.now)
+
+    def test_the_same_block_over_and_over_is_a_loop_whatever_the_scenario_or_run_id(self):
+        for i in range(6):
+            result(self.home, i, self.now - 3000 + i * 300, 'blocked',
+                   f'HDMI did not show a screen. See run-2026120{i}T0{i}1122Z/log', scenario=['a', 'b'][i % 2])
+        self.assertEqual(self.verdict()['runs'], 5)
+
+    def test_slow_loops_count_too(self):
+        for i in range(5):
+            result(self.home, i, self.now - 5 * 3600 + i * 3600, 'blocked', 'HDMI did not show a screen')
+        self.assertIsNotNone(self.verdict())
+
+    def test_new_seeds_and_new_failures_are_information(self):
+        for i in range(6):
+            result(self.home, i, self.now - 3000 + i * 300, 'passed', scenario='feed', seed=1000 + i)
+        self.assertIsNone(self.verdict())
+
+    def test_an_unseeded_filler_pass_repeats_itself(self):
+        for i in range(6):
+            result(self.home, i, self.now - 3000 + i * 300, 'passed', 'moved and saved', scenario='local')
+        self.assertIsNotNone(self.verdict())
+
+    def test_too_few_or_too_quick_is_not_yet_a_loop(self):
+        for i in range(4):
+            result(self.home, i, self.now - 200 + i * 40, 'blocked', 'same')
+        self.assertIsNone(self.verdict())
+
+    def test_held_runs_are_ignored(self):
+        for i in range(6):
+            result(self.home, i, self.now - 3000 + i * 300, 'held', 'The operator requested the rig.')
+        self.assertIsNone(self.verdict())
+
+
+class ActionTests(RuleTests):
+    def loop(self, start=0):
+        for i in range(start, start + 6):
+            result(self.home, i, self.now - 3000 + (i - start) * 300, 'blocked', 'same block')
+
+    def test_pauses_then_relaunches_on_a_code_change_and_only_its_own_pause(self):
+        self.loop()
+        steward.step(self.home, self.now, log=lambda _: None)
+        pause = self.home / 'switch-supervisor/paused'
+        self.assertTrue(pause.read_text().startswith(steward.OWNER))
+        steward.step(self.home, self.now + 300, log=lambda _: None)
+        self.assertTrue(pause.exists())  # nothing changed: stays paused
+        (self.home / 'switch-supervisor/source/lane.py').write_text('v2')
+        steward.step(self.home, self.now + 600, log=lambda _: None)
+        self.assertFalse(pause.exists())
+        steward.step(self.home, self.now + 900, log=lambda _: None)
+        self.assertFalse(pause.exists())  # old repeats don't count against the relaunch
+
+    def test_leaves_an_owner_pause_alone(self):
+        self.loop()
+        pause = self.home / 'switch-supervisor/paused'
+        pause.write_text('Paused by the owner')
+        steward.step(self.home, self.now, log=lambda _: None)
+        (self.home / 'switch-supervisor/source/lane.py').write_text('v2')
+        steward.step(self.home, self.now + 300, log=lambda _: None)
+        self.assertEqual(pause.read_text(), 'Paused by the owner')
+
+    def test_writes_a_heartbeat(self):
+        steward.step(self.home, self.now, log=lambda _: None)
+        self.assertIn('observed_at', json.loads((self.home / 'meta-supervisor/steward.json').read_text()))
+
+
+if __name__ == '__main__':
+    unittest.main()

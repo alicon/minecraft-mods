@@ -1,0 +1,26 @@
+import java.nio.file.Files
+import java.security.MessageDigest
+
+gradle.projectsEvaluated {
+    def mod = gradle.rootProject.project(':mushroom-the-yorkie')
+    def profile = gradle.rootProject.file('tools/playtest-harness/fixtures/java-feeding-isolation.json').toPath()
+    def status = System.getenv('MUSHROOM_EXPEDITION_STATUS')
+    if (System.getenv('MUSHROOM_EXPEDITION_STAGE') != 'feeding' || !status || !Files.isRegularFile(profile)) {
+        throw new GradleException('Feeding isolation requires the disposable feeding task and a profile.')
+    }
+    mod.tasks.named('runClientGameTest') {
+        doFirst {
+            // Loom prepares this run directory before Gradle executes task actions.
+            def config = mod.file('build/run/clientGameTest/config/mushroom_yorkie.json').toPath()
+            Files.createDirectories(config.parent)
+            if (!Files.exists(config)) {
+                Files.copy(profile, config)
+            } else if (Files.mismatch(profile, config) != -1) {
+                throw new GradleException('Feeding isolation cannot replace an existing game config.')
+            }
+            def digest = MessageDigest.getInstance('SHA-256').digest(Files.readAllBytes(config)).encodeHex().toString()
+            def receipt = new File(status).toPath().resolveSibling('feeding-fixture-config')
+            Files.writeString(receipt, "gradle-v1 ${digest}\n")
+        }
+    }
+}

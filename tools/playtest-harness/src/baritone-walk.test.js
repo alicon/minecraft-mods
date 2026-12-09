@@ -1,0 +1,144 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+
+const ready = {
+  inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+  position: { x: 0.5, y: 60, z: 0.5 }, agent: { moveTicksLeft: 0 }, threats: [],
+};
+const move = { pos: [12, 63, 4], stopDistance: 0.3, maxTicks: 90 };
+const blocked = { arrived: false, reason: 'blocked by minecraft:stone at 3,60,0 (feet)' };
+
+test('a confirmed rock blockage hands off once and checks ordinary arrival after release', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const operations = [];
+  const events = [];
+  const action = async (name, args) => {
+    operations.push(name);
+    if (name === 'observe') return ready;
+    if (name === 'go_to') {
+      assert.deepEqual(args, { ...move, maxTicks: 20 });
+      return { arrived: true };
+    }
+  };
+  const bridge = async (route, body) => {
+    operations.push(route);
+    if (route === '/path_to') {
+      assert.deepEqual(body, { pos: { x: 12, y: 63, z: 4 }, maxTicks: 180, allowBreak: true, allowPlace: true });
+      return { state: 'pathing', inputsHeld: true };
+    }
+    return { state: 'arrived', inputsHeld: false };
+  };
+  const recover = blockedWalkRecovery(action, bridge, (event, detail) => events.push([event, detail]));
+  assert.deepEqual(await recover(move, blocked), { arrived: true });
+  assert.deepEqual(await recover(move, blocked), blocked);
+  assert.deepEqual(operations, ['observe', 'stop', 'observe', '/path_to', 'observe', '/path_status',
+    'observe', 'go_to', 'observe']);
+  assert.deepEqual(events.map(([event]) => event), ['path-blocked', 'path-started', 'path-terminal']);
+  assert.equal(events[1][1].status.state, 'pathing');
+  assert.equal(events[2][1].status.inputsHeld, false);
+});
+
+test('a successful walk, an unverified blockage or a hazard does not take a path lease', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const recover = blockedWalkRecovery(() => assert.fail('walk recovery should not run'), () => assert.fail('no path lease'));
+  for (const outcome of [{ arrived: true }, { arrived: false, reason: 'timed out 4 blocks away' },
+    { arrived: false, reason: 'blocked by minecraft:oak_door at 3,60,0' },
+    { arrived: false, reason: 'blocked by minecraft:lava at 3,60,0' }]) {
+    assert.equal(await recover(move, outcome), outcome);
+  }
+});
+
+test('a threat cancels Baritone before Rules can move again', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  let observations = 0;
+  const recover = blockedWalkRecovery(async name => {
+    if (name === 'stop') return;
+    assert.equal(name, 'observe');
+    if (++observations === 3) return { ...ready, threats: [{ distance: 6 }] };
+    return ready;
+  }, async path => {
+    calls.push(path);
+    return path === '/path_to' ? { state: 'pathing', inputsHeld: true } : { state: 'idle', inputsHeld: false };
+  });
+  assert.equal(await recover(move, blocked), blocked);
+  assert.deepEqual(calls, ['/path_to', '/path_cancel']);
+});
+
+test('the companion guard releases the path lease before starting recovery', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  const recover = blockedWalkRecovery(async () => ready, async path => {
+    calls.push(path);
+    return path === '/path_to' ? { state: 'pathing', inputsHeld: true } : { state: 'idle', inputsHeld: false };
+  }, undefined, {
+    pause: async () => true,
+    afterPause: async () => { calls.push('regroup'); },
+  });
+  assert.equal(await recover(move, blocked), blocked);
+  assert.deepEqual(calls, ['/path_to', '/path_cancel', 'regroup']);
+});
+
+test('live follow updates the UUID target and releases movement when close', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  let clock = 0;
+  const positions = [2, 4, 7];
+  const targets = [[8, 60, .5], [10, 60, .5], [10, 60, .5]];
+  const calls = [];
+  const events = [];
+  const uuid = 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770';
+  const pose = x => ({ ...ready, position: { ...ready.position, x } });
+  const followed = await followMovingEntity(async name => {
+    if (name === 'observe') return pose(positions.shift());
+    assert.equal(name, 'stop');
+  }, async (path, input) => {
+    calls.push(path);
+    if (path === '/follow_entity') assert.deepEqual(input, { uuid, radius: 3, maxTicks: 300 });
+    if (path === '/follow_stop') return { state: 'idle', inputsHeld: false };
+    return { state: 'pathing', inputsHeld: true };
+  }, (event, detail) => events.push([event, detail]), uuid, ready, () => targets.shift(), {
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, false);
+  assert.equal(followed.player.position.x, 7);
+  assert.deepEqual(calls, ['/follow_entity', '/path_status', '/path_status', '/follow_stop']);
+  assert.equal(events.at(-1)[1].reason, 'caught up');
+});
+
+test('live follow releases movement and offers ordinary walking after no progress', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  let clock = 0;
+  const calls = [];
+  const followed = await followMovingEntity(async () => ready, async route => {
+    calls.push(route);
+    return route === '/follow_stop' ? { state: 'idle', inputsHeld: false } : { state: 'pathing', inputsHeld: true };
+  }, () => {}, 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770', ready, () => [12, 60, .5], {
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, true);
+  assert.equal(calls.at(-1), '/follow_stop');
+  assert.ok(clock >= 5_000 && clock < 5_500);
+});
+
+test('when Baritone times out, the named block is broken and the step retried (kQMCZc)', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const dug = [];
+  const events = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return ready;
+    if (name === 'go_to') return { arrived: true, maxTicks: args.maxTicks };
+  };
+  const bridge = async route => route === '/path_to' ? { state: 'pathing', inputsHeld: true }
+    : { state: 'failed', reason: 'tick_timeout', inputsHeld: false };
+  const recover = blockedWalkRecovery(action, bridge, event => events.push(event),
+    { dig: async pos => { dug.push(pos); return { broken: true }; } });
+  assert.deepEqual(await recover(move, blocked), { arrived: true, maxTicks: 20 });
+  assert.deepEqual(dug, [[3, 60, 0]]);
+  assert.deepEqual(events, ['path-blocked', 'path-started', 'path-terminal', 'path-dug']);
+  const cancelled = blockedWalkRecovery(action, async route => route === '/path_to'
+    ? { state: 'pathing', inputsHeld: true } : { state: 'idle', reason: 'cancelled', inputsHeld: false },
+  () => {}, { dig: () => assert.fail('a cancelled path does not dig') });
+  assert.deepEqual(await cancelled(move, blocked), blocked);
+});

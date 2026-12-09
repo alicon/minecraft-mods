@@ -1,0 +1,173 @@
+"""Read Bedrock window text without loading the macOS Vision model."""
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+# Pixel signatures sampled at the QA profile's pinned resolution and GUI scale.
+# In particular, the diagonal in Bedrock's zero is often read as an eight.
+DIGITS = {
+    "01110 10001 10011 10101 11001 10001 01110 00000": "0",
+    "00100 01100 00100 00100 00100 00100 11111 00000": "1",
+    "01110 10001 00001 00110 01000 10001 11111 00000": "2",
+    "11111 10000 11110 00001 00001 10001 01110 00000": "5",
+    "11111 10001 00001 00010 00100 00100 00100 00000": "7",
+    "01110 10001 10001 01110 10001 10001 01110 00000": "8",
+}
+
+
+def fixture_coordinates(grey):
+    """Read the pinned fixture's one/three/one-digit HUD when every cell matches."""
+    if grey.size not in {(2400, 1360), (2400, 1365), (2400, 1368)}:
+        return None
+
+    pixels = grey.load()
+
+    def glyph(x, width=5):
+        columns = [round(x + 4.8 * step) for step in range(width)]
+        return " ".join(
+            "".join("1" if pixels[column, row] >= 160 else "0" for column in columns)
+            for row in (302, 307, 312, 317, 321, 326, 330, 335)
+        )
+
+    if (glyph(17) != "11110 10001 11110 10000 10000 10000 10000 00000"
+            or glyph(199, 1) != "0 0 1 0 0 0 1 0"
+            or any(glyph(x, 1) != "0 0 0 0 0 0 1 1" for x in (257, 373))
+            or "1" in glyph(431, 2)):
+        return None
+
+    digits = [DIGITS.get(glyph(x)) for x in (229, 286, 315, 344, 402)]
+    if all(digits):
+        return f"position: {digits[0]}, {''.join(digits[1:4])}, {digits[4]}"
+    return None
+
+
+def has_outline(grey, row, top, bottom, half_width):
+    x, y = row["x"], row["y"]
+    columns = [round(grey.width * (x + half_width * step / 4)) for step in range(-4, 5)]
+    if not all(0 <= column < grey.width for column in columns):
+        return False
+    pixels = grey.load()
+
+    def edge(low, high):
+        return any(all(pixels[column, line] >= 210 for column in columns)
+                   for line in range(max(0, int(grey.height * (y + low))),
+                                     min(grey.height, int(grey.height * (y + high)))))
+
+    return edge(*top) and edge(*bottom)
+
+
+def read_frame(frame):
+    home = Path(__file__).resolve().parent
+    sys.path.insert(0, str(home / "ocr-vendor"))
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    from PIL import Image, ImageOps
+    from tesserocr import PSM, RIL, PyTessBaseAPI
+
+    with Image.open(frame) as source:
+        rgb = source.convert("RGB")
+    grey = rgb.convert("L")
+    coordinates = fixture_coordinates(grey)
+    if coordinates and not frame.stem.startswith("scenario-"):
+        return [{"text": coordinates, "x": .09, "y": .23}]
+    with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
+        # The native title has fixed relative button positions. Read it as
+        # single lines so nearby UI and the mountain panorama cannot merge.
+        def button(bounds, threshold=None, scale=1, invert=True):
+            image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
+            if scale != 1:
+                image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
+            if threshold is not None:
+                image = image.point(lambda level: 255 if (level >= threshold + (0 if invert else 1)) != invert else 0)
+            reader.SetPageSegMode(PSM.SINGLE_LINE)
+            reader.SetImage(ImageOps.expand(image, 12, fill=255))
+            return reader.GetUTF8Text().strip().casefold()
+
+        if frame.stem.startswith("scenario-"):
+            labels = ("TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
+                      "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED", "TEST WALK EAST", "TEST WALK SOUTH",
+                      "TEST WALK WEST", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
+            for left, top, right, bottom, cutoff, scale in (
+                (.31, .73, .69, .795, 170, 1),
+                (.31, .73, .69, .795, 195, .7),
+                (.31, .73, .69, .795, 150, 1),
+                (.19, .797, .81, .896, 170, .7),
+                (.19, .75, .81, .846, 170, .7),
+                (.41, .744, .59, .783, 150, .8),
+            ):
+                text = " ".join(button((left, top, right, bottom), cutoff, scale).upper().split())
+                if text in labels:
+                    return [{"text": text}]
+            return []
+
+        def marked(label, x, y, swatch):
+            r, g, b = rgb.getpixel((int(swatch * grey.width), int(y * grey.height)))
+            return {"text": label, "x": x, "y": y, "selected": g > 1.35 * max(r, b)}
+
+        # These known screens need only a few lines. Skip full-window OCR
+        # when any anchored read identifies the rendered UI.
+        title_play = any(button((.39, .502, .61, .569), cutoff, invert=invert) in {"play", "flay"}
+                         for cutoff, invert in ((150, True), (165, False), (200, False)))
+        if (title_play and any(button((.40, .610, .60, .669), cutoff, invert=False) == "settings"
+                               for cutoff in (None, 150))
+                and any(button((.752, .817, .90, .876), cutoff) in {
+                    "dressing room", "oressing foom", "dressing foom", "dressing foor",
+                } for cutoff in (None, 165))):
+            return [marked("Play", .50, .535, .39)]
+
+        resume = button((.20, .334, .395, .389), 170)
+        if (resume in {"resume game", "fiesume game"}
+                and button((.20, .666, .395, .710), 170) == "save & quit"):
+            return [marked(label, .294, y, .14) for label, y in (("Resume Game", .36), ("Save & Quit", .689))]
+        if ((button((.65, .245, .756, .285), 140, invert=False) == "crafting"
+             or button((.65, .245, .756, .285), 180, invert=False) == "crafting")
+                and button((.325, .247, .465, .286)).rstrip(" |") == "all recipes"):
+            return [{"text": "Crafting", "x": .70, "y": .264}]
+        hud = button((.0025, .213, .182, .25), 150, .6)
+        # This pinned GUI scale renders the slashed zero as @ in the stable crop.
+        if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*@", hud):
+            return [{"text": hud.replace("@", "0"), "x": .09, "y": .23}]
+        hud = button((.0025, .213, .194, .25), 150, .6)
+        if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*-?\d+", hud):
+            return [{"text": hud, "x": .09, "y": .23}]
+        loading = button((.405, .365, .595, .407))
+        if re.fullmatch(r"loading[. ]*", loading):
+            return [{"text": "Loading", "x": .50, "y": .386}]
+
+        words = []
+        reader.SetPageSegMode(PSM.SPARSE_TEXT)
+        for image in (grey, grey.point(lambda level: 0 if level > 180 else 255)):
+            reader.SetImage(image)
+            reader.Recognize()
+            iterator = reader.GetIterator()
+            if iterator is None:
+                continue
+            while True:
+                box = iterator.BoundingBox(RIL.TEXTLINE)
+                try:
+                    label = (iterator.GetUTF8Text(RIL.TEXTLINE) or "").strip()
+                except RuntimeError:  # tesserocr raises "No text returned" for an empty line
+                    label = ""
+                if box and label:
+                    x = (box[0] + box[2]) / (2 * image.width)
+                    y = (box[1] + box[3]) / (2 * image.height)
+                    if not any(label.casefold() == row["text"].casefold()
+                               and abs(x - row["x"]) < .035 and abs(y - row["y"]) < .025 for row in words):
+                        row = {"text": label, "x": x, "y": y}
+                        if label.casefold().startswith("mushroom mac "):
+                            row["selected"] = has_outline(grey, row, (-.054, -.037), (.070, .089), .055)
+                        words.append(row)
+                if not iterator.Next(RIL.TEXTLINE):
+                    break
+    return words
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--stream"]:
+        for line in sys.stdin:
+            print(json.dumps(read_frame(Path(json.loads(line)))), flush=True)
+    else:
+        print(json.dumps(read_frame(Path(sys.argv[1]))))

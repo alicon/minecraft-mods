@@ -1,6 +1,7 @@
 'use strict';
 
 const { runCases, saveReport } = require('./scenario-runner');
+const { selectionFor } = require('./yorkie-matrix-selection');
 const { OWNER_STATES } = require('./yorkie-inputs');
 const { assertTestWorld, assertLivingTestOwner } = require('./yorkie-world');
 const { assertInspectionWorld, careForSuccessfulPet, withWorldReset } = require('./yorkie-post-run');
@@ -156,7 +157,8 @@ async function executeMatrix(baseUrl, args) {
   });
   const context = { prepare, command, request, state, entity, advance, base, player, expectedSave: args.expectedSave, playerUuid: initial.players[0].uuid, selector: SELECTOR, check };
   const groups = { base: cases, transitions: [...require('./yorkie-transitions').transitionCases(context), ...require('./yorkie-flight-transitions').flightTransitionCases(context)], terrain: require('./yorkie-terrain').terrainCases(context), outdoors: require('./yorkie-outdoor').outdoorCases(context), water: require('./yorkie-water-rest').waterRestCases(context), rest: require('./yorkie-sleep-spots').sleepSpotCases(context), vehicles: require('./yorkie-vehicles').vehicleCases(context), 'native-shore': require('./yorkie-native-shore').nativeShoreCases(context), journeys: require('./yorkie-vehicle-journeys').journeyCases(context) };
-  const investigation = investigateCases(selectCases(groups, args), investigate);
+  const { cases: plannedCases, plan } = selectionFor(selectCases(groups, args), args);
+  const investigation = investigateCases(plannedCases, investigate);
   const selected = investigation.cases;
   await command('gamerule minecraft:spawn_mobs false');
   await command('gamerule minecraft:advance_time false');
@@ -191,7 +193,7 @@ async function executeMatrix(baseUrl, args) {
         if (selected.at(-1).inspectionPet === false) return { skipped: true, reason: 'final_fixture_disables_inspection_care' };
         return careForSuccessfulPet({ ...careContext, petUuid: lastFixtureUuid });
       },
-      reportFile, metadata: { scenario: 'yorkie-matrix', runId, group: args.group || 'all', provenance, startScreenshot: startScreenshot.file, saveName: initial.saveName, base, expectedSave: args.expectedSave, ...investigation.metadata },
+      reportFile, metadata: { scenario: 'yorkie-matrix', runId, group: args.group || 'all', provenance, startScreenshot: startScreenshot.file, saveName: initial.saveName, base, expectedSave: args.expectedSave, plan, ...investigation.metadata },
       capture: scenario => require('./yorkie-failure-capture').captureMatrixFailure({ ...careContext, command, runId }, scenario),
       onResult: (result) => console.error(`${result.name}: ${result.status}${result.error ? `: ${result.error}` : ''}`)
     }), () => { interruptedInvestigation = true;return resetOnce(); }, investigate)

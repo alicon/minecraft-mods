@@ -1,0 +1,236 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+index a74f752..81c4dcd 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
++++ b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+@@ -41,6 +41,7 @@ public final class AgentControl {
+ 	private CompletableFuture<Boolean> moveDone;
+ 	/** The current hold was started by a reflex, not the agent: damage must not cancel it. */
+ 	private boolean reflexHold;
++	private Input hazardInput;
+ 
+ 	private GoToTask goTo;
+ 	private TurnTask turn;
+@@ -94,6 +95,12 @@ public final class AgentControl {
+ 		moveDone = null;
+ 	}
+ 
++	/** Supply survival movement for the next tick, with priority over either driver's commands. */
++	public void setHazardInput(Minecraft mc, Input input, String reason) {
++		hazardInput = input;
++		if (input != null) interruptAgent(mc, reason, true);
++	}
++
+ 	/** Walk to a point or (when {@code point} is null) an entity; the future yields the result. */
+ 	public CompletableFuture<JsonObject> startGoTo(Vec3 point, int entityId, double stopDistance, int maxTicks) {
+ 		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
+@@ -108,6 +115,7 @@ public final class AgentControl {
+ 	public static Input inputOverride() {
+ 		AgentControl c = instance;
+ 		if (c == null) return null;
++		if (c.hazardInput != null) return c.hazardInput;
+ 		if (c.cover.isRetreating()) return c.cover.input();
+ 		if (c.moveTicksLeft > 0) return withStepJump(c.heldInput);
+ 		return c.goTo != null ? c.goTo.input() : null;
+diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+index 5f4d3b0..204266e 100644
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -9,9 +9,12 @@ import com.mcagent.mcp.tools.ToolCategory;
+ import com.mcagent.mcp.tools.ToolPolicy;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.core.component.DataComponents;
+ import net.minecraft.core.Direction;
+ import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.tags.BlockTags;
++import net.minecraft.tags.FluidTags;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.EquipmentSlot;
+@@ -45,7 +48,7 @@ import java.util.List;
+  *   <li>creepers: hit (knockback) and back away;</li>
+  *   <li>eat safe hotbar food when hungry and no enemy is near;</li>
+  *   <li>fill empty armor slots from the inventory;</li>
+- *   <li>swim up when out of air, jump out of lava;</li>
++ *   <li>surface before drowning and move away from lava and fire;</li>
+  *   <li>report damage and interrupt the agent's running action so it can react.</li>
+  * </ul>
+  * Each reflex only runs if the owner allows the tool it imitates ({@link ToolPolicy#allows}).
+@@ -59,6 +62,9 @@ public final class Reflexes {
+ 	private static final int FLEE_TICKS = 24;
+ 	private static final double CHARGE_RADIUS = 12;
+ 	private static final int CHARGE_TICKS = 8;
++	private static final int AIR_FOR_ASCENT = 200;
++	private static final Input SWIM_UP = new Input(false, false, false, false, true, false, false);
++	private static final Input JUMP_BACK = new Input(false, true, false, false, true, false, false);
+ 	/** Below this, charging an archer is more likely to kill the player than the archer. */
+ 	private static final float CHARGE_MIN_HEALTH = 8;
+ 
+@@ -74,10 +80,9 @@ public final class Reflexes {
+ 	private int eating;
+ 	private int eatFoodBefore;
+ 	private int creeperCooldown;
+-	private int fluidCooldown;
+ 	private int armorCooldown;
+ 	private int chargeCooldown;
+-	private boolean fluidEpisode;
++	private Hazard hazard;
+ 	private int chargingId = Integer.MIN_VALUE;
+ 
+ 	public Reflexes(ReflexSettings settings, AgentControl control, ToolPolicy policy, ChatLog events) {
+@@ -92,27 +97,31 @@ public final class Reflexes {
+ 	}
+ 
+ 	public void tick(Minecraft mc) {
++		control.setHazardInput(mc, null, null);
+ 		LocalPlayer p = mc.player;
+ 		if (p == null || mc.level == null || mc.gameMode == null) {
+ 			lastHealth = -1;
++			hazard = null;
+ 			return;
+ 		}
+ 		if (p.isDeadOrDying()) {
+ 			if (lastHealth > 0) events.add("death", null, "died: " + damageCause(mc, p));
+ 			lastHealth = 0;
++			hazard = null;
+ 			resetCombat();
+ 			return;
+ 		}
+ 		trackDamage(mc, p);
+-		if (mc.screen != null || control.isRetreating()) return;
++		if (mc.screen != null) return;
++		if (settings.escapeFluids && allowed("move", ToolCategory.MOVEMENT) && escapeHazard(mc, p)) return;
++		hazard = null;
++		if (control.isRetreating()) return;
+ 		if (settings.waterLanding && catchWaterLanding(mc, p)) return;
+ 
+ 		List<Entity> hostiles = hostiles(mc, p, THREAT_RADIUS);
+ 		if (creeperCooldown > 0) creeperCooldown--;
+-		if (fluidCooldown > 0) fluidCooldown--;
+ 		if (armorCooldown > 0) armorCooldown--;
+ 
+-		if (settings.escapeFluids && allowed("move", ToolCategory.MOVEMENT)) escapeFluids(p);
+ 		if (settings.evadeCreepers) evadeCreepers(mc, p, hostiles);
+ 		boolean meleeTarget = false;
+ 		if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) meleeTarget = defend(mc, p, hostiles);
+@@ -394,21 +403,74 @@ public final class Reflexes {
+ 
+ 	// ---- fluids --------------------------------------------------------------------
+ 
+-	private void escapeFluids(LocalPlayer p) {
+-		if (!p.isInLava() && !p.isUnderWater()) fluidEpisode = false;
+-		if (fluidCooldown > 0) return;
+-		String what = null;
++	private enum Hazard {
++		LAVA("escaping lava"), AIR("swimming up for air"), FIRE("escaping fire");
++
++		private final String reason;
++
++		Hazard(String reason) {
++			this.reason = reason;
++		}
++	}
++
++	private boolean escapeHazard(Minecraft mc, LocalPlayer p) {
+ 		if (p.isInLava()) {
+-			control.reflexMove(new Input(false, true, false, false, true, false, false), 10, "escaping lava");
+-			what = "in lava: jumping back out";
+-		} else if (p.isUnderWater() && p.getAirSupply() < 120) {
+-			control.reflexMove(new Input(false, false, false, false, true, false, false), 10, "swimming up for air");
+-			what = "low air (" + p.getAirSupply() + "/300): swimming up";
++			Input shore = escapeStep(p, false, true);
++			return applyHazard(mc, Hazard.LAVA, shore == null ? JUMP_BACK : shore);
+ 		}
+-		if (what == null) return;
+-		fluidCooldown = 10;
+-		if (!fluidEpisode) events.add("reflex", null, what); // once per dive, not every half second
+-		fluidEpisode = true;
++		if (p.isUnderWater() && p.getAirSupply() < AIR_FOR_ASCENT) {
++			return applyHazard(mc, Hazard.AIR, SWIM_UP);
++		}
++		if (p.isOnFire() && !p.isInWater()) {
++			Input step = escapeStep(p, true, false);
++			if (step != null) return applyHazard(mc, Hazard.FIRE, step);
++		}
++		return false;
++	}
++
++	private boolean applyHazard(Minecraft mc, Hazard next, Input input) {
++		if (hazard != next) events.add("reflex", null, next.reason);
++		hazard = next;
++		control.setHazardInput(mc, input, next.reason);
++		return true;
++	}
++
++	/** Prefer adjacent water when burning, otherwise look for a clear step with safe footing. */
++	private static Input escapeStep(LocalPlayer p, boolean burning, boolean jump) {
++		var level = p.level();
++		BlockPos feet = p.blockPosition();
++		boolean standingInFire = burning && isFire(level, feet);
++		Direction dryStep = null;
++		for (Direction dir : Direction.Plane.HORIZONTAL) {
++			BlockPos target = feet.relative(dir);
++			int dx = dir.getStepX(), dz = dir.getStepZ();
++			if (isFire(level, target) || isFire(level, target.above())
++					|| level.getFluidState(target).is(FluidTags.LAVA)
++					|| !level.noCollision(p, p.getBoundingBox().move(dx, 0, dz))) continue;
++			if (level.getFluidState(target).is(FluidTags.WATER)) {
++				return stepInput(p, dir, jump);
++			}
++			if ((jump || standingInFire) && dryStep == null && !isFire(level, target.below())
++					&& level.getBlockState(target.below()).isFaceSturdy(level, target.below(), Direction.UP)) {
++				dryStep = dir;
++			}
++		}
++		return dryStep == null ? null : stepInput(p, dryStep, jump);
++	}
++
++	private static boolean isFire(Level level, BlockPos position) {
++		var block = level.getBlockState(position);
++		return block.is(BlockTags.FIRE) || block.is(BlockTags.CAMPFIRES);
++	}
++
++	/** Translate the chosen step to relative keys without snapping the camera. */
++	private static Input stepInput(LocalPlayer p, Direction direction, boolean jump) {
++		double yaw = Math.toRadians(p.getYRot());
++		double forward = direction.getStepZ() * Math.cos(yaw) - direction.getStepX() * Math.sin(yaw);
++		double left = direction.getStepX() * Math.cos(yaw) + direction.getStepZ() * Math.sin(yaw);
++		double threshold = Math.sin(Math.PI / 8);
++		return new Input(forward > threshold, forward < -threshold, left > threshold, left < -threshold,
++				jump, false, false);
+ 	}
+ 
+ 	// ---- helpers -------------------------------------------------------------------
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java b/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
+index d76d90f..a9fa5ad 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
+@@ -31,7 +31,7 @@ public final class SetReflexesTool implements McpTool {
+ 		return "Show or change the built-in reflexes that act every tick between your turns: autoDefend (hit "
+ 				+ "hostiles in reach with the best hotbar weapon), evadeCreepers, chargeRanged (rush skeletons in sight "
+ 				+ "while health >= 8), autoEat (safe hotbar food), autoArmor, "
+-				+ "escapeFluids (swim up / leave lava), interruptOnDamage (your move/go_to/break stops when hurt), "
++				+ "escapeFluids (surface for air / leave lava and fire), interruptOnDamage (your move/go_to/break stops when hurt), "
+ 				+ "eatBelowFood. Opt in to waterLanding for bucket landings. Turn autoDefend off to fight manually. Call with no "
+ 				+ "arguments to read the current settings.";
+ 	}
+@@ -44,7 +44,7 @@ public final class SetReflexesTool implements McpTool {
+ 				.bool("chargeRanged", "Rush visible skeletons/pillagers/witches.")
+ 				.bool("autoEat", "Eat when hungry and safe.")
+ 				.bool("autoArmor", "Equip armor into empty slots.")
+-				.bool("escapeFluids", "Swim up when out of air, jump out of lava.")
++				.bool("escapeFluids", "Surface before drowning, jump out of lava, move away from fire.")
+ 				.bool("waterLanding", "Use a hotbar water bucket when falling toward reachable ground.")
+ 				.bool("interruptOnDamage", "Stop running actions when hurt.")
+ 				.integer("eatBelowFood", "autoEat threshold, 1-20 (default 14).")
+@@ -60,6 +60,8 @@ public final class SetReflexesTool implements McpTool {
+ 		}
+ 		Args.getInt(args, "eatBelowFood", 14, 1, 20);
+ 		settings.apply(args);
+-		return settings.toJson();
++		JsonObject result = settings.toJson();
++		result.addProperty("nativeHazardReflex", true);
++		return result;
+ 	}
+ }

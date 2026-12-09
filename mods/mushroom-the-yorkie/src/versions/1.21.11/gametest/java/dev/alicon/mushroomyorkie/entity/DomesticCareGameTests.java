@@ -8,6 +8,42 @@ import net.minecraft.world.level.block.Blocks;
 
 /** Emergency bowl care must coexist with sleep, sit orders, and the daily meal limit. */
 public final class DomesticCareGameTests {
+	/** A tamed dog at critical hunger can die while its owner is away. */
+	@GameTest
+	public void starvationContinuesWithoutOwnerNearby(GameTestHelper helper) {
+		StarvationScenarios.ownerAway(helper);
+	}
+
+	/** Tracks expiration while the chunk is unloaded and applies missed starvation on reload. */
+	@GameTest(maxTicks = 780)
+	public void unloadedStarvationExpiresOwnership(GameTestHelper helper) {
+		StarvationScenarios.unloaded(helper);
+	}
+
+	/** Both editions exercise the same feeding and inventory examples. */
+	@GameTest
+	public void feedsTreatsAcrossEditions(GameTestHelper helper) {
+		TreatScenarios.feed(helper);
+	}
+
+	/** An owner can feed normal food, and guest food does not change the dog. */
+	@GameTest
+	public void feedsNormalFood(GameTestHelper helper) {
+		PlayerFoodScenarios.feed(helper, false);
+	}
+
+	/** A bite from the owner must keep the lead attached. */
+	@GameTest
+	public void feedsNormalFoodWhileLeashed(GameTestHelper helper) {
+		PlayerFoodScenarios.feed(helper, true);
+	}
+
+	/** A second player can borrow a harnessed dog's lead while both dogs keep their owners. */
+	@GameTest
+	public void daycareGuestsShareLeads(GameTestHelper helper) {
+		DaycareScenarios.shareLeads(helper);
+	}
+
 	/** A sleeping, starving pet may eat; it cannot ignore sitting or eat a second daily meal. */
 	@GameTest
 	public void urgentMealWakesSleepingPet(GameTestHelper helper) {

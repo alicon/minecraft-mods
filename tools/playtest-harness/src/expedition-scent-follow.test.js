@@ -1,0 +1,155 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const MUSHROOM = 'mushroom_yorkie:mushroom_yorkie';
+const owner = (x, extra = {}) => ({ inWorld: true, onGround: true, health: 20,
+  dimension: 'minecraft:overworld', timeOfDay: 1_000, position: { x, y: 64, z: 0 }, ...extra });
+const dog = x => ({ uuid: 'original', pos: [x, 64, 0], health: 12, sitting: false, sleeping: false });
+
+async function follower({ notices = [9_000, 0], after = owner(3), lead = dog(7) } = {}) {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const phases = [];
+  const poses = [];
+  const follow = createScentFollower({
+    now: () => 10_000,
+    readNotice: async () => notices.shift() ?? 0,
+    action: async (name, args) => {
+      if (name === 'observe') return after;
+      assert.equal(name, 'get_entities');
+      assert.equal(args.type, MUSHROOM);
+      return { entities: [dog(2), lead].map((entity, index) =>
+        index === 0 ? { ...entity, uuid: 'another-dog' } : entity) };
+    },
+    advance: async (before, target) => { poses.push([before.position.x, target]); },
+    report: (phase, evidence) => { assert.equal(phase, 'following_scent'); phases.push(evidence); },
+  });
+  return { follow, phases, poses };
+}
+
+test('follow a current scent prompt toward the original Mushroom and end on its loss', async () => {
+  const { follow, phases, poses } = await follower();
+  assert.deepEqual(await follow(owner(0), 'original'), owner(3));
+  assert.deepEqual(poses, [[0, [7, 64, 0]]]);
+  assert.deepEqual(phases.map(({ state }) => state), ['started', 'finished']);
+  assert.equal(phases[1].reason, 'scent ended');
+  assert.equal(phases[1].progressBlocks, 3);
+});
+
+test('skip stale leads, unsafe travel, and dogs that are sitting', async () => {
+  for (const [setup, player] of [
+    [{ notices: [0] }, owner(0)],
+    [{}, owner(0, { threats: [{ distance: 2 }] })],
+    [{}, owner(0, { timeOfDay: 14_000 })],
+    [{ lead: { ...dog(7), sitting: true } }, owner(0)],
+  ]) {
+    const { follow, phases, poses } = await follower(setup);
+    assert.equal(await follow(player, 'original'), player);
+    assert.deepEqual(phases, []);
+    assert.deepEqual(poses, []);
+  }
+});
+
+test('yield after a blocked walk while keeping this scent phase out of the main route', async () => {
+  const { follow, phases, poses } = await follower({ after: owner(0) });
+  await follow(owner(0), 'original');
+  assert.equal(poses.length, 1);
+  assert.equal(phases[1].reason, 'no gain toward Mushroom');
+  assert.equal(phases[1].progressBlocks, 0);
+});
+
+test('report the active portal room lead and replan when the discovery changes', async () => {
+  const target = 'structure.mushroom_yorkie.stronghold_portal_room';
+  const { follow, phases } = await follower({ notices: [
+    { at: 9000, target }, { at: 9001, target: 'structure.mushroom_yorkie.trial_chambers' },
+  ] });
+  await follow(owner(0), 'original');
+  assert.equal(phases[0].target, target);
+  assert.equal(phases[1].target, target);
+  assert.equal(phases[1].steps, 1);
+  assert.equal(phases[1].progressBlocks, 3);
+});
+
+test('a committed route follows scents for its own objective', async () => {
+  const { withScentTargets } = await import('./expedition-scent-follow.mjs');
+  const portal = 'structure.mushroom_yorkie.stronghold_portal_room';
+  for (const target of ['structure.mushroom_yorkie.mineshaft', portal]) {
+    const { follow, phases, poses } = await follower({ notices: [{ at: 9000, target }] });
+    const result = await withScentTargets([portal], () => follow(owner(0), 'original'));
+    assert.equal(poses.length, target === portal ? 1 : 0);
+    assert.equal(phases.length, target === portal ? 2 : 0);
+    assert.equal(result.position.x, target === portal ? 3 : 0);
+  }
+});
+
+test('at the End portal no scent pulls the player away (cnZRR2)', async () => {
+  const { withScentTargets } = await import('./expedition-scent-follow.mjs');
+  // cnZRR2: Mushroom 10.8 blocks off smelled a mineshaft and the player followed 22 blocks away from the portal.
+  const { follow, phases, poses } = await follower({ notices: [{ at: 9000, target: 'structure.mushroom_yorkie.mineshaft' }],
+    lead: dog(10.8) });
+  const result = await withScentTargets([], () => follow(owner(0), 'original'));
+  assert.equal(result.position.x, 0);
+  assert.deepEqual(poses, []);
+  assert.deepEqual(phases, []);
+});
+
+test('a refreshed notice resumes pursuit only after Mushroom moves on', async () => {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  let now = 10_000;
+  let lead = dog(7);
+  const targets = [];
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'village' }),
+    action: async () => ({ entities: [lead] }),
+    followMoving: async (_uuid, _player, sample) => {
+      const [x] = await sample();
+      targets.push(x);
+      return { player: owner(x - 2), fallback: false, reason: 'caught up', progressBlocks: 5 };
+    },
+    advance: async () => assert.fail('A completed follow should not fall back to fixed waypoints'),
+    report: () => {},
+  });
+  assert.deepEqual(await follow(owner(0), 'original'), owner(5));
+  now += 2_000;
+  assert.deepEqual(await follow(owner(0), 'original'), owner(0));
+  lead = dog(11);
+  now += 2_000;
+  assert.deepEqual(await follow(owner(5), 'original'), owner(9));
+  assert.deepEqual(targets, [7, 11]);
+});
+
+test('a follow that catches up without a step yields to the route for a while', async () => {
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  let now = 10_000;
+  let lead = dog(7);
+  let follows = 0;
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'village' }),
+    action: async () => ({ entities: [lead] }),
+    followMoving: async () => { follows++; return { player: owner(0), fallback: false, reason: 'caught up', progressBlocks: 0 }; },
+    advance: async () => assert.fail('A completed follow should not fall back to fixed waypoints'),
+    report: () => {},
+  });
+  await follow(owner(0), 'original');
+  lead = dog(10);
+  now += 2_000;
+  await follow(owner(0), 'original');
+  assert.equal(follows, 1);
+  now += 20_000;
+  await follow(owner(0), 'original');
+  assert.equal(follows, 2);
+});
+
+test('with the goal in sight the player follows Mushroom only while he is ahead', async () => {
+  const { withWalkHandoff, setWalkHandoffGoal } = await import('./walk-progress.mjs');
+  // 02oTYo: pulled back to Mushroom behind the player over and over, 12 minutes from a known portal room.
+  for (const [goal, known, follows] of [[[20, 64, 0], true, true], [[-20, 64, 0], true, false], [[-20, 64, 0], false, true]]) {
+    const { follow, poses } = await follower();
+    await withWalkHandoff(new Set(), async () => {
+      setWalkHandoffGoal([goal], { known });
+      await follow(owner(0), 'original');
+    });
+    assert.equal(poses.length, follows ? 1 : 0, `goal ${goal} known ${known}`);
+  }
+});

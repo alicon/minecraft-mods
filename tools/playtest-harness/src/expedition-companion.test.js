@@ -1,0 +1,695 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const dog = { id: 6014, uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie',
+  name: 'Mushroom', pos: [3, 64, 0], health: 5, distance: 3, recentlyHurt: true };
+const spider = { id: 6300, type: 'minecraft:spider', pos: [3.5, 64, 0],
+  distance: 3.5, hostile: true, health: 2 };
+const player = { inWorld: true, health: 20, position: { x: 0, y: 64, z: 0 }, attackStrength: 1 };
+
+test('an injured Mushroom beside a zombified piglin does not trigger an attack', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const piglin = { ...spider, type: 'minecraft:zombified_piglin', health: 20 };
+  const action = async name => {
+    assert.equal(name, 'get_entities');
+    return { entities: [dog, piglin] };
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), false);
+});
+
+test('an injured original dog interrupts normal work and the player hits only the creature under the crosshair', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  for (const crosshair of [spider.id, dog.id]) {
+    const hits = [];
+    const look = [];
+    const sameName = { ...dog, id: 2686, uuid: 'different', health: 20 };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [sameName, dog, spider] };
+        case 'stop': return {};
+        case 'get_inventory': return { slots: [{ slot: 2, id: 'minecraft:stone_sword' }] };
+        case 'select_slot': return {};
+        case 'look': look.push(args.entityId); return {};
+        case 'observe': return { ...player, crosshair: { type: 'entity', id: crosshair } };
+        case 'attack_entity': hits.push(args.entityId); return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, player, dog.uuid), true);
+    assert.deepEqual(look, [spider.id]);
+    assert.deepEqual(hits, crosshair === spider.id ? [spider.id] : []);
+  }
+});
+
+test('a critically wounded Mushroom gets an early swing at the pursuer under the crosshair', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.14, pos: [-87.24, 69.21, -78.65] };
+  const owner = { ...player, position: { x: -85.64, y: 69, z: -77.49 } };
+  for (const scenario of [
+    { health: 3, charge: .76, target: zombie.id, expected: [zombie.id] },
+    { health: 3, charge: .2, target: zombie.id, expected: [] },
+    { health: 6, charge: .76, target: zombie.id, expected: [] },
+    { health: 3, charge: .76, target: dog.id, expected: [] },
+  ]) {
+    const original = { ...dog, health: scenario.health, distance: 4.39, pos: [-81.15, 69, -77.94] };
+    const strikes = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [original, zombie] };
+        case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:wooden_sword' }], selectedSlot: 0 };
+        case 'stop':
+        case 'look': return {};
+        case 'observe': return { ...owner, attackStrength: scenario.charge, crosshair: { type: 'entity', id: scenario.target } };
+        case 'attack_entity': strikes.push(args.entityId); return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), true);
+    assert.deepEqual(strikes, scenario.expected, JSON.stringify(scenario));
+  }
+});
+
+test('the player strikes the close hostile that physically blocks the attack on Mushroom’s archer', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const hurtDog = { ...dog, pos: [4.2, 64, 0], distance: 4.2, health: 7 };
+  const attacker = { ...spider, type: 'minecraft:skeleton', pos: [4, 64, 0], distance: 4 };
+  const blocker = { ...attacker, id: 6301, pos: [1.4, 64, 0], distance: 1.4, health: 4 };
+  const strikes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [hurtDog, attacker, blocker] };
+      case 'get_inventory': return { slots: [] };
+      case 'stop': return {};
+      case 'look': assert.equal(args.entityId, attacker.id); return {};
+      case 'observe': return { ...player, crosshair: { type: 'entity', id: blocker.id } };
+      case 'attack_entity': strikes.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, hurtDog.uuid), true);
+  assert.deepEqual(strikes, [blocker.id]);
+});
+
+test('an earned sword in the backpack is equipped before striking the original dog’s attacker', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.9 };
+  const sword = { slot: 12, id: 'minecraft:wooden_sword', damage: 12, maxDamage: 59 };
+  const pick = { slot: 5, id: 'minecraft:stone_pickaxe' };
+  let slots = [pick, sword];
+  const strikes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog, zombie] };
+      case 'get_inventory': return { slots, selectedSlot: 5 };
+      case 'get_container': return { slots: [{ section: 'player', invSlot: 12, slot: 16 }] };
+      case 'click_slot':
+        assert.deepEqual(args, { slot: 16, action: 'swap', hotbar: 5 });
+        slots = [{ ...sword, slot: 5 }, { ...pick, slot: 12 }];
+        return {};
+      case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
+      case 'stop': return {};
+      case 'look': return {};
+      case 'observe': return { ...player, crosshair: { type: 'entity', id: zombie.id } };
+      case 'attack_entity':
+        assert.equal(slots.find(stack => stack.slot === 5)?.id, sword.id);
+        strikes.push(args.entityId);
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), true);
+  assert.deepEqual(strikes, [zombie.id]);
+});
+
+test('companion defense clears the grass in the strike sightline before resuming the same attack', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const zombie = { ...spider, type: 'minecraft:zombie', pos: [3, 65, 0], distance: 3 };
+  const grass = [2, 65, 0];
+  const strikes = [];
+  let cleared = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog, zombie] };
+      case 'get_inventory': return { slots: [], selectedSlot: 0 };
+      case 'look': assert.equal(args.entityId, zombie.id); return {};
+      case 'stop': return {};
+      case 'observe': return { ...player, crosshair: cleared ? { type: 'entity', id: zombie.id }
+        : { type: 'block', block: 'minecraft:short_grass', pos: grass } };
+      case 'break_block':
+        assert.deepEqual(args.pos, grass);
+        cleared = true;
+        return { broken: true };
+      case 'attack_entity': strikes.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), true);
+  assert.deepEqual(strikes, [zombie.id]);
+});
+
+test('reaching a spider attacking the dog converts the same interrupt into a sword strike', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const distantDog = { ...dog, pos: [6, 64, -1], distance: 6.1 };
+  const distantSpider = { ...spider, pos: [7, 64, 0], distance: 7 };
+  const strikes = [];
+  let approached = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [distantDog, { ...distantSpider, distance: approached ? 2.3 : 7 }] };
+      case 'stop': return {};
+      case 'go_to':
+        assert.equal(args.entityId, spider.id);
+        approached = true;
+        return { arrived: true, position: [4.7, 64, 0] };
+      case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:stone_sword' }], selectedSlot: 0 };
+      case 'look': return {};
+      case 'observe': return { ...player, crosshair: { type: 'entity', id: spider.id } };
+      case 'attack_entity': strikes.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), true);
+  assert.deepEqual(strikes, [spider.id]);
+});
+
+test('a spider following a lightly wounded Mushroom interrupts work before the next hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  // The first surface spider hit left Mushroom at 10 HP. The recorded pair
+  // looked like this before the controller let the gap grow beyond 24 blocks.
+  const original = { ...dog, pos: [14.64, 79, -64.18], distance: 10.48, health: 10, recentlyHurt: false };
+  const pursuingSpider = { ...spider, id: 7826, pos: [16.94, 80, -59.38], distance: 11.12, health: 14 };
+  const owner = { ...player, position: { x: 24, y: 80, z: -69 } };
+  for (const [companion, threat, expected] of [
+    [original, pursuingSpider, true],
+    [{ ...original, health: 12 }, pursuingSpider, false],
+    [original, { ...pursuingSpider, pos: [16.94, 82, -59.38] }, false],
+  ]) {
+    const interrupts = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, threat] };
+      interrupts.push([name, args]);
+      return {};
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), expected);
+    assert.deepEqual(interrupts.map(([name]) => name), expected ? ['stop', 'go_to'] : []);
+    if (expected) assert.equal(interrupts[1][1].entityId, pursuingSpider.id);
+  }
+});
+
+test('defense closes distance while a zombie is still far from the player but beside the injured dog', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const injuredDog = { ...dog, pos: [12, 64, 0], distance: 12, health: 7 };
+  const zombie = { ...spider, type: 'minecraft:zombie', pos: [14, 64, 0], distance: 14 };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') {
+      return { entities: [injuredDog, { ...zombie, distance: moves.length ? 8 : zombie.distance }] };
+    }
+    if (name === 'stop') return {};
+    if (name === 'go_to') {
+      moves.push(args);
+      return { arrived: false, position: [6, 64, 0] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, player, injuredDog.uuid), true);
+  assert.deepEqual(moves, [{ entityId: zombie.id, stopDistance: 2.3, maxTicks: 24 }]);
+});
+
+test('a wounded owner keeps the retreat from an archer when the distant dog is outside melee range', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, health: 8, position: { x: 72.81, y: 85, z: -20.5 } };
+  const original = { ...dog, pos: [91.39, 87, -22.76], distance: 18.94, health: 6, recentlyHurt: false };
+  const zombie = { ...spider, id: 1700, type: 'minecraft:zombie',
+    pos: [86.59, 87.28, -19.27], distance: 14.14, health: 5.87 };
+  const archer = { ...spider, id: 1681, type: 'minecraft:skeleton', pos: [78.7, 82, -17.21], distance: 7.48 };
+  const immediateBite = { ...zombie, pos: [89.5, 87, -22], distance: 16.8 };
+  for (const [companion, pursuer, shooter, shouldIntervene] of [
+    [original, zombie, archer, false],
+    [original, immediateBite, archer, true],
+    [{ ...original, recentlyHurt: true }, zombie, archer, true],
+    [original, zombie, { ...archer, hostile: false }, true],
+  ]) {
+    const calls = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, pursuer, shooter] };
+      calls.push([name, args]);
+      return {};
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), shouldIntervene);
+    assert.deepEqual(calls.map(([name]) => name), shouldIntervene ? ['stop', 'go_to'] : []);
+    if (shouldIntervene) assert.equal(calls[1][1].entityId, pursuer.id);
+  }
+});
+
+test('a zombie closing on a nine-health Mushroom interrupts the return to camp', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, position: { x: -81.5, y: 70, z: -91.5 } };
+  const injuredDog = { ...dog, health: 9, pos: [-91.5, 71, -93.5], distance: 10.02, recentlyHurt: false };
+  const zombie = { ...spider, type: 'minecraft:zombie', pos: [-90.5, 71, -89.7], distance: 9.67 };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [injuredDog, zombie] };
+    if (name === 'stop') return {};
+    if (name === 'go_to') {
+      moves.push(args);
+      return { arrived: false, position: [-85.5, 71, -91.5] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, owner, injuredDog.uuid), true);
+  assert.deepEqual(moves, [{ entityId: zombie.id, stopDistance: 2.3, maxTicks: 24 }]);
+});
+
+test('defense intercepts the zombie pursuing a three-health Mushroom before the next hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const original = { ...dog, health: 3, recentlyHurt: false, pos: [-70.56, 80, 179.13], distance: 4.37 };
+  const zombie = { ...spider, id: 1538, type: 'minecraft:zombie', pos: [-74.3, 80, 174.68], distance: 8.3 };
+  const owner = { ...player, position: { x: -66.5, y: 80, z: 177.41 } };
+  let approached = false;
+  const hits = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [original, { ...zombie, distance: approached ? 2.3 : 8.3 }] };
+      case 'stop': return {};
+      case 'go_to': assert.equal(args.entityId, zombie.id); approached = true;
+        return { arrived: true, position: [-72, 80, 174.68] };
+      case 'get_inventory': return { slots: [] };
+      case 'look': return {};
+      case 'observe': return { ...owner, crosshair: { type: 'entity', id: zombie.id } };
+      case 'attack_entity': hits.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, original.uuid), true);
+  assert.ok(approached);
+  assert.deepEqual(hits, [zombie.id]);
+  assert.equal(await defendCompanion(async name => {
+    assert.equal(name, 'get_entities');
+    return { entities: [{ ...original, health: 12 }, { ...zombie, pos: [-78.3, 80, 172.68] }] };
+  }, owner, original.uuid), false);
+});
+
+test('a zombie within striking distance of healthy Mushroom interrupts the quarry return', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const healthyDog = { ...dog, health: 12, recentlyHurt: false, pos: [1.14, 71.97, 86.22], distance: 8.17 };
+  const owner = { ...player, position: { x: 2, y: 76, z: 79 } };
+  const nearbyZombie = { ...spider, type: 'minecraft:zombie', health: 20,
+    pos: [2.52, 71.84, 88.60], distance: 8.34 };
+  const cases = [
+    { threat: nearbyZombie, interrupts: true },
+    { threat: { ...nearbyZombie, pos: [1.14, 67.97, 86.22] }, interrupts: false },
+    { threat: { ...nearbyZombie, type: 'minecraft:spider' }, interrupts: false },
+  ];
+  for (const { threat, interrupts } of cases) {
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [healthyDog, threat] };
+      if (name === 'stop') return {};
+      if (name === 'go_to') {
+        moves.push(args);
+        return { arrived: false, position: [2, 76, 79] };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await defendCompanion(action, owner, healthyDog.uuid), interrupts);
+    assert.deepEqual(moves, interrupts ? [{ entityId: nearbyZombie.id, stopDistance: 2.3, maxTicks: 24 }] : []);
+  }
+});
+
+test('a blocked defense approach follows dry footing around the wall toward Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const hurtDog = { ...dog, pos: [4.5, 64, 0.5], distance: 4, recentlyHurt: true };
+  const archer = { ...spider, type: 'minecraft:skeleton', pos: [6.5, 64, 0.5], distance: 6 };
+  const open = [{ x: 0, y: 63, z: 0, b: 'minecraft:stone' },
+    ...Array.from({ length: 7 }, (_, x) => ({ x, y: 63, z: 1, b: 'minecraft:stone' }))];
+  const wall = [{ x: 1, y: 64, z: 0, b: 'minecraft:stone' }, { x: 1, y: 65, z: 0, b: 'minecraft:stone' }];
+  const moves = [];
+  const onGround = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [hurtDog, archer] };
+      case 'stop': return {};
+      case 'observe': return onGround;
+      case 'get_blocks': return { cells: [...open, ...wall] };
+      case 'go_to':
+        moves.push(args);
+        return args.entityId ? { arrived: false, reason: 'blocked by minecraft:stone at 1,64,0 (feet)' } : { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, onGround, hurtDog.uuid), true);
+  assert.equal(moves[0].entityId, archer.id);
+  assert.deepEqual(moves[1]?.pos, [0, 64, 1]);
+});
+
+test('a timed-out defense walk waits to land and takes a dry route toward the original dog', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const hurtDog = { ...dog, pos: [4.5, 64, 0.5], distance: 4, recentlyHurt: true };
+  const zombie = { ...spider, type: 'minecraft:zombie', pos: [6.5, 64, 0.5], distance: 6 };
+  const floor = [{ x: 0, y: 63, z: 0, b: 'minecraft:stone' },
+    ...Array.from({ length: 7 }, (_, x) => ({ x, y: 63, z: 1, b: 'minecraft:stone' }))];
+  const moves = [];
+  let observations = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [hurtDog, zombie] };
+      case 'stop': return {};
+      case 'observe': {
+        const onGround = ++observations > 1;
+        return { ...player, onGround, position: { x: 0.5, y: onGround ? 64 : 64.75, z: 0.5 } };
+      }
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        moves.push(args);
+        return args.entityId ? { arrived: false, reason: 'timed out 5.9 blocks away', position: [0.5, 64.75, 0.5] }
+          : { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, hurtDog.uuid), true);
+  assert.equal(moves[0].entityId, zombie.id);
+  assert.deepEqual(moves[1]?.pos, [0, 64, 1]);
+});
+
+test('horizontal arrival above a skeleton finds the stairs before trying to protect Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const hurtDog = { ...dog, pos: [0.5, 58, 0.5], distance: 5, health: 7 };
+  const archer = { ...spider, type: 'minecraft:skeleton', pos: [0.5, 58, 1.5], distance: 5.1 };
+  const onGround = { ...player, onGround: true, position: { x: 0.5, y: 63, z: 0.5 } };
+  const floor = [[0, 62, 0], [1, 61, 0], [2, 60, 0], [2, 59, 1], [2, 58, 2], [1, 57, 2]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:stone' }));
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [hurtDog, archer] };
+      case 'stop': return {};
+      case 'observe': return onGround;
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        moves.push(args);
+        return args.entityId ? { arrived: true, position: [0.5, 63, 0.5] } : { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, onGround, hurtDog.uuid), true);
+  assert.equal(moves[0].entityId, archer.id);
+  assert.deepEqual(moves[1]?.pos, [2, 61, 0]);
+});
+
+test('when a creeper is close to the original dog, retreat without swinging', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const closeDog = { ...dog, pos: [1, 64, 0], distance: 1, recentlyHurt: false, health: 20 };
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [2, 64, 0] };
+  const moves = [];
+  const ground = Array.from({ length: 13 }, (_, i) => ({ x: i - 6, y: 63, z: 0, b: 'minecraft:dirt' }));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [closeDog, creeper] };
+      case 'stop': return {};
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': moves.push(args.pos); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0][0] < 0);
+});
+
+test('companion defense distinguishes a sealed quarry from a route around its rock wall', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const miner = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const original = { ...dog, health: 12, recentlyHurt: false, pos: [0.5, 65, 0.5], distance: 1 };
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [6.5, 63, 0.5], distance: 6.1 };
+  for (const scenario of ['sealed', 'opening', 'unloaded']) {
+    const calls = [];
+    const action = async (name, args) => {
+      calls.push(name);
+      if (name === 'get_entities') return { entities: [original, creeper] };
+      if (name === 'stop') return {};
+      if (name !== 'get_blocks') assert.fail(name);
+      if (args.size[0] === 15) return { cells: [] };
+      const origin = args.center.map((value, index) => value - Math.floor(args.size[index] / 2));
+      const cells = [];
+      for (let x = 2; x <= 4; x++) {
+        for (let y = origin[1]; y < origin[1] + args.size[1]; y++) {
+          for (let z = origin[2]; z < origin[2] + args.size[2]; z++) {
+            if (scenario === 'opening' && z >= 3 && z <= 4 && y >= 63 && y <= 65) continue;
+            cells.push({ x, y, z, b: 'minecraft:stone' });
+          }
+        }
+      }
+      return { origin, size: args.size, cells, stats: { unloadedChunks: scenario === 'unloaded' ? 1 : 0 } };
+    };
+    assert.equal(await defendCompanion(action, miner, original.uuid), false, scenario);
+    assert.equal(calls.filter(name => name === 'get_blocks').length, scenario === 'sealed' ? 1 : 2, scenario);
+    assert.equal(calls.includes('stop'), false, scenario);
+  }
+});
+
+test('a creeper between the player and injured Mushroom overrides a melee rescue', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const injuredDog = { ...dog, pos: [11, 64, 0], distance: 11 };
+  const nearbyCreeper = { ...spider, id: 3240, type: 'minecraft:creeper', pos: [4, 64, 0], distance: 4 };
+  const attacker = { ...spider, pos: [12, 64, 0], distance: 12 };
+  const ground = Array.from({ length: 13 }, (_, i) => ({ x: i - 6, y: 63, z: 0, b: 'minecraft:dirt' }));
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [injuredDog, nearbyCreeper, attacker] };
+    if (name === 'stop') return {};
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < 0);
+        assert.equal(args.stopDistance, 0.3);
+        moves.push(args.pos);
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, player, injuredDog.uuid), true);
+  assert.equal(moves.length, 1);
+});
+
+test('harmless nearby mobs and injury to another dog leave the current task alone', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const unhurt = { ...dog, recentlyHurt: false, health: 20 };
+  const anotherDog = { ...dog, uuid: 'different' };
+  const action = async name => {
+    assert.equal(name, 'get_entities');
+    return { entities: [unhurt, anotherDog, spider] };
+  };
+  assert.equal(await defendCompanion(action, player, unhurt.uuid), false);
+});
+
+test('returning with an injured Mushroom gathers nearby food before resuming the trip', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const droppedMeal = { id: 7011, item: { id: 'minecraft:mutton', count: 1 }, distance: 2, pos: [2, 64, 0] };
+  const owner = { ...player, dimension: 'minecraft:overworld', onGround: true, timeOfDay: 4_000, gameTime: 24_000 };
+  const companion = { ...dog, recentlyHurt: false };
+  const care = [];
+  let hasMeal = false;
+  let aimingAtDog = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...owner, crosshair: aimingAtDog ? { type: 'entity', id: dog.id } : { type: 'miss' } };
+      case 'get_entities': return { entities: args.type || hasMeal ? [companion] : [companion, droppedMeal] };
+      case 'get_blocks': {
+        assert.deepEqual(args.size, [1, 3, 1]);
+        const [x, y, z] = args.center;
+        return { cells: [{ x, y: y - 1, z, b: 'minecraft:dirt' }] };
+      }
+      case 'get_inventory': return hasMeal
+        ? { slots: [{ ...droppedMeal.item, slot: 0 }], mainHand: droppedMeal.item }
+        : { slots: [] };
+      case 'go_to':
+        assert.equal(args.entityId, droppedMeal.id);
+        care.push('collect');
+        hasMeal = true;
+        return { arrived: true };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        aimingAtDog = true;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        care.push('feed');
+        hasMeal = false;
+        companion.health = 10;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, dog.uuid, [0, 64, 0], [], { report: () => {} });
+  assert.deepEqual(care, ['collect', 'feed']);
+  assert.equal(result.dog.health, 10);
+});
+
+test('after a recorded death, a replacement must be living, distinct, and owned by the player', async () => {
+  const { findOwnedReplacement } = await import('./expedition-home.mjs');
+  const fallen = { ...dog, health: 0, tameable: { ownedByPlayer: true } };
+  const living = { ...fallen, uuid: 'replacement', health: 20 };
+  const stranger = { ...living, uuid: 'stranger', tameable: { ownedByPlayer: false } };
+  let entities = [fallen, stranger];
+  const action = async name => {
+    assert.equal(name, 'get_entities');
+    return { entities };
+  };
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  entities = [{ ...fallen, health: 20 }];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  entities = [stranger, living];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), living);
+  entities.push({ ...living, uuid: 'second-owned' });
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  const visibleOnly = { ...living, tameable: undefined };
+  entities = [stranger, visibleOnly];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  assert.equal(await findOwnedReplacement(action, fallen.uuid, () => stranger.uuid), undefined);
+  assert.equal(await findOwnedReplacement(action, fallen.uuid, uuid => {
+    assert.equal(uuid, fallen.uuid);
+    return visibleOnly.uuid;
+  }), visibleOnly);
+});
+
+test('recovery uses a nearby bed in the same world before trying to return to camp', async () => {
+  const { replaceFallenMushroom } = await import('./expedition-companion-recovery.mjs');
+  const bed = [1, 64, 0];
+  const replacement = { ...dog, uuid: 'replacement', health: 20 };
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'stop': return {};
+      case 'observe': return { ...player, dimension: 'minecraft:overworld', onGround: true, timeOfDay: slept ? 0 : 14_000 };
+      case 'get_entities': return { entities: slept ? [replacement] : [] };
+      case 'get_blocks': return { cells: [{ x: bed[0], y: bed[1], z: bed[2], b: 'minecraft:white_bed' }] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  const recovered = await replaceFallenMushroom(action, () => assert.fail('Crafting is unnecessary'),
+    { dog: dog.uuid, camp: { bed: [70, 64, 0] } }, '',
+    { confirmReplacement: () => slept ? replacement.uuid : '' });
+  assert.equal(slept, true);
+  assert.equal(recovered, replacement);
+});
+
+test('replacement recovery follows the camp route from a lower hillside off the quarry stairs', async () => {
+  const { replaceFallenMushroom } = await import('./expedition-companion-recovery.mjs');
+  const bed = [-20, 60, 57];
+  const quarry = [[5, 63, 80]];
+  const quarryLanding = [5, 62, 79];
+  const replacement = { ...dog, uuid: 'replacement', health: 12, tameable: { ownedByPlayer: true } };
+  let here = [6, 60, 82];
+  let slept = false;
+  let moves = 0;
+  const observation = ([x, y, z]) => ({
+    ...player, position: { x: x + 0.5, y, z: z + 0.5 }, inWorld: true,
+    dimension: 'minecraft:overworld', onGround: true, food: 20, timeOfDay: slept ? 0 : moves ? 14_000 : 10_320,
+  });
+  const trace = [bed, [-9, 60, 65], [4, 60, 76], here]
+    .map(pos => JSON.stringify({ action: 'observe', observation: observation(pos) })).join('\n') + '\n';
+  const action = async (name, args) => {
+    switch (name) {
+      case 'stop': case 'look': return {};
+      case 'observe': return observation(here);
+      case 'get_entities': return { entities: slept ? [replacement] : [] };
+      case 'get_blocks': {
+        const [x, , z] = args.center;
+        const [width, , depth] = args.size;
+        return { cells: Array.from({ length: width * depth }, (_, index) => ({
+          x: x - Math.floor(width / 2) + index % width, y: 59,
+          z: z - Math.floor(depth / 2) + Math.floor(index / width), b: 'minecraft:grass_block',
+        })) };
+      }
+      case 'go_to':
+        assert.notDeepEqual(args.pos, quarry[0], 'The ledge is outside the recorded quarry stairs');
+        here = args.pos;
+        moves++;
+        return { arrived: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      case 'get_inventory': return { slots: [{ id: 'mushroom_yorkie:field_guide', count: 1 }] };
+      default: assert.fail(name);
+    }
+  };
+  const recovered = await replaceFallenMushroom(action, () => assert.fail('Crafting is unnecessary'),
+    { dog: dog.uuid, camp: { bed }, quarry, quarryLanding }, trace);
+  assert.equal(recovered, replacement);
+  assert.ok(moves > 0 && slept);
+});
+
+test('a close creeper with no dry exit never cancels the ongoing escape recorded in VWVYJb', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [1.99, 64, 0], distance: 1.99 };
+  const closeDog = { ...dog, pos: [2, 64, 0] };
+  const tracked = [];
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [closeDog, creeper] };
+    if (name === 'get_blocks') return { cells: [] };
+    tracked.push(name);
+    return {};
+  };
+  for (const moveTicksLeft of [21, 18, 15, 11]) {
+    assert.equal(await defendCompanion(action, { ...player, agent: { moveTicksLeft } }, dog.uuid), true);
+  }
+  assert.deepEqual(tracked, []);
+});
+
+test('three missing normal retreat steps escalate to a surveyed emergency sprint', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [5, 64, 0.5], distance: 4.5 };
+  const owner = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const steps = [{ x: 0, y: 63, z: 0, b: 'minecraft:dirt' }, { x: -1, y: 61, z: 0, b: 'minecraft:stone' }];
+  const attempts = [];
+  const events = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog, creeper] };
+    if (name === 'get_blocks') return { cells: steps };
+    assert.equal(name, 'move');
+    attempts.push(args);
+    return { completed: true, player: { position: [-0.5, 62, 0.5] } };
+  };
+  const report = (name, row) => events.push([name, row.failures]);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), false);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), false);
+  assert.equal(await defendCompanion(action, owner, dog.uuid, report), true);
+  assert.deepEqual(events, [['companion_retreat', 1], ['companion_retreat', 2]]);
+  assert.deepEqual(attempts, [{ yaw: 90, forward: true, sprint: true, ticks: 6 }]);
+});
+
+test('a cornered player without an ongoing evade can knock back a creeper in melee reach', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [2, 64, 0], distance: 2 };
+  const calls = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog, creeper] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'get_inventory') return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:iron_sword' }] };
+    calls.push([name, args.entityId]);
+    return { attackStrength: 1 };
+  };
+  assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
+  assert.deepEqual(calls, [['look', creeper.id], ['attack_entity', creeper.id]]);
+});
+
+test('holding a block never pushes the pickaxe off the hotbar', async () => {
+  const { hold } = await import('./expedition-home.mjs');
+  const slots = [{ slot: 0, id: 'minecraft:ender_eye' }, { slot: 1, id: 'minecraft:iron_pickaxe' },
+    { slot: 10, id: 'minecraft:cobblestone', count: 2 }];
+  const swaps = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 1, slots };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 10, slot: 10 }] };
+    if (name === 'click_slot') { swaps.push(args.hotbar); return {}; }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cobblestone' } };
+    throw new Error(name);
+  };
+  assert.equal(await hold(action, 'minecraft:cobblestone'), true);
+  assert.deepEqual(swaps, [2]);
+});

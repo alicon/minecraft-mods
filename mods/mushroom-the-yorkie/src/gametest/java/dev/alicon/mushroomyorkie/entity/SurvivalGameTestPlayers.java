@@ -21,10 +21,10 @@ final class SurvivalGameTestPlayers {
 
 	static ServerPlayer create(GameTestHelper helper) {
 		var level = helper.getLevel();
-		// These fetch assertions run synchronously in one shared test level. Old loose
-		// fixtures must not redirect the next goal's 32-block search or pollute its counts.
+		// Remove loose fixture toys while preserving throws from other active owners.
 		level.getEntitiesOfClass(ItemEntity.class, new AABB(helper.absolutePos(BlockPos.ZERO)).inflate(40),
-				item -> MushroomFetchToyPolicy.isFetchToy(item.getItem())).forEach(ItemEntity::discard);
+				item -> item.getOwner() == null && MushroomFetchToyPolicy.isFetchToy(item.getItem()))
+				.forEach(ItemEntity::discard);
 		return createWithoutToyCleanup(helper);
 	}
 

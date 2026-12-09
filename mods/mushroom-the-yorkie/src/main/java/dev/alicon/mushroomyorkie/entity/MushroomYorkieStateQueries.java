@@ -3,6 +3,8 @@ package dev.alicon.mushroomyorkie.entity;
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
@@ -23,6 +25,21 @@ final class MushroomYorkieStateQueries {
 	static boolean ownerIsCreative(MushroomYorkieEntity yorkie) {
 		LivingEntity owner = yorkie.getOwner();
 		return owner instanceof Player player && player.isCreative() && owner.level() == yorkie.level();
+	}
+
+	static boolean badlyHurt(MushroomYorkieEntity yorkie) {
+		return yorkie.getHealth() <= yorkie.getMaxHealth() / 3.0F;
+	}
+
+	static boolean isHostileThreat(MushroomYorkieEntity yorkie, Monster monster) {
+		if (!monster.isAlive() || !yorkie.canAttack(monster)) {
+			return false;
+		}
+		if (!(monster instanceof NeutralMob)) {
+			return true;
+		}
+		var target = monster.getTarget();
+		return target != null && (target == yorkie || target == yorkie.getOwner());
 	}
 
 	static boolean canSleep(MushroomYorkieEntity yorkie) {

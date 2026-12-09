@@ -28,14 +28,22 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
       result.observed = await scenario.run(fixture, result, save);
       result.status = 'passed';
     } catch (error) {
-      result.status = phase === 'setup' || error.phase === 'setup' ? 'setup_failed' : 'failed';
+      if (result.observed === undefined && error.observed !== undefined) result.observed = error.observed;
+      const fault = phase === 'setup' ? phase : error.phase;
+      result.status = error.name === 'AbortError' ? 'interrupted'
+        : ['setup', 'input', 'observation'].includes(fault) ? `${fault}_failed` : 'failed';
       result.error = error.message;
+      save();
       try { result.evidence = await capture(scenario, error); }
       catch (captureError) { result.captureError = captureError.message; }
+      if (scenario.cleanup) save();
     } finally {
       if (scenario.cleanup) {
         try { await scenario.cleanup(result); }
-        catch (error) { result.cleanupError = error.message; result.status = 'cleanup_failed'; }
+        catch (error) {
+          result.cleanupError = error.message;
+          if (result.status === 'passed') result.status = 'cleanup_failed';
+        }
       }
       save();
     }

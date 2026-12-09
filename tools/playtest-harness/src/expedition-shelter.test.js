@@ -1,0 +1,413 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const cell = (x, y, z, type) => ({ x, y, z, b: `minecraft:${type}` });
+const bed = [3, 64, 0];
+const door = [1, 64, 0];
+const entrance = [0, 64, 0];
+const inside = [2, 64, 0];
+const house = [
+  ...[-1, 0, 1, 2, 3, 4].map(x => cell(x, 63, 0, 'oak_planks')),
+  cell(3, 64, 0, 'red_bed'), cell(4, 64, 0, 'red_bed'),
+  cell(1, 64, 0, 'oak_door'), cell(1, 65, 0, 'oak_door'),
+  cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
+];
+
+test('a sheltered bed needs a complete bed, overhead cover and a supported doorway', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
+  assert.equal(shelteredBed(house.filter(c => !(c.x === 4 && c.y === 64)), bed), undefined);
+  assert.equal(shelteredBed(house.filter(c => c.y !== 66), bed), undefined);
+  assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
+});
+
+test('a savanna village house accepts full acacia wood below its bed and doorway', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-2, 107, 33];
+  const door = [-1, 107, 35];
+  const inside = [-1, 107, 34];
+  const entrance = [-1, 107, 36];
+  const house = [
+    cell(-2, 106, 33, 'acacia_wood'), cell(-1, 106, 34, 'acacia_wood'),
+    cell(-1, 106, 35, 'acacia_wood'), cell(-1, 106, 36, 'dirt'),
+    cell(-2, 107, 33, 'red_bed'), cell(-2, 107, 32, 'red_bed'),
+    cell(-1, 107, 35, 'acacia_door'), cell(-1, 108, 35, 'acacia_door'),
+    cell(-2, 111, 33, 'acacia_planks'), cell(-1, 111, 34, 'acacia_planks'),
+  ];
+  assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
+});
+
+test('a generated desert house provides a bed on smooth sandstone under a cut sandstone ceiling', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [139, 70, 166];
+  const door = [138, 70, 168];
+  const inside = [138, 70, 167];
+  const entrance = [138, 70, 169];
+  const shelter = [
+    cell(139, 70, 165, 'green_bed'), cell(...bed, 'green_bed'),
+    cell(139, 69, 166, 'smooth_sandstone'), cell(138, 69, 167, 'smooth_sandstone'),
+    cell(138, 69, 168, 'smooth_sandstone'), cell(138, 69, 169, 'smooth_sandstone'),
+    cell(...door, 'jungle_door'), cell(138, 71, 168, 'jungle_door'),
+    cell(139, 72, 166, 'smooth_sandstone_slab'), cell(138, 72, 167, 'smooth_sandstone_slab'),
+  ];
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+  for (const entry of shelter.filter(block => block.b.endsWith('_slab'))) entry.b = 'minecraft:cut_sandstone';
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+});
+
+test('village doorsteps give the shelter route a supported landing beyond the stairs', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const interior = house.filter(c => !(c.x <= 0 && c.y === 63));
+  for (const stairs of ['oak_stairs', 'cobblestone_stairs']) {
+    const yard = cell(-1, 62, 0, 'dirt_path');
+    const porch = cell(0, 63, 0, stairs);
+    const expected = { bed, door, entrance: [-1, 63, 0], inside };
+    assert.deepEqual(shelteredBed([...interior, porch, yard], bed), expected);
+    assert.equal(shelteredBed([...interior, porch], bed), undefined);
+    assert.equal(shelteredBed([...interior, porch, yard, cell(0, 64, 0, 'oak_fence')], bed), undefined);
+  }
+});
+
+test('a bed far below the wool scout needs an observed dry approach', async () => {
+  const { findShelteredBed } = await import('./expedition-shelter.mjs');
+  const player = { position: { x: -18.5, y: 85, z: 0.5 } };
+  const landing = cell(-19, 84, 0, 'stone');
+  const slope = Array.from({ length: 16 }, (_, index) => cell(-18 + index, 83 - index, 0, 'stone'));
+  slope.push(cell(0, 64, 1, 'stone'), cell(-1, 65, 1, 'stone'), cell(-2, 66, 1, 'stone'),
+    cell(-3, 67, 1, 'stone'));
+  const action = route => async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [{ positions: [bed] }] };
+    assert.equal(name, 'get_blocks');
+    if (String(args.center) === String(bed)) return { cells: house };
+    return { cells: [...house, landing, ...route], stats: { unloadedChunks: 0 } };
+  };
+  assert.equal(await findShelteredBed(action([]), player, new Set()), undefined);
+  const reachable = await findShelteredBed(action(slope), player, new Set());
+  assert.deepEqual(reachable?.entrance, entrance);
+  assert.ok(reachable.approach.cells.includes(landing));
+});
+
+test('a hillside house that needs a long climb is scouted before committing to the door', async () => {
+  const { findShelteredBed } = await import('./expedition-shelter.mjs');
+  const player = { position: { x: -20.5, y: 56, z: 0.5 } };
+  const ridge = Array.from({ length: 21 }, (_, index) => cell(-21 + index, Math.min(55 + index, 63), 0, 'grass_block'));
+  const scan = route => async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [{ positions: [bed] }] };
+    assert.equal(name, 'get_blocks');
+    if (String(args.center) === String(bed)) return { cells: house };
+    return { cells: [...house, ...route], stats: { unloadedChunks: 0 } };
+  };
+  const reachable = await findShelteredBed(scan(ridge), player, new Set());
+  assert.deepEqual(reachable?.entrance, entrance);
+  assert.ok(reachable.approach?.cells.includes(ridge[0]));
+  assert.equal(await findShelteredBed(scan(ridge.slice(0, 8)), player, new Set()), undefined);
+});
+
+test('the player enters through a wooden door and closes it from inside', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  for (const startsOpen of [false, true]) {
+    let open = startsOpen;
+    let inHouse = false;
+    const clicks = [];
+    const action = async (name, args) => {
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, inside);
+        if (open) inHouse = true;
+        return { arrived: open };
+      }
+      if (name === 'look') return {};
+      if (name === 'observe') return { crosshair: { pos: door } };
+      if (name === 'interact_block') {
+        assert.deepEqual(args.pos, door);
+        clicks.push(inHouse);
+        open = !open;
+        return { success: true };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await enterShelter(action, { door, entrance, inside }), true);
+    assert.deepEqual(clicks, startsOpen ? [true] : [false, true]);
+    assert.ok(inHouse && !open);
+  }
+});
+
+test('a nearby house gives the Survival run a bed from a full block or lowered path', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 64, z: 0.5 },
+    crosshair: { pos: door } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'scan_blocks':
+        assert.ok(args.blocks.includes('minecraft:red_bed'));
+        return { matches: [{ positions: [bed] }] };
+      case 'get_blocks': return { cells: house };
+      case 'go_to': return { arrived: true };
+      case 'look': return {};
+      case 'interact_block': return { success: true };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  assert.deepEqual(await prepareAdoptionCamp(action, () => assert.fail('No bed crafting needed'),
+    () => assert.fail('No animal scouting needed')), { bed, door, entrance });
+  player.position.y = 63.9375;
+  assert.deepEqual(await prepareAdoptionCamp(action, () => assert.fail('No bed crafting needed'),
+    () => assert.fail('No animal scouting needed')), { bed, door, entrance });
+});
+
+test('a missed observation after crafting the furnace does not lose the new camp', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const bedItem = 'minecraft:white_bed';
+  const slots = ['white_wool', 'oak_planks', 'crafting_table', 'white_bed', 'cobblestone']
+    .map((item, slot) => ({ id: `minecraft:${item}`, slot, count: 8 }));
+  const player = { position: { x: 0.5, y: 64, z: 0.5 }, health: 20, food: 20, timeOfDay: 5900 };
+  const blocks = [-3, -2, -1, 0, 1, 2, 3].flatMap(x => [-3, -2, -1, 0, 1, 2, 3]
+    .map(z => cell(x, 63, z, 'grass_block')));
+  const placed = {};
+  const crafted = [];
+  const moves = [];
+  let selected;
+  let observationsAfterFurnace = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'select_slot':
+        selected = slots[args.slot].id;
+        return { mainHand: { id: selected } };
+      case 'observe':
+        if (!crafted.includes('minecraft:furnace')) return player;
+        return ++observationsAfterFurnace === 1 ? null : { ...player, timeOfDay: 12000 };
+      case 'get_blocks': return { cells: blocks };
+      case 'look':
+      case 'stop': return {};
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        placed[selected] = args.pos;
+        blocks.push({ x, y, z, b: selected });
+        if (selected === bedItem) blocks.push({ x: x + 1, y, z, b: selected });
+        return { placed: true, blockAtPos: selected };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, placed[table]);
+        return { screenOpened: 'CraftingScreen' };
+      case 'go_to':
+        moves.push(args.pos);
+        return { arrived: true };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  const camp = await prepareAdoptionCamp(action, async item => crafted.push(item),
+    () => assert.fail('No animal scouting needed'));
+  assert.deepEqual(camp, { table: placed[table], bed: placed[bedItem] });
+  assert.deepEqual(crafted, [bedItem, 'minecraft:furnace']);
+  assert.equal(observationsAfterFurnace, 2);
+  assert.deepEqual(moves, [camp.bed]);
+});
+
+test('an open door that blocks the walker at its hinge can be crossed on centered footing', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const player = { onGround: true, position: { x: 0.7, y: 64, z: 0.29 }, crosshair: { pos: door } };
+  let open = true;
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false, reason: 'blocked by minecraft:oak_door at 1,64,0 (feet)' };
+      case 'observe': return player;
+      case 'move':
+        moves.push(args.yaw);
+        assert.equal(args.back, true);
+        if (player.position.z < 0.5 && args.yaw > 90) {
+          player.position.z = 0.5;
+          player.position.x = 1.1;
+        } else if (args.yaw === 90 && player.position.z === 0.5) player.position.x = 2.5;
+        return {};
+      case 'look': return {};
+      case 'interact_block':
+        assert.ok(player.position.x > 2, 'Do not close the open door while still outside');
+        open = !open;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await enterShelter(action, { door, entrance, inside }), true);
+  assert.equal(moves.length, 2);
+  assert.ok(moves[0] > 90);
+  assert.equal(moves[1], 90);
+  assert.equal(open, false);
+});
+
+test('a low door header stops auto-jump but allows a level return from a village path', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const incoming = { x: 71.48, y: 70.9375, z: 55.51 };
+  const player = { onGround: true, position: incoming, crosshair: { pos: door } };
+  let closedFromInside = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:acacia_log at 71,73,55 (above head (blocks jumping)); break it or go around' };
+      case 'observe': return player;
+      case 'move':
+        assert.equal(args.back, true);
+        assert.equal(args.jump, undefined);
+        player.position = { x: 71.5, y: 71, z: 56.1 };
+        return {};
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        closedFromInside = player.position.z >= 56;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await enterShelter(action, { door, inside: [71, 71, 56] }));
+  assert.equal(closedFromInside, true);
+});
+
+test('the savanna door exit clears an open hinge when the player is barely off center', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [-1, 107, 35];
+  const player = { onGround: true, position: { x: -0.5158, y: 107, z: 34.7 } };
+  const action = async (name, args) => {
+    if (name === 'go_to') return { arrived: false, reason: 'blocked by minecraft:acacia_door at -1,107,35 (feet)' };
+    if (name === 'observe') return player;
+    assert.equal(name, 'move', 'Do not toggle an already open door');
+    assert.equal(args.back, true, 'Forward pulses can auto-jump against the open hinge');
+    if (args.yaw < 180) player.position.x = -0.5;
+    if (args.yaw === 180 && player.position.x === -0.5) player.position.z = 36.3;
+    return {};
+  };
+  assert.equal(await leaveShelter(action, { door, entrance: [-1, 107, 36] }), true);
+});
+
+test('a village door that closes again is retried from the same threshold', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const entrance = [71, 71, 54];
+  const player = { onGround: true, position: { x: 71.5, y: 71, z: 56.3 }, crosshair: { pos: door } };
+  let toggles = 0;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'move': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        open = ++toggles === 2;
+        return { success: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, entrance);
+        if (open) return { arrived: true };
+        return { arrived: false, reason: 'blocked by minecraft:acacia_door at 71,71,55 (feet); break it or go around' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.equal(toggles, 2);
+});
+
+test('a low village doorway retries the door when the header masks a blocked exit', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [-1056, 68, -538];
+  const entrance = [-1058, 67, -538];
+  const player = { onGround: true, position: { x: -1055.5125, y: 68, z: -537.5 }, crosshair: { pos: door } };
+  let toggles = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'move':
+        if (toggles === 2) player.position = { x: -1057.5, y: 67, z: -537.5 };
+        return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        toggles++;
+        return { success: true };
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:mossy_cobblestone at -1056,70,-538 (above head (blocks jumping))' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.equal(toggles, 2);
+});
+
+test('a villager blocking the door interaction does not erase a verified arrival inside', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [-403, 121, 97];
+  const inside = [-403, 121, 96];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -402.48, y: 121, z: 96.19 }, crosshair: { type: 'entity', entity: 'minecraft:villager' } };
+  const actions = [];
+  const action = async (name, args) => {
+    actions.push(name);
+    switch (name) {
+      case 'go_to':
+        assert.deepEqual(args.pos, inside);
+        return { arrived: true };
+      case 'look': return {};
+      case 'observe': return player;
+      default: assert.fail('Only use the door if its block is visible');
+    }
+  };
+  assert.equal(await enterShelter(action, { door, inside }), true);
+  assert.equal(actions.filter(name => name === 'go_to').length, 1);
+  player.threats = [{ distance: 4 }];
+  assert.equal(await enterShelter(action, { door, inside }), false);
+});
+
+test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  let observations = 0;
+  let exited = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false, reason: 'timed out 0.99 blocks away' };
+      case 'observe':
+        observations++;
+        return { onGround: observations > 1,
+          position: { x: exited ? 0.5 : 1.49, y: observations === 1 ? 64.97 : 64, z: 0.54 } };
+      case 'move':
+        assert.ok(observations > 1);
+        assert.equal(args.back, true);
+        assert.ok(args.yaw > 270 && args.yaw < 290);
+        exited = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.ok(exited);
+});
+
+
+test('a paired shelter keeps the door open until Mushroom is confirmed inside', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [1, 64, 0];
+  const inside = [2, 64, 0];
+  let dogInside = false;
+  let doorUses = 0;
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, inside);
+      return { arrived: true };
+    }
+    if (name === 'look') return true;
+    if (name === 'observe') return { crosshair: { pos: door } };
+    if (name === 'interact_block') {
+      assert.ok(dogInside);
+      doorUses++;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  const options = { beforeClosing: async () => dogInside };
+  assert.equal(await enterShelter(action, { door, inside }, options), false);
+  assert.equal(doorUses, 0);
+  dogInside = true;
+  assert.equal(await enterShelter(action, { door, inside }, options), true);
+  assert.equal(doorUses, 1);
+});

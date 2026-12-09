@@ -87,7 +87,7 @@ public final class PetNeeds {
 	 */
 	public void tickNeeds(boolean outside, boolean sitting, boolean spendHunger) {
 		if (spendHunger) {
-			this.hunger = clamp(this.hunger + 1);
+			this.advanceHunger(1);
 		}
 		this.potty = clamp(this.potty + (this.hunger > 65 ? 2 : 1));
 		this.energy = clamp(this.energy - (sitting ? 0 : 1));
@@ -98,6 +98,11 @@ public final class PetNeeds {
 		} else if (this.potty > POTTY_WARNING_THRESHOLD) {
 			this.mood = clamp(this.mood - 2);
 		}
+	}
+
+	/** Advances hunger by elapsed care intervals, including intervals in an unloaded chunk. */
+	public void advanceHunger(long intervals) {
+		this.hunger += (int) Math.clamp(intervals, 0, MAX_VALUE - this.hunger);
 	}
 
 	/** Resets potty need after Mushroom has spent a few seconds outside. */

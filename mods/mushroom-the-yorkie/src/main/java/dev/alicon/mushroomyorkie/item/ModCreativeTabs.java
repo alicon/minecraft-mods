@@ -33,10 +33,14 @@ public final class ModCreativeTabs {
 					output.accept(ModItems.SQUIRREL_SPAWN_EGG);
 					output.accept(ModItems.YORKIE_TREAT);
 					output.accept(ModItems.YORKIE_HARNESS);
+					output.accept(ModItems.FIELD_GUIDE);
+					output.accept(ModItems.PADDED_VEST);
+					output.accept(ModItems.PLATED_VEST);
 					output.accept(ModItems.DOG_BOWL);
 					output.accept(ModItems.DOG_FOOD_BOWL);
 					output.accept(ModItems.DOG_WATER_BOWL);
 					output.accept(ModItems.DOG_BED);
+					output.accept(ModItems.CAMP_MAT);
 					output.accept(ModItems.DOGHOUSE);
 					output.accept(ModItems.YORKIE_BALL);
 					output.accept(ModItems.YORKIE_CHEW_TOY);

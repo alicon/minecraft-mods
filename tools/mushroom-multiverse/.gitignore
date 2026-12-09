@@ -1,0 +1,8 @@
+__pycache__/
+*.sqlite3*
+lan-token
+*.log
+*.err
+/assets/
+/state/
+audit-export-*.json

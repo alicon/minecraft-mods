@@ -53,6 +53,18 @@ public final class RecipeCraftingGameTests {
 		RecipeCraftingScenarios.craft(helper, "yorkie_harness");
 	}
 
+	/** Craft padding from wool of any color, leather and string. */
+	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 20)
+	public void craftPaddedVest(GameTestHelper helper) {
+		RecipeCraftingScenarios.craft(helper, "padded_vest");
+	}
+
+	/** A mixed wool and string recipe makes a portable camp marker. */
+	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 20)
+	public void craftCampMat(GameTestHelper helper) {
+		RecipeCraftingScenarios.craft(helper, "camp_mat");
+	}
+
 	/** Loaded doghouse recipe must produce its intended item and quantity. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 20)
 	public void craftDoghouse(GameTestHelper helper) {
@@ -70,4 +82,10 @@ public final class RecipeCraftingGameTests {
 	public void craftVanillaYellowWool(GameTestHelper helper) {
 		RecipeCraftingScenarios.craft(helper, "vanilla_yellow_wool");
 	}
+	/** Crafts a reusable replacement Field Guide with ordinary crafting. */
+	@GameTest(template = "fabric-gametest-api-v1:empty")
+	public void craftsFieldGuide(GameTestHelper helper) {
+		RecipeCraftingScenarios.craft(helper, "field_guide");
+	}
+
 }

@@ -1,0 +1,11 @@
+__pycache__/
+pool-logs/
+pool-config.json
+pool-state.json
+ratchet-ledger.json
+*.zip
+*.jar
+*.log
+*.err
+*.lock
+*.before-*

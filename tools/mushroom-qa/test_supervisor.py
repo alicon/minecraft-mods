@@ -1,0 +1,170 @@
+from datetime import datetime, timezone
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import providers
+import supervisor
+
+NOW = 1_800_000_000
+STAMP = datetime.fromtimestamp(NOW, timezone.utc).isoformat()
+
+
+class SupervisorTest(unittest.TestCase):
+    def test_frontier_age_survives_the_supervisor_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'pool.log'
+            entries = [(NOW - 900, 'iron-pickaxe'), (NOW - 750, 'filled-bucket'), (NOW - 2, 'filled-bucket')]
+            log.write_text('\n'.join(json.dumps({'at_utc': datetime.fromtimestamp(at, timezone.utc).isoformat(),
+                'frontier_checkpoint': {'milestone': milestone}}) for at, milestone in entries))
+            self.assertEqual(supervisor.first_recent_frontier(log, 'filled-bucket', NOW), NOW - 750)
+
+    def test_java_checks_capacity_before_requesting_refill(self):
+        healthy = {'active_count': 1, 'starting_count': 0, 'avail_gib': 12, 'latest_revision': 'abc1234'}
+        for delta, state, starts in (
+            ({}, 'refilling', True), ({'starting_count': 1}, 'at_capacity', False),
+            ({'memory_pressure': 2}, 'capacity_limited', False),
+            ({'avail_gib': 7}, 'capacity_limited', False),
+        ):
+            result, requested = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
+            self.assertEqual((result['state'], requested), (state, starts))
+
+    def test_explicitly_disabled_java_lane_is_not_reported_at_capacity(self):
+        sample = {'active_count': 0, 'starting_count': 0, 'latest_revision': 'abc1234'}
+        status, requested = supervisor.java_status('mac', sample, {'mac_target_active': 0}, 1)
+        self.assertEqual((status['state'], requested), ('paused', False))
+        self.assertIn('target is zero', status['reason'])
+
+    def test_adaptive_java_lane_reports_headroom_for_another_start(self):
+        sample = {'active_count': 2, 'starting_count': 0, 'latest_revision': 'abc1234',
+                  'memory_pressure': 1, 'avail_gib': 10}
+        config = {'mac_target_active': None}
+        ready, requested = supervisor.java_status('mac', sample, config, 1)
+        self.assertEqual((ready['target'], ready['state'], requested), (None, 'refilling', True))
+        waiting, requested = supervisor.java_status('mac', dict(sample, starting_count=1), config, 1)
+        self.assertEqual((waiting['state'], requested), ('capacity_limited', False))
+        self.assertIn('10.5 GiB', waiting['reason'])
+
+    def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            root = Path(tmp)
+            switch = root / 'switch-supervisor'
+            switch.mkdir()
+            supervisor.write_json(switch / 'status.json', {'status': 'cooldown', 'observed_at': STAMP})
+            result = supervisor.reconcile(root, {}, {}, NOW, act=True)
+            self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'cooldown')
+            self.assertEqual(result['lanes']['Mac · Bedrock']['state'], 'unmanaged')
+            self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
+            (switch / 'paused').touch()
+            result = supervisor.reconcile(root, {}, {}, NOW + 200, act=True)
+            self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'paused')
+            self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
+
+    def test_custom_adapter_and_provider_independent_refill(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            root = Path(tmp)
+            config = {'adapters': {'Bedrock · Server': {'job': 'example.bds', 'status_file': 'bds.json'}}}
+            result = supervisor.reconcile(root, {}, config, NOW, act=True)
+            self.assertEqual(result['lanes']['Bedrock · Server']['state'], 'awaiting_driver')
+            self.assertEqual({call.args[0] for call in dispatch.call_args_list},
+                             {supervisor.JAVA_JOB, supervisor.SWITCH_JOB, 'example.bds'})
+
+    def test_request_respects_running_service_and_persisted_retry_limit(self):
+        state = {'example.qa': {'at': NOW, 'result': 'requested'}}
+        with patch.object(supervisor, 'launchctl') as launch:
+            supervisor.request_job('example.qa', state, NOW + 20)
+            launch.assert_not_called()
+            launch.return_value = subprocess.CompletedProcess([], 0, 'state = running\n', '')
+            supervisor.request_job('example.qa', state, NOW + 65)
+            launch.assert_called_once_with('print', supervisor.job_target('example.qa'))
+
+    def test_managed_mac_bedrock_prefers_its_own_state_to_unrelated_activity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'bedrock_observations',
+                return_value={'Mac · Bedrock': {'state': 'in_game', 'reason': 'Another save', 'run': 'retail'}}):
+            root = Path(tmp)
+            supervisor.write_json(root / 'bedrock.json', {'status': 'blocked', 'reason': 'Fixture unavailable',
+                                    'observed_at': STAMP})
+            config = {'adapters': {'Mac · Bedrock': {'job': 'example.mac-bedrock', 'status_file': 'bedrock.json'}}}
+            self.assertEqual(supervisor.reconcile(root, {}, config, NOW, act=False)['lanes']['Mac · Bedrock'],
+                             {'state': 'blocked', 'reason': 'Fixture unavailable', 'observed_at': STAMP})
+            self.assertEqual(supervisor.reconcile(root, {}, config, NOW + 200, act=False)['lanes']['Mac · Bedrock']['state'], 'stale')
+
+
+class ProviderTest(unittest.TestCase):
+    def test_default_codex_runtime_comes_only_from_the_cli_header(self):
+        header = 'OpenAI Codex v0.173.0-alpha.4.1\n--------\nmodel: gpt-6.2-sol\nreasoning effort: none'
+        output = header + '\n--------\nuser\nmodel: misleading\nreasoning effort: high'
+        settings = {'model': 'gpt-6.2-sol', 'effort': 'none'}
+        self.assertEqual(providers.codex_runtime(output), settings)
+        self.assertEqual(providers.codex_runtime(header), {})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+
+            def evaluate(*args, on_runtime):
+                on_runtime(settings)
+                return 'A test suggestion', None
+
+            run.side_effect = evaluate
+            self.assertEqual(providers.advise(root, 'research', 'test'), ('codex', 'A test suggestion'))
+            self.assertEqual(supervisor.read_json(root / 'providers.json')['codex']['runtime'], settings)
+
+    def test_guidance_and_implementation_select_distinct_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.return_value = ('A focused experiment', None)
+            self.assertEqual(providers.advise(Path(tmp), 'guidance', 'test')[0], 'codex-guidance')
+            self.assertEqual(providers.advise(Path(tmp), 'implementation', 'test')[0], 'codex-implementation')
+            self.assertIn('gpt-6.2-astra', run.call_args_list[0].args[0])
+            self.assertIn('gpt-6.2-sol', run.call_args_list[1].args[0])
+
+    def test_configured_provider_can_be_connected_without_code_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+            supervisor.write_json(root / 'config.json', {'profiles': {'research': ['example']},
+                'providers': {'example': {'argv': ['/bin/example', '--print']}}})
+            run.return_value = ('A test suggestion', None)
+            self.assertEqual(providers.advise(root, 'research', 'test'), ('example', 'A test suggestion'))
+            self.assertEqual(run.call_args.args[:3], (['/bin/example', '--print'], None, False))
+
+    def test_hourly_uses_carbon_then_falls_back_after_quota(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.side_effect = [(None, 'capacity'), ('## Decision\nRepeat the fixture', None)]
+            name, answer = providers.advise(Path(tmp), 'hourly', 'test', ('## Decision',))
+            self.assertEqual(name, 'codex')
+            self.assertIn('gemini-4-carbon-medium', run.call_args_list[0].args[0])
+            self.assertEqual(supervisor.read_json(Path(tmp) / 'providers.json')['carbon']['status'], 'capacity')
+            self.assertIn('Repeat the fixture', answer)
+
+    def test_campaign_adviser_retries_transient_timeouts_without_reopening_capacity_failures(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+            state = root / 'providers.json'
+            supervisor.write_json(state, {
+                'codex-terra': {'status': 'timeout', 'checked_at': NOW - 50, 'retry_at': NOW + 850},
+                'codex-luna': {'status': 'capacity', 'checked_at': NOW - 50, 'retry_at': NOW + 850},
+            })
+            run.side_effect = [(None, 'timeout'), ('Continue to the safe ledge', None)]
+            with patch.object(providers.time, 'time', return_value=NOW):
+                with self.assertRaises(RuntimeError):
+                    providers.advise(root, 'campaign-vision', 'test')
+            run.assert_called_once()
+            self.assertIn('gpt-6.1-terra', run.call_args.args[0])
+            self.assertEqual(supervisor.read_json(state)['codex-terra']['retry_at'], NOW + 45)
+            with patch.object(providers.time, 'time', return_value=NOW + 20):
+                with self.assertRaises(RuntimeError):
+                    providers.advise(root, 'campaign-vision', 'test')
+            run.assert_called_once()
+            with patch.object(providers.time, 'time', return_value=NOW + 46):
+                self.assertEqual(providers.advise(root, 'campaign-vision', 'test')[0], 'codex-terra')
+
+    def test_research_prefers_codex_and_empty_reply_does_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.side_effect = [('', None), ('A safer scenario', None)]
+            self.assertEqual(providers.advise(Path(tmp), 'research', 'test'), ('carbon', 'A safer scenario'))
+            self.assertIn('exec', run.call_args_list[0].args[0])
+
+
+if __name__ == '__main__':
+    unittest.main()
