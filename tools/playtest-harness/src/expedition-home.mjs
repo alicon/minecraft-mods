@@ -7,7 +7,7 @@ import { hasCompanionWalkRoute, standingTile } from './expedition-companion-teth
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
@@ -472,7 +472,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/.test(id);
   // Gravel and sand fall in when dug: a player keeps digging until the column is clear, not walks away from them.
   const falling = id => /:(?:sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (SCOUTING_ROCK.test(id) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
+  const terrain = id => (quarryBlock(id) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/.test(id))
     && !hazard(id);
   const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
