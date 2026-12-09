@@ -1052,9 +1052,9 @@ async function waitFor(action, predicate, description) {
   throw typeof description === 'function' ? await description() : new Error(description);
 }
 
-export async function withCompanion(action, dimension, uuid) {
+export function withCompanion(action, dimension, uuid) {
   let fetchedFarDog = false;
-  return waitFor(action, async player => {
+  return withScentTargets([], () => waitFor(action, async player => {
     if (player.dimension !== dimension) return false;
     const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 64 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
@@ -1074,7 +1074,7 @@ export async function withCompanion(action, dimension, uuid) {
     await action('go_to', { pos: dog.pos.map(Math.floor), stopDistance: 4, maxTicks: 120 });
     return false;
   }, () => companionPrerequisiteError(uuid, 'The player and original living Mushroom did not arrive together in '
-    + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension']));
+    + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension'])));
 }
 
 async function walk(action, pos) {

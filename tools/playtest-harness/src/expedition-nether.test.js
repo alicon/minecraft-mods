@@ -740,6 +740,27 @@ test('a ruin scout repairs and lights the opening using only recovered chest sup
   assert.ok(lit);
 });
 
+test('waiting for Mushroom at a Nether crossing ignores a new mineshaft lead', async () => {
+  const { NETHER, OVERWORLD, withCompanion } = await import('./expedition-nether.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const original = { uuid: 'original', pos: [4.5, 64, 0.5], distance: 4, health: 12, sitting: false, sleeping: false };
+  let observations = 0;
+  const followScent = createScentFollower({
+    action: async () => ({ entities: [original] }),
+    readNotice: async () => ({ at: 1_000, target: 'structure.mushroom_yorkie.mineshaft' }),
+    followMoving: () => assert.fail('The first crossing observation must not follow a scent'),
+    report() {}, now: () => 1_000,
+  });
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [original] };
+    assert.equal(name, 'observe');
+    return followScent({ inWorld: true, onGround: true, health: 20, timeOfDay: 200,
+      position: { x: 0.5, y: 64, z: 0.5 }, dimension: observations++ ? NETHER : OVERWORLD }, original.uuid);
+  };
+  const arrived = await withCompanion(action, NETHER, original.uuid);
+  assert.equal(arrived.dimension, NETHER);
+});
+
 test('portal scouting waits for the original dog before surveying an available frame', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
