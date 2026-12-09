@@ -1,12 +1,14 @@
 # Minecraft Mods
 
-Fabric mod workspace for small Minecraft projects.
+Minecraft projects with Java Fabric mods and Bedrock add-ons.
 
 ## Mods
 
 - **NARwhal Together**: family-focused multiplayer helpers. Current feature: press `G` to teleport to the next online player.
 - **Mushroom the Yorkie**: a tiny pointy-eared Yorkie companion with pet needs, treats, bowls, toys, a softly lit doghouse for sleeping, squirrel chases, lost-dog recovery, and tame/follow/sit behavior.
 - **Cops and Robbers**: police cruisers, fire trucks, cops, robbers, bank tellers, and placeable bank/police station kits.
+
+See the [supported versions and device test results](docs/COMPATIBILITY.md#support-matrix) for each mod.
 
 ## Layout
 
@@ -22,14 +24,14 @@ gradle/
   fabric-mod.gradle
 ```
 
-Each mod has its own `fabric.mod.json`, Java package, assets, and jar. Shared Fabric/Loom/Modrinth build setup lives in `gradle/fabric-mod.gradle`.
+Each Java mod has its own `fabric.mod.json`, Java package, assets, and JAR. Shared Fabric/Loom/Modrinth build setup lives in `gradle/fabric-mod.gradle`. Each Bedrock add-on has its own linked packs under the mod's `bedrock/` folder.
 
 ## Requirements
 
 - Minecraft Java Edition 1.21.11 by default
 - NARwhal Together and Mushroom the Yorkie also support Minecraft Java Edition 1.21.1
-- Fabric Loader 0.19.3 or newer
-- Fabric API
+- Fabric Loader 0.19.3 or newer for 1.21.11, or 0.16.14 or newer for 1.21.1
+- Fabric API for the selected Minecraft version
 - Java 21 or newer
 
 ## Build
@@ -45,6 +47,14 @@ build/mods/narwhal-together/<minecraft-version>/libs/narwhal-together-<version>.
 build/mods/mushroom-the-yorkie/<minecraft-version>/libs/mushroom-the-yorkie-<version>.jar
 build/mods/cops-and-robbers/<minecraft-version>/libs/cops-and-robbers-<version>.jar
 ```
+
+## Bedrock add-ons
+
+Find published `.mcaddon` files under the release's **Assets**. Each release lists the Minecraft versions, devices, and ways to join that were tested. [GitHub Releases](https://github.com/alicon/minecraft-mods/releases)
+
+- [Mushroom the Yorkie](mods/mushroom-the-yorkie/bedrock/README.md)
+- [Cops and Robbers](mods/cops-and-robbers/bedrock/README.md)
+- [NARwhal Together](mods/narwhal-together/bedrock/README.md)
 
 ## Verification
 

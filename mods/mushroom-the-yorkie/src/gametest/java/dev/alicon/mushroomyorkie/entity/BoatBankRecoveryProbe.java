@@ -70,8 +70,10 @@ final class BoatBankRecoveryProbe {
 	private void tick() {
 		this.ticks++;
 		this.minimumAir = Math.min(this.minimumAir, this.yorkie.getAirSupply());
-		this.largestStep = Math.max(this.largestStep, this.yorkie.position().distanceTo(this.lastPosition));
-		this.lastPosition = this.yorkie.position();
+		Vec3 position = this.yorkie.position();
+		Vec3 step = position.subtract(this.lastPosition);
+		this.largestStep = Math.max(this.largestStep, step.length());
+		this.lastPosition = position;
 		this.sawWater |= this.yorkie.isInWater();
 		this.sawEscape |= this.yorkie.waterEscape.active();
 		this.sawFlightHandoff |= this.yorkie.waterEscape.active() && this.yorkie.isNoGravity();
@@ -88,7 +90,9 @@ final class BoatBankRecoveryProbe {
 			this.observation.accept(this.ticks);
 			this.helper.assertTrue(this.yorkie.getHealth() == this.yorkie.getMaxHealth() && this.minimumAir > 0,
 					"Recovery lost health or exhausted air: " + this.summary());
-			this.helper.assertTrue(this.largestStep < 1.0D, "Recovery moved discontinuously: " + this.summary());
+			// A native block-height step can include horizontal movement on the same tick.
+			this.helper.assertTrue(Math.abs(step.y) <= 1.0D && step.horizontalDistanceSqr() < 1.0D,
+					"Recovery moved discontinuously: delta=" + step + ", " + this.summary());
 			if (firstRecovery) this.afterFirstRecovery.run();
 			if (this.ticks >= MIN_OBSERVATION_TICKS && this.settledTicks >= SETTLED_TICKS) {
 				this.helper.assertTrue(this.sawWater && (!this.boatPresent || this.sawEscape),

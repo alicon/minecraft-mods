@@ -1,0 +1,9 @@
+{
+  "resource_pack_name": "narwhal_together",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "narwhal_together_regroup_charm": {
+      "textures": "textures/alicon/narwhal_together/items/regroup_charm"
+    }
+  }
+}

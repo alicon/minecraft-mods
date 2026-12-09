@@ -1,0 +1,21 @@
+--- a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
+@@ -107,0 +108,3 @@
++				if ("mushroom_yorkie:mushroom_yorkie".equals(typeId)) {
++					reportMushroomSleepPose(o, e);
++				}
+@@ -119,0 +123,14 @@
++	private static void reportMushroomSleepPose(JsonObject result, Entity entity) {
++		if (entity instanceof net.minecraft.world.entity.TamableAnimal animal) {
++			result.addProperty("sitting", animal.isInSittingPose());
++		}
++		try {
++			// Optional public render hook. The bridge also runs without the mod.
++			if (entity.getClass().getMethod("isCurledUpSleeping").invoke(entity) instanceof Boolean sleeping) {
++				result.addProperty("sleeping", sleeping);
++			}
++		} catch (ReflectiveOperationException ignored) {
++			// Missing pose data is distinct from an awake dog.
++		}
++	}
++

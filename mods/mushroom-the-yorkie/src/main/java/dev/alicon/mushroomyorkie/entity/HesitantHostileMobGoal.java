@@ -1,21 +1,24 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import java.util.EnumSet;
+import java.util.List;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class HesitantHostileMobGoal extends Goal {
-	// Poll nearby hostiles at most twice per second while there is no active threat.
-	private static final int THREAT_SEARCH_INTERVAL_TICKS = 10;
-	private static final double THREAT_TRACK_DISTANCE_SQR = 16.0D * 16.0D;
+	private static final double NEAR_OWNER_DEFENSE_RANGE_SQUARED = 36.0D;
+
 	private final MushroomYorkieEntity yorkie;
 	private Monster target;
-	private long nextSearchTick;
+	private int nextSearchTick;
 	private int retreatTicks;
 	private int nextMoveTick;
 
@@ -26,11 +29,10 @@ final class HesitantHostileMobGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (!(this.yorkie.level() instanceof ServerLevel level) || !this.canFight(level) || level.getGameTime() < this.nextSearchTick) {
+		if (!(this.yorkie.level() instanceof ServerLevel level) || !this.canFight(level)) {
 			return false;
 		}
 
-		this.nextSearchTick = level.getGameTime() + THREAT_SEARCH_INTERVAL_TICKS;
 		this.target = this.findTarget(level);
 		return this.target != null;
 	}
@@ -40,9 +42,8 @@ final class HesitantHostileMobGoal extends Goal {
 		return this.yorkie.level() instanceof ServerLevel level
 				&& this.canFight(level)
 				&& this.target != null
-				&& this.target.isAlive()
-				&& this.yorkie.canAttack(this.target)
-				&& this.yorkie.distanceToSqr(this.target) < THREAT_TRACK_DISTANCE_SQR;
+				&& this.isThreat(this.target)
+				&& this.yorkie.distanceToSqr(this.target) < 256.0D;
 	}
 
 	@Override
@@ -52,9 +53,6 @@ final class HesitantHostileMobGoal extends Goal {
 
 	@Override
 	public void start() {
-		this.yorkie.setSleeping(false);
-		this.nextMoveTick = 0;
-		MushroomYorkieSounds.bark(this.yorkie);
 		MushroomBehaviorDebugger.debug(this.yorkie, "hostile_start", "hostile: noticed " + this.targetName(), true);
 	}
 
@@ -91,7 +89,7 @@ final class HesitantHostileMobGoal extends Goal {
 			MushroomYorkieSounds.bark(this.yorkie);
 		}
 
-		if (this.yorkie.distanceToSqr(this.target) <= 2.2D && this.yorkie.getSensing().hasLineOfSight(this.target)) {
+		if (this.yorkie.distanceToSqr(this.target) <= 2.2D) {
 			this.yorkie.swing(InteractionHand.MAIN_HAND);
 			MushroomHostileCombat.attack(this.yorkie, level, this.target);
 			MushroomBehaviorDebugger.debug(this.yorkie, "hostile_attack", "hostile: nipped " + this.targetName(), true);
@@ -102,18 +100,26 @@ final class HesitantHostileMobGoal extends Goal {
 
 	private boolean canFight(ServerLevel level) {
 		return this.yorkie.isTame()
+				&& !MushroomYorkieStateQueries.badlyHurt(this.yorkie)
 				&& !this.yorkie.isOrderedToSit()
+				&& !this.yorkie.isMushroomSleeping()
 				&& !this.yorkie.isNoGravity()
 				&& !MushroomNightBehavior.shouldAskToGoOutside(this.yorkie, level);
 	}
 
 	private Monster findTarget(ServerLevel level) {
-		double radius = MushroomYorkieEntity.HOSTILE_MOB_SEARCH_RADIUS;
-		AABB area = new AABB(this.yorkie.position(), this.yorkie.position()).inflate(radius, 5.0D, radius);
+		if (this.nextSearchTick-- > 0 && this.target != null && this.isThreat(this.target)) {
+			return this.target;
+		}
+
+		this.nextSearchTick = 30;
+		Player player = this.yorkie.trust.playerToStayNear(this.yorkie, level);
+		Vec3 center = player == null ? this.yorkie.position() : player.position();
+		AABB area = new AABB(center, center).inflate(MushroomYorkieEntity.HOSTILE_MOB_SEARCH_RADIUS, 5.0D, MushroomYorkieEntity.HOSTILE_MOB_SEARCH_RADIUS);
+		List<Monster> monsters = level.getEntitiesOfClass(Monster.class, area, this::isThreat);
 		Monster closest = null;
-		double closestDistance = radius * radius;
-		// Wake on sound through a wall. Normal pathfinding and line of sight govern the approach and bite.
-		for (Monster monster : level.getEntitiesOfClass(Monster.class, area, mob -> mob.isAlive() && this.yorkie.canAttack(mob))) {
+		double closestDistance = Double.MAX_VALUE;
+		for (Monster monster : monsters) {
 			double distance = this.yorkie.distanceToSqr(monster);
 			if (distance < closestDistance) {
 				closest = monster;
@@ -122,6 +128,25 @@ final class HesitantHostileMobGoal extends Goal {
 		}
 
 		return closest;
+	}
+
+	boolean isThreat(Monster monster) {
+		if (!MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster)) {
+			return false;
+		}
+		var dimension = this.yorkie.level().dimension();
+		boolean bowUser = monster instanceof RangedAttackMob && monster.isHolding(Items.BOW);
+		// A bow can keep hitting Mushroom while he chases out of the owner's reach.
+		if (!bowUser && !dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
+			return true;
+		}
+		var owner = this.yorkie.getOwner();
+		var target = monster.getTarget();
+		return owner != null && owner.level() == this.yorkie.level()
+				&& this.yorkie.distanceToSqr(owner) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
+				&& owner.distanceToSqr(monster) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
+				&& (target == owner || target == this.yorkie)
+				&& this.yorkie.getSensing().hasLineOfSight(monster);
 	}
 
 	private void moveBehindPlayer(Player player) {

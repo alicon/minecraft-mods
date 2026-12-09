@@ -159,8 +159,15 @@ final class SquirrelCanopyPaths {
 
 	static boolean crown(SquirrelEntity squirrel, BlockPos pos) {
 		Level level = squirrel.level();
-		return level.hasChunkAt(pos) && level.getBlockState(pos.below()).is(BlockTags.LEAVES)
-				&& level.canSeeSky(pos) && clear(squirrel, pos);
+		BlockPos surface = pos.below();
+		if (!level.hasChunkAt(pos) || !level.getBlockState(surface).is(BlockTags.LEAVES)
+				|| !level.canSeeSky(pos) || !clear(squirrel, pos)) return false;
+		// An isolated leaf is a branch along the climb, not a crown to settle on.
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockPos neighbor = surface.relative(side);
+			if (level.hasChunkAt(neighbor) && level.getBlockState(neighbor).is(BlockTags.LEAVES)) return true;
+		}
+		return false;
 	}
 
 	private static boolean clear(SquirrelEntity squirrel, BlockPos pos) {

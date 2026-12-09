@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { canHopToward } from './expedition-unstuck.mjs';
+
+/** Connect to the disposable world's local path bridge. */
+export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
+  const number = Number(port);
+  assert.ok(Number.isInteger(number) && number >= 1024 && number <= 65535,
+    'Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port');
+  return async (path, body) => {
+    const response = await fetch(`http://127.0.0.1:${number}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedSave: save, ...body }), redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    });
+    const result = await response.json();
+    assert.ok(response.ok && result.ok, `Baritone ${path} failed: ${result.error ?? response.status}`);
+    return result;
+  };
+}
+
+const ROCK_OR_SOIL = /\bblocked by minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|sand|red_sand|gravel|clay|stone|cobblestone|andesite|diorite|granite|deepslate) at /;
+
+function safe(player, dimension = 'minecraft:overworld') {
+  return player?.inWorld && player.dimension === dimension && !player.dead
+    && !player.inWater && !player.onFire && player.health >= 8
+    && !player.threats?.some(threat => threat.distance <= 16);
+}
+
+/** Let Baritone try one blocked route, then return control to the ordinary mover. */
+export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig } = {}) {
+  let lastObstruction;
+  return async (args, walked) => {
+    if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
+        || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
+        || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
+    const player = await action('observe');
+    if (!safe(player) || !player.onGround) return walked;
+    const [x, y, z] = args.pos.map(Math.floor);
+    const from = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+    const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
+    if (obstruction === lastObstruction) return walked;
+    lastObstruction = obstruction;
+    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
+    await action('stop');
+    const stopped = await action('observe');
+    if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
+    const maxTicks = Math.min(360, 2 * args.maxTicks);
+    const deadline = performance.now() + 4000 + 125 * maxTicks;
+    let status;
+    let paused = false;
+    try {
+      status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
+      record('path-started', { status, target: [x, y, z], reason: walked.reason });
+      while (status.state === 'pathing' && performance.now() < deadline) {
+        const observed = await action('observe');
+        if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
+        paused = Boolean(await pause?.(observed));
+        if (paused) break;
+        status = await bridge('/path_status', {});
+        if (status.state === 'pathing') await sleep(125);
+      }
+    } finally {
+      if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
+      assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
+      record('path-terminal', { status, target: [x, y, z] });
+    }
+    if (paused) {
+      return (await afterPause?.(await action('observe'))) ?? walked;
+    }
+    if (status.state !== 'arrived') {
+      // The mover already named the block in the way ("blocked by minecraft:stone at x,y,z; break it or go around").
+      // When Baritone can't clear it in time, break that block and step again, as a player would (kQMCZc: 25
+      // 4-second Baritone timeouts in a row, each followed by a sidestep, left the player tunnelling along a hillside
+      // for ten minutes 20 blocks from the stronghold).
+      const named = walked.reason.match(/ at (-?\d+),(-?\d+),(-?\d+) /)?.slice(1).map(Number);
+      if (!dig || status.state !== 'failed' || !named || !safe(await action('observe'))
+          || !(await dig(named))?.broken) return walked;
+      record('path-dug', { from, target: [x, y, z], block: named });
+      return await action('go_to', { ...args, maxTicks: Math.min(args.maxTicks, 20) });
+    }
+    const arrived = await action('observe');
+    if (!safe(arrived)) return walked;
+    // The native mover owns the exact stop distance and final arrival check.
+    return await action('go_to', { ...args, maxTicks: Math.min(args.maxTicks, 20) });
+  };
+}
+
+/** Hold the path lease while Baritone updates its target from the live entity. */
+export async function followMovingEntity(action, bridge, record, uuid, player, sampleTarget,
+  { radius = 3, linger = 0, now = () => performance.now(), wait = sleep } = {}) {
+  const dimension = player?.dimension;
+  if (!safe(player, dimension) || !player.onGround || player.screen || !player.position) return { player, fallback: false };
+  await action('stop');
+  let status;
+  let reason = 'follow deadline';
+  let progressBlocks = 0;
+  let closestGap;
+  let widestGap = 0;
+  try {
+    try {
+      status = await bridge('/follow_entity', { uuid, radius, maxTicks: 300 });
+    } catch (error) {
+      reason = String(error);
+      return { player, fallback: true };
+    }
+    record('path-started', { mode: 'follow_entity', dog: uuid, radius, status });
+    const deadline = now() + 18_000;
+    let progressAt = now();
+    let closeAt;
+    let last = [player.position.x, player.position.y, player.position.z];
+    while (status.state === 'pathing' && now() < deadline) {
+      await wait(350);
+      player = await action('observe');
+      if (!safe(player, dimension) || player.screen || !player.position) {
+        reason = 'unsafe';
+        return { player, fallback: false, progressBlocks };
+      }
+      const target = await sampleTarget();
+      if (!target) {
+        reason = 'target stopped';
+        return { player, fallback: false, progressBlocks };
+      }
+      const current = [player.position.x, player.position.y, player.position.z];
+      const gap = Math.hypot(...current.map((value, axis) => value - target[axis]));
+      closestGap = Math.min(closestGap ?? gap, gap);
+      widestGap = Math.max(widestGap, gap);
+      if (gap <= radius) {
+        closeAt ??= now();
+        progressAt = now();
+        if (now() - closeAt >= linger) {
+          reason = 'caught up';
+          return { player, fallback: false, progressBlocks, reason };
+        }
+      } else {
+        closeAt = undefined;
+      }
+      const previousGap = Math.hypot(...last.map((value, axis) => value - target[axis]));
+      if (previousGap - gap >= 0.75) {
+        progressAt = now();
+        progressBlocks += previousGap - gap;
+        last = current;
+      }
+      if (now() - progressAt >= 5_000) {
+        reason = 'no gain toward moving target';
+        break;
+      }
+      status = await bridge('/path_status', {});
+    }
+    if (status.state !== 'pathing') reason = status.reason ?? 'path ended';
+    return { player, fallback: true, progressBlocks };
+  } finally {
+    if (!status || status.inputsHeld || status.state === 'pathing') {
+      // Cancellation is also required if the start request reached the bridge but its response was lost.
+      const stopped = await bridge('/follow_stop', {}).catch(() => null);
+      status = stopped ?? status;
+      // Baritone drops the goal on its next client tick: give the cancel a moment to land before judging it.
+      for (let wait = 0; wait < 10 && status && (status.inputsHeld || status.state === 'pathing'); wait++) {
+        await sleep(100);
+        status = await bridge('/path_status', {}).catch(() => null) ?? status;
+        if (status.state === 'pathing' && wait === 4) status = await bridge('/follow_stop', {}).catch(() => null) ?? status;
+      }
+    }
+    if (status) assert.ok(!status.inputsHeld && status.state !== 'pathing', 'Baritone still owns follow movement');
+    record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks, closestGap, widestGap });
+  }
+}

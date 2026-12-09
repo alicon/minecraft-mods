@@ -1,5 +1,119 @@
 # Mushroom The Yorkie
 
+## Design goal for mastery
+
+Keeping Mushroom safe, fed, and rested is part of raising him. Mastery also has
+breadth and depth. Breadth means learning useful skills across home life,
+exploration, travel, and danger. Depth means using each skill in harder,
+unfamiliar situations. Let players practice together in calm moments through
+short, varied exercises and see what Mushroom has learned in his Field Guide.
+
+Mastery belongs to both the dog and the player. Mushroom carries his training
+into the field. The player still reads his signals, sets him up with a safe
+route or shelter, and gives the right cue with time for him to respond. A
+trained Mushroom can warn, guide, retrieve, or help make a retreat possible.
+Choosing to leave him in cover and returning for him can also be skilled play.
+
+Easy should offer more starting skills, clearer feedback, and forgiving cues.
+Normal should reward practice and give players room to recover. Hard should
+expect more preparation and reliable use of learned skills under pressure.
+Basic safety and correct game behavior apply at every difficulty.
+
+Give the player and Mushroom a small, visible win early. Each exercise should
+teach something they can use soon and give clear feedback when they miss.
+Build depth by changing the terrain, distractions, or stakes, and by combining
+skills they already know. Completing a lesson should feel earned. New
+situations should keep giving the pair room to grow. Let playtesting reveal
+which combinations are fun and where another exercise would help.
+
+## Expedition vest
+
+Craft a Padded Yorkie Vest with wool, leather and string. Use it on your
+harnessed Mushroom. Leather repairs the padded vest. Use an armadillo scute on
+the padded vest to add plates and use another scute to repair the plated vest.
+Shears unclip it and return the vest with its current wear.
+
+The padded vest absorbs up to 30% of impact damage and the plated vest up to
+50%. Falls, projectiles, melee hits, and explosions can wear it out. Lava and
+other sustained hazards still hurt. Watch for cracks and an action-bar warning.
+A worn-out vest stays on the harness and accepts repairs.
+
+## Java wake-up recovery
+
+With the default one-dog setting, sleeping keeps a known living Mushroom
+even while his chunk is unloaded or he is in another dimension. In the
+default respawn mode, he can be replaced after a confirmed death. Existing
+companions are recorded as their chunks load after updating.
+
+## Expedition camp and crossings
+
+Craft a camp mat with two wool blocks and string. Put it on solid ground in
+your shelter with Mushroom nearby. In Java, use the placed mat with an empty
+hand. In Bedrock, placing the mat marks the camp. He remembers one camp at a
+time, even when you quit or travel.
+
+To practice, stand a few blocks away from the marked mat with Mushroom.
+Hold his Field Guide and Use it on him while he is awake and standing.
+He walks to the mat and waits for you to come back. Try the same cue early
+when you see danger. Hold the guide and look away from Mushroom to read it.
+
+When he retreats, he looks for a safe path to the marked mat. If the mat has
+been moved or the path is unsafe, he tries to stop on safe ground. He waits for
+you to come back. In Java, a following Mushroom also tries to step off magma
+and wait on safe ground before you have marked a mat. Magma can still hurt him.
+In Java Survival, Mushroom checks where his next stride would land as he
+walks. At a cliff bend, he can stop and bark before momentum carries him off
+the ledge, even as he changes direction or stops following. Give him supported
+footing to continue.
+In Bedrock, build his retreat path on one level. Return to
+within two blocks to call him back when it is safe. In Java, you can also use
+an empty hand to recall him from a few steps away.
+
+He barks at crossings with a drop on both sides. Widen the bridge or take a
+safer route. He can warn the player holding his lead as well.
+
+In Java, Mushroom leaves neutral mobs such as zombified piglins alone until
+they target him or his owner. In the Nether and the End, he stays with his
+owner and only approaches a visible nearby mob targeting either of them.
+At one-third health or less, he stops charging hostile mobs and seeks safe
+footing when he sees one within eight blocks. He can do this before taking
+another hit, even without a marked mat.
+
+Keep Mushroom alive and close in Survival and he can sniff out a nearby
+structure. Follow his prompts. He waits or comes back if you fall behind.
+A stronghold scent points to where to look below ground. Once inside the
+stronghold, Mushroom can lead through its corridors to the End portal room
+and announce the discovery when you catch up inside. Hold meat, fish, or a
+Yorkie Treat to pause a trail and give him a chance to come close for feeding.
+
+## Field Guide and Leave it
+
+The first Survival adoption gives the player a Field Guide. Craft a
+replacement with a book and string. Hold it and use the normal Use/Interact
+binding to read it. Crouch and use it to cue the closest owned Mushroom within
+16 blocks. The book opens to the next exercise for that dog. The Leave it memories page
+records the locations where he earned those paws.
+
+Call him while he is chasing a squirrel in sight. Wait for him to turn back
+and come within two blocks, then use a Yorkie Treat on him. Try again with a
+different squirrel. After two paws, stand beside him and cue him to heel.
+Walk past a squirrel on a new trail, keep him close, then cue again to release
+him. Earned paws belong to the dog and survive rejoining and dimension travel.
+
+If he misses a cue, try again in the open with him awake and off the lead.
+A borrowed lead stays with its handler. An unfinished cue expires or clears
+when you leave the world, so you can start the exercise again on another day.
+
+## Dive training
+
+Swim side by side with Mushroom. When he surfaces and the game prompts you,
+give him a Yorkie Treat, then rest together on shore before the next lesson.
+The Dive Training page shows his progress. After three rewarded swims he can
+follow you underwater, hold twice as much air, and look for a nearby air pocket
+when his breath runs low. Three more rewarded lessons with both of you
+submerged earn master diver, which lets Mushroom breathe underwater.
+Earned lessons stay with the dog across saves.
+
 ## Water and vehicle recovery
 
 Owner-assisted dismount clears movement queued at the old seat so a sitting
@@ -14,33 +128,6 @@ for a 40-tick cooldown before another attempt. Native collisions, buoyancy and d
 remain active. This also helps stalled recovery near a grounded creative owner;
 owner-directed flight and airborne fetch retain control.
 
-At a shallow bank, a breathing Mushroom can resume following a nearby owner
-standing on dry block support even after bobbing inside his usual two-block
-follow range. He uses normal pathfinding and collision to finish getting out.
-
-## Walks, nighttime defense, and squirrels
-
-After breaking off a squirrel chase, Mushroom takes up to 12 seconds to walk
-back using a ground path. Ordinary pet recovery is available if the return route
-stays blocked. While he is on a slack lead held by his owner, he can pause to
-relieve himself outdoors or wander a few blocks toward a scent and look back
-with a bark. About one in twelve of his occasional walk decisions is a brief
-stubborn stop. Continuing to walk brings him along.
-
-Nearby monsters wake a following Mushroom within 12 blocks, even through a
-wall. He barks, looks toward the threat, and tries to approach. A bite needs a
-clear line of sight and close range. An explicit sit order takes precedence.
-
-After a short perch, squirrels can climb around the leaf edge onto a crown.
-They hop to nearby crowns across clear gaps of up to four blocks or climb down
-and cross the ground when the next tree is farther away. Squirrels can pick up
-dropped vanilla saplings and plant them one at a time on open dirt when Minecraft's
-mob griefing rule permits it. These saplings grow through normal Minecraft rules.
-
-Walking over a temporary Creative fetch toy collects it once it clears the
-thrower. The original stays in the player's inventory. Physical Survival throws
-use the normal item pickup delay.
-
 ## Gameplay Configuration
 
 `mushroom_yorkie.json` is generated in the Fabric config directory. Values that change gameplay are centralized in `MushroomYorkieConfig` and exposed through small value objects so entity code reads tuning, not raw JSON fields.
@@ -49,7 +136,7 @@ use the normal item pickup delay.
 
 Structure scenting lets a tamed, following Mushroom occasionally catch a strong scent from nearby generated structures. It is intentionally a kid-readable guide, not a compass UI: Mushroom barks, leads, waits when the player falls behind, comes back if the player loses him, can optionally lose the trail around water or steep terrain, and celebrates at the destination. The default range is intentionally short, from 80 to 192 blocks, so Mushroom only nudges players toward discoveries that are just out of sight. Scenting automatically pauses for creative-mode owners so kids can build without being pulled away; an empty-hand click to make Mushroom sit still also blocks scenting.
 
-Domestic care adds a few home objects without turning Mushroom into a chore machine. Three copper ingots in a V shape craft an empty dog bowl. Food bowls are made from a dog bowl plus a Yorkie Treat, and water bowls from a dog bowl plus a water bucket. Mushroom can eat one food bowl and drink one water bowl per Minecraft day; each filled bowl turns back into an empty bowl when used. Owners can also feed him normal edible player food in an emergency. His visible food bar counts down like the player hunger bar when he is following and much more slowly when he is sitting or sleeping. Starvation damage only applies when the owner is nearby enough to care for him; if he has been lost from his owner for a full Minecraft day and is not already near the bed/spawn area, the next successful sleep brings him back to the bed. He only whines about food after a bowl exists nearby, so new worlds do not start with surprise hunger nags. A dog bed gives him a nighttime place to curl up. Night sleep and creative naps use an exact path to a sleep spot, so navigation cannot finish on the floor beside a low bed. A starving, following Mushroom can wake for an available daily food-bowl meal and settle back to sleep afterward; an explicit sit order and the one-meal-per-day limit still apply. Night sleep only runs in dimensions with a natural sky and day/night cycle, so the Nether and fixed-time dimensions do not make him sleep. A following Mushroom transfers with his owner between dimensions, while one explicitly told to sit stays behind. White wool, lime dye and string craft the throwable ball; white wool, yellow dye and string craft the chew toy. The string keeps these recipes distinct from ordinary dyed wool. Both toys and vanilla bones can be right-click thrown, and dropped balls, chew toys, or bones are fetch targets. If a fetch is interrupted by sitting or sleep after pickup, Mushroom normally drops a carried real toy beside him instead of losing it. Real toys return even if the owner changes game mode during the fetch; if a creative owner’s inventory fills up, Mushroom holds the remainder and asks for room, then finishes the return when space is available. This also survives sitting, sleep, and reload, so vanilla creative pickup cannot immediately delete an overflow drop. A survival owner’s overflow drops beside them as usual. Creative throws retain the original inventory item; their free play copies cannot be collected into inventory and disappear when the fetch ends or is interrupted, even after mode changes. A toy in transit is stored in Minecraft’s native hand equipment, so its item data survives saving and reloading and Mushroom can resume returning it. If he dies while carrying a real toy, it drops as a guaranteed possession rather than random mob loot; a free creative copy does not add another item. Mushroom can fetch toys from open water, but skips submerged or covered water toys that do not leave air for him to surface. Shoreline paths finish close enough to collect the toy. While the creative owner is flying, Mushroom follows the active fetch route instead of hovering beside the owner. He uses collision-checked ascent routes to bring toys back from below a ledge, and keeps that safe route if the creative owner lands during the chase or return. The same safe return resumes after saving and reopening, including when the creative owner has already landed. He resumes normal following when the fetch ends. Survival fetches still refuse unsafe drops.
+Domestic care adds a few home objects without turning Mushroom into a chore machine. Three copper ingots in a V shape craft an empty dog bowl. Food bowls are made from a dog bowl plus a Yorkie Treat, and water bowls from a dog bowl plus a water bucket. Mushroom can eat one food bowl and drink one water bowl per Minecraft day; each filled bowl turns back into an empty bowl when used. Owners can also feed him normal edible player food in an emergency. His visible food bar counts down like the player hunger bar when he is following and much more slowly when he is sitting or sleeping. A tame Mushroom can starve while his owner is away. Hunger advances with server game time while his chunk is unloaded, and elapsed starvation damage is applied when he loads again. If that time is enough to kill him, the next successful sleep can produce a replacement in the default respawn mode. A living, loaded Mushroom who has been away from his owner for a full Minecraft day and is outside the bed or spawn area can return to the owner after a successful sleep. He only whines about food after a bowl exists nearby, so new worlds do not start with surprise hunger nags. A dog bed gives him a nighttime place to curl up. Night sleep and creative naps use an exact path to a sleep spot, so navigation cannot finish on the floor beside a low bed. A starving, following Mushroom can wake for an available daily food-bowl meal and settle back to sleep afterward; an explicit sit order and the one-meal-per-day limit still apply. Night sleep only runs in dimensions with a natural sky and day/night cycle, so the Nether and fixed-time dimensions do not make him sleep. A following Mushroom transfers with his owner between dimensions, while one explicitly told to sit stays behind. White wool, lime dye and string craft the throwable ball; white wool, yellow dye and string craft the chew toy. The string keeps these recipes distinct from ordinary dyed wool. Both toys and vanilla bones can be right-click thrown, and dropped balls, chew toys, or bones are fetch targets. If a fetch is interrupted by sitting or sleep after pickup, Mushroom normally drops a carried real toy beside him instead of losing it. Real toys return even if the owner changes game mode during the fetch; if a creative owner’s inventory fills up, Mushroom holds the remainder and asks for room, then finishes the return when space is available. This also survives sitting, sleep, and reload, so vanilla creative pickup cannot immediately delete an overflow drop. A survival owner’s overflow drops beside them as usual. Creative throws retain the original inventory item; their free play copies cannot be collected into inventory and disappear when the fetch ends or is interrupted, even after mode changes. A toy in transit is stored in Minecraft’s native hand equipment, so its item data survives saving and reloading and Mushroom can resume returning it. If he dies while carrying a real toy, it drops as a guaranteed possession rather than random mob loot; a free creative copy does not add another item. Mushroom can fetch toys from open water, but skips submerged or covered water toys that do not leave air for him to surface. Shoreline paths finish close enough to collect the toy. While the creative owner is flying, Mushroom follows the active fetch route instead of hovering beside the owner. He uses collision-checked ascent routes to bring toys back from below a ledge, and keeps that safe route if the creative owner lands during the chase or return. The same safe return resumes after saving and reopening, including when the creative owner has already landed. He resumes normal following when the fetch ends. Survival fetches still refuse unsafe drops.
 
 Mushroom wakes and refuses sitting, nighttime sleep, and creative building naps while in water or a bubble column. Nighttime sleep and creative naps wait for a dry landing with support under his feet, so a surface jump or partial bank contact cannot stop his return halfway out. When recovering from water for a grounded creative owner, he uses the same collision-checked ascent routing as fetch and aims for the owner's standing position, so a solid bank does not leave him hovering below the floor. The doghouse retains its quarter-block visual bed position over a solid floor; that anchor does not permit sleeping over unsupported water. A sheltered nighttime routine keeps outside requests quiet during water recovery and brief jumps; safe sleep still waits for dry support. Once established from dry ground, resting on its visual bed does not accumulate fall damage at dawn; awake airborne pets retain normal fall behavior. Normal airborne following keeps its usual offset.
 
@@ -85,4 +172,4 @@ Potty warnings happen at most until one outdoor relief per Minecraft day. If Mus
 - `structureScentBarkIntervalTicks`: bark cadence while leading, waiting, or recovering the scent.
 - `structureScentRecoveryTicks`: how long Mushroom sniffs around before giving up after losing a trail.
 - `structureScentMaxTrailRiseBlocks`: vertical terrain change that can break the scent, used to make mountains feel like real obstacles.
-- `structureScentTargets`: enabled target ids. Defaults are `village`, `woodland_mansion`, `pillager_outpost`, `swamp_hut`, and `ruined_portal`. Underground-only structures such as `trial_chambers` are intentionally disabled by default because they do not fit the surface scent fantasy.
+- `structureScentTargets`: enabled target IDs. The default covers villages, woodland mansions, pillager outposts, swamp huts, ruined portals, Nether fortresses, strongholds and their End portal rooms, ancient cities, mineshafts, desert pyramids, jungle temples, shipwrecks, buried treasure, trail ruins, ocean ruins and monuments, igloos, trial chambers, bastions, Nether fossils, and End cities. Old default lists upgrade automatically. Custom lists keep their valid selections. Use `stronghold_portal_room` to enable the lead inside a stronghold and `stronghold` to discover the stronghold itself.

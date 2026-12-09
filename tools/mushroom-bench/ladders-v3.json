@@ -1,0 +1,691 @@
+{
+  "version": 3,
+  "rungs": [
+    {
+      "id": "craft-bed",
+      "parent": "S0-adopt",
+      "level": 1,
+      "label": "Craft a bed",
+      "transition": [
+        "starter",
+        "stone"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-bed",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-bed",
+      "before_bed": true
+    },
+    {
+      "id": "adopt-mushroom",
+      "parent": "S0-adopt",
+      "level": 2,
+      "label": "Adopt and feed Mushroom",
+      "transition": [
+        "starter",
+        "stone"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-adoption",
+      "benchmark_start": "adopt-mushroom",
+      "max_ticks": 4400,
+      "native_marker": "Expedition native prepared adoption passed: Mushroom adopted and fed",
+      "milestone_pass": true
+    },
+    {
+      "id": "gather-wood",
+      "parent": "S1-stone",
+      "level": 1,
+      "label": "Find a tree and collect logs",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-starter-gather",
+      "benchmark_start": "gather-wood",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared gathering passed: gather-wood"
+    },
+    {
+      "id": "craft-wooden-pickaxe",
+      "parent": "S1-stone",
+      "level": 2,
+      "label": "Craft a wooden pickaxe",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-wooden-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-wooden-pickaxe"
+    },
+    {
+      "id": "mine-cobblestone",
+      "parent": "S1-stone",
+      "level": 3,
+      "label": "Mine enough cobblestone for stone tools",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-starter-gather",
+      "benchmark_start": "mine-cobblestone",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared gathering passed: mine-cobblestone"
+    },
+    {
+      "id": "craft-stone-pickaxe",
+      "parent": "S1-stone",
+      "level": 4,
+      "label": "Craft a stone pickaxe",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-stone-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-stone-pickaxe",
+      "milestone_pass": true
+    },
+    {
+      "id": "craft-stone-axe",
+      "parent": "S1-stone",
+      "level": 5,
+      "label": "Craft a stone axe",
+      "transition": [
+        "stone",
+        "iron"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-craft",
+      "benchmark_start": "craft-stone-axe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-stone-axe"
+    },
+    {
+      "id": "iron-smelt",
+      "parent": "S2-iron",
+      "level": 1,
+      "label": "Smelt three raw iron at camp",
+      "stage": "prepared-smelt",
+      "transition": [
+        "iron-home",
+        "iron-pickaxe"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "iron-smelt",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron smelt passed:"
+    },
+    {
+      "id": "craft-iron-pickaxe",
+      "parent": "S2-iron",
+      "level": 2,
+      "label": "Craft an iron pickaxe",
+      "stage": "prepared-craft",
+      "transition": [
+        "iron-home",
+        "iron-pickaxe"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-iron-pickaxe",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-iron-pickaxe",
+      "milestone_pass": true
+    },
+    {
+      "id": "craft-bucket",
+      "parent": "S2-iron",
+      "level": 3,
+      "label": "Craft an iron bucket",
+      "stage": "prepared-craft",
+      "transition": [
+        "iron-pickaxe",
+        "filled-bucket"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-bucket",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-bucket"
+    },
+    {
+      "id": "craft-shield",
+      "parent": "S2-iron",
+      "level": 4,
+      "label": "Craft a shield",
+      "stage": "prepared-craft",
+      "transition": [
+        "portal-site",
+        "nether"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-shield",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-shield"
+    },
+    {
+      "id": "find-exposed-iron",
+      "parent": "S2-iron",
+      "level": 5,
+      "label": "Find reachable exposed iron",
+      "transition": [
+        "iron",
+        "iron-home"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-iron-vein",
+      "benchmark_start": "find-exposed-iron",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron vein passed: find-exposed-iron"
+    },
+    {
+      "id": "mine-three-iron",
+      "parent": "S2-iron",
+      "level": 6,
+      "label": "Mine and collect three raw iron",
+      "transition": [
+        "iron",
+        "iron-home"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-iron-vein",
+      "benchmark_start": "mine-three-iron",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron vein passed: mine-three-iron"
+    },
+    {
+      "id": "return-iron-to-camp",
+      "parent": "S2-iron",
+      "level": 7,
+      "label": "Carry raw iron back to camp",
+      "transition": [
+        "iron",
+        "iron-home"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-iron-field",
+      "benchmark_start": "return-iron-to-camp",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron field passed: return-iron-to-camp",
+      "milestone_pass": true
+    },
+    {
+      "id": "fill-water-bucket",
+      "parent": "S2-iron",
+      "level": 8,
+      "label": "Fill a bucket from a water source",
+      "transition": [
+        "iron-pickaxe",
+        "filled-bucket"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-iron-field",
+      "benchmark_start": "fill-water-bucket",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron field passed: fill-water-bucket",
+      "milestone_pass": true
+    },
+    {
+      "id": "light-nether-portal",
+      "parent": "S3-portal",
+      "level": 1,
+      "label": "Light a completed Nether portal",
+      "stage": "prepared-nether-portal",
+      "transition": [
+        "portal-site",
+        "nether"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "light-nether-portal",
+      "max_ticks": 2000,
+      "native_marker": "Expedition native prepared Nether portal passed: light-nether-portal",
+      "milestone_pass": true
+    },
+    {
+      "id": "cross-nether-portal",
+      "parent": "S3-portal",
+      "level": 2,
+      "label": "Cross the portal with Mushroom",
+      "stage": "prepared-nether-portal",
+      "transition": [
+        "nether",
+        "nether-returned"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "cross-nether-portal",
+      "max_ticks": 2000,
+      "native_marker": "Expedition native prepared Nether portal passed: cross-nether-portal"
+    },
+    {
+      "id": "find-dry-portal-site",
+      "parent": "S3-portal",
+      "level": 3,
+      "label": "Find a dry portal site with Mushroom",
+      "transition": [
+        "filled-bucket",
+        "portal-site"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "find-dry-portal-site",
+      "max_ticks": 1800,
+      "native_marker": "Expedition native prepared lava bank passed: find-dry-portal-site",
+      "milestone_pass": true
+    },
+    {
+      "id": "gather-portal-obsidian",
+      "parent": "S3-portal",
+      "level": 4,
+      "label": "Gather enough obsidian for a portal",
+      "transition": [
+        "portal-site",
+        "nether"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "gather-portal-obsidian",
+      "max_ticks": 2200,
+      "native_marker": "Expedition native prepared lava bank passed: gather-portal-obsidian"
+    },
+    {
+      "id": "cast-portal-frame",
+      "parent": "S3-portal",
+      "level": 5,
+      "label": "Cast a frame from a lava bank",
+      "transition": [
+        "portal-site",
+        "nether"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "cast-portal-frame",
+      "max_ticks": 25000,
+      "native_marker": "Expedition native prepared lava bank passed: cast-portal-frame"
+    },
+    {
+      "id": "locate-nether-fortress",
+      "parent": "S4-blaze",
+      "level": 1,
+      "label": "Locate a reachable fortress",
+      "transition": [
+        "nether",
+        "nether-returned"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-fortress",
+      "benchmark_start": "locate-nether-fortress",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared fortress passed: locate-nether-fortress"
+    },
+    {
+      "id": "earn-blaze-rod",
+      "parent": "S4-blaze",
+      "level": 2,
+      "label": "Fight a blaze and collect its rod",
+      "transition": [
+        "nether",
+        "nether-returned"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-fortress",
+      "benchmark_start": "earn-blaze-rod",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared fortress passed: earn-blaze-rod"
+    },
+    {
+      "id": "return-with-blaze-rod",
+      "parent": "S4-blaze",
+      "level": 3,
+      "label": "Return with the blaze rod and Mushroom",
+      "transition": [
+        "nether",
+        "nether-returned"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-nether-portal",
+      "benchmark_start": "return-with-blaze-rod",
+      "max_ticks": 2200,
+      "native_marker": "Expedition native prepared Nether portal passed: return-with-blaze-rod",
+      "milestone_pass": true
+    },
+    {
+      "id": "craft-blaze-powder",
+      "parent": "S5-eyes",
+      "level": 1,
+      "label": "Craft twenty blaze powder",
+      "stage": "prepared-craft",
+      "transition": [
+        "nether-returned",
+        "gather-eyes"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-blaze-powder",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-blaze-powder",
+      "milestone_pass": true
+    },
+    {
+      "id": "craft-ender-eyes",
+      "parent": "S5-eyes",
+      "level": 2,
+      "label": "Craft twenty Eyes of Ender",
+      "stage": "prepared-craft",
+      "transition": [
+        "gather-eyes",
+        "arm-for-end"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "benchmark_start": "craft-ender-eyes",
+      "max_ticks": 1600,
+      "native_marker": "Expedition native prepared crafting passed: craft-ender-eyes",
+      "milestone_pass": true
+    },
+    {
+      "id": "prepare-end-kit",
+      "parent": "S5-eyes",
+      "level": 3,
+      "label": "Finish the End loadout",
+      "transition": [
+        "arm-for-end",
+        "follow-eyes"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-kit",
+      "benchmark_start": "prepare-end-kit",
+      "max_ticks": 3000,
+      "native_marker": "Expedition native prepared End kit passed:",
+      "milestone_pass": true
+    },
+    {
+      "id": "locate-stronghold",
+      "parent": "S5-eyes",
+      "level": 4,
+      "label": "Locate the stronghold with Eyes of Ender",
+      "transition": [
+        "follow-eyes",
+        "descend-stronghold"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-stronghold",
+      "benchmark_start": "locate-stronghold",
+      "max_ticks": 17000,
+      "native_marker": "Expedition native prepared stronghold passed: locate-stronghold",
+      "milestone_pass": true
+    },
+    {
+      "id": "reach-portal-room",
+      "parent": "S5-eyes",
+      "level": 5,
+      "label": "Descend and reach the End portal room",
+      "transition": [
+        "descend-stronghold",
+        "cross-end"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-stronghold",
+      "benchmark_start": "reach-portal-room",
+      "max_ticks": 17000,
+      "native_marker": "Expedition native prepared stronghold passed: reach-portal-room",
+      "milestone_pass": true
+    },
+    {
+      "id": "activate-end-portal",
+      "parent": "S6-end-entry",
+      "level": 1,
+      "label": "Fill and activate the End portal",
+      "transition": [
+        "cross-end",
+        "end-camp"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-portal",
+      "benchmark_start": "activate-end-portal",
+      "max_ticks": 2800,
+      "native_marker": "Expedition native prepared End portal passed: activate-end-portal"
+    },
+    {
+      "id": "enter-end-together",
+      "parent": "S6-end-entry",
+      "level": 2,
+      "label": "Enter the End with Mushroom",
+      "transition": [
+        "cross-end",
+        "end-camp"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-portal",
+      "benchmark_start": "enter-end-together",
+      "max_ticks": 2800,
+      "native_marker": "Expedition native prepared End portal passed: enter-end-together",
+      "milestone_pass": true
+    },
+    {
+      "id": "shelter-mushroom-in-end",
+      "parent": "S6-end-entry",
+      "level": 3,
+      "label": "Shelter Mushroom at the End arrival camp",
+      "transition": [
+        "end-camp",
+        "end-surface"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-camp",
+      "benchmark_start": "shelter-mushroom-in-end",
+      "max_ticks": 7500,
+      "native_marker": "Expedition native prepared End camp passed: shelter-mushroom-in-end",
+      "milestone_pass": true
+    },
+    {
+      "id": "reach-end-island-surface",
+      "parent": "S6-end-entry",
+      "level": 4,
+      "label": "Reach safe footing on the End island surface",
+      "transition": [
+        "end-surface",
+        "end-crystals"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-camp",
+      "benchmark_start": "reach-end-island-surface",
+      "max_ticks": 7500,
+      "native_marker": "Expedition native prepared End camp passed: reach-end-island-surface",
+      "milestone_pass": true
+    },
+    {
+      "id": "clear-open-crystals",
+      "parent": "S7-crystals",
+      "level": 1,
+      "label": "Clear exposed End crystals",
+      "transition": [
+        "end-crystals",
+        "end-dragon"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-open-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-open-crystals"
+    },
+    {
+      "id": "clear-caged-crystals",
+      "parent": "S7-crystals",
+      "level": 2,
+      "label": "Clear caged End crystals",
+      "transition": [
+        "end-crystals",
+        "end-dragon"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-caged-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-caged-crystals"
+    },
+    {
+      "id": "clear-end-crystals",
+      "parent": "S7-crystals",
+      "level": 3,
+      "label": "Clear all ten End crystals",
+      "transition": [
+        "end-crystals",
+        "end-dragon"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-end-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-end-crystals",
+      "milestone_pass": true
+    },
+    {
+      "id": "defeat-ender-dragon",
+      "parent": "S8-dragon",
+      "level": 1,
+      "label": "Defeat the full-health dragon",
+      "transition": [
+        "end-dragon",
+        "end-return"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "defeat-ender-dragon",
+      "max_ticks": 25000,
+      "native_marker": "Expedition native prepared End arena passed: defeat-ender-dragon",
+      "milestone_pass": true
+    },
+    {
+      "id": "return-home-with-mushroom",
+      "parent": "S8-dragon",
+      "level": 2,
+      "label": "Return home with Mushroom",
+      "transition": [
+        "end-return",
+        "home"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "return-home-with-mushroom",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: return-home-with-mushroom",
+      "milestone_pass": true
+    }
+  ]
+}

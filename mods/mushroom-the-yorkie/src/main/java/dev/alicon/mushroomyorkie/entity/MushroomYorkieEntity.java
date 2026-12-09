@@ -2,6 +2,8 @@ package dev.alicon.mushroomyorkie.entity;
 
 import dev.alicon.mushroomyorkie.item.YorkieFetchToyStacks;
 import dev.alicon.mushroomyorkie.pet.PetNeeds;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -12,15 +14,21 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.Portal;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
 
 /** Tameable Yorkie companion entity that adapts Minecraft events to Mushroom's pet state. */
-public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
+public final class MushroomYorkieEntity extends net.minecraft.world.entity.TamableAnimal {
 	private static final float TINY_DOG_PITCH = 1.35F;
 	static final int NEEDS_INTERVAL_TICKS = 200;
 	static final int BARK_INTERVAL_TICKS = 100;
@@ -43,15 +51,24 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 	private static final EntityDataAccessor<Integer> DATA_FLIGHT_TRICK_TICKS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Boolean> DATA_SLEEPING = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
 	private static final EntityDataAccessor<Boolean> DATA_HARNESS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
+	private static final EntityDataAccessor<Integer> DATA_DIVE_PAWS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
 	static final double CREATIVE_FLIGHT_FOLLOW_DISTANCE_SQ = 6.25D;
 	static final double CREATIVE_FLIGHT_SPEED = 0.22D;
 
 	PetNeeds needs = new PetNeeds();
+	long lastHungerTick = -1;
+	boolean restingForHunger;
 	final MushroomDomesticState domestic = new MushroomDomesticState();
 	final MushroomReliefState relief = new MushroomReliefState();
 	final MushroomPeacefulMobMemory peacefulMobMemory = new MushroomPeacefulMobMemory();
 	final MushroomTrustState trust = new MushroomTrustState();
 	final MushroomOwnerPresenceState ownerPresence = new MushroomOwnerPresenceState();
+	final MushroomLeaveItTraining leaveItTraining = new MushroomLeaveItTraining();
+	final MushroomDiveTraining diveTraining = new MushroomDiveTraining();
+	final MushroomDiveSwim diveSwim = new MushroomDiveSwim();
+	final MushroomCampState expeditionCamp = new MushroomCampState();
+	net.minecraft.core.GlobalPos lastWarnedTrailStep;
+	MushroomTrailFollowingGoal trailFollowingGoal;
 	final MushroomCreativeFlightRecovery creativeRecoveryFlight = new MushroomCreativeFlightRecovery();
 	final MushroomFlightRoute fetchFlight = new MushroomFlightRoute(this);
 	final MushroomWaterEscape waterEscape = new MushroomWaterEscape(this);
@@ -77,6 +94,27 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 		builder.define(DATA_FLIGHT_TRICK_TICKS, 0);
 		builder.define(DATA_SLEEPING, false);
 		builder.define(DATA_HARNESS, false);
+		builder.define(DATA_DIVE_PAWS, 0);
+	}
+
+	/** Earned shared swims, synchronized for the guide and native observations. */
+	public int getDiveTrainingPaws() {
+		return this.entityData.get(DATA_DIVE_PAWS);
+	}
+
+	void setDiveTrainingPaws(int paws) {
+		this.entityData.set(DATA_DIVE_PAWS, MushroomDiveTraining.bounded(paws));
+	}
+
+	@Override
+	public int getMaxAirSupply() {
+		return super.getMaxAirSupply() + (this.diveTraining != null && this.getDiveTrainingPaws() >= MushroomDiveTraining.TRAINED
+				? MushroomDiveTraining.TRAINED_EXTRA_AIR : 0);
+	}
+
+	@Override
+	protected int decreaseAirSupply(int air) {
+		return this.getDiveTrainingPaws() >= MushroomDiveTraining.MASTER ? this.getMaxAirSupply() : super.decreaseAirSupply(air);
 	}
 
 	public static AttributeSupplier.Builder createAttributes() {
@@ -111,13 +149,44 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 	public void claimFor(Player player) {
 		this.trust.claim(player);
 		this.scaredRunTicks = 0;
-		this.tameForOwner(player);
+		this.tame(player);
+		this.setOwner(player);
 		this.setMushroomOrderedToSit(false);
 		this.setSleeping(false);
+		if (this.level() instanceof ServerLevel level && level.getEntity(this.getUUID()) == this) {
+			MushroomCompanions.record(level, this);
+		}
+	}
+
+	UUID companionOwnerId() {
+		UUID trusted = this.trust.trustedPlayerUuid();
+		var owner = this.getOwnerReference();
+		return trusted != null ? trusted : owner == null ? null : owner.getUUID();
 	}
 
 	boolean handleSleepingInteract(Player player) {
 		return this.sleepInteractions.handle(this, player);
+	}
+
+	@Override
+	protected void customServerAiStep(ServerLevel level) {
+		super.customServerAiStep(level);
+		MushroomYorkieServerAi.tick(this, level);
+	}
+
+	@Override
+	public void move(MoverType type, Vec3 movement) {
+		super.move(type, type == MoverType.SELF && this.trailFollowingGoal != null
+				? this.trailFollowingGoal.guardStride(movement) : movement);
+	}
+
+	@Override
+	public void setAsInsidePortal(Portal portal, BlockPos position) {
+		// An unled companion uses owner travel, even if he wanders into the portal.
+		if (portal instanceof NetherPortalBlock && this.isTame() && !(this.getLeashHolder() instanceof Player)) {
+			return;
+		}
+		super.setAsInsidePortal(portal, position);
 	}
 
 	@Override
@@ -153,6 +222,26 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 		return this.entityData.get(DATA_HARNESS);
 	}
 
+	/** Indicates that the dog is waiting for the owner's return or recall after a retreat. */
+	public boolean isHoldingExpeditionShelter() {
+		return this.expeditionCamp.holding();
+	}
+
+	/** Whether to render the padded vest on the existing harness. */
+	public boolean hasExpeditionVest() {
+		return this.hasHarness() && MushroomExpeditionEquipment.isVest(MushroomExpeditionEquipment.vest(this));
+	}
+
+	/** Whether the equipped vest has scute plates. */
+	public boolean hasScutePlates() {
+		return this.hasHarness() && MushroomExpeditionEquipment.vest(this).is(dev.alicon.mushroomyorkie.item.ModItems.PLATED_VEST);
+	}
+
+	/** Whether visible damage should be shown on the equipped vest. */
+	public boolean isExpeditionVestCracked() {
+		return MushroomExpeditionEquipment.cracked(MushroomExpeditionEquipment.vest(this));
+	}
+
 	void setHarness(boolean harness) {
 		this.entityData.set(DATA_HARNESS, harness);
 	}
@@ -180,6 +269,10 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 
 	boolean peacefulMobBarkingMuted(ServerLevel level) {
 		return this.ownerPresence.peacefulMobBarkingMuted(level);
+	}
+
+	void hurtFromNeglect(ServerLevel level, float amount) {
+		this.hurtServer(level, level.damageSources().starve(), amount);
 	}
 
 	void recordOwnerContact(ServerLevel level) {
@@ -232,10 +325,30 @@ public final class MushroomYorkieEntity extends MushroomVersionedAnimal {
 		return this.entityData.get(DATA_FLIGHT_TRICK_TICKS);
 	}
 
-	void onDamage(ServerLevel level, DamageSource source) {
-		if (source.getEntity() instanceof Player player && this.belongsTo(player)) {
+	@Override
+	protected void addAdditionalSaveData(ValueOutput output) {
+		super.addAdditionalSaveData(output);
+		MushroomYorkiePersistence.save(this, output);
+	}
+
+	@Override
+	protected void readAdditionalSaveData(ValueInput input) {
+		super.readAdditionalSaveData(input);
+		MushroomYorkiePersistence.read(this, input);
+	}
+
+	@Override
+	public boolean hurtServer(ServerLevel level, DamageSource damageSource, float amount) {
+		float absorbed = MushroomExpeditionEquipment.absorption(this, damageSource, amount);
+		boolean hurt = super.hurtServer(level, damageSource, amount - absorbed);
+		if (hurt && this.isAlive()) {
+			MushroomExpeditionEquipment.wear(this, absorbed);
+		}
+		if (hurt && damageSource.getEntity() instanceof Player player && this.belongsTo(player)) {
 			MushroomScoldingHandler.recordTrustedPlayerHit(this, level, player);
 		}
+
+		return hurt;
 	}
 
 	@Override

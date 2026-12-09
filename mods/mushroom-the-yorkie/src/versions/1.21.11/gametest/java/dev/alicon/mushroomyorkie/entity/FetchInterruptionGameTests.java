@@ -1,11 +1,12 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import dev.alicon.mushroomyorkie.item.ModItems;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Items;
 
-/** Exercises the fetch goal lifecycle so interruption cannot destroy a carried toy. */
+/** Exercises how the fetch goal acquires and preserves real toys. */
 public final class FetchInterruptionGameTests {
 	/** Stopping a picked-up fetch must drop exactly one toy, including repeated stop calls. */
 	@GameTest
@@ -28,6 +29,25 @@ public final class FetchInterruptionGameTests {
 				item -> !item.isRemoved() && item.getItem().is(Items.BONE));
 		helper.assertTrue(toys.size() == 1 && toys.getFirst().getItem().getCount() == 1,
 				"Interrupted fetch did not preserve exactly one toy: " + toys.size());
+		helper.succeed();
+	}
+
+	/** A vanilla pickup animation from /give is never a second fetchable toy. */
+	@GameTest
+	public void fetchIgnoresVanillaPickupAnimation(GameTestHelper helper) {
+		MushroomYorkieEntity yorkie = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 2, 3);
+		yorkie.setNoAi(true);
+		var owner = helper.makeMockServerPlayerInLevel();
+		owner.setPos(yorkie.position());
+		yorkie.claimFor(owner);
+		ItemEntity fakePickup = helper.spawnItem(ModItems.YORKIE_BALL, 3, 2, 3);
+		fakePickup.makeFakeItem();
+		helper.assertTrue(!new FetchBallGoal(yorkie).canUse(), "Fetch accepted a vanilla pickup animation as a real toy");
+
+		ItemEntity realToy = helper.spawnItem(ModItems.YORKIE_BALL, 4, 2, 3);
+		realToy.setPickUpDelay(32767);
+		helper.assertTrue(FetchToyChase.findNearestFetchToy(helper.getLevel(), yorkie, owner, null, null) == realToy,
+				"Fetch did not select the real toy with a pickup delay");
 		helper.succeed();
 	}
 }

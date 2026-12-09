@@ -6,22 +6,10 @@ import net.minecraft.world.entity.EntityType;
 
 /** Version-specific registration for water passenger rest controls. */
 public final class VehicleWaterRestGameTests {
-	/** A breathing swimmer can reach the dry step even with an owner less than two blocks away. */
-	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 160)
-	public void shallowShoreNearOwner(GameTestHelper helper) {
-		ShallowShoreScenarios.reachDrySupport(helper, EntityType.BOAT, true);
-	}
-
-	/** The same wet start still recovers with a farther owner. */
-	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 160)
-	public void shallowShoreFarOwner(GameTestHelper helper) {
-		ShallowShoreScenarios.reachDrySupport(helper, EntityType.BOAT, false);
-	}
-
-	/** Following recovers from a one-node path below its dry slab. */
-	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 160)
-	public void shallowShoreRejectsStaleBelowSlabPath(GameTestHelper helper) {
-		ShallowShoreScenarios.recoverFromStalePath(helper, EntityType.BOAT);
+	/** A submerged Mushroom can leave falling water on a safe nearby ledge. */
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 300)
+	public void waterfallSwimmerReachesLedge(GameTestHelper helper) {
+		WaterfallEscapeScenario.leaveFallingWater(helper);
 	}
 
 	/** A breathing idle input stays exempt even beyond the twenty-tick stall gate. */
@@ -63,6 +51,24 @@ public final class VehicleWaterRestGameTests {
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
 	public void clearBankSwimmerEscapes(GameTestHelper helper) {
 		BoatBankEscapeScenarios.escapeBank(helper, null);
+	}
+
+	/** The original dog follows a Survival owner up dry steps from open water. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
+	public void openWaterSwimmerReachesHighBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerOnBank(helper);
+	}
+
+	/** An offset swimmer can use the narrow pier to return to a dry Survival owner. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
+	public void openWaterSwimmerReachesPier(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerByPier(helper);
+	}
+
+	/** The original Mushroom swims across open water to a dry Survival owner without teleporting. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
+	public void wideWaterSwimmerReachesFlatBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerAcrossOpenWater(helper);
 	}
 
 	/** Dry floating boat passengers retain their explicit sit order. */

@@ -3,12 +3,16 @@ package dev.alicon.mushroomyorkie.entity;
 import dev.alicon.mushroomyorkie.MushroomStructureScentConfig;
 import dev.alicon.mushroomyorkie.MushroomTheYorkie;
 import java.util.EnumSet;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 
 final class StructureScentGoal extends Goal {
 	private static final int CELEBRATE_TICKS = 80;
+	private static final int ROOM_SEARCH_INTERVAL_TICKS = 40;
+	private static final int ROOM_PATH_FAILURE_LIMIT = 5;
+	private static final double SEARCH_OWNER_DISTANCE_SQR = 16 * 16;
 
 	private final MushroomYorkieEntity yorkie;
 	private final StructureScentNotifier notifier;
@@ -17,6 +21,9 @@ final class StructureScentGoal extends Goal {
 	private MushroomStructureScentConfig config;
 	private StructureScent scent;
 	private long nextSearchGameTime;
+	private long nextRoomSearchGameTime;
+	private BlockPos completedPortalRoom;
+	private int failedRoomPaths;
 	private int nextCircleBackTick;
 	private int circleBackTicks;
 	private int celebrateTicks;
@@ -37,13 +44,22 @@ final class StructureScentGoal extends Goal {
 		}
 
 		this.config = MushroomTheYorkie.structureScentConfig();
-		if (!StructureScentEligibility.canSniff(level, this.yorkie, this.config) || level.getGameTime() < this.nextSearchGameTime) {
-			return false;
-		}
+		if (!(this.yorkie.getOwner() instanceof Player owner)
+				|| !StructureScentEligibility.canSniff(level, this.yorkie, this.config)
+				|| this.yorkie.distanceToSqr(owner) > SEARCH_OWNER_DISTANCE_SQR) return false;
 
-		this.nextSearchGameTime = level.getGameTime() + this.config.cooldownTicks();
+		long time = level.getGameTime();
+		if (time >= this.nextRoomSearchGameTime && this.config.targets().contains("stronghold_portal_room")) {
+			this.nextRoomSearchGameTime = time + ROOM_SEARCH_INTERVAL_TICKS;
+			this.scent = StructureScentLocator.findPortalRoom(level, this.yorkie.blockPosition())
+					.filter(room -> !room.pos().equals(this.completedPortalRoom))
+					.orElse(null);
+			if (this.scent != null && !this.hasArrived(level, owner)) return true;
+		}
+		if (time < this.nextSearchGameTime) return false;
+		this.nextSearchGameTime = time + this.config.cooldownTicks();
 		this.scent = StructureScentLocator.findNearest(level, this.yorkie.blockPosition(), this.config).orElse(null);
-		return this.scent != null && !(this.yorkie.getOwner() instanceof Player owner && this.hasArrived(level, owner));
+		return this.scent != null && !this.hasArrived(level, owner);
 	}
 
 	@Override
@@ -66,6 +82,7 @@ final class StructureScentGoal extends Goal {
 		this.nextCircleBackTick = this.config.circleBackIntervalTicks();
 		this.circleBackTicks = 0;
 		this.celebrateTicks = 0;
+		this.failedRoomPaths = 0;
 		this.trailConfidence.reset();
 		this.completed = false;
 		this.message("message.mushroom_yorkie.scent_start", true);
@@ -97,6 +114,7 @@ final class StructureScentGoal extends Goal {
 		}
 
 		if (this.hasArrived(level, owner)) {
+			if (this.scent.target().isPortalRoom()) this.completedPortalRoom = this.scent.pos();
 			this.message("message.mushroom_yorkie.scent_arrived", true);
 			this.yorkie.getNavigation().stop();
 			this.celebrateTicks = CELEBRATE_TICKS;
@@ -124,6 +142,12 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
+		if (this.scent.room() != null && this.scent.room().isInside(this.yorkie.blockPosition())
+				&& StructureScentPolicy.withinDistance(this.yorkie.position(), this.scent.pos(), 2)) {
+			this.waitForOwner(owner);
+			return;
+		}
+
 		if (this.shouldCircleBack(owner)) {
 			this.circleBackTicks = this.config.circleBackTicks();
 			this.nextCircleBackTick = this.config.circleBackIntervalTicks();
@@ -144,7 +168,8 @@ final class StructureScentGoal extends Goal {
 	}
 
 	private boolean tickTrailConfidence(ServerLevel level, Player owner) {
-		boolean blocked = this.config.canLoseTrail() && StructureScentTerrain.trailBlocked(level, this.yorkie, owner, this.scent, this.config);
+		boolean blocked = this.config.canLoseTrail() && !this.scent.target().isPortalRoom()
+				&& StructureScentTerrain.trailBlocked(level, this.yorkie, owner, this.scent, this.config);
 		StructureScentTrailUpdate update = this.trailConfidence.tick(blocked, this.config.recoveryTicks());
 
 		if (update.startedRecovery()) {
@@ -174,8 +199,15 @@ final class StructureScentGoal extends Goal {
 
 	private void leadOwner(ServerLevel level, Player owner) {
 		this.message("message.mushroom_yorkie.scent_follow", false);
-		if (this.movement.leadOwner(level, owner, this.scent, this.config) && this.config.canLoseTrail()) {
-			this.trailConfidence.addBlockedTicks(10);
+		var path = this.movement.leadOwner(level, owner, this.scent, this.config);
+		if (path == StructureScentMovement.LeadPath.STARTED) this.failedRoomPaths = 0;
+		if (path == StructureScentMovement.LeadPath.BLOCKED) {
+			if (this.config.canLoseTrail()) this.trailConfidence.addBlockedTicks(10);
+			if (this.scent.target().isPortalRoom() && ++this.failedRoomPaths >= ROOM_PATH_FAILURE_LIMIT) {
+				this.message("message.mushroom_yorkie.scent_lost", true);
+				this.nextRoomSearchGameTime = level.getGameTime() + 200;
+				this.completed = true;
+			}
 		}
 	}
 

@@ -20,8 +20,6 @@ final class SquirrelFindTreeGoal extends Goal {
 	private static final double CLIMB_SPEED = 0.45D;
 	// A nearby tree gets at most ten seconds of approach, even if terrain changes.
 	private static final int MAX_APPROACH_TICKS = 200;
-	// Keep established perches stable for nine seconds before exploring the crown.
-	private static final int PERCH_BEFORE_EXPLORING_TICKS = 20 * 9;
 	private static final int AVOID_LAST_TREE_TICKS = 20 * 20;
 	private static final Direction[] APPROACH_DIRECTIONS = {
 		Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST
@@ -29,7 +27,7 @@ final class SquirrelFindTreeGoal extends Goal {
 
 	private final SquirrelEntity squirrel;
 	private final GroundPathNavigation reachabilityProbe;
-	private final SquirrelTreeTravel treeTravel;
+	private final SquirrelTreeTravel canopyTravel;
 	private BlockPos treePos;
 	private BlockPos approachPos;
 	private BlockPos climbPos;
@@ -39,16 +37,16 @@ final class SquirrelFindTreeGoal extends Goal {
 	private int approachTicks;
 	private boolean approachFailed;
 	private boolean recoveredCling;
-	private int perchTicks;
+	private boolean checkedCanopy;
 	private BlockPos previousTree;
 	private long previousTreeUntil;
 
 	SquirrelFindTreeGoal(SquirrelEntity squirrel) {
 		this.squirrel = squirrel;
+		this.canopyTravel = new SquirrelTreeTravel(squirrel);
 		// Selection queries must not overwrite another goal's navigation target
 		// or stuck timer. This ordinary ground navigator is queried, never ticked.
 		this.reachabilityProbe = new GroundPathNavigation(squirrel, squirrel.level());
-		this.treeTravel = new SquirrelTreeTravel(squirrel);
 		this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
 	}
 
@@ -94,7 +92,7 @@ final class SquirrelFindTreeGoal extends Goal {
 			this.nextSearchTick = 0;
 			return false;
 		}
-		if (this.treeTravel.active() || this.treeTravel.finished()) return this.treeTravel.active();
+		if (this.canopyTravel.active() || this.canopyTravel.finished()) return this.canopyTravel.active();
 		if (this.climbing && this.squirrel.hasFoundTree()) {
 			// Holding and recovering a perch use the same physical support rule;
 			// an obsolete run-up anchor cannot change the outcome after a reload.
@@ -147,17 +145,16 @@ final class SquirrelFindTreeGoal extends Goal {
 		this.nextMoveTick = 0;
 		this.approachTicks = 0;
 		this.approachFailed = false;
-		this.perchTicks = 0;
+		this.checkedCanopy = false;
 	}
 
 	@Override
 	public void stop() {
-		if (this.treeTravel.vacatedTree() != null) {
-			this.previousTree = this.treeTravel.vacatedTree();
+		if (this.canopyTravel.vacatedTree() != null) {
+			this.previousTree = this.canopyTravel.vacatedTree();
 			this.previousTreeUntil = this.squirrel.level().getGameTime() + AVOID_LAST_TREE_TICKS;
 			this.nextSearchTick = 0;
 		}
-		this.treeTravel.reset();
 		this.recoveredCling = false;
 		this.treePos = null;
 		this.approachPos = null;
@@ -168,6 +165,7 @@ final class SquirrelFindTreeGoal extends Goal {
 	}
 
 	private void releaseClimbingPhysics() {
+		this.canopyTravel.reset();
 		this.squirrel.setFoundTree(false);
 		this.squirrel.setTreeClimbing(false);
 		this.squirrel.setNoGravity(false);
@@ -184,11 +182,11 @@ final class SquirrelFindTreeGoal extends Goal {
 			this.squirrel.getNavigation().stop();
 			return;
 		}
-		if (this.treeTravel.active()) {
-			this.treeTravel.tick();
+		if (this.canopyTravel.active()) {
+			this.canopyTravel.tick();
 			return;
 		}
-		if (this.treeTravel.finished()) return;
+		if (this.approachFailed || this.canopyTravel.finished()) return;
 		this.squirrel.getLookControl().setLookAt(
 				this.climbPos.getX() + 0.5D,
 				this.climbPos.getY() + 0.5D,
@@ -212,14 +210,14 @@ final class SquirrelFindTreeGoal extends Goal {
 			this.squirrel.setFoundTree(true);
 			this.squirrel.setNoGravity(true);
 			this.squirrel.resetFallDistance();
+			if (!this.checkedCanopy) {
+				this.checkedCanopy = true;
+				if (this.canopyTravel.start(this.treePos)) return;
+			}
 			this.squirrel.setDeltaMovement(SquirrelTreeClimbPolicy.clingMovement(
 					this.squirrel.position(),
 					this.climbPos
 			));
-			if (++this.perchTicks >= PERCH_BEFORE_EXPLORING_TICKS) {
-				this.perchTicks = 0;
-				this.treeTravel.start(this.treePos);
-			}
 			return;
 		}
 

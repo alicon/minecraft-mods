@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Turn failures that keep happening into GitHub issues under epic #191, as soon as they repeat.
+
+  triage.py [--every 300] [--dry-run] [--notify-thread <codex thread id>]
+
+Sleep (sleep.py) turns games into lessons for the bot's brains. This turns them into work for the people and
+agents who fix the harness. Every cycle it reads the benchmark result files (both hosts write them), groups failed
+runs from the last WINDOW by their failure reason (numbers stripped, so "at 12, 64" and "at 80, 70" match), and when
+a reason has failed at least REPEATS runs it makes sure an issue tracks it:
+
+- an open issue already tracks it (the triage key is in its body, or its text names the failure): add the new
+  counts to it once they have doubled;
+- an issue tracked it but was closed and the failure is still happening since: reopen it with the evidence;
+- otherwise file a new issue under #191 and, with --notify-thread, queue Sol a one-line notice.
+
+Plain code errors (a name that's not defined, a type error, a harness failure) come first, then the most frequent.
+At most MAX_OPEN issues it filed are open at once, so the backlog stays something Sol can work through. Held-out
+runs are never read, so their seeds can't leak into an issue.
+
+State lives in QA_HOME/brain/triage.json.
+"""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sleep import QA_HOME, load, save  # noqa: E402
+
+REPO = 'alicon/minecraft-mods'
+EPIC = 191
+WINDOW = 6 * 3600   # seconds of runs considered
+REPEATS = 3         # failed runs before it's a pattern
+MAX_OPEN = 8        # open issues this job filed, at most
+MAX_NEW = 2         # new issues per cycle, at most
+STATE = QA_HOME / 'brain' / 'triage.json'
+CODE_ERROR = re.compile(r'is not defined|TypeError|ReferenceError|SyntaxError|KeyError|AttributeError|'
+                        r'CalledProcessError|Traceback|cannot read propert', re.I)
+NUMBER = re.compile(r'(?<![A-Za-z\d.-])[-+]?\d+(?:\.\d+)?')
+PATH = re.compile(r'(?:~|/)(?:[\w.\- ]+/)+[\w.\-]*')
+COMMAND = re.compile(r"'\[[^\]]*\]'")
+
+
+def normalize(reason):
+    """The failure reason without the parts that change from run to run."""
+    text = COMMAND.sub('<command>', str(reason))
+    text = PATH.sub('<path>', text)
+    text = NUMBER.sub('#', text)
+    return re.sub(r'\s+', ' ', text).strip()[:200]
+
+
+def key_of(reason):
+    return hashlib.sha256(normalize(reason).encode()).hexdigest()[:10]
+
+
+def finished(stamp):
+    try:
+        return datetime.fromisoformat(str(stamp).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def failed_runs(results, now, window=WINDOW):
+    """Failed runs from result files finished in the window: dicts with reason, rung, host, revision, report."""
+    out = []
+    for path in results:
+        try:
+            if now - path.stat().st_mtime > window:
+                continue
+            result = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        at = finished(result.get('finished_at'))
+        if now - at > window:
+            continue
+        for rung, segment in (result.get('segments') or {}).items():
+            for run in segment.get('runs') or []:
+                if not isinstance(run, dict) or run.get('outcome') in (None, 'pass') or not run.get('category'):
+                    continue
+                if 'held-out' in str(run.get('report', '')) or run.get('origin') == 'held-out':
+                    continue
+                out.append({'reason': str(run['category']), 'outcome': run.get('outcome'), 'rung': rung,
+                            'host': run.get('host') or result.get('platform'), 'revision': result.get('revision'),
+                            'report': str(run.get('report', '')), 'at': at})
+    return out
+
+
+def patterns(runs, repeats=REPEATS):
+    """Reasons that failed at least `repeats` distinct runs, plain code errors first, then the most frequent."""
+    groups = defaultdict(dict)
+    for run in runs:
+        groups[key_of(run['reason'])][run['report'] or id(run)] = run
+    found = [(key, list(by_report.values())) for key, by_report in groups.items() if len(by_report) >= repeats]
+    return sorted(found, key=lambda item: (not is_code_error(item[1]), -len(item[1])))
+
+
+def is_code_error(runs):
+    return any(CODE_ERROR.search(run['reason']) or run['outcome'] == 'fail-harness' for run in runs)
+
+
+def evidence(runs):
+    by_rung, by_host, by_revision = defaultdict(int), defaultdict(int), defaultdict(int)
+    for run in runs:
+        by_rung[run['rung']] += 1
+        by_host[run['host']] += 1
+        by_revision[str(run['revision'])[:8]] += 1
+    show = lambda counts: ', '.join(f'{name} ×{count}' for name, count in sorted(counts.items(), key=lambda c: -c[1]))
+    latest = sorted(runs, key=lambda run: -run['at'])[:5]
+    reports = '\n'.join(f"- `{run['host']}` {run['rung']} · {Path(run['report']).parent.name}/{Path(run['report']).name}"
+                        for run in latest)
+    return (f'**{len(runs)} failed runs** in the last {WINDOW // 3600} h.\n\n'
+            f'- Rungs: {show(by_rung)}\n- Hosts: {show(by_host)}\n- Revisions: {show(by_revision)}\n'
+            f"- Outcome: {', '.join(sorted({run['outcome'] for run in runs}))}\n\nLatest reports:\n{reports}")
+
+
+class GitHub:
+    def __init__(self):
+        fill = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',
+                              capture_output=True, text=True, cwd=Path(__file__).resolve().parent, check=True)
+        self.token = next(line.split('=', 1)[1] for line in fill.stdout.splitlines() if line.startswith('password='))
+
+    def call(self, path, data=None, method=None):
+        request = urllib.request.Request('https://api.github.com' + path, method=method,
+                                         data=json.dumps(data).encode() if data is not None else None,
+                                         headers={'Authorization': 'Bearer ' + self.token,
+                                                  'Accept': 'application/vnd.github+json'})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+
+    def open_issues(self, pages=5):
+        """Open issues (not pull requests), newest first. The search API's 30-a-minute limit is too tight to share."""
+        issues = []
+        for page in range(1, pages + 1):
+            batch = self.call(f'/repos/{REPO}/issues?state=open&per_page=100&page={page}')
+            issues += [issue for issue in batch if 'pull_request' not in issue]
+            if len(batch) < 100:
+                break
+        return issues
+
+
+def tracking(issues, key, reason):
+    """The open issue that already tracks this failure: its triage key, or the failure's phrase, in its text."""
+    words = phrase(reason).lower()
+    for issue in issues:
+        text = f"{issue.get('title', '')}\n{issue.get('body') or ''}".lower()
+        if key in text or (len(words) >= 20 and words in ' '.join(re.sub(r'[^\w\s’\']', ' ', text).split())):
+            return issue
+    return None
+
+
+def phrase(reason):
+    """A short distinctive phrase from the reason to look for in existing issues."""
+    words = re.sub(r'^[\w.]*(Error|Exception)?\s*(\[[A-Z_]+\])?:?\s*', '', normalize(reason)).replace('#', ' ')
+    words = re.sub(r'[^\w\s’\']', ' ', words).split()
+    return ' '.join(words[:8])
+
+
+def title_for(reason, runs):
+    short = re.sub(r'^[\w.]*(Error|Exception)?\s*(\[[A-Z_]+\])?:\s*', '', normalize(reason)).strip()
+    rungs = sorted({run['rung'] for run in runs})
+    return f"Recurring failure: {short[:90]} ({len(runs)} runs, {', '.join(rungs[:2])}{'…' if len(rungs) > 2 else ''})"
+
+
+def triage_once(github, state, now, results, dry_run=False, notify=None):
+    found = patterns(failed_runs(results, now))
+    filed = state.setdefault('filed', {})
+    issues = github.open_issues() if github and not dry_run and found else []
+    new = 0
+    actions = []
+    open_mine = sum(1 for entry in filed.values() if entry.get('state') == 'open')
+    for key, runs in found:
+        reason = runs[0]['reason']
+        entry = filed.get(key)
+        if entry is None and (issue := tracking(issues, key, reason)):
+            entry = filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs)}
+            actions.append(f"#{issue['number']} already tracks {key}")
+        if entry and entry.get('state') == 'open':
+            if len(runs) >= 2 * entry.get('counted', 1) and github and not dry_run:
+                github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
+                            {'body': f'Still happening, and more often.\n\n{evidence(runs)}\n\n_triage.py (#428)_'})
+                entry['counted'] = len(runs)
+                actions.append(f"#{entry['issue']} updated: {len(runs)} runs")
+            continue
+        if entry and entry.get('state') == 'closed':
+            since = [run for run in runs if run['at'] > entry.get('closed_at', 0)]
+            if len(since) >= REPEATS:
+                actions.append(f"reopen #{entry['issue']}: {len(since)} runs since it closed")
+                if github and not dry_run:
+                    github.call(f"/repos/{REPO}/issues/{entry['issue']}", {'state': 'open'}, 'PATCH')
+                    github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
+                                {'body': f'Reopened: still failing since this closed.\n\n{evidence(since)}\n\n_triage.py (#428)_'})
+                    entry.update(state='open', counted=len(since))
+            continue
+        if new >= MAX_NEW or open_mine >= MAX_OPEN:
+            continue
+        title = title_for(reason, runs)
+        actions.append(f'file: {title}')
+        new += 1
+        open_mine += 1
+        if not github or dry_run:
+            continue
+        body = (f'Parent: #{EPIC} · filed automatically by the findings-to-tickets job (#428) because this failure '
+                f'keeps repeating.\n\n**Failure:** `{normalize(reason)}`\n\n{evidence(runs)}\n\n'
+                f'Fix the cause, or close this with a note if it is expected. If it keeps failing after this '
+                f'closes, the job reopens it.\n\nTriage key: `{key}`')
+        issue = github.call(f'/repos/{REPO}/issues', {'title': title, 'body': body})
+        filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs), 'mine': True}
+        if notify:
+            subprocess.run(['codex', 'queue', '--thread', notify, '--message',
+                            f"Relayed by Claude (Claude Code) triage job: new ticket #{issue['number']} "
+                            f"under #191, a failure repeating across {len(runs)} runs. Fit it into your priority order."],
+                           capture_output=True, timeout=60)
+    return actions
+
+
+def refresh(github, state):
+    """Learn which tracked issues were closed or reopened by someone else."""
+    for entry in state.get('filed', {}).values():
+        try:
+            issue = github.call(f"/repos/{REPO}/issues/{entry['issue']}")
+        except urllib.error.HTTPError:
+            continue
+        entry['state'] = issue['state']
+        if issue.get('closed_at'):
+            entry['closed_at'] = finished(issue['closed_at'])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--every', type=float, default=0, help='check again every N seconds (0: once)')
+    parser.add_argument('--dry-run', action='store_true', help='print what it would file, change nothing')
+    parser.add_argument('--notify-thread', help='codex thread to queue a one-line notice to for each new issue')
+    args = parser.parse_args()
+    github = GitHub()
+    while True:
+        state = load(STATE, {})
+        try:
+            if not args.dry_run:
+                refresh(github, state)
+            results = list((QA_HOME / 'bench' / 'results').glob('*/*.json'))
+            for line in triage_once(github, state, time.time(), results, args.dry_run, args.notify_thread):
+                print(f"{time.strftime('%H:%M:%S')} {line}", flush=True)
+        except Exception as error:  # one bad cycle shouldn't stop the next
+            print(f'triage error: {error}', file=sys.stderr, flush=True)
+        finally:
+            if not args.dry_run:  # keep what this cycle filed even if it failed partway
+                save(STATE, state)
+        if not args.every:
+            return 0
+        time.sleep(args.every)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

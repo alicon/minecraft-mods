@@ -6,6 +6,31 @@ This repository is a long-lived multi-mod workspace. The goal is not only to shi
 
 Prefer clear, reusable, tested building blocks over one-off implementations. Do not copy and paste behavior when a shared helper, domain class, Gradle convention, or small abstraction can express the same idea cleanly.
 
+## Verify changes in small steps
+
+Choose an outcome a player or caller can observe. For a bug, reproduce it
+through the normal entry point on the affected build. Confirm the check fails
+for the expected reason and passes on the fixed build under the same
+conditions. For example, a dog that fails to follow its owner through a portal
+needs a check for the same living dog arriving in the destination dimension.
+Use the lowest layer that can establish the outcome. If it depends on an
+official client's input, rendering, or timing, record native evidence.
+
+When two fixes fail the same check, write down the assumption they share.
+Locate the code or state that controls the result, then design the next check
+to distinguish plausible causes. A controller may report arriving at a bank
+while the dog is still swimming. Verify both actors reach solid ground before
+changing their route again. Preserve the failure trace while you investigate.
+
+For retries, saves, and automation, define which outcome may happen only once.
+Check state after an ambiguous response before repeating a write. Where the
+system supports retry after interruption, verify both the initial action and
+the repeat from the interrupted state. For example, a restore should preserve
+the failure record and leave the source checkpoint available. Separate
+independent state and enforce one writer when sharing is necessary.
+
+These practices draw on Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode/blob/master/SKILL.md).
+
 ## Repository Structure
 
 - Keep each mod isolated under `mods/<mod-name>/`.
@@ -43,7 +68,7 @@ Good examples:
 - Document gameplay tuning values with their unit and gameplay effect, especially when changing speed, radius, damage, cooldown, capacity, spawn, or probability.
 - Keep non-gameplay constants such as save-data keys, translation keys, asset paths, and logger names close to the adapter that uses them.
 - Do not hide gameplay-affecting values inside entity plumbing, renderers, Gradle properties, or scripts.
-- For mods with multiple Minecraft targets, declare supported targets in the mod's `build.gradle`
+- For mods with multiple Minecraft targets, declare the version matrix in the mod's `build.gradle`
   and keep version-specific Minecraft/Fabric integration under `src/versions/<minecraft-version>/`.
   Keep shared pure Java behavior in the normal source roots so tests run across every target.
 
@@ -197,7 +222,7 @@ Logs and in-game diagnostics should make development clearer without spamming no
 - no client-only imports from common/server source
 - Javadocs for public declarations that are not overrides
 - release notes for every declared mod version
-- consistent versioned source roots and override exclude maps, with identical versioned Java files rejected
+- consistent versioned source roots and override exclude maps
 - successful per-mod Javadoc generation
 - per-mod JVM unit tests
 
@@ -225,17 +250,6 @@ Logs and in-game diagnostics should make development clearer without spamming no
 - Magic numbers without names when they affect gameplay tuning.
 - Silent behavior changes without docs or tests.
 - Large refactors mixed into unrelated feature work.
-
-## Measuring maintenance changes
-
-Run the same scan on the base and the refactor. PMD can scan Java without resolving Minecraft dependencies. [PMD 7.15.0](https://docs.pmd-code.org/pmd-doc-7.15.0/pmd_userdocs_installation.html)
-
-```shell
-pmd cpd --dir mods --language java --minimum-tokens 75 --format xml --no-fail-on-violation
-pmd check --dir mods --rulesets category/java/design.xml/CyclomaticComplexity --format csv --no-cache --no-fail-on-violation
-```
-
-Compare clone groups and their sizes, methods and constructors scoring 10 or more, and source lines. Read the matches before extracting anything. A version-specific API adapter or a shared test fixture with deliberate differences can look like a clone. For branches that remain complex, check whether they encode distinct gameplay or repeat the same decision.
 
 ## Review Checklist
 

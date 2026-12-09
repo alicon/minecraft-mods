@@ -9,19 +9,12 @@ import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.phys.AABB;
 
 final class BarkAtPeacefulMobsGoal extends Goal {
-	private static final double OWNER_RECALL_DISTANCE_SQR = 24.0D * 24.0D;
-	// A 12-second ground return at normal walking speed, with native following as a fallback.
-	private static final int SQUIRREL_RETURN_MAX_TICKS = 20 * 12;
-	private static final int SQUIRREL_RETURN_REPATH_TICKS = 10;
-	private static final double SQUIRREL_RETURN_SPEED = 1.0D;
-	private static final double SQUIRREL_RETURN_REACHED_SQR = 2.5D * 2.5D;
+	private static final double CHASE_OWNER_RANGE_SQR = 8.0D * 8.0D;
 
 	private final MushroomYorkieEntity yorkie;
 	private Animal target;
 	private int nextSearchTick;
 	private int squirrelChaseTicks;
-	private int squirrelReturnTicks;
-	private boolean returningFromSquirrel;
 
 	BarkAtPeacefulMobsGoal(MushroomYorkieEntity yorkie) {
 		this.yorkie = yorkie;
@@ -30,31 +23,36 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (!(this.yorkie.level() instanceof ServerLevel level) || !this.canStartChase(level)) {
+		LivingEntity owner = this.yorkie.getOwner();
+		if (!(this.yorkie.level() instanceof ServerLevel level) || !this.canChase(level, owner)) {
 			return false;
 		}
 
-		this.target = this.findTarget(level);
+		this.target = this.findTarget(level, owner);
 		if (this.target instanceof SquirrelEntity) {
 			return true;
 		}
 
-		LivingEntity owner = this.yorkie.getOwner();
 		return this.target != null
 				&& !this.yorkie.peacefulMobBarkingMuted(level)
-				&& owner != null
 				&& !MushroomFoodPolicy.isHoldingPeacefulMobRecallItem(owner);
 	}
 
 	@Override
 	public boolean canContinueToUse() {
-		if (!(this.yorkie.level() instanceof ServerLevel level) || !this.canStayInGoal(level)) {
+		if (!(this.yorkie.level() instanceof ServerLevel level)
+				|| !this.canChase(level, this.yorkie.getOwner())
+				|| !(this.target instanceof SquirrelEntity) && this.yorkie.peacefulMobBarkingMuted(level)) {
 			return false;
 		}
-		if (this.returningFromSquirrel) {
-			return this.canReturnToOwner(this.yorkie.getOwner());
+
+		if (this.target instanceof SquirrelEntity squirrel && this.shouldGiveUpSquirrel(squirrel)) {
+			this.yorkie.peacefulMobMemory.remember(squirrel);
+			MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_squirrel_done", MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
+			return false;
 		}
-		return this.target instanceof SquirrelEntity || !this.yorkie.peacefulMobBarkingMuted(level) && this.targetIsNearby();
+
+		return this.target != null && this.target.isAlive() && this.yorkie.distanceToSqr(this.target) < 196.0D;
 	}
 
 	@Override
@@ -65,8 +63,6 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 	@Override
 	public void start() {
 		this.squirrelChaseTicks = 0;
-		this.squirrelReturnTicks = 0;
-		this.returningFromSquirrel = false;
 		String message = this.target instanceof SquirrelEntity
 				? "message.mushroom_yorkie.notice_squirrel"
 				: "message.mushroom_yorkie.notice_peaceful_mob";
@@ -76,40 +72,29 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	@Override
 	public void stop() {
+		LivingEntity owner = this.yorkie.getOwner();
+		if (this.target != null && owner != null && this.yorkie.distanceToSqr(owner) > CHASE_OWNER_RANGE_SQR) {
+			MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_peaceful_return", MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
+			MushroomBehaviorDebugger.debug(this.yorkie, "peaceful_mob_owner_far", "peaceful mob: returning because owner walked away", false);
+		}
 		MushroomBehaviorDebugger.debug(this.yorkie, "peaceful_mob_stop", "peaceful mob: stopped barking", true);
 		this.target = null;
-		this.returningFromSquirrel = false;
+		this.yorkie.leaveItTraining.chasing(null);
 		this.yorkie.getNavigation().stop();
 	}
 
 	@Override
 	public void tick() {
-		LivingEntity owner = this.yorkie.getOwner();
-		if (owner == null) {
-			return;
-		}
-		if (this.returningFromSquirrel) {
-			this.tickSquirrelReturn(owner);
-			return;
-		}
 		if (this.target == null) {
 			return;
 		}
-
-		boolean ownerFar = this.yorkie.distanceToSqr(owner) > OWNER_RECALL_DISTANCE_SQR;
 		if (this.target instanceof SquirrelEntity squirrel) {
-			if (this.shouldGiveUpSquirrel(squirrel, owner) || ownerFar || !this.targetIsNearby()) {
-				this.beginSquirrelReturn(squirrel);
-				this.tickSquirrelReturn(owner);
-				return;
-			}
 			this.squirrelChaseTicks++;
+			this.yorkie.leaveItTraining.chasing(squirrel);
 		}
-		if (ownerFar) {
-			this.yorkie.getLookControl().setLookAt(owner, 10.0F, this.yorkie.getMaxHeadXRot());
-			this.yorkie.getNavigation().moveTo(owner, 1.35D);
-			MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_peaceful_return", MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
-			MushroomBehaviorDebugger.debug(this.yorkie, "peaceful_mob_owner_far", "peaceful mob: returning because owner walked away", false);
+
+		LivingEntity owner = this.yorkie.getOwner();
+		if (owner == null) {
 			return;
 		}
 
@@ -133,25 +118,21 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		}
 	}
 
-	private boolean canStartChase(ServerLevel level) {
-		LivingEntity owner = this.yorkie.getOwner();
-		return this.canStayInGoal(level)
-				&& owner != null
-				&& this.yorkie.distanceToSqr(owner) <= OWNER_RECALL_DISTANCE_SQR;
-	}
-
-	private boolean canStayInGoal(ServerLevel level) {
-		return this.yorkie.isTame()
+	private boolean canChase(ServerLevel level, LivingEntity owner) {
+		return owner != null && this.yorkie.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR
+				&& this.yorkie.isTame()
+				&& !this.yorkie.leaveItTraining.suppressesBarking()
 				&& !this.yorkie.isOrderedToSit()
 				&& !this.yorkie.isMushroomSleeping()
 				&& !this.yorkie.isNoGravity()
 				&& !MushroomNightBehavior.shouldAskToGoOutside(this.yorkie, level)
-				&& !MushroomBehaviorProfiles.keepsCreativeBuilderFocus(this.yorkie, level)
-				&& this.yorkie.getOwner() != null;
+				&& !MushroomBehaviorProfiles.keepsCreativeBuilderFocus(this.yorkie, level);
 	}
 
-	private Animal findTarget(ServerLevel level) {
-		if (this.nextSearchTick-- > 0 && this.target != null && this.target.isAlive()) {
+	private Animal findTarget(ServerLevel level, LivingEntity owner) {
+		// Do not restart the same chase while following the owner away from the animal.
+		if (this.nextSearchTick-- > 0 && this.target != null && this.target.isAlive()
+				&& this.target.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR) {
 			return this.target;
 		}
 
@@ -160,7 +141,8 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		List<Animal> animals = level.getEntitiesOfClass(
 				Animal.class,
 				area,
-				animal -> animal != this.yorkie && animal.isAlive() && !this.yorkie.peacefulMobMemory.remembers(animal)
+				animal -> animal != this.yorkie && animal.isAlive() && animal.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR
+						&& !this.yorkie.peacefulMobMemory.remembers(animal)
 		);
 		Animal closest = null;
 		Animal closestSquirrel = null;
@@ -181,36 +163,10 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		return closestSquirrel == null ? closest : closestSquirrel;
 	}
 
-	private boolean targetIsNearby() {
-		return this.target != null && this.target.isAlive() && this.yorkie.distanceToSqr(this.target) < 196.0D;
-	}
-
-	private boolean canReturnToOwner(LivingEntity owner) {
-		return owner != null && owner.level() == this.yorkie.level() && !this.yorkie.isPassenger()
-				&& this.squirrelReturnTicks < SQUIRREL_RETURN_MAX_TICKS
-				&& this.yorkie.distanceToSqr(owner) > SQUIRREL_RETURN_REACHED_SQR;
-	}
-
-	private void beginSquirrelReturn(SquirrelEntity squirrel) {
-		this.yorkie.peacefulMobMemory.remember(squirrel);
-		this.returningFromSquirrel = true;
-		this.yorkie.getNavigation().stop();
-		MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_squirrel_done", MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
-		MushroomBehaviorDebugger.debug(this.yorkie, "squirrel_return", "squirrel: walking back to owner", true);
-	}
-
-	private void tickSquirrelReturn(LivingEntity owner) {
-		if (!this.canReturnToOwner(owner)) {
-			return;
-		}
-		this.yorkie.getLookControl().setLookAt(owner, 10.0F, this.yorkie.getMaxHeadXRot());
-		if (this.squirrelReturnTicks++ % SQUIRREL_RETURN_REPATH_TICKS == 0) {
-			this.yorkie.getNavigation().moveTo(owner, SQUIRREL_RETURN_SPEED);
-		}
-	}
-
-	private boolean shouldGiveUpSquirrel(SquirrelEntity squirrel, LivingEntity owner) {
-		if (!SquirrelChasePolicy.shouldGiveUp(this.squirrelChaseTicks, squirrel.hasFoundTree(), squirrel.distanceToSqr(owner))) {
+	private boolean shouldGiveUpSquirrel(SquirrelEntity squirrel) {
+		LivingEntity owner = this.yorkie.getOwner();
+		double ownerDistance = owner == null ? 0.0D : squirrel.distanceToSqr(owner);
+		if (!SquirrelChasePolicy.shouldGiveUp(this.squirrelChaseTicks, squirrel.hasFoundTree(), ownerDistance)) {
 			return false;
 		}
 

@@ -1,0 +1,365 @@
+import json
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import wheel
+
+
+class FakeBridge(BaseHTTPRequestHandler):
+    calls = []
+
+    def do_POST(self):
+        assert self.headers['Authorization'] == 'Bearer secret'
+        message = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if message['method'] == 'tools/list':
+            result = {'tools': [{'name': 'break_block', 'description': 'Break a block',
+                                 'inputSchema': {'type': 'object', 'properties': {'pos': {'type': 'array'}}}}]}
+        elif message['method'] == 'tools/call':
+            FakeBridge.calls.append(message['params'])
+            if message['params']['name'] == 'observe':
+                result = {'structuredContent': {'inWorld': True, 'onFire': False, 'inLava': False, 'health': 20}}
+            else:
+                result = {'structuredContent': {'broken': True}}
+        else:
+            result = {}
+        body = json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Mcp-Session-Id', 'watcher-session')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def controller(report, stop):
+    """Stand-in for expedition-wheel.mjs: grant the wheel, wait for it to be handed back."""
+    while not stop.is_set():
+        request = report / wheel.REQUEST
+        if request.exists():
+            asked = json.loads(request.read_text())
+            (report / wheel.GRANT).write_text(json.dumps({'id': asked['id']}))
+            while request.exists() and not stop.is_set():
+                time.sleep(0.05)
+            (report / wheel.GRANT).unlink(missing_ok=True)
+        time.sleep(0.05)
+
+
+class WheelTests(unittest.TestCase):
+    def test_the_watcher_drives_with_bridge_tools_until_it_hands_back(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBridge)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stop = threading.Event()
+        replies = iter([
+            {'role': 'assistant', 'tool_calls': [
+                {'id': '1', 'function': {'name': 'say', 'arguments': '{"line": "time for a nap hole"}'}},
+                {'id': 'move-long', 'function': {'name': 'move', 'arguments': '{"back": true, "ticks": 40}'}},
+                {'id': 'move-batch', 'function': {
+                    'name': 'batch',
+                    'arguments': '{"steps": [{"tool": "move", "args": {"back": true, "ticks": 4}}]}',
+                }},
+                {'id': '2', 'function': {'name': 'break_block', 'arguments': '{"pos": [1, 63, 2]}'}}]},
+            {'role': 'assistant', 'tool_calls': [
+                {'id': '3', 'function': {'name': 'hand_back', 'arguments': '{"reason": "cozy now"}'}},
+                {'id': '4', 'function': {'name': 'break_block', 'arguments': '{"pos": [9, 63, 9]}'}}]},
+        ])
+        seen_tools = []
+        original = wheel.chat
+        wheel.chat = lambda model, key, messages, tools, effort='minimal': seen_tools.append([t['function']['name'] for t in tools]) or next(replies)
+        said = []
+        try:
+            with TemporaryDirectory() as folder:
+                report = Path(folder)
+                (report / wheel.BRIDGE).write_text(json.dumps({'port': server.server_address[1], 'token': 'secret'}))
+                threading.Thread(target=controller, args=(report, stop), daemon=True).start()
+                outcome = wheel.drive(report, 'key', 'gpt-5-mini', 'dig a hole and sleep', lambda: None, said.append)
+                rows = [json.loads(line) for line in (report / 'actions.jsonl').read_text().splitlines()]
+                self.assertFalse((report / wheel.REQUEST).exists())
+        finally:
+            wheel.chat = original
+            stop.set()
+            server.shutdown()
+        self.assertEqual(outcome, 'cozy now')
+        self.assertEqual(said, ['time for a nap hole'])
+        self.assertEqual(seen_tools[0], ['break_block', 'hand_back', 'say'])
+        actions = [call for call in FakeBridge.calls if call['name'] not in ('observe', 'get_blocks', 'set_reflexes')]
+        self.assertEqual(actions, [{'name': 'break_block', 'arguments': {'pos': [1, 63, 2]}}])
+        self.assertEqual([row['action'] for row in rows], ['watcher_drive', 'move', 'batch', 'break_block', 'watcher_hand_back'])
+        self.assertFalse(rows[1]['ok'])
+        self.assertFalse(rows[2]['ok'])
+        self.assertTrue(all(row['by'] == 'watcher' for row in rows))
+
+    def test_old_runs_without_a_shared_bridge_are_left_alone(self):
+        with TemporaryDirectory() as folder:
+            self.assertEqual(wheel.drive(Path(folder), 'key', 'm', 'nap', lambda: None, print),
+                             'this run predates the wheel')
+
+    def test_a_takeover_leaves_rules_in_control_when_the_player_is_burning(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.return_value = {'structuredContent': {
+                'inWorld': True, 'onFire': True, 'health': 10.3,
+            }}
+            reason = wheel.drive(report, 'key', 'm', 'retreat from the blaze', lambda: None, print)
+            self.assertIn('burning', reason)
+            ask.assert_not_called()
+            self.assertFalse((report / wheel.REQUEST).exists())
+
+    def test_a_takeover_leaves_portal_transit_with_rules(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.side_effect = [
+                {'structuredContent': {
+                    'inWorld': True, 'health': 20,
+                    'position': {'x': -24.5, 'y': 80, 'z': -27.5},
+                }},
+                {'structuredContent': {'cells': [{'x': -25, 'y': 80, 'z': -28, 'b': 'minecraft:nether_portal'}]}},
+            ]
+            ask.return_value = None
+            reason = wheel.drive(report, 'key', 'm', 'walk over to Mushroom', lambda: None, print)
+            self.assertIn('portal', reason)
+            ask.assert_not_called()
+            self.assertEqual(bridge.return_value.call.call_args.args[1]['arguments']['center'], [-25, 80, -28])
+
+    def test_a_granted_takeover_hands_back_if_the_player_caught_fire_while_waiting(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask, \
+                patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.side_effect = [
+                {'structuredContent': {'inWorld': True, 'onFire': False, 'health': 20}},
+                {'structuredContent': {'inWorld': True, 'onFire': True, 'health': 10.3}},
+            ]
+
+            def grant(*_):
+                (report / wheel.REQUEST).touch()
+                return lambda: None
+
+            ask.side_effect = grant
+            reason = wheel.drive(report, 'key', 'm', 'retreat from the blaze', lambda: None, print)
+            self.assertIn('burning', reason)
+            ask.assert_called_once()
+            chat.assert_not_called()
+            self.assertFalse((report / wheel.REQUEST).exists())
+
+    def test_linux_frames_keep_their_native_mime_type(self):
+        self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
+
+    def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
+        healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
+        cases = (
+            ({**healthy, 'dead': True}, 'player unavailable'),
+            ({**healthy, 'dimension': 'minecraft:overworld'}, 'player changed dimension'),
+        )
+        for observed, expected in cases:
+            with self.subTest(observed=observed), TemporaryDirectory() as folder, \
+                    patch('wheel.Bridge') as connection, patch('wheel.ask_for_wheel') as ask, \
+                    patch('wheel.brainstem'), patch('wheel.chat') as chat:
+                report = Path(folder)
+                (report / wheel.BRIDGE).touch()
+                bridge = connection.return_value
+                bridge.call.side_effect = [
+                    {'structuredContent': healthy}, {'structuredContent': healthy},
+                    {'tools': []}, {'structuredContent': observed}, {'structuredContent': {'ok': True}},
+                ]
+
+                def grant(*_):
+                    (report / wheel.REQUEST).touch()
+                    (report / wheel.GRANT).touch()
+                    return lambda: None
+
+                ask.side_effect = grant
+                chat.side_effect = [
+                    {'role': 'assistant', 'tool_calls': [
+                        {'id': name, 'function': {'name': name, 'arguments': '{}'}}
+                        for name in ('observe', 'respawn')
+                    ]},
+                    {'role': 'assistant', 'tool_calls': []},
+                ]
+                reason = wheel.drive(report, 'key', 'm', 'shoot an End crystal', lambda: None, print)
+                self.assertEqual(expected, reason)
+                tools = [call.args[1]['name'] for call in bridge.call.call_args_list if call.args[0] == 'tools/call']
+                self.assertEqual(['observe', 'observe', 'observe'], tools)
+                self.assertFalse((report / wheel.REQUEST).exists())
+
+    def test_hazard_hands_back_the_wheel_while_avatar_is_waiting_for_a_reply(self):
+        began_chat = threading.Event()
+        returned = threading.Event()
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem') as reflex, patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            request = report / wheel.REQUEST
+            healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:the_end'}}
+            bridge = connection.return_value
+            bridge.call.side_effect = [healthy, healthy, {'tools': []}]
+
+            def grant(*_):
+                request.touch()
+                (report / wheel.GRANT).touch()
+                return lambda: None
+
+            def detect_cloud(report, finished, actions, hand_back):
+                if began_chat.wait(2):
+                    hand_back('player in a lingering cloud')
+                    returned.set()
+
+            def delayed_reply(*_):
+                began_chat.set()
+                self.assertTrue(returned.wait(2))
+                self.assertFalse(request.exists())
+                return {'role': 'assistant', 'tool_calls': [
+                    {'id': 'late', 'function': {'name': 'go_to', 'arguments': '{}'}}
+                ]}
+
+            ask.side_effect = grant
+            reflex.side_effect = detect_cloud
+            chat.side_effect = delayed_reply
+            result = wheel.drive(report, 'key', 'm', 'take the next shot', lambda: None, print)
+            self.assertEqual('player in a lingering cloud', result)
+            self.assertEqual(3, bridge.call.call_count)
+
+
+class BrainstemTests(unittest.TestCase):
+    def test_an_end_cloud_returns_control_before_a_reflex_walk(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
+            report = Path(folder)
+            actions = report / 'actions.jsonl'
+            bridge = connection.return_value
+            bridge.call.side_effect = [
+                {'structuredContent': {}},
+                {'structuredContent': {'dimension': 'minecraft:the_end', 'health': 10,
+                                       'position': {'x': 61.5, 'y': 60, 'z': -4.5}}},
+                {'structuredContent': {'entities': [{'pos': [61, 60, -4], 'radius': 4}]}},
+                {'structuredContent': {}},
+            ]
+            finished = threading.Event()
+            reasons = []
+
+            def hand_back(reason):
+                reasons.append(reason)
+                finished.set()
+
+            timer = threading.Timer(0.8, finished.set)
+            try:
+                timer.start()
+                wheel.brainstem(report, finished, actions, hand_back)
+            finally:
+                timer.cancel()
+            self.assertEqual(reasons, ['player in a lingering cloud'])
+            tools = [call.args[1]['name'] for call in bridge.call.call_args_list]
+            self.assertEqual(tools, ['set_reflexes', 'observe', 'get_entities'])
+
+    def test_native_bridge_owns_both_reflexes_without_parallel_watcher_actions(self):
+        with patch('wheel.Bridge') as connection:
+            bridge = connection.return_value
+            bridge.call.return_value = {'structuredContent': {
+                'nativeHazardReflex': True, 'escapeFluids': True, 'nativeAmygdalaReflex': True,
+                'health': 4, 'inWater': True, 'air': 0, 'threats': [{'id': 1, 'distance': 2}],
+            }}
+            finished = threading.Event()
+            threading.Timer(1.2, finished.set).start()
+            wheel.brainstem(Path('unused'), finished, Path('unused'))
+            used = {call.args[1]['name'] for call in bridge.call.call_args_list}
+            self.assertEqual(used, {'set_reflexes', 'observe', 'get_entities'})  # only looks for breath clouds
+
+    def test_low_air_in_water_swims_up_without_waiting_for_the_slow_brain(self):
+        calls = []
+
+        class Underwater(FakeBridge):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                result = {}
+                if message['method'] == 'tools/call':
+                    calls.append(message['params']['name'])
+                    if message['params']['name'] == 'observe':
+                        result = {'structuredContent': {'inWater': True, 'air': 90}}
+                body = json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Underwater)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        finished = threading.Event()
+        try:
+            with TemporaryDirectory() as folder:
+                report = Path(folder)
+                (report / wheel.BRIDGE).write_text(json.dumps({'port': server.server_address[1], 'token': 'secret'}))
+                reflexes = threading.Thread(target=wheel.brainstem, args=(report, finished, report / 'actions.jsonl'))
+                reflexes.start()
+                time.sleep(1.3)
+                finished.set()
+                reflexes.join()
+                rows = [json.loads(line) for line in (report / 'actions.jsonl').read_text().splitlines()]
+        finally:
+            server.shutdown()
+        self.assertIn('move', calls)
+        self.assertEqual(rows[0]['by'], 'brainstem')
+        self.assertTrue(rows[0]['args']['jump'])
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class EyeThrowSpacingTest(unittest.TestCase):
+    def test_second_eye_close_by_is_refused(self):
+        eye = {'id': 'minecraft:ender_eye', 'count': 9}
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (0, 64, 0), None))
+        self.assertIn('Refused', wheel.eye_throw_refusal('use_item', eye, (5, 64, 3), (0, 64, 0)))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (30, 64, 0), (0, 64, 0)))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', {'id': 'minecraft:bow'}, (1, 64, 0), (0, 64, 0)))
+
+
+class DropGuardTest(unittest.TestCase):
+    def floor(self, *extra):
+        cells = [{'x': x, 'y': 9, 'z': z, 'b': 'minecraft:stone'} for x in range(-3, 4) for z in range(-3, 4)]
+        return cells + list(extra)
+
+    def test_walks_on_solid_ground(self):
+        self.assertIsNone(wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, self.floor()))
+
+    def test_refuses_a_long_backstep_even_when_the_nearby_ground_is_solid(self):
+        refusal = wheel.drop_refusal({'back': True, 'ticks': 40}, (0.5, 10, 0.5), 0, self.floor())
+        self.assertIn('go_to', refusal)
+
+    def test_refuses_horizontal_movement_without_a_terrain_sample(self):
+        self.assertIn('footing', wheel.drop_refusal({'forward': True, 'ticks': 4}, (0.5, 10, 0.5), 0, None))
+
+    def test_refuses_a_hole_ahead(self):
+        cells = [c for c in self.floor() if not (c['x'] == 0 and c['z'] in (1, 2))]
+        self.assertIn('drops', wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, cells))
+
+    def test_refuses_lava_to_the_right(self):
+        # Facing south (+z), right is west (-x).
+        lava = {'x': -1, 'y': 8, 'z': 0, 'b': 'minecraft:lava'}
+        self.assertIn('lava', wheel.drop_refusal({'right': True}, (0.5, 10, 0.5), 0, self.floor(lava)))
+
+    def test_ignores_moves_that_do_not_walk(self):
+        self.assertIsNone(wheel.drop_refusal({'jump': True}, (0.5, 10, 0.5), 0, []))
+
+
+class BreathEscapeTest(unittest.TestCase):
+    cloud = {'type': 'minecraft:area_effect_cloud', 'pos': [16.35, 74.92, 8.15], 'radius': 4.07}  # QhUtzo's
+
+    def test_walks_straight_out_of_a_cloud_it_stands_in(self):
+        step = wheel.breath_escape({'position': {'x': 18.35, 'y': 75.0, 'z': 8.15}}, [self.cloud])
+        self.assertTrue(step['forward'] and step['sprint'])
+        self.assertAlmostEqual(step['yaw'], -90.0)  # cloud is to the west, so head east (+x is yaw -90)
+
+    def test_leaves_the_player_alone_outside_or_far_above(self):
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 30, 'y': 75, 'z': 8}}, [self.cloud]))
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 16, 'y': 85, 'z': 8}}, [self.cloud]))
+        self.assertIsNone(wheel.breath_escape({'position': {'x': 16, 'y': 75, 'z': 8}}, [{'pos': None}]))

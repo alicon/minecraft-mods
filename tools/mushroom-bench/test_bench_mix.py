@@ -1,0 +1,102 @@
+from collections import Counter
+import fcntl
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work, seat_order
+from bet_selection import exact_java_canary
+from dojo_jobs import DRILLS, SCHEDULES, portfolio_profiles, profiles_for, store_portfolio
+from dojo_order import FIRST_DRILLS, FOUNDATIONS, wave
+from fixtures import now, sha256, write_json
+from worker import admit_workers
+
+
+class WorkMixTest(unittest.TestCase):
+    def test_release_smoke_keeps_its_seats_from_being_loaned_while_waiting(self):
+        with TemporaryDirectory() as folder:
+            qa = Path(folder)
+            pool = qa / 'dads-beast'
+            pool.mkdir()
+            bridge = qa / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            gate = {'base': 'control', 'bridge_sha256': sha256(bridge)}
+            seats = partition(11, TRAINING_FIRST)
+
+            def admit(*args, **kwargs):
+                self.assertNotIn(9, seat_order(pool, 'linux', seats, 'exam'))
+                self.assertNotIn(10, seat_order(pool, 'linux', seats, 'exam'))
+                raise TimeoutError('No release seat became available')
+
+            with patch('bet_selection.snapshot', return_value=(qa / 'source.zip', 'digest')), \
+                 patch('gate_runtime.prepare_linux_revisions'), \
+                 patch('bet_selection.admit_workers', side_effect=admit), \
+                 self.assertRaisesRegex(TimeoutError, 'No release seat'):
+                exact_java_canary(qa, qa / 'run', 'linux', 'candidate', gate, {},
+                                  case=('public-start',), release_smoke=True)
+
+            self.assertIn(9, seat_order(pool, 'linux', seats, 'exam'))
+            self.assertIn(10, seat_order(pool, 'linux', seats, 'exam'))
+
+    def test_targets_and_movement_curriculum_order(self):
+        self.assertEqual(Counter(partition(8, TRAINING_FIRST)), {'dojo': 5, 'exam': 2, 'exploration': 1})
+        self.assertEqual(Counter(partition(11, TRAINING_FIRST)), {'dojo': 6, 'exam': 3, 'exploration': 2})
+        self.assertIsNone(mix({'bench_work_mix': TRAINING_FIRST}, 'windows'))
+        first = wave(DRILLS, {}, ['eat'], 5, 12, 4, 0)
+        self.assertEqual(tuple(name for name, _ in first[:3]), FOUNDATIONS)
+        self.assertEqual(len(first), 9)
+        known = {name: {'baseline_count': 12} for name in FOUNDATIONS}
+        next_phase = wave(DRILLS, known, ['zombie'], 5, 12, 4, 0)
+        self.assertEqual(tuple(name for name, _ in next_phase[:len(FIRST_DRILLS)]), FIRST_DRILLS)
+
+    def test_annealing_workers_have_independent_seeds_and_adaptive_budgets(self):
+        with TemporaryDirectory() as folder:
+            qa = Path(folder)
+            plan = {'lane': 'linux', 'revision': 'a' * 40, 'preview': True}
+            profiles = profiles_for([('walk', 1), ('log', 1)], 20)
+            first = portfolio_profiles(qa, plan, profiles)
+            self.assertEqual(len(first), 6)
+            self.assertEqual([row['drill'] for row in list(first.values())[:2]], ['walk', 'log'])
+            self.assertEqual(len({row['seeds'][0] for row in first.values()}), 6)
+            self.assertEqual({row['tries'] for row in first.values()}, {16})
+            for index, name in enumerate(SCHEDULES):
+                chain = {'name': name, 'pairs': 6, 'reward': index / 2}
+                state = {'chains': [chain], 'round': 1, 'level': 1, 'best': {'score': 72 + index}}
+                store_portfolio(qa, plan, 'walk', {name: state})
+            next_wave = portfolio_profiles(qa, plan, profiles)
+            self.assertEqual(next_wave['dojo-walk-L1-high-reheat']['tries'], 22)
+            self.assertEqual(next_wave['dojo-walk-L1-fast-cool']['tries'], 12)
+            self.assertEqual(next_wave['dojo-log-L1-fast-cool']['tries'], 16)
+
+    def test_training_admits_own_seats_while_an_exam_waits(self):
+        with TemporaryDirectory() as folder:
+            pool = Path(folder)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'mac': 8}, 'bench_work_mix': TRAINING_FIRST})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'mac': 8},
+                                                 'mac': {'active_count': 0, 'bench_active_count': 0}})
+            with demand_path(pool, 'mac', 'exam').open('a') as gate:
+                fcntl.flock(gate, fcntl.LOCK_EX)
+                with request_work(pool, 'mac', 'exploration'):
+                    with patch('worker.make_room_for_mac_trial', return_value=True), \
+                         patch('worker.mac_trial_disk_has_room', return_value=True), \
+                         patch('worker.mac_available_memory_gib', return_value=(64, 0)):
+                        claims = admit_workers(pool, 8, 0, 'mac', defer_to_gate=True, work_type='dojo')
+                        self.assertEqual([slot for slot, _ in claims], [2, 3, 4, 5, 6])
+                        for _, handle in claims:
+                            handle.close()
+                    with patch('worker.make_room_for_mac_trial', return_value=True), \
+                         patch('worker.mac_trial_disk_has_room', return_value=True), \
+                         patch('worker.mac_available_memory_gib', return_value=(8.1, 0)):
+                        claims = admit_workers(pool, 8, 0, 'mac', defer_to_gate=True, work_type='dojo')
+                        self.assertEqual(len(claims), 1)
+                        claims[0][1].close()
+            with request_work(pool, 'mac', 'dojo'):
+                with patch('worker.make_room_for_mac_trial', return_value=True), \
+                     patch('worker.mac_trial_disk_has_room', return_value=True), \
+                     patch('worker.mac_available_memory_gib', return_value=(64, 0)):
+                    claims = admit_workers(pool, 8, 0, 'mac', defer_to_gate=True, work_type='exploration')
+                    self.assertEqual([slot for slot, _ in claims], [7, 0, 1])
+                    for _, handle in claims:
+                        handle.close()

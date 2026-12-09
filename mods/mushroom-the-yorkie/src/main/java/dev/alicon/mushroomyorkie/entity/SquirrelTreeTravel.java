@@ -33,7 +33,7 @@ final class SquirrelTreeTravel {
 	boolean start(BlockPos trunk) {
 		this.tree = trunk;
 		List<Vec3> route = SquirrelCanopyPaths.climb(this.squirrel, trunk);
-		if (route.isEmpty()) return false;
+		if (route.size() < 2) return false;
 		this.squirrel.getNavigation().stop();
 		this.squirrel.setTreeClimbing(false);
 		this.follow(route, Phase.CLIMB);
@@ -79,7 +79,8 @@ final class SquirrelTreeTravel {
 		Vec3 next = this.waypoints.peek();
 		boolean onSurface = this.phase == Phase.CLIMB || this.phase == Phase.DESCEND;
 		BlockPos nextCell = BlockPos.containing(next);
-		if (onSurface && !SquirrelCanopyPaths.touchesTree(this.squirrel.level(), nextCell)
+		if (onSurface && (!SquirrelCanopyPaths.touchesTree(this.squirrel.level(), this.squirrel.blockPosition())
+				|| !SquirrelCanopyPaths.touchesTree(this.squirrel.level(), nextCell))
 				&& !(this.phase == Phase.DESCEND && this.waypoints.size() == 1
 				&& SquirrelFindTreeGoal.isStandable(this.squirrel.level(), nextCell))) {
 			this.finish(false);

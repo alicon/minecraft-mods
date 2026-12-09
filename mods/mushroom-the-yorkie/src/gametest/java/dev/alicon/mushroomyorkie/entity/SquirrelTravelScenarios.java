@@ -4,9 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SaplingBlock;
@@ -43,36 +40,6 @@ final class SquirrelTravelScenarios {
 					&& Math.abs(squirrel.getZ() - nextCrown.z) <= 2.6D && squirrel.getY() >= nextCrown.y - 2.5D,
 					"Squirrel did not reach the second tree: " + squirrel.position());
 			squirrel.discard();
-		});
-	}
-
-	static void plantsDroppedSapling(GameTestHelper helper) {
-		for (int x = 1; x <= 12; x++) {
-			for (int z = 1; z <= 7; z++) helper.setBlock(x, 0, z, Blocks.DIRT);
-		}
-		var squirrel = helper.spawn(ModEntities.SQUIRREL, 4, 1, 4);
-		Vec3 location = helper.absoluteVec(new Vec3(5.5D, 1.0D, 4.5D));
-		var item = new ItemEntity(helper.getLevel(), location.x, location.y, location.z, new ItemStack(Items.OAK_SAPLING, 3));
-		item.setDeltaMovement(Vec3.ZERO);
-		helper.getLevel().addFreshEntity(item);
-		helper.succeedWhen(() -> {
-			BlockPos planted = null;
-			for (BlockPos relative : BlockPos.betweenClosed(1, 1, 1, 12, 1, 7)) {
-				BlockPos pos = helper.absolutePos(relative);
-				if (helper.getLevel().getBlockState(pos).is(Blocks.OAK_SAPLING)) planted = pos;
-			}
-			helper.assertTrue(planted != null, "Squirrel never planted a native oak sapling: " + squirrel.position()
-					+ ", source=" + item.getItem() + ", carried=" + squirrel.getMainHandItem() + ", active path=" + squirrel.getNavigation().getTargetPos()
-					+ ", griefing=" + SquirrelMobGriefing.canPlant(helper.getLevel()) + ", sky=" + helper.getLevel().canSeeSky(squirrel.blockPosition()));
-			helper.assertTrue(item.getItem().getCount() == 2 && squirrel.getMainHandItem().isEmpty(), "Planting did not consume exactly one dropped sapling");
-			var level = helper.getLevel();
-			var sapling = (SaplingBlock) Blocks.OAK_SAPLING;
-			var random = RandomSource.create(42L);
-			sapling.performBonemeal(level, random, planted, level.getBlockState(planted));
-			sapling.performBonemeal(level, random, planted, level.getBlockState(planted));
-			helper.assertTrue(level.getBlockState(planted).is(Blocks.OAK_LOG), "A buried sapling could not grow into a native tree");
-			squirrel.discard();
-			item.discard();
 		});
 	}
 

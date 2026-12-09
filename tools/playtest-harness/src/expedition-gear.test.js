@@ -1,0 +1,594 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const mat = 'mushroom_yorkie:camp_mat';
+const stock = (...items) => ({ slots: items.map(([id, count]) => ({ id, count })) });
+
+test('a carried mat is placed on a supported indoor tile within reach', async () => {
+  const { prepareShelteredCampMat } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+  const cells = [0, 1, 2, 3].map(x => ({ x, y: 63, z: 0, b: 'minecraft:cobblestone' }));
+  for (const x of [0, 1]) cells.push({ x, y: 66, z: 0, b: 'minecraft:oak_planks' });
+  for (const y of [64, 65]) cells.push({ x: 2, y, z: 0, b: 'minecraft:oak_door' });
+  const placed = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: mat, count: 1, slot: 0 },
+        { id: 'mushroom_yorkie:field_guide', count: 1, slot: 1 }] };
+      case 'select_slot': return { mainHand: { id: mat } };
+      case 'place_block': placed.push(args.pos); return { blockAtPos: mat };
+      default: assert.fail(name);
+    }
+  };
+  const shelter = { door: [2, 64, 0], entrance: [3, 64, 0] };
+  assert.deepEqual(await prepareShelteredCampMat(action, () => assert.fail('Mat already carried'), player, cells, shelter),
+    [1, 64, 0]);
+  assert.deepEqual(placed, [[1, 64, 0]]);
+});
+
+test('the player packs one bed from earned wool before leaving camp, then keeps it on repeat', async () => {
+  const { packFieldBed } = await import('./expedition-gear.mjs');
+  const table = [1, 64, 0];
+  const bed = [0, 64, 1];
+  const supplies = stock(['minecraft:white_wool', 3], ['minecraft:oak_planks', 3]);
+  const made = [];
+  let safe = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return supplies;
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        food: 18, timeOfDay: 1_000, position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: table },
+        threats: safe ? [] : [{ type: 'minecraft:zombie', distance: 6 }] };
+      case 'get_entities':
+        assert.ok(safe);
+        assert.equal(args.type, 'mushroom_yorkie:mushroom_yorkie');
+        return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+      case 'get_blocks': return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, 'minecraft:white_bed');
+    assert.equal(count, 1);
+    made.push(item);
+    supplies.slots = [{ id: item, count }];
+  };
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
+  safe = true;
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), 'minecraft:white_bed');
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
+  assert.deepEqual(made, ['minecraft:white_bed']);
+});
+
+test('ruin nuggets become usable iron at a safe nearby workbench', async () => {
+  const { craftLootedIron } = await import('./expedition-gear.mjs');
+  const table = [1, 64, 0];
+  const supplies = stock(['minecraft:iron_nugget', 9], ['minecraft:iron_nugget', 12], ['minecraft:iron_ingot', 1]);
+  const player = { inWorld: true, onGround: true, health: 20, food: 16,
+    position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: table }, threats: [{ distance: 5 }] };
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return supplies;
+      case 'observe': return player;
+      case 'get_blocks': return { cells: [{ x: 1, y: 64, z: 0, b: 'minecraft:crafting_table' }] };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.equal(args.closeScreen, true);
+        open = false;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.ok(open);
+    assert.equal(item, 'minecraft:iron_ingot');
+    assert.equal(amount, 2);
+    supplies.slots = stock(['minecraft:iron_nugget', 3], ['minecraft:iron_ingot', 3]).slots;
+  };
+  assert.equal(await craftLootedIron(action, craft), 0);
+  player.threats = [];
+  assert.equal(await craftLootedIron(action, craft), 2);
+  assert.equal(open, false);
+  assert.equal(await craftLootedIron(action, craft), 0);
+});
+
+test('companion gear counts wool across colors and uses ink as a source of black dye', async () => {
+  const { COMPANION_WEARABLES: [harness, vest], gearNeeds } = await import('./expedition-gear.mjs');
+  const materials = stock(['minecraft:leather', 3], ['minecraft:string', 5],
+    ['minecraft:white_wool', 1], ['minecraft:black_wool', 2], ['minecraft:red_wool', 1], ['minecraft:ink_sac', 1]);
+  assert.deepEqual(gearNeeds(materials), {
+    missing: [harness, vest, mat], leather: 0, string: 0, wool: 0, dye: true, ink: false,
+  });
+});
+
+test('reattaching with an equipped harness and a packed vest only needs supplies for the mat', async () => {
+  const { COMPANION_WEARABLES: [harness, vest], gearNeeds } = await import('./expedition-gear.mjs');
+  const inventory = stock([vest, 1], ['minecraft:string', 2], ['minecraft:white_wool', 1], ['minecraft:white_carpet', 5]);
+  assert.deepEqual(gearNeeds(inventory, [harness]), {
+    missing: [mat], leather: 0, string: 0, wool: 1, dye: false, ink: false,
+  });
+});
+
+test('gear scavenging rejoins the original Mushroom before walking farther from the shelter', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dogType = 'mushroom_yorkie:mushroom_yorkie';
+  const original = { uuid: 'original', id: 48, type: dogType, health: 12, pos: [11.07, 76, 163.21] };
+  const nearAnotherDog = { ...original, uuid: 'neighbor', id: 49, distance: 1 };
+  const scouting = new Error('The gear search can continue beside the original dog');
+  let reunited = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:white_wool', 1], ['minecraft:leather', 1]);
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, timeOfDay: 10_900, position: { x: 35.49, y: 74, z: 174.62 } };
+      case 'get_entities':
+        if (args.type === dogType) {
+          if (args.radius === 128) reunited = true;
+          return { entities: reunited ? [nearAnotherDog, { ...original, distance: 4, pos: [33, 74, 174] }]
+            : [nearAnotherDog] };
+        }
+        if (args.radius === 32) {
+          assert.ok(reunited, 'Continued gathering gear after losing the original dog');
+          throw scouting;
+        }
+        return { entities: [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Crafted before gathering supplies'), original.uuid),
+    error => error === scouting);
+});
+
+test('gear scavenging releases a saved stay order before leaving with the original dog', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', id: 48,
+    health: 12, pos: [11.07, 76, 163.21], distance: 2, sleeping: false };
+  const scouting = new Error('Reached the gear search with Mushroom standing');
+  let crosshair;
+  let sitting = true;
+  let uses = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:white_wool', 1]);
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, timeOfDay: 2_400, position: { x: 11.5, y: 76, z: 165 }, crosshair };
+      case 'get_entities':
+        if (args.type === dog.type) return { entities: [
+          { ...dog, id: 49, uuid: 'neighbor', distance: 1, sitting: true }, { ...dog, sitting },
+        ] };
+        assert.equal(sitting, false, 'Scouted for gear while the original dog was still sitting');
+        throw scouting;
+      case 'select_slot': return {};
+      case 'look': crosshair = { id: args.entityId }; return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        uses++;
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Crafted before gathering supplies'), dog.uuid),
+    error => error === scouting);
+  assert.equal(uses, 1);
+});
+
+test('newly collected leather renews a nearly exhausted gear search', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dog = { uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie', health: 12, pos: [1.5, 70, 0.5], distance: 1 };
+  const resupplied = new Error('Scouted further after stocking two leather');
+  let inventoryChecks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        if (++inventoryChecks > 160) throw resupplied;
+        return inventoryChecks >= 159 ? stock(['minecraft:leather', 2]) : stock();
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 70, z: 0.5 } };
+      case 'get_entities': return { entities: args.type === dog.type ? [dog] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Incomplete gear kit'), dog.uuid),
+    error => error === resupplied);
+});
+
+test('a wounded gear scout eats a spare ration before looking for spiders again', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 12, food: 10, position: { x: 0.5, y: 70, z: 0.5 } };
+  const recovered = new Error('Resumed gear search after native food use');
+  let rations = 3;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:beef', rations]);
+      case 'observe': return { ...player };
+      case 'look': assert.equal(args.pitch, -75); return {};
+      case 'select_slot': return { mainHand: { id: 'minecraft:beef' } };
+      case 'use_item':
+        assert.equal(args.ticks, 36);
+        player.food += 3;
+        rations--;
+        return { completed: true, food: player.food };
+      case 'get_entities':
+        assert.equal(rations, 1, 'Use spare food and keep one ration for Mushroom');
+        throw recovered;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Incomplete gear kit'), 'original'),
+    error => error === recovered);
+});
+
+test('a loaded seated dog can be recalled in place before the player walks out of the shelter', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, distance: 1.14,
+    pos: [10.76, 76, 163.86], sleeping: false };
+  let sitting = true;
+  let crosshair = { pos: [11, 75, 164] };
+  let targetVisible = false;
+  const interacted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        assert.ok(Number.isInteger(args.radius), 'The native bridge only accepts integer search radii');
+        return { entities: [{ ...original, sitting }] };
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        position: { x: 11.70, y: 76, z: 164.49 }, crosshair };
+      case 'look':
+        assert.equal(args.entityId, original.id);
+        if (targetVisible) crosshair = { id: original.id };
+        return {};
+      case 'get_inventory': return stock();
+      case 'select_slot': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        interacted.push(args.entityId);
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(`Walking or using an unknown action from the loaded shelter: ${name}`);
+    }
+  };
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), false);
+  targetVisible = true;
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), true);
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), false);
+  assert.deepEqual(interacted, [original.id]);
+});
+
+test('fortress recall can take one covered step to aim at the seated dog', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, pos: [17.21, 76, 41.49], sleeping: false };
+  const cell = (x, y, z) => ({ x, y, z, b: 'minecraft:netherrack' });
+  for (const covered of [true, false]) {
+    let x = 17.82;
+    let sitting = true;
+    const steps = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...original, sitting, distance: x - original.pos[0] }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x, y: 76, z: 41.62 }, crosshair: x > 18 ? { id: original.id }
+            : { block: 'minecraft:netherrack', pos: [17, 75, 41] } };
+        case 'get_blocks':
+          return { cells: [cell(17, 75, 41), cell(18, 75, 41), cell(17, 78, 41),
+            ...(covered ? [cell(18, 78, 41)] : [])] };
+        case 'look': return {};
+        case 'get_inventory': return stock();
+        case 'select_slot': return {};
+        case 'go_to':
+          steps.push(args.pos);
+          x = args.pos[0] + 0.5;
+          return { arrived: true, position: [x, 76, 41.62] };
+        case 'interact_entity':
+          assert.equal(args.entityId, original.id);
+          sitting = false;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await recallNearbySeatedCompanion(action, original.uuid, { coveredStep: true }), covered);
+    assert.deepEqual(steps, covered ? [[18, 76, 41]] : []);
+  }
+});
+
+test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {
+  const { COMPANION_WEARABLES: [harness], equipCarriedCompanionGear } = await import('./expedition-gear.mjs');
+  const original = { id: 42, uuid: 'original', distance: 2, health: 12 };
+  const nearbyDog = { ...original, id: 7, uuid: 'neighbor', distance: 1 };
+  const stack = { id: harness, slot: 0, count: 1 };
+  const equipped = [];
+  let hasHarness = true;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: hasHarness ? [stack] : [] };
+      case 'select_slot': return { mainHand: stack };
+      case 'get_entities': return { entities: [nearbyDog, original] };
+      case 'look': crosshair = args.entityId; return {};
+      case 'observe': return { crosshair: { id: crosshair } };
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        assert.ok(hasHarness);
+        hasHarness = false;
+        return { success: true };
+      default: assert.fail(`Unexpected action while fitting the carried harness: ${name}`);
+    }
+  };
+  await equipCarriedCompanionGear(action, async () => assert.fail('Missing recipes must not block early fitting'),
+    original.uuid, equipped, async item => equipped.push(item));
+  assert.deepEqual(equipped, [harness]);
+});
+
+test('the owner changes footing when a grass block hides a dog already within reach', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const original = { id: 42, uuid: 'original', health: 12, pos: [39.5, 65.56, 174.5] };
+  const blocker = { x: 38, y: 65, z: 175, b: 'minecraft:grass_block' };
+  const floor = [[37, 176], [37, 175], [38, 175]].map(([x, z]) => ({ x, y: 64, z, b: 'minecraft:grass_block' }));
+  const steps = [];
+  const used = [];
+  let pos = [37, 65, 176];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock();
+      case 'select_slot': return {};
+      case 'get_entities':
+        return { entities: [{ ...original,
+          distance: Math.hypot(pos[0] + 0.5 - original.pos[0], pos[1] - original.pos[1], pos[2] + 0.5 - original.pos[2]) }] };
+      case 'look':
+        assert.equal(args.entityId, original.id);
+        return {};
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20,
+          position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 },
+          crosshair: steps.length ? { id: original.id } : { block: blocker.b, pos: [blocker.x, blocker.y, blocker.z] } };
+      case 'get_blocks': return { cells: [...floor, blocker] };
+      case 'go_to':
+        pos = args.pos;
+        steps.push(pos);
+        return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5] };
+      case 'interact_entity':
+        used.push(args.entityId);
+        return { success: true };
+      default: assert.fail(`Unexpected action while approaching the obscured dog: ${name}`);
+    }
+  };
+  const usedFromCover = await useEmptyHandOnCompanion(action, original.uuid, { inPlace: true });
+  assert.deepEqual(steps, [], 'A blocked sightline at a Nether ledge must leave the owner on the existing footing');
+  assert.deepEqual(used, []);
+  assert.equal(usedFromCover, false);
+  await useEmptyHandOnCompanion(action, original.uuid);
+  assert.deepEqual(steps, [[37, 65, 175]]);
+  assert.deepEqual(used, [original.id]);
+});
+
+test('camp recall chooses the departure from where the original dog actually sits', async t => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const layouts = [
+    { name: 'dog moves before sitting', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11, walk: [[1, 64, 0]] },
+    { name: 'camp reload waits for the original dog to catch up', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11,
+      walk: [[1, 64, 0]], waitForDog: true },
+    { name: 'walks to a stationary dog near camp before practicing recall', size: [14, 3], dogX: 9.8, seatedX: 9.8,
+      bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[8, 64, 0], [8, 64, 1], [11, 64, 1], [11, 64, 2]] },
+    { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
+      walk: [[2, 64, 0], [2, 64, 2]] },
+    { name: 'waits for the native recall walk to finish landing', size: [3, 3], dogX: 0.5, seatedX: 0.5,
+      walk: [[2, 64, 0], [2, 64, 2]], airborneSamples: 2 },
+    { name: 'grass occludes the first recall stance', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
+      blockedStance: [-2, 64, 2], clearStance: [2, 64, 2] },
+    { name: 'visible stone ranks the clear recall stance first', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
+      blockedStance: [-2, 64, 2], clearStance: [2, 64, 2], visibleObstruction: true },
+  ];
+  for (const layout of layouts) await t.test(layout.name, async () => {
+    const [width, depth] = layout.size;
+    const floor = Array.from({ length: width * depth }, (_, i) =>
+      ({ x: Math.floor(i / depth) + (layout.originX ?? 0), y: 63, z: i % depth, b: 'minecraft:grass_block' }));
+    if (layout.visibleObstruction) floor.push({ x: -1, y: 64, z: 1, b: 'minecraft:stone' });
+    const dog = { id: 17, uuid: 'original', health: 12, pos: [layout.dogX, 64, 0.5] };
+    let x = layout.ownerX ?? 0;
+    let z = 0;
+    let sitting = false;
+    let sawDog = false;
+    let airborne = 0;
+    const events = [];
+    const approaches = [];
+    const steps = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': {
+          const onGround = airborne === 0;
+          if (airborne) airborne--;
+          return { inWorld: true, onGround, health: 20, position: { x: x + 0.5, y: onGround ? 64 : 64.1, z: z + 0.5 },
+            crosshair: sitting && String(layout.blockedStance) === String([x, 64, z])
+              ? { type: 'block', block: 'minecraft:short_grass' } : { id: dog.id } };
+        }
+        case 'get_entities':
+          if (layout.waitForDog && !sawDog) {
+            sawDog = true;
+            return { entities: [{ ...dog, pos: [9.5, 64, 0.5], distance: 9 }] };
+          }
+          return { entities: [{ ...dog, distance: Math.hypot(x + 0.5 - dog.pos[0], z) }] };
+        case 'get_blocks': return { cells: floor };
+        case 'get_inventory': return stock();
+        case 'select_slot':
+        case 'look': return {};
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          sitting = !sitting;
+          if (sitting) dog.pos[0] = layout.seatedX;
+          events.push(sitting ? 'stay input' : 'recall input');
+          return { success: true };
+        case 'go_to':
+          [x, , z] = args.pos;
+          if (sitting) {
+            airborne = layout.airborneSamples ?? 0;
+            steps.push(args.pos);
+            events.push('walk');
+          } else {
+            assert.ok(layout.approach);
+            approaches.push(args.pos);
+            events.push('approach');
+          }
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await practiceCampRecall(action, dog.uuid, layout.bed ?? [0, 64, 0], async state => events.push(state)), true);
+    assert.deepEqual(approaches, layout.approach ?? []);
+    if (layout.blockedStance) {
+      assert.equal(steps.some(step => String(step) === String(layout.blockedStance)), !layout.visibleObstruction);
+      assert.deepEqual(steps.at(-1), layout.clearStance);
+      assert.deepEqual(events.slice(-3), ['waiting-at-distance', 'recall input', 'followed']);
+      return;
+    }
+    assert.deepEqual(steps, layout.walk);
+    assert.deepEqual(events, [...(layout.approach ?? []).map(() => 'approach'), 'ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
+      'waiting-at-distance', 'recall input', 'followed']);
+  });
+});
+
+test('camp recall walks around the seated dog before calling him back', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [1.65, 64, 0.5] };
+  const floor = Array.from({ length: 10 }, (_, i) => ({
+    x: Math.floor(i / 2), y: 63, z: i % 2, b: 'minecraft:grass_block',
+  }));
+  let x = 0;
+  let z = 0;
+  let sitting = false;
+  const steps = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: x + 0.5, y: 64, z: z + 0.5 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(x + 0.5 - dog.pos[0], z) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to': {
+        const [nextX, , nextZ] = args.pos;
+        const passesDog = z === 0 && nextZ === 0 && Math.min(x, nextX) <= 1 && Math.max(x, nextX) >= 1;
+        assert.ok(!(sitting && passesDog), 'The walking segment crosses the seated dog');
+        [x, z] = [nextX, nextZ];
+        steps.push(args.pos);
+        return { arrived: true };
+      }
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), true);
+  assert.ok(steps.some(([, , stepZ]) => stepZ === 1));
+  assert.deepEqual(proofs, ['ready', 'seated', 'waiting-at-distance', 'followed']);
+  assert.equal(sitting, false);
+});
+
+test('a camp recall interrupted by a hostile releases the dog from the reachable stance', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [0.7, 64, 0.5] };
+  const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
+  let x = 0.5;
+  let sitting = false;
+  const uses = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x, y: 64, z: 0.5 }, crosshair: { id: dog.id },
+        threats: x > 1 ? [{ distance: 11.9 }] : [] };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.abs(x - dog.pos[0]) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to':
+        assert.equal(x, 0.5);
+        x = 1.53;
+        return { arrived: false, position: [x, 64, 0.5] };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = !sitting;
+        uses.push({ x, sitting });
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), false);
+  assert.deepEqual(uses, [{ x: 0.5, sitting: true }, { x: 1.53, sitting: false }]);
+  assert.deepEqual(proofs, ['ready', 'seated']);
+});
+
+test('the quarry player wakes only the living original Mushroom with empty-hand Use', async () => {
+  const { wakeQuarryCompanion } = await import('./expedition-gear.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [] };
+  const original = { id: 42, uuid: 'original', health: 12, distance: 2, sleeping: true };
+  const checked = [];
+  for (const scenario of ['awake', 'unobserved', 'danger', 'obstructed', 'already-poked', 'sleeping']) {
+    const uses = [];
+    const dog = { ...original, sleeping: scenario === 'awake' ? false : scenario === 'unobserved' ? undefined : true };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...original, id: 7, uuid: 'other' }, { ...dog }] };
+        case 'observe': return { ...owner, position: { x: 0.5, y: 64, z: 0.5 },
+          threats: scenario === 'danger' ? [{ distance: 6 }] : [],
+          crosshair: { id: scenario === 'obstructed' ? 7 : 42 } };
+        case 'get_blocks': return { stats: { unloadedChunks: true } };
+        case 'look': assert.equal(args.entityId, dog.id); return {};
+        case 'get_inventory': return stock();
+        case 'select_slot': assert.equal(args.slot, 0); return {};
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          assert.equal(dog.sleeping, true);
+          uses.push(args.entityId);
+          if (uses.length === (scenario === 'already-poked' ? 1 : 2)) dog.sleeping = false;
+          return { success: true };
+        default: assert.fail(`Unexpected ${name} in ${scenario}`);
+      }
+    };
+    const outcome = await wakeQuarryCompanion(action, original.uuid);
+    checked.push([scenario, Boolean(outcome), uses.length]);
+  }
+  assert.deepEqual(checked, [
+    ['awake', false, 0], ['unobserved', false, 0], ['danger', false, 0], ['obstructed', false, 0],
+    ['already-poked', true, 1], ['sleeping', true, 2],
+  ]);
+});
+
+test('the player leaves Mushroom in follow mode when his paws overlap a drop and no better recall spot is reachable', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [1.1, 64, 0.5], distance: 0.6 };
+  const foothold = [{ x: 0, y: 63, z: 0, b: 'minecraft:grass_block' }];
+  const uses = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells: foothold };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'interact_entity': uses.push(args.entityId); return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), false);
+  assert.deepEqual(uses, []);
+  assert.deepEqual(proofs, []);
+});

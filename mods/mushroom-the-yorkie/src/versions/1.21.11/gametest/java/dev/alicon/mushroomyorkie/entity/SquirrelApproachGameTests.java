@@ -292,4 +292,34 @@ public final class SquirrelApproachGameTests {
 		helper.getLevel().addFreshEntity(restored);
 		return restored;
 	}
+
+	/** A native squirrel climbs onto the crown and hops the air gap to a second tree. */
+	@GameTest(maxTicks = 520, structure = "mushroom_yorkie_gametest:arena_32")
+	public void squirrelLeapsBetweenNearbyCanopies(GameTestHelper helper) {
+		SquirrelTravelScenarios.movesBetweenTrees(helper, false);
+	}
+
+	/** When crowns are too far apart a native squirrel descends and climbs the other tree. */
+	@GameTest(maxTicks = 680, structure = "mushroom_yorkie_gametest:arena_32")
+	public void squirrelWalksBetweenDistantTrees(GameTestHelper helper) {
+		SquirrelTravelScenarios.movesBetweenTrees(helper, true);
+	}
+
+	/** The squirrel can go beyond its trunk perch and get above a tall overhang. */
+	@GameTest(maxTicks = 620, structure = "mushroom_yorkie_gametest:canopy_arena")
+	public void squirrelReachesTallCanopy(GameTestHelper helper) {
+		SquirrelTravelScenarios.reachesTallCanopy(helper, false);
+	}
+
+	/** Losing the tree during an underside crossing releases normal gravity. */
+	@GameTest(maxTicks = 620, structure = "mushroom_yorkie_gametest:canopy_arena")
+	public void squirrelReleasesRemovedCanopy(GameTestHelper helper) {
+		SquirrelTravelScenarios.reachesTallCanopy(helper, true);
+	}
+
+	/** A normally generated birch offers a navigable crown. */
+	@GameTest(maxTicks = 620, structure = "mushroom_yorkie_gametest:canopy_arena")
+	public void squirrelReachesGrownBirch(GameTestHelper helper) {
+		SquirrelTravelScenarios.reachesGrownBirch(helper);
+	}
 }

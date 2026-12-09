@@ -1,0 +1,261 @@
+[
+  {
+    "id": "S0-adopt",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "adoption",
+    "start": {
+      "kind": "fresh",
+      "seeds": [
+        1,
+        14721,
+        14725,
+        2354002867340088010,
+        -1221501434961450257,
+        -4573004038089902778,
+        -1067354388013076823,
+        -1136317115660486356,
+        -209774603423261108,
+        -2317105945228803273
+      ],
+      "origin": "natural"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival adoption passed: dog=",
+        "Benchmark native | Expedition Survival adoption reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival adoption passed: dog=",
+        "Expedition Survival adoption reopened: dog="
+      ]
+    },
+    "max_ticks": 26000,
+    "companion_required": true
+  },
+  {
+    "id": "S1-stone",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "stone",
+    "start": {
+      "kind": "fresh",
+      "seeds": [
+        1,
+        14721,
+        14725,
+        2354002867340088010,
+        -1221501434961450257,
+        -4573004038089902778,
+        -1067354388013076823,
+        -1136317115660486356,
+        -209774603423261108,
+        -2317105945228803273
+      ],
+      "origin": "natural"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival stone passed: dog=",
+        "Benchmark native | Expedition Survival stone reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival stone passed: dog=",
+        "Expedition Survival stone reopened: dog="
+      ]
+    },
+    "max_ticks": 38000,
+    "companion_required": true
+  },
+  {
+    "id": "S2-iron",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "iron",
+    "start": {
+      "kind": "archive",
+      "fixture": "S2-iron/fixtures.json",
+      "origin": "natural"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival iron passed: dog=",
+        "Benchmark native | Expedition Survival iron reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival iron passed: dog=",
+        "Expedition Survival iron reopened: dog="
+      ]
+    },
+    "max_ticks": 56000,
+    "companion_required": true
+  },
+  {
+    "id": "S3-portal",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "nether",
+    "start": {
+      "kind": "archive",
+      "fixture": "S3-portal/fixtures.json",
+      "origin": "natural"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival nether passed: dog=",
+        "Benchmark native | Expedition Survival nether reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival nether passed: dog=",
+        "Expedition Survival nether reopened: dog="
+      ]
+    },
+    "max_ticks": 96000,
+    "companion_required": true
+  },
+  {
+    "id": "S4-blaze",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "nether-powder",
+    "start": {
+      "kind": "archive",
+      "fixture": "S4-blaze/fixtures.json",
+      "origin": "assisted"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival nether-powder passed: dog=",
+        "Benchmark native | Expedition Survival nether-powder reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival nether-powder passed: dog=",
+        "Expedition Survival nether-powder reopened: dog="
+      ]
+    },
+    "max_ticks": 120000,
+    "companion_required": true
+  },
+  {
+    "id": "S5-eyes",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "stronghold",
+    "start": {
+      "kind": "archive",
+      "fixture": "S5-eyes/fixtures.json",
+      "origin": "assisted"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition Survival stronghold passed: dog=",
+        "Benchmark native | Expedition Survival stronghold reopened: dog="
+      ],
+      "native_markers": [
+        "Expedition Survival stronghold passed: dog=",
+        "Expedition Survival stronghold reopened: dog="
+      ]
+    },
+    "max_ticks": 240000,
+    "companion_required": true
+  },
+  {
+    "id": "S6-end-entry",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "end-entry",
+    "start": {
+      "kind": "staged",
+      "seeds": [
+        1,
+        14721,
+        14725,
+        2354002867340088010,
+        -1221501434961450257,
+        -4573004038089902778,
+        -1067354388013076823,
+        -1136317115660486356,
+        -209774603423261108,
+        -2317105945228803273
+      ],
+      "origin": "assisted"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition native End entry passed: dog="
+      ],
+      "native_markers": [
+        "Expedition native End entry passed: dog="
+      ]
+    },
+    "max_ticks": 1800,
+    "companion_required": true
+  },
+  {
+    "id": "S7-crystals",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "generated-end-crystals",
+    "start": {
+      "kind": "staged",
+      "seeds": [
+        1,
+        14721,
+        14725,
+        2354002867340088010,
+        -1221501434961450257,
+        -4573004038089902778,
+        -1067354388013076823,
+        -1136317115660486356,
+        -209774603423261108,
+        -2317105945228803273
+      ],
+      "origin": "assisted"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition native generated crystals passed: count=10 "
+      ],
+      "native_markers": [
+        "Expedition native generated crystals passed: count=10 "
+      ]
+    },
+    "max_ticks": 12000,
+    "companion_required": true
+  },
+  {
+    "id": "S8-dragon",
+    "held_out": {"source": "private-roster", "count": 10},
+    "stage": "generated-end-crystals",
+    "start": {
+      "kind": "staged",
+      "seeds": [
+        1,
+        14721,
+        14725,
+        2354002867340088010,
+        -1221501434961450257,
+        -4573004038089902778,
+        -1067354388013076823,
+        -1136317115660486356,
+        -209774603423261108,
+        -2317105945228803273
+      ],
+      "origin": "assisted"
+    },
+    "pass": {
+      "status": "finished",
+      "log_markers": [
+        "Benchmark native | Expedition native full-health dragon passed: dragon="
+      ],
+      "native_markers": [
+        "Expedition native full-health dragon passed: dragon="
+      ]
+    },
+    "max_ticks": 24000,
+    "companion_required": true,
+    "environment": {
+      "MUSHROOM_EXPEDITION_DUEL_ONLY": "1"
+    }
+  }
+]
