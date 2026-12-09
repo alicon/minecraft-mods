@@ -571,7 +571,7 @@ test('a prepared trial records its chosen brain settings before opening the watc
     await writeFile(status, 'ready');
     await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
       cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
-        MUSHROOM_EXPEDITION_STAGE: 'generated-end-crystals', MUSHROOM_EXPEDITION_RESUME: '0',
+        MUSHROOM_EXPEDITION_STAGE: 'prepared-end-arena', MUSHROOM_EXPEDITION_RESUME: '0',
         MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_PRIVATE_RUN: '0',
         MUSHROOM_BRAIN_KNOBS: '{"watcherDrive":false,"slowBrain":false}' },
     }), error => /rename.*bridge\.json/.test(error.stderr));
