@@ -1,8 +1,33 @@
 import { spawnSync } from 'node:child_process';
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import { userInfo } from 'node:os';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { campaignCoach, writeCampaignCoachHandoff } from './expedition-coach.mjs';
+
+// Jev spends real OpenRouter credit (the owner's $68 on 2026-12-08), so every run on this machine shares one ledger
+// and Jev stops at the cap. Only these quick in-game choices use it; anything slow goes through Codex instead.
+const spendFile = () => process.env.MUSHROOM_JEV_SPEND_FILE
+  ?? join(homedir(), 'Library/Application Support/MushroomQA/jev-spend.json');
+const spendCap = () => Number(process.env.MUSHROOM_JEV_SPEND_CAP_USD ?? 60);
+
+export async function jevSpent() {
+  const saved = JSON.parse(await readFile(spendFile(), 'utf8').catch(() => '{}'));
+  return Number.isFinite(saved.spentUsd) ? saved.spentUsd : 0;
+}
+
+async function recordJevSpend(costUsd) {
+  if (!(costUsd > 0)) return;
+  try {
+    const file = spendFile();
+    const spentUsd = await jevSpent() + costUsd;
+    await mkdir(dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    await writeFile(temporary, JSON.stringify({ spentUsd, capUsd: spendCap(), at: new Date().toISOString() }));
+    await rename(temporary, file);
+  } catch {
+    // A ledger that can't be written never blocks play; the cap check reads whatever was saved.
+  }
+}
 
 export async function expeditionPolicy(mode, coachingFile, narrate) {
   if (mode === 'rules' || mode === 'fleet-hybrid') return {};
@@ -45,6 +70,11 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     if (unavailable || !remaining[budgetStage] || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < 45) {
       return fallback;
     }
+    if (await jevSpent() >= spendCap()) {
+      unavailable = true;
+      await narrate?.('Decision', 'Jev has used its OpenRouter budget. Rules choose from here.', 15_000);
+      return fallback;
+    }
     lastDecisionTick.set(stage, player.gameTime);
     remaining[budgetStage]--;
     const budgetUpdate = `${budgetFile}.${process.pid}.tmp`;
@@ -73,6 +103,7 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
       trace.model = result.model;
       trace.inputTokens = result.usage?.input_tokens;
       trace.costUsd = result.usage?.cost;
+      await recordJevSpend(trace.costUsd);
       if (answer?.type === 'choice' && Object.hasOwn(criteria, answer.choice)) {
         trace.chosen = answer.choice;
         trace.confidence = answer.confidence;

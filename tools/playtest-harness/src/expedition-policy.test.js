@@ -87,3 +87,32 @@ test('Jev can choose an inland portal-scouting route from its portal_scout budge
   assert.equal(await policy.choosePortalScoutRoute({ ...player, gameTime: 200 }, routes), routes[0]);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('Jev stops asking once the shared OpenRouter spend reaches the cap', async t => {
+  const { expeditionPolicy, jevSpent } = await import('./expedition-policy.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'expedition-spend.'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const saved = { key: process.env.OPENROUTER_API_KEY, file: process.env.MUSHROOM_JEV_SPEND_FILE, cap: process.env.MUSHROOM_JEV_SPEND_CAP_USD };
+  process.env.OPENROUTER_API_KEY = 'local-test-key';
+  process.env.MUSHROOM_JEV_SPEND_FILE = join(report, 'spend.json');
+  process.env.MUSHROOM_JEV_SPEND_CAP_USD = '0.01';
+  t.after(() => {
+    for (const [name, value] of [['OPENROUTER_API_KEY', saved.key], ['MUSHROOM_JEV_SPEND_FILE', saved.file],
+      ['MUSHROOM_JEV_SPEND_CAP_USD', saved.cap]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const request = t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({ answers: { next: { type: 'choice', choice: 'b' } }, usage: { input_tokens: 50, cost: 0.006 } }),
+  }));
+  const policy = await expeditionPolicy('jev', join(report, 'coach.txt'));
+  const routes = [{ pos: [1, 3, 0] }, { pos: [0, 3, 1] }];
+  const player = gameTime => ({ gameTime, position: { x: 0, y: 3, z: 0 } });
+  assert.equal(await policy.chooseRoute(player(100), routes), routes[1]);
+  assert.equal(await policy.chooseRoute(player(200), routes), routes[1]);
+  assert.ok(Math.abs(await jevSpent() - 0.012) < 1e-9);
+  assert.equal(await policy.chooseRoute(player(300), routes), routes[0]);
+  assert.equal(request.mock.callCount(), 2);
+});
