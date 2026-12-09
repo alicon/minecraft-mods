@@ -541,6 +541,7 @@ async function rememberSurfaceScent(entities) {
 }
 
 action.followMovingCompanion = followMoving;
+action.evade = emergencyPlayerAction;
 action.idleCompanion = () => companion;
 action.idleObserve = idleHands.observe;
 action.idleRestart = idleHands.restart;

@@ -39,20 +39,22 @@ export async function dragonBreathThreat(action, clouds, position) {
 }
 
 export async function retreatFromDragonThreat(action, player, danger) {
+  // Clear the immediate threat before a companion regroup can stop movement.
+  const evade = action.evade ?? action;
   const here = feet(player);
   const [x, , z] = danger[0].pos;
   const away = [here[0] + 8 * Math.sign(player.position.x - x), here[1],
     here[2] + 8 * Math.sign(player.position.z - z)];
   // Breath damages the player repeatedly before the edge of the cloud.
   // Finish the escape segment even if one of those ticks lands.
-  const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
-  if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
+  const restoreInterrupt = (await evade('set_reflexes'))?.interruptOnDamage;
+  if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
   try {
-    if (player.inWater) return await swimAwayFromDragonBreath(action, player, danger);
-    return await stepOut(action, player, [], away, 'surface', new Set(), undefined,
+    if (player.inWater) return await swimAwayFromDragonBreath(evade, player, danger);
+    return await stepOut(evade, player, [], away, 'surface', new Set(), undefined,
       danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
   } finally {
-    if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
+    if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: true });
   }
 }
 
