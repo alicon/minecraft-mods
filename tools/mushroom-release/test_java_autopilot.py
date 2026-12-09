@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -86,6 +87,39 @@ class QualificationReceiptTest(unittest.TestCase):
                     release.save(pin, {'candidate': candidate_id} if cutover else {})
                     java_autopilot.register(home, candidate_id, alternate)
                     self.assertEqual(release.load(receipt), later if status == 'queued' else original)
+
+
+class FollowLinuxScorerTest(unittest.TestCase):
+    def test_installs_the_verified_revision_and_records_the_checked_source(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            revision = 'a' * 40
+            queue = home / 'releases'
+            release.save(queue / 'production-linux-java.json',
+                         {'revision': revision, 'native': {'verified': True}})
+            pool = release.pool_config(home)
+            fleet = {'linux_benchmark': {}, 'fleet_campaign_rollout': {'linux': {'exact_revision': 'b' * 40}}}
+            release.save(pool, fleet)
+            target = home / 'results.py'
+            target.write_bytes(b'old_scorer = True\n')
+            expected = b'new_scorer = True\n'
+            with patch.object(release, 'git', return_value=expected) as git_source, \
+                    patch.object(java_autopilot, 'LinuxBenchmark') as linux:
+                worker = linux.return_value
+                worker.runner = home / 'linux_job.py'
+                worker.command.side_effect = lambda _, *args, payload, timeout: subprocess.check_output(
+                    [sys.executable, *args], input=payload, timeout=timeout)
+                java_autopilot.follow_linux_scorer(home)
+                worker.command.assert_not_called()
+                fleet['fleet_campaign_rollout']['linux']['exact_revision'] = revision
+                release.save(pool, fleet)
+                java_autopilot.follow_linux_scorer(home)
+                java_autopilot.follow_linux_scorer(home)
+                git_source.assert_called_once_with('show', f'{revision}:tools/mushroom-bench/results.py', timeout=15)
+                worker.command.assert_called_once()
+            self.assertEqual(target.read_bytes(), expected)
+            self.assertEqual(release.load(queue / 'linux-scorer.json'),
+                             {'revision': revision, 'sha256': release.sha(target)})
 
 
 if __name__ == '__main__':
