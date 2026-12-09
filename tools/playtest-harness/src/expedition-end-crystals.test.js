@@ -414,7 +414,7 @@ test('the archer removes only his own pillar and stops on the original ground', 
   assert.equal(await dismantleCrystalPillar(action, state(58), [-8, 56, 39], material), false);
 });
 
-test('clearing End crystals reclaims Enderman refuge water once the refuge window ends', async () => {
+test('clearing crystals keeps refuge water until the Enderman that hit has broken off', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const dog = { uuid: 'original', health: 12, pos: [0, 60, 8] };
   const crystal = { uuid: 'distant-crystal', pos: [24, 80, 0] };
@@ -435,7 +435,12 @@ test('clearing End crystals reclaims Enderman refuge water once the refuge windo
         if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
         if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 12, type: 'minecraft:enderman', distance: 2 }] };
         if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
-        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20, gameTime: 300, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 99, type: 'minecraft:enderman', distance: 3 }] };
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20,
+          gameTime: step === 4 ? 300 : step === 5 ? 400 : 490, position: { x: 0.5, y: 60, z: 0.5 },
+          threats: [
+            ...(step === 4 ? [{ id: 12, type: 'minecraft:enderman', distance: 4 }] : []),
+            { id: 99, type: 'minecraft:enderman', distance: 3 },
+          ] };
       case 'get_inventory': return { selectedSlot, slots };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
       case 'look': return {};
@@ -446,6 +451,7 @@ test('clearing End crystals reclaims Enderman refuge water once the refuge windo
           return { success: true };
         }
         assert.equal(selectedSlot, 3);
+        assert.equal(step, 6, 'wait through the quiet period while ignoring the neutral Enderman');
         throw reclaimed;
       default: assert.fail(`Unexpected action before reclaiming water: ${name}`);
     }

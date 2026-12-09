@@ -11,6 +11,7 @@ const CRYSTAL = 'minecraft:end_crystal';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const BOW = 'minecraft:bow';
 const END = 'minecraft:the_end';
+const DRAGON = 'minecraft:ender_dragon';
 const ENDERMAN = 'minecraft:enderman';
 const WATER_BUCKET = 'minecraft:water_bucket';
 const END_RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread']
@@ -107,6 +108,16 @@ export async function enterEndermanRefuge(action, player) {
     await setTimeout(75);
   }
   return false;
+}
+
+export function endermanThatHit(player, previousHealth) {
+  const reported = player.events?.map(event => /damage from minecraft:enderman #(\d+)/.exec(event)).find(Boolean);
+  if (reported) return Number(reported[1]);
+  if (!player.events?.length && player.health <= previousHealth - 1.5
+      && !player.threats?.some(threat => threat.type === DRAGON && threat.distance <= 10)) {
+    return player.threats?.find(threat => threat.type === ENDERMAN && threat.distance <= 3)?.id;
+  }
+  return undefined;
 }
 
 async function fireAtCrystal(action, shot, radius, startingHealth) {
@@ -232,6 +243,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let nextRecovery = 0;
   let nextCageAttempt = 0;
   let lastHealth;
+  let endermanAttacker;
   let refugeUntil = 0;
   let usedRefuge = false;
   let started = progress?.started;
@@ -245,8 +257,11 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       'The player became unsafe while clearing the End crystals');
     started ??= player.gameTime;
     if (player.gameTime - started >= CRYSTAL_WINDOW_TICKS) break;
-    if (lastHealth - player.health >= 0.5
-        && player.threats?.some(threat => threat.type === ENDERMAN && threat.distance <= 5)) {
+    const attacker = endermanThatHit(player, lastHealth);
+    if (attacker !== undefined) endermanAttacker = attacker;
+    // Water interrupts attacks, so a pause in damage alone cannot tell us the pursuer left.
+    if (attacker !== undefined || endermanAttacker !== undefined && player.threats?.some(threat =>
+      threat.id === endermanAttacker && threat.type === ENDERMAN && threat.distance < 8)) {
       refugeUntil = player.gameTime + 180;
     }
     lastHealth = player.health;
@@ -258,7 +273,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     const clouds = (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 24, max: 12 }))?.entities ?? [];
     let danger = await dragonBreathThreat(action, clouds, player.position);
     if (!danger && player.health < 16) {
-      const dragons = await action('get_entities', { type: 'minecraft:ender_dragon', radius: 24, max: 4 });
+      const dragons = await action('get_entities', { type: DRAGON, radius: 24, max: 4 });
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
       if (approaching) danger = [approaching];
     }
@@ -271,6 +286,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (sheltered) usedRefuge = true;
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
+      endermanAttacker = undefined;
       const activeThreat = player.threats?.some(threat => threat.distance < 5 && threat.type !== ENDERMAN);
       if (player.inWater && !activeThreat) {
         const stock = await action('get_inventory');
