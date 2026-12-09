@@ -129,3 +129,23 @@ while time.monotonic() < deadline:
         for lane in ('mac-java', 'linux-java'):
             self.assertEqual(release.load(queue / lane / 'comparison-error.json')['error'], 'No fresh starts')
             self.assertFalse((queue / lane / 'post-release.json').exists())
+
+    def test_current_pins_get_compared_before_the_older_release_backlog(self):
+        queue = self.home / 'releases'
+        releases = [
+            ('mac-old', 'mac-java', 'a', '1'),
+            ('linux-old', 'linux-java', 'b', '2'),
+            ('linux-current', 'linux-java', 'c', '3'),
+            ('mac-current', 'mac-java', 'd', '4'),
+        ]
+        for name, lane, revision, when in releases:
+            release.save(queue / name / 'release.json', {'id': name, 'target': lane, 'status': 'live',
+                         'submitted_at': when, 'based_on': 'base', 'revision': revision})
+            release.save(queue / name / 'qualification.json', {'stages': [self.stage['id']]})
+        release.save(queue / 'production-linux-java.json', {'revision': 'c'})
+        release.save(queue / 'production-mac-java.json', {'revision': 'd'})
+
+        with patch.object(java_autopilot, 'compare', return_value={}) as compare:
+            java_autopilot.reconcile(self.home, 'compare')
+        self.assertEqual([call.args[2]['id'] for call in compare.call_args_list],
+                         ['linux-current', 'mac-current', 'mac-old', 'linux-old'])
