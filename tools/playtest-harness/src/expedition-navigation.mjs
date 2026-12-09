@@ -515,6 +515,21 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
 
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
+export function hazardClearance(hazard, point) {
+  const [x, y, z] = hazard.pos ?? hazard;
+  if (!Number.isFinite(hazard.radius)) return distance([x, y, z], point);
+  const horizontal = Math.hypot(point[0] - x, point[2] - z) - hazard.radius - 1.25;
+  const vertical = Math.abs(point[1] - y) - 2.25;
+  return vertical >= 0 ? Math.max(vertical, horizontal) : horizontal;
+}
+
+export function saferHazardStep(hazards, from, to) {
+  const previous = hazards.map(hazard => hazardClearance(hazard, from));
+  const next = hazards.map(hazard => hazardClearance(hazard, to));
+  return Math.min(...next) > Math.min(...previous)
+    && next.every((clearance, index) => clearance >= 0 || previous[index] < 0);
+}
+
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
@@ -597,11 +612,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     }
     return risk;
   };
-  const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
-  const clearance = tile => {
-    const point = hazardsUseBlockCenters ? [tile[0] + 0.5, tile[1], tile[2] + 0.5] : tile;
-    return Math.min(...hazards.map(hazard => distance(hazard, point)));
-  };
+  const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
+  const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
@@ -658,7 +670,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
               && /_(?:leaves|log)$/.test(support))
-            || (hazards.length && clearance(step) <= clearance(pos))
+            || (hazards.length && !saferHazardStep(hazards, hazardPoint(pos), hazardPoint(step)))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))

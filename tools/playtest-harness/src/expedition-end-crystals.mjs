@@ -5,7 +5,7 @@ import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { openCrystalCage } from './expedition-end-cage.mjs';
-import { hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
+import { hasDrySupport, hazardClearance, isWaterColumnBlock, saferHazardStep } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -21,18 +21,17 @@ const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (first, second) => Math.hypot(...first.map((coordinate, axis) => coordinate - second[axis]));
 
 export function withinDragonBreath(cloud, [x, y, z]) {
-  const [cx, cy, cz] = cloud.pos;
-  if (!Number.isFinite(cloud.radius)) return Math.hypot(x - cx, y - cy, z - cz) < 8;
   // Leave space for the cloud to grow and for the next movement segment.
-  return Math.abs(y - cy) < 2.25 && Math.hypot(x - cx, z - cz) < cloud.radius + 1.25;
+  return hazardClearance(cloud, [x, y, z]) < (Number.isFinite(cloud.radius) ? 0 : 8);
 }
 
 export async function dragonBreathThreat(action, clouds, position) {
   const observed = clouds ?? (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 14, max: 8 }))?.entities;
   const breath = observed?.filter(entity => entity.distance < 13) ?? [];
-  const close = breath.filter(entity => position && Number.isFinite(entity.radius)
+  const threatened = breath.some(entity => position && Number.isFinite(entity.radius)
     ? withinDragonBreath(entity, [position.x, position.y, position.z]) : entity.distance < 8);
-  if (close.length) return close;
+  // The escape from one cloud must stay clear of the others nearby.
+  if (threatened) return breath;
   // The fireball can reach the player while a full bow draw is in progress.
   const shots = await action('get_entities', { type: 'minecraft:dragon_fireball', radius: 42, max: 8 });
   const fireballs = shots?.entities ?? [];
@@ -51,7 +50,7 @@ export async function retreatFromDragonThreat(action, player, danger) {
   try {
     if (player.inWater) return await swimAwayFromDragonBreath(action, player, danger);
     return await stepOut(action, player, [], away, 'surface', new Set(), undefined,
-      danger.map(threat => threat.pos), 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
+      danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
   }
@@ -64,15 +63,15 @@ async function swimAwayFromDragonBreath(action, player, danger) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const at = (x, y, z) => blocks.get(String([x, y, z]));
   const passable = id => !id || /^minecraft:(?:air|cave_air|void_air)$/.test(id) || isWaterColumnBlock(id);
-  const clearance = (x, z) => Math.min(...danger.map(({ pos }) => Math.hypot(x - pos[0], z - pos[2])));
+  const clearance = (x, z) => Math.min(...danger.map(hazard => hazardClearance(hazard, [x, player.position.y, z])));
   const [x, y, z] = here;
-  const current = clearance(player.position.x, player.position.z);
+  const current = [player.position.x, player.position.y, player.position.z];
   const exits = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
     .filter(([tx, tz]) => [y, y + 1].some(height => passable(at(tx, height, tz))
       && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
       && (hasDrySupport(at(tx, height - 1, tz)) || isWaterColumnBlock(at(tx, height - 1, tz)))))
     .map(([x, z]) => ({ x: x + 0.5, z: z + 0.5, clearance: clearance(x + 0.5, z + 0.5) }))
-    .filter(exit => exit.clearance > current)
+    .filter(exit => saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
     .sort((a, b) => b.clearance - a.clearance);
   const exit = exits[0];
   if (!exit) return false;
@@ -241,7 +240,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       continue;
     }
     const here = feet(player);
-    let danger = await dragonBreathThreat(action);
+    let danger = await dragonBreathThreat(action, undefined, player.position);
     if (!danger && player.health < 16) {
       const dragons = await action('get_entities', { type: 'minecraft:ender_dragon', radius: 24, max: 4 });
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
