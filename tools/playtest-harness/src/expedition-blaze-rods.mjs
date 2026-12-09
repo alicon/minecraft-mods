@@ -12,6 +12,7 @@ const BLAZE = 'minecraft:blaze';
 const BOW = 'minecraft:bow';
 const ARROW = 'minecraft:arrow';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const COBBLESTONE = 'minecraft:cobblestone';
 const NETHER = 'minecraft:the_nether';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
@@ -85,9 +86,36 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
   }));
 }
 
+async function buildBlazeCover(action, cells, cover, shooters, player, blocked) {
+  const [x, y, z] = feet(player);
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const pose = [player.position.x, player.position.y, player.position.z];
+  // Only build a pillar that would block the shots from the current footing.
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const base = [x + dx, y, z + dz];
+    const top = [x + dx, y + 1, z + dz];
+    if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))
+        || !hasDrySupport(blocks.get(String([x + dx, y - 1, z + dz])))) continue;
+    const projectedCover = new Set([...cover, String(base), String(top)]);
+    if (!shooters.every(shooter => blocksFireball(projectedCover, shooter, pose))) continue;
+    const stock = await action('get_inventory');
+    if (!stock?.slots.some(stack => stack.id === COBBLESTONE && stack.count >= 2)) return false;
+    await hold(action, COBBLESTONE);
+    for (const pos of [base, top]) {
+      if ((await action('place_block', { pos }))?.blockAtPos !== COBBLESTONE) {
+        blocked.add(String(base));
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 export async function restAtShelter(action, landing) {
   const visited = [];
   const rejected = new Set();
+  const rejectedCover = new Set();
   const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
   try {
@@ -120,7 +148,8 @@ export async function restAtShelter(action, landing) {
             const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
             if (!moved?.arrived) rejected.add(dryStepKey(here, step));
           } else if (!await stepOut(action, player, visited, landing, undefined, rejected, undefined, shooters,
-            40, { volume: area })) {
+            40, { volume: area })
+              && !await buildBlazeCover(action, area.cells, cover, shooters, player, rejectedCover)) {
             await setTimeout(125);
           }
           continue;
