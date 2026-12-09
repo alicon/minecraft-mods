@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { dragonBreathThreat, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
 import { movingBowAim } from './expedition-ballistics.mjs';
@@ -71,16 +71,6 @@ export function dragonSweepDodge(player, previous, current, fountain) {
 async function observeDragon(action) {
   const view = await action('get_entities', { type: DRAGON, radius: 128, max: 16 });
   return view?.entities.find(entity => entity.parts?.some(part => part.name === 'head'));
-}
-
-function endermanThatHit(player, previousHealth) {
-  const reported = player.events?.map(event => /damage from minecraft:enderman #(\d+)/.exec(event)).find(Boolean);
-  if (reported) return Number(reported[1]);
-  if (!player.events?.length && player.health <= previousHealth - 1.5
-      && !player.threats?.some(threat => threat.type === DRAGON && threat.distance <= 10)) {
-    return player.threats?.find(threat => threat.type === ENDERMAN && threat.distance <= 3)?.id;
-  }
-  return undefined;
 }
 
 export async function shootFlyingDragon(action, player, dragon) {
