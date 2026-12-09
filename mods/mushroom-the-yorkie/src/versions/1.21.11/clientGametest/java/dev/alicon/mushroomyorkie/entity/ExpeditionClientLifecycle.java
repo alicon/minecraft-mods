@@ -79,6 +79,11 @@ final class ExpeditionClientLifecycle {
 					});
 				}
 				if (!met) throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
+				// The server can confirm arrival while the client still shows the terrain loading screen.
+				var destination = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).level().dimension());
+				context.waitFor(client -> client.screen == null && client.level != null && client.player != null
+						&& client.level.dimension().equals(destination)
+						&& client.levelRenderer.isSectionCompiledAndVisible(client.player.blockPosition()));
 				context.takeScreenshot("expedition-survival-" + label);
 				System.out.println(proof);
 				return;
