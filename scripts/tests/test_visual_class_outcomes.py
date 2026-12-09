@@ -216,6 +216,33 @@ class OutcomesTest(unittest.TestCase):
         self.assertEqual([row['trial'] for row in batch['trials']], list(map(str, [first, *remaining])))
         self.assertNotIn(str(newer), case['request']['trials'])
 
+    def test_inconclusive_batch_can_close_when_unclear_frames_cannot_change_direction(self):
+        before = [self.trial(BASE, n, 100 + n) for n in range(3)]
+        self.check(200, self.incident(before))
+        self.pin()
+        for n, (trial, result) in enumerate(zip(before, ['present', 'present', 'unclear'])):
+            self.review(trial, n, result)
+        case = self.check(500)
+        after = [self.trial(LIVE, n, 550 + n) for n in range(3, 6)]
+        after_rows = [{'run': trial.name, 'outcome': result, 'url': f'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-{n+10}'}
+                      for n, (trial, result) in enumerate(zip(after, ['present', 'absent', 'unclear']))]
+        batch = {'id': 'earlier-batch', 'pin': case['verified_pin'], 'finished': 600, 'disposition': 'inconclusive',
+                 'before': case['baseline_reviews'], 'after': after_rows,
+                 'trials': [opportunity(self.runs, trial) for trial in after]}
+        case['batches'] = [batch]
+        self.save(self.path, case)
+        self.assertEqual(self.check(800)['status'], 'inconclusive frame evidence')
+        self.assertEqual(self.github.writes, [])
+
+        after_rows[0]['outcome'] = 'absent'
+        case['check_after'] = 900
+        self.save(self.path, case)
+        self.assertEqual(self.check(1100)['status'], 'measured; issue closed')
+        self.assertEqual(self.github.writes, ['closed'])
+        self.assertIn('**2–3/3**', self.github.comments[0]['body'])
+        self.assertIn('**0–1/3**', self.github.comments[0]['body'])
+        self.assertIn('· unclear ·', self.github.comments[0]['body'])
+
     def test_reopens_inconclusive_legacy_cohort_once_and_keeps_its_proof(self):
         baseline = [self.trial(BASE, n, 100 + n) for n in range(3)]
         case = self.check(200, self.incident(baseline))

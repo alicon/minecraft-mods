@@ -2,7 +2,7 @@
 from hashlib import sha256
 import re
 
-from class_outcomes import COMMENT, SAMPLE
+from class_outcomes import COMMENT, SAMPLE, occurrence_bounds, visual_disposition
 from supervisor import read_json
 from visual_review import SHA, SLUG, opportunity, validate
 
@@ -28,14 +28,20 @@ def latest_visual_outcome(meta):
             arms = [batch.get(side, []) for side in ('before', 'after')]
             reviews = [review for arm in arms for review in arm]
             if (any(len(arm) != SAMPLE for arm in arms) or len({r.get('run') for r in reviews}) != 2 * SAMPLE
-                    or any(r.get('outcome') not in ('present', 'absent')
+                    or any(r.get('outcome') not in ('present', 'absent', 'unclear')
                            or not COMMENT.fullmatch(r.get('url', '')) for r in reviews)):
                 continue
-            old, new = (sum(review['outcome'] == 'present' for review in arm) for arm in arms)
-            if old and (new < old) == (disposition == 'closed'):
-                latest = (finished, dict(behavior=path.stem, issue=f'https://github.com/alicon/minecraft-mods/issues/{issue}',
-                                         base=anchor['revision'], live=revision, samples_per_arm=SAMPLE,
-                                         baseline_occurrences=old, live_occurrences=new))
+            if visual_disposition(*arms) != disposition:
+                continue
+            result = dict(behavior=path.stem, issue=f'https://github.com/alicon/minecraft-mods/issues/{issue}',
+                          base=anchor['revision'], live=revision, samples_per_arm=SAMPLE)
+            for label, arm in zip(('baseline', 'live'), arms):
+                low, high = occurrence_bounds(arm)
+                if low == high:
+                    result[f'{label}_occurrences'] = low
+                else:
+                    result[f'{label}_occurrence_bounds'] = {'min': low, 'max': high}
+            latest = finished, result
     return latest[1] if latest else None
 
 

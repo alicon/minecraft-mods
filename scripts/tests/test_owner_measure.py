@@ -207,6 +207,10 @@ class OwnerMeasureTest(unittest.TestCase):
         self.assertEqual((result['baseline_occurrences'], result['live_occurrences']), (3, 1))
         batch['after'][0]['outcome'] = 'unclear'
         measure.write_json(path, case)
+        result = measure.latest_visual_outcome(self.meta)
+        self.assertEqual(result['live_occurrence_bounds'], {'min': 0, 'max': 1})
+        batch['before'][0]['outcome'] = batch['before'][1]['outcome'] = 'unclear'
+        measure.write_json(path, case)
         self.assertIsNone(measure.latest_visual_outcome(self.meta))
 
     def test_release_requires_same_live_config_native_smoke_and_lane(self):
