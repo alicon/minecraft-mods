@@ -13,7 +13,7 @@ HERE = Path.home() / 'Library/Application Support/MushroomQA/chief-of-staff'
 
 def main():
     HERE.mkdir(parents=True, exist_ok=True)
-    for name in ('keeper.py', 'session.py', 'charter.md'):
+    for name in ('keeper.py', 'session.py', 'charter.md', 'trial_wake.py'):
         shutil.copy2(SOURCE / name, HERE / name)
     plist = Path.home() / 'Library/LaunchAgents' / f'{LABEL}.plist'
     plist.write_bytes(plistlib.dumps({
