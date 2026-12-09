@@ -2854,19 +2854,19 @@ test('the miner takes reachable iron at the actual crosshair when it lands on a 
   assert.deepEqual([...mined], [String(ore)]);
 });
 
-test('the miner aims at the exposed side of ore under a protected quarry stair', async () => {
+test('the miner aims at the exposed side of ore under an overhang', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
-  const ore = [-74, 33, -73];
-  const support = [-74, 34, -73];
-  const position = { x: -72.7, y: 33, z: -72.7 };
+  const ore = [5, 73, -3];
+  const support = [5, 74, -3];
+  const position = { x: 6.5126, y: 73, z: -2.3951 };
   const pick = { id: 'minecraft:stone_pickaxe', slot: 1, count: 1, maxDamage: 131 };
   const breaks = [];
   let hit;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20, position,
-        crosshair: hit && { pos: hit, block: 'minecraft:iron_ore' } };
-      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore'), cell(...support, 'iron_ore')] };
+        crosshair: hit && { pos: hit, block: hit === support ? 'minecraft:stone' : 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore'), cell(...support)] };
       case 'get_inventory': return { mainHand: pick, slots: breaks.length
         ? [pick, { id: 'minecraft:raw_iron', count: 1 }] : [pick] };
       case 'look': {
@@ -2879,7 +2879,7 @@ test('the miner aims at the exposed side of ore under a protected quarry stair',
           const toFace = (ore[0] + 1 - position.x) / -Math.sin(yaw);
           const faceY = position.y + 1.62 - Math.tan(pitch) * toFace;
           const faceZ = position.z + Math.cos(yaw) * toFace;
-          assert.ok(faceY > ore[1] && faceY < ore[1] + 1, 'Aim enters the exposed side below the stair');
+          assert.ok(faceY > ore[1] && faceY < ore[1] + 1, 'Aim enters the exposed side below the overhang');
           assert.ok(faceZ > ore[2] && faceZ < ore[2] + 1, 'Aim stays within the ore face');
           hit = ore;
         }
@@ -2892,9 +2892,11 @@ test('the miner aims at the exposed side of ore under a protected quarry stair',
       default: assert.fail(name);
     }
   };
-  assert.equal(await mineVisible(action, [50, 64, 0], new Set(), new Set(['minecraft:iron_ore']),
-    new Set(['minecraft:raw_iron']), new Set([String(support)])), true);
-  assert.deepEqual(breaks, [ore]);
+  for (const protectedGround of [new Set(), new Set([String(support)])]) {
+    assert.equal(await mineVisible(action, [50, 64, 0], new Set(), new Set(['minecraft:iron_ore']),
+      new Set(['minecraft:raw_iron']), protectedGround), true);
+    assert.deepEqual(breaks.splice(0), [ore]);
+  }
 });
 
 test('the quarry changes tools at the soil-to-stone boundary and keeps the pickaxe off dirt', async () => {
