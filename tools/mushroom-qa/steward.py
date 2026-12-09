@@ -27,6 +27,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -138,11 +139,15 @@ def fingerprint(home, lane):
 
 
 class GitHub:
-    def __init__(self, checkout=None):
-        # The repo checkout's own git config carries the GitHub credential helper.
-        fill = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',
-                              capture_output=True, text=True, check=True, timeout=30, cwd=checkout)
-        self.token = next(line.split('=', 1)[1] for line in fill.stdout.splitlines() if line.startswith('password='))
+    def __init__(self, home):
+        # Launchd cannot prompt an interactive Git credential helper.
+        installed = home / 'hourly-review/gh'
+        gh = installed if installed.is_file() else shutil.which('gh') or 'gh'
+        auth = subprocess.run([gh, 'auth', 'token', '--hostname', 'github.com'],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=15)
+        self.token = auth.stdout.strip()
+        if not self.token:
+            raise ValueError('GitHub CLI returned no credentials')
 
     def call(self, path, data=None, method=None):
         request = urllib.request.Request('https://api.github.com' + path, method=method,
@@ -299,7 +304,7 @@ def main():
             print(lane, json.dumps(loop_verdict(runs(home, lane, now - HISTORY), now)))
         return 0
     try:
-        github = GitHub(config.get('checkout'))
+        github = GitHub(home)
     except Exception as error:  # still pause without GitHub
         github = None
         log(f'GitHub unavailable: {error}')

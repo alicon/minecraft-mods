@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import steward
 
@@ -30,6 +31,18 @@ class RuleTests(unittest.TestCase):
 
     def verdict(self):
         return steward.loop_verdict(steward.runs(self.home, LANE, self.now - steward.HISTORY), self.now)
+
+    def test_github_uses_the_installed_cli_without_an_interactive_checkout(self):
+        gh = self.home / 'hourly-review/gh'
+        gh.parent.mkdir()
+        gh.touch()
+        with patch.object(steward.subprocess, 'run') as run:
+            run.return_value.stdout = 'fake-test-token\n'
+            client = steward.GitHub(self.home)
+        run.assert_called_once_with([gh, 'auth', 'token', '--hostname', 'github.com'],
+                                    stdin=steward.subprocess.DEVNULL, capture_output=True,
+                                    text=True, check=True, timeout=15)
+        self.assertEqual(client.token, 'fake-test-token')
 
     def test_the_same_block_over_and_over_is_a_loop_whatever_the_scenario_or_run_id(self):
         for i in range(6):
