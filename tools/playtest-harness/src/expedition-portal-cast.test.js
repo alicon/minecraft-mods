@@ -178,6 +178,7 @@ test('the dry bank cast resumes the prepared wet cell after checking completed o
     }
     if (name === 'look') {
       assert.deepEqual(args.at, at(-1, 0));
+      player.crosshair = { pos: args.at, block: 'minecraft:cobblestone', face: 'up' };
       return {};
     }
     assert.equal(name, 'use_item', 'The resumed run must leave every completed and prepared block in place');
@@ -263,32 +264,37 @@ test('a dry casting stair can trim the leaves blocking its next descending step'
   assert.equal(walked, 2);
 });
 
-for (const layout of ['gated mold', 'water beside the frame', 'previously filled well', 'a well that freezes during the lava trip']) {
+for (const layout of ['gated mold', 'water beside the frame', 'previously filled well',
+  'a well that freezes during the lava trip', 'snow covering the lava pour line']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {
     const { castPortalCell } = await import('./expedition-portal-cast.mjs');
     const gated = layout === 'gated mold';
     const resumed = layout === 'previously filled well';
     const freezes = layout === 'a well that freezes during the lava trip';
+    const covered = layout === 'snow covering the lava pour line';
     const target = [2, 64, 0];
     const well = [gated ? 0 : 1, 64, 0];
     const flowing = [3, 64, 4];
     const source = [4, 64, 4];
     const blocks = new Map([[String(flowing), 'minecraft:lava'], [String(source), 'minecraft:lava']]);
+    const lavaFooting = [target[0], 63, 0];
+    const snow = [target[0] + 1, 65, 0];
     const route = [];
     let aimed;
     let bucket = resumed ? 'minecraft:bucket' : 'minecraft:water_bucket';
     const pick = { id: 'minecraft:stone_pickaxe', slot: 1, count: 1, maxDamage: 131, damage: 0 };
+    const hand = () => selected ? pick : { id: bucket };
     let selected = 0;
+    let hit;
     if (resumed) {
       blocks.set(String(well), 'minecraft:water');
       blocks.set(String(target), 'minecraft:water');
     }
     const action = async (name, args) => {
-      if (name === 'get_inventory') return { mainHand: selected === 0 ? { id: bucket } : pick,
-        slots: [{ id: bucket, slot: 0, count: 1 }, pick] };
+      if (name === 'get_inventory') return { mainHand: hand(), slots: [{ id: bucket, slot: 0, count: 1 }, pick] };
       if (name === 'select_slot') {
         selected = args.slot;
-        return { mainHand: selected === 0 ? { id: bucket } : pick };
+        return { mainHand: hand() };
       }
       if (name === 'get_blocks') {
         const b = blocks.get(String(args.center));
@@ -296,10 +302,16 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
       }
       if (name === 'look') {
         aimed = args.at;
+        hit = String(aimed) === String(lavaFooting) && blocks.has(String(snow)) ? snow : aimed;
         return {};
       }
-      if (name === 'observe') return { crosshair: { pos: aimed, block: blocks.get(String(aimed)) } };
+      if (name === 'observe') return { inWorld: true, health: 20, dimension: 'minecraft:overworld',
+        crosshair: { pos: hit, block: blocks.get(String(hit)), face: 'up' } };
       if (name === 'break_block') {
+        if (String(args.pos) === String(snow)) {
+          assert.equal(blocks.delete(String(snow)), true);
+          return { broken: true };
+        }
         assert.deepEqual(args.pos, well);
         assert.equal(blocks.get(String(well)), 'minecraft:ice');
         assert.equal(selected, 1);
@@ -315,7 +327,7 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
         if (!gated) blocks.set(String(target), 'minecraft:water');
         bucket = 'minecraft:bucket';
       } else if (bucket === 'minecraft:lava_bucket') {
-        assert.deepEqual(aimed, [target[0], 63, 0]);
+        assert.deepEqual(hit, lavaFooting, 'Do not pour lava onto nearby snow');
         blocks.set(String(target), gated ? 'minecraft:lava' : 'minecraft:obsidian');
         bucket = 'minecraft:bucket';
       } else if (String(aimed) === String(source)) {
@@ -337,7 +349,10 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
           blocks.set(String(well), 'minecraft:ice');
           blocks.delete(String(target));
         }
-      }, toTarget: () => route.push('target'),
+      }, toTarget: () => {
+        route.push('target');
+        if (covered) blocks.set(String(snow), 'minecraft:snow');
+      },
       toSource: pos => route.push(`source:${pos}`),
       openGate: gated ? () => {
         assert.equal(blocks.get(String(target)), 'minecraft:lava');
