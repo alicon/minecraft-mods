@@ -574,11 +574,9 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       return false;
     }
     // #525: before cutting anything, look for an opening a player would notice: any standable, two-high
-    // gap in the survey (doorway, gap between bars, corridor mouth) that is closer to the goal, preferring
-    // places not yet visited. Walk there with the native pathfinder.
-    const seen = (visited || []).filter(Array.isArray);
-    const novelty = pos => (seen.some(([vx, vy, vz]) => Math.abs(vx - pos[0]) <= 1 && Math.abs(vy - pos[1]) <= 1
-      && Math.abs(vz - pos[2]) <= 1) ? 2 : 0);
+    // gap in the survey (doorway, gap between bars, corridor mouth) that is closer to the goal and
+    // has not already been visited. Walk there with the native pathfinder.
+    const seen = new Set((visited ?? []).filter(Array.isArray).map(String));
     const standable = pos => air(blocks.get(String(pos))) && air(blocks.get(String([pos[0], pos[1] + 1, pos[2]])))
       && support(blocks.get(String([pos[0], pos[1] - 1, pos[2]])))
       && !volume.cells.some(cell => Math.abs(cell.x - pos[0]) <= 1 && Math.abs(cell.z - pos[2]) <= 1
@@ -601,10 +599,9 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     }
     const openings = [...reach.values()]
       .filter(pos => Math.abs(pos[0] - x) + Math.abs(pos[2] - z) >= 2
-        && distance(pos) < distance(center) - 1 && !rejected.has(`opening:${pos}`))
-      .map(pos => ({ pos, score: distance(pos) + novelty(pos) }));
-    openings.sort((a, b) => a.score - b.score);
-    for (const { pos } of openings.slice(0, 2)) {
+        && distance(pos) < distance(center) - 1 && !seen.has(String(pos)) && !rejected.has(`opening:${pos}`))
+      .sort((a, b) => distance(a) - distance(b));
+    for (const pos of openings.slice(0, 2)) {
       rejected.add(`opening:${pos}`);
       const result = walkResult(await action('go_to', { pos, stopDistance: 0.3, maxTicks: 80 }));
       const arrived = Boolean(result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, footing));
