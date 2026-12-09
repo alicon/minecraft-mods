@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
+import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
 const ROD = 'minecraft:blaze_rod';
 const POWDER = 'minecraft:blaze_powder';
@@ -16,6 +16,7 @@ const NETHER = 'minecraft:the_nether';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
+const FIREBALL_COVER = /^minecraft:(?:netherrack|nether_(?:bricks|quartz_ore|gold_ore)|red_nether_bricks|cobblestone|obsidian|bedrock|blackstone|basalt|smooth_basalt|(?:polished_|gilded_)blackstone|(?:cracked_)?polished_blackstone_bricks)$/;
 const CARE_HEALTH = 11.5;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
@@ -68,24 +69,79 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
   throw new Error('Could not return to Mushroom at the Nether shelter');
 }
 
-async function restAtShelter(action, landing) {
+function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
+  const from = [sx, sy + 0.9, sz];
+  const width = 0.25 / (Math.hypot(px - sx, pz - sz) || 1);
+  // Check both sides of the body so a shot past the edge of a corner
+  // still counts as exposed.
+  return [0.55, 1.55].every(height => [-1, 0, 1].every(side => {
+    const to = [px + (sz - pz) * width * side, py + height, pz + (px - sx) * width * side];
+    const samples = Math.ceil(distance(from, to) * 8);
+    for (let index = 1; index < samples; index++) {
+      const tile = from.map((value, axis) => Math.floor(value + (to[axis] - value) * index / samples));
+      if (cover.has(String(tile))) return true;
+    }
+    return false;
+  }));
+}
+
+export async function restAtShelter(action, landing) {
+  const visited = [];
+  const rejected = new Set();
   const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
   try {
-    await returnToShelter(action, landing);
+    for (let watch = 0; watch < 90; watch++) {
+      const player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead && player.dimension === NETHER, 'The player did not survive the Nether retreat');
+      if (player.health >= 17 && !player.onFire) return;
+      const here = feet(player);
+      const view = await action('get_entities', { type: BLAZE, radius: 28, max: 24 });
+      if (!view?.entities || !player.onGround) {
+        await setTimeout(125);
+        continue;
+      }
+      const shooters = view.entities.filter(entity => entity.health > 0).map(entity => entity.pos);
+      if (shooters.length) {
+        const area = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });
+        if (!area?.cells || area.stats?.unloadedChunks) {
+          await setTimeout(125);
+          continue;
+        }
+        const cover = new Set(area.cells.filter(cell => FIREBALL_COVER.test(cell.b))
+          .map(({ x, y, z }) => String([x, y, z])));
+        const protectedFromBlazes = position => shooters.every(shooter => blocksFireball(cover, shooter, position));
+        const { x, y, z } = player.position;
+        if (!protectedFromBlazes([x, y, z])) {
+          const step = dryWaypoint(area.cells, here, visited, here, undefined, rejected, undefined, undefined,
+            { acceptEndpoint: ([x, y, z]) => protectedFromBlazes([x + 0.5, y, z + 0.5]) });
+          visited.push(here);
+          if (step) {
+            const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
+            if (!moved?.arrived) rejected.add(dryStepKey(here, step));
+          } else if (!await stepOut(action, player, visited, landing, undefined, rejected, undefined, shooters,
+            40, { volume: area })) {
+            await setTimeout(125);
+          }
+          continue;
+        }
+      } else if (distance(here, landing) > 1) {
+        await returnToShelter(action, landing);
+        continue;
+      }
+      if (player.food < 20) {
+        const stock = await action('get_inventory');
+        const meal = FOOD.find(item => hasItem(stock, item));
+        if (meal) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'blaze_recovery_meal',
+            tile: here, coveredShooters: shooters.length }));
+          await eatExpeditionMeal(action, player, meal);
+        }
+      }
+      await setTimeout(500);
+    }
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
-  }
-  for (let watch = 0; watch < 90; watch++) {
-    const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead, 'The player did not survive the retreat');
-    if (player.health >= 17 && !player.onFire) return;
-    if (player.food < 20) {
-      const stock = await action('get_inventory');
-      const meal = FOOD.find(item => hasItem(stock, item));
-      if (meal) await eatExpeditionMeal(action, player, meal);
-    }
-    await setTimeout(500);
   }
   throw new Error('The player could not recover at the Nether shelter');
 }
@@ -227,14 +283,13 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
     if (rods(stock) >= wanted) break;
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the blaze hunt');
-    if (player.onFire || player.health < 14) {
+    const hungryAndWounded = player.health < 16 && player.food <= 16 && FOOD.some(item => hasItem(stock, item));
+    if (player.onFire || player.health < 14 || hungryAndWounded) {
       await restAtShelter(action, shelter);
       continue;
     }
     if (await careForFortressCompanion(action, uuid, shelter)) continue;
     const here = feet(player);
-    const food = FOOD.find(item => stock.slots.some(stack => stack.id === item));
-    if (food && player.food <= 16 && player.health < 16 && await eatExpeditionMeal(action, player, food)) continue;
     const enemies = await action('get_entities', { type: BLAZE, radius: 28, max: 12 });
     const blaze = enemies?.entities.find(entity => distance(entity.pos, shelteredDog.pos) >= 7);
     const drops = await action('get_entities', { type: 'item', radius: 24 });

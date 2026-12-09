@@ -114,3 +114,47 @@ test('the Nether shelter cannot be reached by walking toward its coordinates aft
   };
   await assert.rejects(careForFortressCompanion(action, original, camp), /requires the Nether/);
 });
+
+test('the player leaves an exposed Nether camp before stopping to eat', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const landing = [1, 64, 0];
+  const shooter = { type: 'minecraft:blaze', health: 12, pos: [5.5, 64, 0.5] };
+  const terrain = [];
+  for (let x = 0; x <= 5; x++) {
+    for (let z = 0; z <= 4; z++) terrain.push({ x, y: 63, z, b: 'minecraft:nether_bricks' });
+  }
+  for (const z of [1, 2]) {
+    for (const y of [64, 65]) terrain.push({ x: 3, y, z, b: 'minecraft:nether_bricks' });
+  }
+  let pose = { x: 1.5, y: 64, z: 0.5 };
+  let health = 10;
+  let food = 15;
+  let bites = 0;
+  const stack = { slot: 0, id: meal, count: 1 };
+  await restAtShelter(async (name, args) => {
+    switch (name) {
+      case 'observe': return { position: pose, inWorld: true, dimension: 'minecraft:the_nether',
+        onGround: true, health, food };
+      case 'set_reflexes': return {};
+      case 'get_entities': return { entities: [shooter] };
+      case 'get_blocks': return { cells: terrain };
+      case 'go_to':
+        pose = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(pose) };
+      case 'get_inventory': return { slots: [stack], mainHand: stack, selectedSlot: 0 };
+      case 'select_slot': return { mainHand: stack };
+      case 'look': return { pitch: args.pitch };
+      case 'use_item': {
+        const wallCrossing = 0.5 + (pose.z - 0.5) * 2 / (5.5 - pose.x);
+        assert.ok(pose.x < 3 && wallCrossing > 1.1 && wallCrossing < 2.9,
+          'a solid wall must block the shot when the player eats');
+        bites++;
+        health = 17;
+        food = 20;
+        return { completed: true, food };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  }, landing);
+  assert.equal(bites, 1);
+});
