@@ -41,10 +41,19 @@ def wanted():
 def session_pid():
     try:
         pid = int(PIDFILE.read_text().strip())
-        os.kill(pid, 0)
+        cmd = subprocess.run(['/bin/ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True)
+        if not cmd.stdout.strip().endswith(' -I ' + str(HERE / 'session.py')) or os.getpgid(pid) != pid:
+            return None
         return pid
     except (OSError, ValueError):
         return None
+
+
+def profile_changed():
+    def read(name):
+        path = HERE / name
+        return json.loads(path.read_text()) if path.exists() else {}
+    return read('profile.json') != read('active-profile.json')
 
 
 def open_window():
@@ -68,9 +77,14 @@ def run():
     HERE.mkdir(parents=True, exist_ok=True)
     log('keeper started')
     last_open = 0.0
+    wake = None
+    next_check = 0.0
     while True:
         pid = session_pid()
-        if wanted():
+        if pid and wanted() and profile_changed():
+            stop_session(pid)
+            last_open = 0
+        elif wanted():
             if pid is None and time.time() - last_open >= OPEN_BACKOFF:
                 last_open = time.time()
                 try:
@@ -79,6 +93,13 @@ def run():
                     log(f'could not open iTerm: {error}')
         elif pid is not None:
             stop_session(pid)
+        if wake is not None and wake.poll() is not None:
+            if wake.returncode:
+                log(f"trial wake exited {wake.returncode}")
+            wake = None
+        if pid and wanted() and wake is None and time.monotonic() >= next_check:
+            next_check = time.monotonic() + 15
+            wake = subprocess.Popen([sys.executable, "-I", str(HERE / "trial_wake.py")])
         time.sleep(5)
 
 

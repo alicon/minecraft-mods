@@ -33,6 +33,18 @@ class ReleaseTests(unittest.TestCase):
                 bundle.writestr(source, b'\n'.join(
                     fragment for label, fragment in features.items() if label != missing))
 
+    def test_archive_uses_only_matching_snapshot_bytes(self):
+        packaged = b'qualified release'
+        digest = release.hashlib.sha256(packaged).hexdigest()
+        snapshot = self.home / f'rev-{digest}.zip'
+        archive = self.work / 'release.zip'
+        for cached in (packaged, b'corrupt snapshot'):
+            snapshot.write_bytes(cached)
+            release.stage_archive(archive, packaged, self.home, 'rev')
+            self.assertEqual(archive.read_bytes(), packaged)
+            archive.write_bytes(b'changed release copy')
+            self.assertEqual(snapshot.read_bytes(), cached)
+
     def test_java_archive_rejects_missing_gameplay_content(self):
         archive = self.work / 'candidate.zip'
         self.write_java_archive(archive, '#524 diagonal descent')

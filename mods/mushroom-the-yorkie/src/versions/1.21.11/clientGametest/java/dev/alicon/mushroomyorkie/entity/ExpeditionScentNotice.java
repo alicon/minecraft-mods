@@ -56,6 +56,11 @@ final class ExpeditionScentNotice {
 			default -> { return; }
 		}
 		try {
+			if (event.equals("arrived") && previous != null) {
+				// The harness reads this to trust where Mushroom says he found something (#619).
+				Files.writeString(this.status.resolveSibling("scent-arrived-notice"),
+						System.currentTimeMillis() + "\n" + previous);
+			}
 			Path follow = this.status.resolveSibling("scent-follow-notice");
 			if (event.equals("follow") || event.equals("waiting")) {
 				Files.writeString(follow, System.currentTimeMillis() + "\n"

@@ -121,3 +121,24 @@ test('live follow releases movement and offers ordinary walking after no progres
   assert.equal(calls.at(-1), '/follow_stop');
   assert.ok(clock >= 5_000 && clock < 5_500);
 });
+
+test('when Baritone times out, the named block is broken and the step retried (kQMCZc)', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const dug = [];
+  const events = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return ready;
+    if (name === 'go_to') return { arrived: true, maxTicks: args.maxTicks };
+  };
+  const bridge = async route => route === '/path_to' ? { state: 'pathing', inputsHeld: true }
+    : { state: 'failed', reason: 'tick_timeout', inputsHeld: false };
+  const recover = blockedWalkRecovery(action, bridge, event => events.push(event),
+    { dig: async pos => { dug.push(pos); return { broken: true }; } });
+  assert.deepEqual(await recover(move, blocked), { arrived: true, maxTicks: 20 });
+  assert.deepEqual(dug, [[3, 60, 0]]);
+  assert.deepEqual(events, ['path-blocked', 'path-started', 'path-terminal', 'path-dug']);
+  const cancelled = blockedWalkRecovery(action, async route => route === '/path_to'
+    ? { state: 'pathing', inputsHeld: true } : { state: 'idle', reason: 'cancelled', inputsHeld: false },
+  () => {}, { dig: () => assert.fail('a cancelled path does not dig') });
+  assert.deepEqual(await cancelled(move, blocked), blocked);
+});

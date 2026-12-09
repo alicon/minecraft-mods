@@ -13,10 +13,13 @@ const RESUME_GAP = 8;
 const WAIT_MS = 10_000;
 const SIGHT_WINDOW_TICKS = 60;
 
-function safeToWait(player) {
+function calm(player) {
   return player?.inWorld && !player.dead && !player.inWater && !player.onFire
-    && !player.screen && player.health >= 8
-    && !player.threats?.some(threat => threat.distance <= 8);
+    && !player.screen && player.health >= 8;
+}
+
+function safeToWait(player) {
+  return calm(player) && !player.threats?.some(threat => threat.distance <= 8);
 }
 
 function following(dog) {
@@ -78,7 +81,13 @@ export function createCompanionTether(action, regroup, report, {
     const sameWindow = context.sightings.filter(({ tick }) => player.gameTime - tick <= SIGHT_WINDOW_TICKS);
     const growing = sameWindow.some(({ gap }) => dog.distance - gap >= 2);
     context.sightings = [...sameWindow, { tick: player.gameTime, gap: dog.distance }];
-    if (!safeToWait(player)) return;
+    // With mobs close a player doesn't stand and wait, but doesn't walk on away from Mushroom either (rPBaFX: night
+    // zombies kept the tether yielding while the route walked 75 blocks on and left him behind). Steps that lead
+    // farther from a dog already past the gap turn into going back to him.
+    if (!safeToWait(player)) {
+      return calm(player) && dog.distance > MAX_GAP && destination
+        && distanceTo(destination, dog) > dog.distance ? dog : undefined;
+    }
     const point = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     if (player.onGround && String(point) !== String(context.trail.at(-1))) {
       context.trail = [...context.trail.slice(-31), point];
@@ -95,7 +104,7 @@ export function createCompanionTether(action, regroup, report, {
   }
 
   async function beforeTravel(player, uuid, destination) {
-    if (!safeToWait(player)) return;
+    if (!calm(player)) return;
     const dog = pausedPath?.uuid === uuid && context?.dimension === player.dimension
       ? pausedPath : await separation(player, uuid, destination);
     pausedPath = undefined;
@@ -115,6 +124,13 @@ export function createCompanionTether(action, regroup, report, {
     const started = now();
     report('companion_tether', { state: 'hold', dog: uuid, gap: dog.distance, gameTime: player.gameTime });
     await action('stop');
+    if (!safeToWait(player)) {
+      report('companion_tether', { state: 'return', dog: uuid, threats: true });
+      const returned = await regroup(uuid, dog.pos, trail);
+      report('companion_tether', { state: 'regrouped', dog: uuid, gap: returned?.distance,
+        position: returned?.pos, evidence: 'walkable_route' });
+      return;
+    }
     const step = player.onGround && backStep(trail, player, dog);
     if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
 

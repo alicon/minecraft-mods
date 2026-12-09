@@ -274,6 +274,25 @@ test('a surveyed stronghold opening stays verified on grounded half-block footin
   assert.deepEqual(strongholdFeet(player()), landing);
 });
 
+test('stronghold recovery can walk back up an existing cobblestone staircase', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const landing = [-1, 21, 0];
+  let position = { x: 0.85, y: 19.5, z: 0.5 };
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+    if (name === 'get_blocks') return { cells: [
+      { x: 0, y: 19, z: 0, b: 'minecraft:cobblestone_stairs' },
+      { x: -1, y: 20, z: 0, b: 'minecraft:cobblestone_stairs' },
+    ] };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    position = { x: -0.5, y: 20.5, z: 0.5 };
+    return { arrived: true, position: [-0.5, 20.5, 0.5] };
+  };
+  assert.equal(await recoverWalkRoute(action, [[19, 21, -7]], [], new Set(), 'stronghold'), true);
+});
+
 test('stronghold recovery gains one supported step when the room is directly above', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
@@ -321,16 +340,20 @@ test('stronghold recovery gains one supported step when the room is directly abo
   }
 });
 
-test('stronghold recovery selects a supported stair toward an aligned goal below without a drop refusal', async () => {
+for (const ground of ['stronghold', 'elevation']) {
+  test(`${ground} recovery steps down toward a goal directly below on verified footing`, () => checkStairBelow(ground));
+}
+
+async function checkStairBelow(ground) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
-  const stone = 'minecraft:stone';
+  const rock = ground === 'elevation' ? 'minecraft:copper_ore' : 'minecraft:stone';
   const goal = [0, 17, 0];
   const landing = [1, 21, 0];
   const floor = [1, 20, 0];
-  const cell = ([x, y, z], b = stone) => ({ x, y, z, b });
-  for (const condition of ['stone', 'lava', 'unsupported', 'only-uphill']) {
+  const cell = ([x, y, z], b = rock) => ({ x, y, z, b });
+  for (const condition of ['supported', 'lava', 'unsupported', 'only-uphill']) {
     const cells = [cell([0, 21, 0]), ...[21, 22, 23].map(y => cell([1, y, 0]))];
-    if (condition === 'stone' || condition === 'lava') cells.push(cell(floor));
+    if (condition === 'supported' || condition === 'lava') cells.push(cell(floor));
     if (condition === 'only-uphill') cells.push(cell([0, 22, 1]));
     if (condition === 'lava') cells.push(cell([2, 21, 0], 'minecraft:lava'));
     let position = { x: 0.5, y: 22, z: 0.5 };
@@ -338,7 +361,7 @@ test('stronghold recovery selects a supported stair toward an aligned goal below
     const cuts = [], walks = [];
     const action = async (name, args) => {
       if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true,
-        crosshair: aimed && { pos: aimed, block: stone } };
+        crosshair: aimed && { pos: aimed, block: rock } };
       if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
         [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
       if (name === 'look') { aimed = args.at; return {}; }
@@ -358,13 +381,13 @@ test('stronghold recovery selects a supported stair toward an aligned goal below
       }
       assert.fail(name);
     };
-    const success = condition === 'stone';
-    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
+    const success = condition === 'supported';
+    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), ground), success, condition);
     assert.deepEqual(cuts, success ? [[1, 23, 0], [1, 22, 0], landing] : [], condition);
     assert.deepEqual(walks, success ? [landing] : [], condition);
     if (success) assert.ok(cells.some(({ x, y, z }) => String([x, y, z]) === String(floor)));
   }
-});
+}
 
 test('recovery places and verifies missing footing before walking on a surveyed landing', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
@@ -536,10 +559,12 @@ test('an unattached step uses a short surveyed approach to a lower supported lan
   const floor = [0, 20, -3], landing = [0, 21, -3];
   const approach = [[0, 22, -1], [0, 22, -2]];
   const terrain = [[0, 21, 0], [0, 21, -1], [0, 21, -2], floor, ...[21, 22, 23].map(y => [0, y, -3])];
-  for (const condition of ['supported', 'no-lower-floor', 'lava', 'obstructed']) {
+  for (const condition of ['supported', 'diagonal water', 'no-lower-floor', 'lava', 'obstructed']) {
     const cells = terrain.filter(pos => condition !== 'no-lower-floor' || pos !== floor)
       .map(([x, y, z]) => ({ x, y, z, b: stone }));
     if (condition === 'lava') cells.push({ x: 1, y: 20, z: -3, b: 'minecraft:lava' });
+    // Water across a corner from the cut cannot flow in (qfP8YL).
+    if (condition === 'diagonal water') cells.push({ x: 1, y: 23, z: -4, b: 'minecraft:water' });
     if (condition === 'obstructed') cells.push({ x: 0, y: 22, z: -2, b: 'minecraft:bedrock' });
     let position = { x: 0.5, y: 22, z: 0.5 };
     let aimed;
@@ -567,7 +592,7 @@ test('an unattached step uses a short surveyed approach to a lower supported lan
       }
       assert.fail(name);
     };
-    const safe = condition === 'supported';
+    const safe = condition === 'supported' || condition === 'diagonal water';
     assert.equal(await recoverWalkRoute(action, [[0, 18, 0]], [], new Set(), 'stronghold'), safe, condition);
     assert.deepEqual(walks, safe ? [...approach, landing] : [], condition);
     assert.deepEqual(cuts, safe ? [[0, 23, -3], [0, 22, -3], landing] : [], condition);

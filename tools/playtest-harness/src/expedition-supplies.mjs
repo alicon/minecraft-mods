@@ -1,10 +1,12 @@
+import { recordBrainKnobs } from './brain-knobs.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
+import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
-import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
+import { letHeldUseFinish, shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -17,7 +19,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -188,6 +190,7 @@ const recoverBlockedWalk = walkBridge
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
+    dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
   })
   : null;
 const followMoving = walkBridge ? async (uuid, player, sampleTarget, options) => {
@@ -337,8 +340,11 @@ async function lightAtWaypoint() {
   if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
 
   const player = await playerAction('observe');
-  if (!safeToLightShelter(player, true) || player.dimension !== sample.dimension
-      || ['x', 'y', 'z'].some(axis => Math.floor(player.position[axis]) !== sample[axis])) return;
+  // A player lights a dark tunnel while walking it: near the sampled spot is enough, and a silverfish
+  // down the hall is no reason to stay in the dark. Only a close threat waits.
+  const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
+  const calm = { ...player, threats: player.threats?.filter(threat => threat.distance <= 6) };
+  if (!safeToLightShelter(calm, true) || player.dimension !== sample.dimension || !nearSample) return;
   const stock = await playerAction('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
   try {
@@ -348,6 +354,10 @@ async function lightAtWaypoint() {
       lastPassageTorch = { dimension: sample.dimension, x, y, z };
       await narrate('Action', `Placed a torch at Y=${y} to light the route.`);
     }
+  } catch (error) {
+    // A torch is a nicety: a fumbled placement must never end the run, whatever went wrong
+    // (dgApyn: hand not updated yet; lVnTR8: observe came back null in the first seconds).
+    await narrate('Action', `Skipped a route torch: ${error?.message ?? error}`).catch(() => undefined);
   } finally {
     if (Number.isInteger(player.selectedSlot)) {
       const held = await playerAction('select_slot', { slot: player.selectedSlot });
@@ -381,6 +391,13 @@ async function action(name, args = {}) {
   }
 }
 
+const NEUTRAL_ATTACKER = /polar_bear|wolf|iron_golem|bee|llama|panda|piglin|enderman|goat|dolphin/;
+
+let gasping = false;
+let eating = false;
+const avoidedInfested = new Set();
+let lastHealingMeal = -Infinity;
+
 async function runAction(name, args = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
@@ -390,7 +407,86 @@ async function runAction(name, args = {}) {
     await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
     lastRulesTravelObservation = lastPlayer;
   }
+  // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
+  // A player who can tell tries another way first, but when the route comes back to the same block it is the way
+  // through: mine it and deal with the silverfish (riI298 and 38H1bw each stood minutes in front of one infested
+  // brick, every cut refused, until the watcher took over).
+  let probed;
+  if (name === 'break_block' && Array.isArray(args.pos)) {
+    const [x, y, z] = args.pos;
+    const around = await playerAction('get_blocks', { center: args.pos, size: [3, 3, 3], format: 'json' });
+    probed = around?.cells?.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+    // A block that is already gone is broken; swinging at air only burns the tool budget (fyzixe and BRVwem each sent
+    // ~180 breaks at empty cells, and fyzixe hit the rate limit). The probe reads the server, so a ghost block the
+    // client still draws as air shows up here as the real block and is handled below.
+    // A torch is walked through, not mined: hU841c lit its tunnel and then broke 16 of its own torches clearing it.
+    if (around?.cells && !around.stats?.unloadedChunks
+        && (!probed || /(?:^|:)(?:(?:cave_|void_)?air|(?:wall_)?torch)$/.test(probed))) {
+      return { broken: true, block: 'minecraft:air', already: true };
+    }
+    if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
+      avoidedInfested.add(String(args.pos));
+      return { broken: false, error: `refused to break ${probed}: it hides silverfish` };
+    }
+    // A player never opens a block that has lava right behind it (nnd4yT: the route cut through the stronghold wall
+    // beside the portal room's lava pool, the lava poured in, and the run ended "unsafe" at 12.8 HP). Lava runs into
+    // the gap from above or from the side, so those five neighbours are checked.
+    if (probed && !/air$/.test(probed)) {
+      const pours = cell => cell.x === x && cell.z === z ? cell.y === y + 1
+        : cell.y === y && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1;
+      if (around?.cells?.some(cell => pours(cell) && /lava/.test(cell.b ?? ''))) {
+        return { broken: false, error: `refused to break ${probed}: lava is right behind it; go around` };
+      }
+    }
+  }
   let result = await playerAction(name, args);
+  // A ghost block (SjIoqT: the server still had a smooth stone slab overhead while the client saw air, so ~280
+  // breaks failed with "there is no block"): a player right-clicks it so the server re-sends it, then mines it.
+  if (name === 'break_block' && /there is no block/.test(result?.error ?? '') && probed
+      && !/air$|door|chest|barrel|gate|button|lever|bed|shulker/.test(probed)) {
+    await playerAction('interact_block', { pos: args.pos }).catch(() => null);
+    result = await playerAction(name, args);
+  }
+  // Any wait loop that keeps observing must not watch the player drown (1PYcpF): out of air, a player
+  // breaks what is overhead and kicks up, whatever else they were waiting for.
+  if (name === 'observe' && result?.inWater && Number.isFinite(result.air) && result.air < 90 && !gasping) {
+    gasping = true;
+    try {
+      const [x, y, z] = ['x', 'y', 'z'].map(axis => Math.floor(result.position[axis]));
+      // The client's own swim-up reflex cancels every break as it starts (71pQ03: drowned in a water pocket under a
+      // dirt ceiling, 60 breaks of the block overhead all "interrupted: swimming up for air"). A player stops kicking
+      // long enough to dig through, then kicks up.
+      const restoreSwim = (await playerAction('set_reflexes', {}).catch(() => null))?.escapeFluids;
+      if (restoreSwim) await playerAction('set_reflexes', { escapeFluids: false }).catch(() => null);
+      try {
+        for (const lift of [2, 1]) await playerAction('break_block', { pos: [x, y + lift, z], maxTicks: 40 }).catch(() => null);
+      } finally {
+        if (restoreSwim) await playerAction('set_reflexes', { escapeFluids: true }).catch(() => null);
+      }
+      await playerAction('move', { jump: true, forward: true, ticks: 20 }).catch(() => null);
+      result = await playerAction('observe');
+    } finally {
+      gasping = false;
+    }
+  }
+  // Hurt and peckish: health only comes back on a full-ish stomach, so a player eats (Vx6p8P sat at 10.5 HP
+  // and 15 food for 12 minutes waiting for daylight). Calm moments only, at most every 20 s of game time.
+  if (name === 'observe' && !gasping && !eating && result?.inWorld && !result.dead && !result.screen
+      && result.health < 16 && result.food < 18 && result.onGround && !result.inWater
+      && !result.threats?.some(threat => threat.distance <= 6)
+      && !(result.gameTime < lastHealingMeal + 400)) {
+    eating = true;
+    try {
+      lastHealingMeal = result.gameTime;
+      const meal = spareExpeditionMeal(await playerAction('get_inventory'));
+      if (meal) {
+        await eatExpeditionMeal(playerAction, result, meal).catch(() => false);
+        result = await playerAction('observe');
+      }
+    } finally {
+      eating = false;
+    }
+  }
   result = await retryTargetedAction(playerAction, name, args, result);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
@@ -502,8 +598,28 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
       && (distance <= 2 || (lastPlayer.health <= 10 || type === 'minecraft:creeper') && distance <= 4))),
 }) : sendPlayerAction;
 
+let dodgingCreeper = false;
+let diggingOut = false;
+
+const perchedOn = new Map();
+const longSwing = new Set();
 async function sendPlayerAction(name, args = {}) {
-  if (!recoveringWalk) await yieldToWatcher();
+  if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
+  // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
+  // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
+  // Back off first; the caller sees an unfinished step and replans.
+  const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
+    && lastPlayer.threats?.some(threat => threat.type === 'minecraft:creeper' && threat.distance <= 6);
+  if (creeper) {
+    dodgingCreeper = true;
+    try {
+      if (await retreatFromNearbyMob(playerAction, lastPlayer, [], new Set()).catch(() => false)) {
+        return { arrived: false, reason: 'backed away from a creeper' };
+      }
+    } finally {
+      dodgingCreeper = false;
+    }
+  }
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
@@ -526,15 +642,63 @@ async function sendPlayerAction(name, args = {}) {
       ...(isFollowingScent() ? { phase: 'following_scent' } : {}), args,
       observation: recordSurvey(name, observation, !result.isError),
       elapsedMs: Math.round(receivedAt - sentAt), felt: feltTarget(observation), ok: !result.isError }));
-    const delay = observation?.retryAfterMs;
+    // A game-thread hiccup is not a game event either (z21voA: get_entities and get_inventory failed with
+    // 'game-thread call failed' in the first seconds and a null inventory ended the run). Ask again shortly.
+    const hiccup = result.isError && /game-thread call failed/.test(JSON.stringify(observation ?? ''));
+    const delay = hiccup ? 500 : observation?.retryAfterMs;
     if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
+  }
+  // A player keeps swinging at a block that is still there; a short tick budget is not a reason to quit (wMdyno: the
+  // locate-stronghold kit has no pickaxe, the player dropped into a desert pit, and every stone break gave up after 30
+  // ticks where a bare hand needs ~150, so the route could never dig out). One longer try per block.
+  if (name === 'break_block' && !result.isError && observation?.broken === false && /timed out/.test(observation.reason ?? '')
+      && (args.maxTicks ?? 0) < 200 && !longSwing.has(String(args.pos))) {
+    longSwing.add(String(args.pos));
+    return sendPlayerAction(name, { ...args, maxTicks: 200 });
+  }
+  // A precise step that "arrives" standing a whole block above its target did not arrive (CSrf5p: a step down onto
+  // (1488,10,-365) kept landing on top of it at y 11, reported arrived, and the route stepped back and forth for three
+  // minutes without ever counting itself trapped). Report it as blocked so recovery digs or goes around.
+  // Passing runs land a block high now and then; only the third landing on top of the same target counts.
+  const at = observation?.position;
+  if (name === 'go_to' && !result.isError && observation?.arrived && Array.isArray(args.pos) && Array.isArray(at)
+      && (args.stopDistance ?? 1) <= 0.5 && Math.floor(at[1] + 0.01) - args.pos[1] >= 1) {
+    const key = String(args.pos);
+    perchedOn.set(key, (perchedOn.get(key) ?? 0) + 1);
+    if (perchedOn.get(key) >= 3) {
+      observation = { ...observation, arrived: false,
+        reason: `landed at y ${Math.floor(at[1] + 0.01)} on top of ${args.pos} instead of in it` };
+    }
   }
   if (!result.isError) {
     playerLoop.observe(name, observation);
     idleHands.observe(name, observation);
   }
+  // One reflex for every route: hurt by nothing visible while a block fills the player's own head or feet means buried
+  // (cEaJns: gravel slid into a dug stair and the player lost 13 health in 8 seconds breaking the blocks beside it).
+  // A player breaks out of the block they are stuck in, head first.
+  if (!diggingOut && /took damage from unknown/.test(`${observation?.reason ?? ''} ${observation?.error ?? ''}`)) {
+    diggingOut = true;
+    try {
+      await digOutIfBuried(sendPlayerAction);
+    } finally {
+      diggingOut = false;
+    }
+  }
   if (name === 'observe' && !result.isError) {
+    // Whatever just hurt the player is a threat, even a mob the bridge counts as neutral (FxsoUC: a polar bear took the
+    // player from 20 to dead in three seconds while the threat list stayed empty and the route kept walking).
+    if (observation?.inWorld && !observation.dead && !observation.threats?.length
+        && observation.health < (lastPlayer?.health ?? 0) - 1) {
+      const near = await rpc('tools/call', { name: 'get_entities', arguments: { radius: 6, max: 16 } }).catch(() => null);
+      const pos = observation.position;
+      const attacker = (near?.structuredContent?.entities ?? [])
+        .filter(entity => NEUTRAL_ATTACKER.test(entity.type ?? '') && entity.health > 0)
+        .sort((a, b) => a.distance - b.distance)[0];
+      if (attacker) observation.threats = [{ ...attacker, distance: attacker.distance
+        ?? Math.hypot(attacker.pos[0] - pos.x, attacker.pos[1] - pos.y, attacker.pos[2] - pos.z) }];
+    }
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
@@ -764,7 +928,7 @@ try {
     companion = campaign.dog;
     if (rung === 'locate-stronghold') {
       await narrate('Objective', 'Follow Eye of Ender bearings to the stronghold with Mushroom.');
-      await navigateToStronghold(action, companion);
+      await navigateToStronghold(action, companion, undefined, { strongholdFound: () => mushroomStrongholdFind(companion) });
     } else {
       await narrate('Objective', 'Reach dry footing beside the generated End portal room.');
       await findStrongholdPortalRoom(action, companion);
@@ -1470,7 +1634,8 @@ async function playExpedition(start, stage, continued, takeover) {
   });
   const inventory = await action('get_inventory');
   const policyMode = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
-  const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
+  const policy = await expeditionPolicy(policyMode, coachingFile, narrate,
+    await recordBrainKnobs(dirname(statusFile)));
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
   const designHome = await expeditionHomeDesignRequests(dirname(statusFile), action);
@@ -2073,7 +2238,7 @@ async function playExpedition(start, stage, continued, takeover) {
       const retreat = await readNoticeTime('camp-retreat-notice');
       const reachRetreatedDog = retreat > lastCheckedRetreat && Date.now() - retreat <= 90_000;
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
-        { quarryTrail: reunionStairs, reachRetreatedDog });
+        { quarryTrail: reunionStairs, reachRetreatedDog, chooseEscape: policy.chooseEscape });
       if (reachRetreatedDog && together.distance <= 1.8) lastCheckedRetreat = retreat;
       lastCompanionPosition = together.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
@@ -2469,7 +2634,10 @@ async function playExpedition(start, stage, continued, takeover) {
             await craft('minecraft:crafting_table', 1);
             table = await placeBeside(action, 'minecraft:crafting_table');
           }
-          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, { forIron: true });
+          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, {
+            forIron: true, chooseWork: policy.chooseWork, chooseEscape: policy.chooseEscape,
+            chooseMiningTarget: policy.chooseMiningTarget,
+          });
           await narrate('Result', 'Replaced the missing quarry equipment with Survival materials.');
         }
       }
@@ -2801,12 +2969,22 @@ async function earnEyes(uuid, total) {
   assert.ok(enderEyeCount(await action('get_inventory')) >= total, 'The player did not craft enough Eyes of Ender');
 }
 
+// Where Mushroom stands, if he announced a stronghold below him in the last ten minutes and is still near us.
+async function mushroomStrongholdFind(uuid) {
+  const [at, target] = (await readNotice('scent-arrived-notice')).split('\n');
+  if (target !== 'structure.mushroom_yorkie.stronghold' || !(Date.now() - Number(at) <= 600_000)) return undefined;
+  const dog = (await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 48 }))?.entities
+    ?.find(entity => entity.uuid === uuid && entity.health > 0);
+  return dog?.pos;
+}
+
 async function followEyes(uuid) {
   return navigateToStronghold(action, uuid, async (kind, observation) => {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: `stronghold_${kind}`, observation }));
     if (kind === 'fix') await narrate('Decision',
       `The bearings cross near ${Math.round(observation.x)}, ${Math.round(observation.z)}. Walking there with Mushroom.`);
-  });
+    if (kind === 'dog_find') await narrate('Decision', 'Mushroom found the stronghold below him. Going to him.');
+  }, { strongholdFound: () => mushroomStrongholdFind(uuid) });
 }
 
 async function bringBlazeRods(uuid, exit, neededPowder) {

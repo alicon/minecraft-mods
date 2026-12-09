@@ -190,6 +190,29 @@ unexpectedly missing from another fixture remains a failure. World-reset errors
 preserve the original failed report or interruption. Direct CLI calls also honor
 `BRIDGE_REPORT_FILE`; an explicit `--report-file` takes precedence.
 
+Use `--investigate` to preserve the first anomaly before another case can replace
+its fixture:
+
+```shell
+npm --prefix tools/playtest-harness run bridge -- yorkie-matrix --expected-save "Codex Test Copy" --investigate --report-file build/playtest-reports/investigation.json
+```
+
+It works with `--group` and `--case`. Reports include `investigativeAudit`, the
+execution policy and `requestedCases` (names/inputs), including unexecuted cases.
+Original bodies, inputs, assertions and successful cleanup/care stay unchanged.
+After a setup or assertion failure, capture freezes the original scene and the
+mode skips scenario-level fixture cleanup. The guarded world reset retains that
+freeze instead of changing owner mode/time. Capture errors remain visible; reset
+still attempts the guarded freeze. Unexpected runner errors (such as report-write
+failure) also attempt guarded retention, even after success care reset the world;
+the original error stays primary and stderr states whether retention succeeded or
+failed. A cleanup error after a passing body also stops the run and fails it.
+Key/resource release belongs in the action's own `finally`,
+never in skippable fixture cleanup. Ordinary runs keep their existing policy.
+`complete` means the report finished; check `gameplayComplete`, `requestedCaseCount`
+and executed cases before claiming the selected coverage passed. Other commands
+reject this matrix-only flag instead of silently ignoring it.
+
 The case summary counts each failed case once under its first failure. If fixture
 cleanup also fails, the case keeps its `setup_failed` or `failed` status and
 records the cleanup error in `cleanupError`. A case that passes its assertions
@@ -770,3 +793,20 @@ before assertions and cleanup unfreezes the world. No squirrel care runs.
 Entity snapshots now include server-side `velocity` in blocks per native tick,
 rounded to two decimals like positions. This read-only field exposes supplied
 momentum separately from actual displacement; it does not itself prove movement.
+
+### Headless Bedrock join and rejoin
+
+`bedrock-rejoin` starts two independent visits with the same player. On each visit the Bedrock protocol client waits for spawn, reads a terrain chunk, closes the connection and exits. The harness writes a separate case for each visit in `artifacts/bedrock-rejoin-*/report.json`, including failures. A passing report covers connectivity and terrain delivery. Player movement, add-on behavior and rendered controls need their own scenarios.
+
+On macOS, run `tools/playtest-harness/bedrock/install-mac.sh` from the repository with the Go version in `bedrock/go.mod` and an Apple Development signing identity. Set `PICKLES_SIGN_IDENTITY` to select a specific signer. The installer keeps the client's Keychain identity stable. On Linux, build the module with `go build -o /path/to/bedrock-visit .` inside the module directory and set `BEDROCK_VISIT_BIN` to that absolute path.
+
+From the repository root, run either command with your disposable server port or test Realm ID.
+
+```sh
+BEDROCK_BDS_PORT=19491 make harness-run HARNESS_SCENARIO=bedrock-rejoin
+BEDROCK_TEST_REALM_ID="$QA_REALM_ID" make harness-run HARNESS_SCENARIO=bedrock-rejoin
+```
+
+The BDS route requires a loopback NetherNet server with offline login. The macOS Realm route uses the saved Xbox account from the PicklesBot Bedrock Realm Keychain item. For first-time setup, run `"$HOME/Library/Application Support/MushroomQA/bin/bedrock-visit" -setup-realm-login` and sign in as a test account invited to the test Realm. Normal runs disable Keychain prompts. Supply exactly one target for every run.
+
+The Linux smoke runner creates a disposable world on Mojang's 26.70.3 dedicated server and checks both spawn/disconnect pairs in the server log. With the built client on disk, run `python3 scripts/smoke-bedrock-headless.py /path/to/bedrock-server.zip --artifacts-dir build/headless-bedrock` with `BEDROCK_VISIT_BIN` set.

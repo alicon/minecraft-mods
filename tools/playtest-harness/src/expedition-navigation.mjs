@@ -56,7 +56,7 @@ export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
 export const DOORWAY_OBSTRUCTION = /^minecraft:(?:\w+_door|iron_bars)$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
-const STRONGHOLD_STEPS = /^minecraft:(?:(?:mossy_)?stone_brick_(?:stairs|slab)|smooth_stone_slab)$/;
+const PARTIAL_SUPPORT = /^minecraft:[a-z0-9_]+_(?:stairs|slab)$/;
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;
 
 function gap(id) {
@@ -68,7 +68,7 @@ export function hasDrySupport(id) {
 }
 
 export function hasStrongholdSupport(id) {
-  return hasDrySupport(id) || STRONGHOLD_STEPS.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
+  return hasDrySupport(id) || PARTIAL_SUPPORT.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
 }
 
 export function isWaterColumnBlock(id) {
@@ -289,7 +289,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
   return coveredExit ?? null;
 }
 
-function quarryBlock(id, masonry) {
+export function quarryBlock(id, masonry = false) {
   return QUARRY_BLOCK.test(id ?? '') || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 

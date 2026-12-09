@@ -23,8 +23,8 @@ RETENTION_TARGET_PERCENT = 70
 REPORT_TRANSFER_GRACE_SECONDS = 600
 # The Mac keeps every collected report. Linux keeps its own copy long enough for its sleep and triage to read it.
 RELEASE_AFTER_SECONDS = 3 * 3600
-# A prepared runtime nobody has staged a job on for this long is rebuilt on demand if it's ever needed again.
-RUNTIME_IDLE_SECONDS = 12 * 3600  # pins move several times a day; a superseded build is dead weight after half a day
+# Pins can advance several times a day. Prepared runtimes with no recent jobs can be rebuilt on demand.
+RUNTIME_IDLE_SECONDS = 12 * 3600
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 

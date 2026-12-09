@@ -1,7 +1,8 @@
-import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,38 @@ import release
 
 
 class MainQualificationTest(unittest.TestCase):
+    def test_mac_can_register_while_linux_native_smoke_is_still_waiting(self):
+        revision, base = 'a' * 40, 'b' * 40
+        mac_registered = Event()
+        linux_saw_mac = []
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            directory = queue / 'main-qualification' / revision
+            directory.mkdir(parents=True)
+            for lane in ('mac', 'linux'):
+                release.save(queue / f'production-{lane}-java.json', {'revision': base})
+
+            def smoke(home, attempt, lane, base, revision, files, checks):
+                if lane == 'linux':
+                    linux_saw_mac.append(mac_registered.wait(1))
+                return {'target': f'{lane}-java', 'revision': revision}
+
+            def register(home, candidate, proof):
+                if candidate == f'mac-java-{revision}':
+                    mac_registered.set()
+
+            with (patch.object(main, 'qualified_source', return_value=(revision, directory, {})),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(release, 'submit'),
+                  patch.object(release, 'git', return_value=''),
+                  patch.object(main, 'qualify_native', side_effect=smoke)):
+                main.qualify_main(home, register)
+
+            self.assertEqual(linux_saw_mac, [True])
+            self.assertEqual(release.load(directory / 'mac.json')['state'], 'qualified')
+            self.assertEqual(release.load(directory / 'linux.json')['state'], 'qualified')
+
     def test_requires_build_and_harness_for_the_exact_main_commit(self):
         revision = 'a' * 40
         runs = [{'databaseId': 31, 'headSha': revision}]
@@ -18,15 +51,96 @@ class MainQualificationTest(unittest.TestCase):
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
             for jobs in ([build], [build, harness], [harness]):
-                with patch.object(main.subprocess, 'check_output', side_effect=[json.dumps(runs), json.dumps({
-                    'headSha': revision, 'jobs': jobs,
-                })]):
-                    checks = main.source_checks(root, revision, root)
+                run = {'headSha': revision, 'status': 'completed', 'attempt': 2, 'jobs': jobs}
+                with (patch.object(main, 'workflow_request', side_effect=[runs, run]),
+                      patch.object(main, 'advancing', return_value=True)):
+                    selected = main.qualified_source(root, root, {'b' * 40}, revision)
                 if len(jobs) == 2:
+                    checks = selected[2]
                     self.assertIn(f'Revision {revision}', Path(checks['build']['log']).read_text())
                     self.assertEqual(checks['harness']['marker'], 'PASS harness')
                 else:
-                    self.assertIsNone(checks)
+                    self.assertIsNone(selected)
+
+    def test_red_tip_and_mismatched_run_do_not_select_an_older_green(self):
+        tip, older = 'a' * 40, 'c' * 40
+        runs = [{'databaseId': 3, 'headSha': tip}, {'databaseId': 2, 'headSha': older}]
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            for head in (tip, older):
+                run = {'headSha': head, 'status': 'completed', 'jobs': [{'name': 'harness', 'conclusion': 'failure'}]}
+                with (patch.object(main, 'workflow_request', side_effect=[runs, run]) as request,
+                      patch.object(main, 'main_tip', return_value=tip),
+                      patch.object(release, 'git', return_value=f'{tip}\n{older}'),
+                      patch.object(main, 'advancing', return_value=True)):
+                    if head == tip:
+                        self.assertIsNone(main.qualified_source(home, home, {'b' * 40}))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'different commit'):
+                            main.qualified_source(home, home, {'b' * 40})
+                    self.assertEqual(request.call_count, 2)
+                    self.assertFalse((home / 'main-qualification').exists())
+
+    def test_pending_tip_qualifies_newest_green_first_parent_for_lagging_host(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            repo = home / 'repo'
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-C', str(repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                     *args], text=True).strip()
+
+            def commit(message):
+                git('commit', '--allow-empty', '-qm', message)
+                return git('rev-parse', 'HEAD')
+
+            git('init', '-qb', 'main')
+            base = commit('pin')
+            green = commit('qualified')
+            git('switch', '-qc', 'feature')
+            side = commit('side parent')
+            git('switch', '-q', 'main')
+            tip_parent = commit('still waiting')
+            git('merge', '-q', '--no-ff', 'feature', '-m', 'pending tip')
+            tip = git('rev-parse', 'HEAD')
+            queue = home / 'releases'
+            release.save(queue / 'production-mac-java.json', {'revision': tip_parent})
+            release.save(queue / 'production-linux-java.json', {'revision': base})
+            runs = [dict(databaseId=i, headSha=sha) for i, sha in enumerate(
+                [tip, side, base, tip_parent, green, tip_parent], start=1)]
+            viewed = []
+            listed = []
+
+            def gh(home, action, *args):
+                if action == 'list':
+                    listed.append(args)
+                    return runs
+                run_id = int(args[0])
+                viewed.append(run_id)
+                jobs = [dict(name=name, url=f'https://example.org/{run_id}', conclusion='success')
+                        for name in main.CHECKS]
+                if run_id in (1, 4):
+                    jobs[-1]['conclusion'] = ''
+                return dict(headSha=runs[run_id - 1]['headSha'], status='in_progress', attempt=2, jobs=jobs)
+
+            with (patch.object(release, 'REPO', repo),
+                  patch.object(main, 'main_tip', return_value=tip),
+                  patch.object(main, 'workflow_request', side_effect=gh),
+                  patch.object(release, 'submit') as submit,
+                  patch.object(main, 'qualify_native', return_value={}) as smoke):
+                registered = []
+                main.qualify_main(home, lambda _, candidate, proof: registered.append(candidate))
+            self.assertEqual(registered, [f'linux-java-{green}'])
+            self.assertEqual(smoke.call_args.args[2:5], ('linux', base, green))
+            self.assertEqual(submit.call_args.args[0].revision, green)
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0], ('--branch', 'main', '--event', 'push', '--workflow', 'build.yml',
+                                         '--limit', str(main.MAIN_WINDOW), '--json', 'databaseId,headSha'))
+            self.assertEqual(viewed, [1, 4, 5])
+            self.assertEqual([p.name for p in (queue / 'main-qualification').iterdir()], [green])
+            self.assertIn(green, (queue / 'main-qualification' / green / 'ci-5-2/harness.log').read_text())
 
     def test_same_green_commit_qualifies_mac_and_linux_only_once(self):
         from forward_pass import ForwardCheckFailed
@@ -45,16 +159,24 @@ class MainQualificationTest(unittest.TestCase):
                 target = queue / candidate / 'qualification.json'
                 release.save(target, release.load(proof))
 
-            with (patch.object(main, 'source_checks', return_value={'harness': {}, 'build': {}}),
+            def qualify(home, attempt, lane, base, revision, files, checks):
+                if lane == 'mac':
+                    raise ForwardCheckFailed('failed')
+                return {'revision': revision}
+
+            directory = queue / 'main-qualification' / revision
+            directory.mkdir(parents=True)
+            with (patch.object(main, 'qualified_source', return_value=(revision, directory, {'harness': {}, 'build': {}})),
                   patch.object(release, 'submit', side_effect=submit),
                   patch.object(release, 'git', return_value='tools/playtest-harness/src/expedition-home.mjs'),
                   patch.object(main.subprocess, 'run', return_value=main.subprocess.CompletedProcess([], 0)),
-                  patch.object(main, 'qualify_native', side_effect=[{'revision': revision}, ForwardCheckFailed('failed')]) as smoke):
-                main.qualify_main(home, register, revision=revision)
-                main.qualify_main(home, register, revision=revision)
-                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['mac', 'linux'])
-                self.assertTrue((queue / f'mac-java-{revision}/qualification.json').is_file())
-                self.assertFalse((queue / f'linux-java-{revision}/qualification.json').exists())
+                  patch.object(main, 'qualify_native', side_effect=qualify) as smoke):
+                for _ in range(3):  # a failed smoke is retried once, then final
+                    main.qualify_main(home, register, revision=revision)
+                self.assertCountEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac', 'mac'])
+                self.assertEqual(release.load(queue / 'main-qualification' / revision / 'mac.json')['state'], 'failed')
+                self.assertTrue((queue / f'linux-java-{revision}/qualification.json').is_file())
+                self.assertFalse((queue / f'mac-java-{revision}/qualification.json').exists())
 
     def test_known_pass_must_come_from_the_public_smoke_pool(self):
         with TemporaryDirectory() as scratch:

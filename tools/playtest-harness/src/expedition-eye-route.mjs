@@ -1,11 +1,13 @@
+import { withScentTargets } from './expedition-scent-follow.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
-  joinCompanionOnForagingFooting, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
-  WOOD_LOGS,
+  joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, tunnelTowardCompanion, waitForDaylightRecovery, waitForForagingCompanion,
+  ARCHER, WOOD_LOGS,
+  shelterUnderRangedFire,
   swimToDryGround,
 } from './expedition-home.mjs';
 import { dryStepKey } from './expedition-navigation.mjs';
@@ -37,14 +39,32 @@ export function intersectEyeBearings(first, second) {
   return { x: first.origin.x + a.x * alongFirst, z: first.origin.z + a.z * alongFirst };
 }
 
-async function watchThrownEye(action) {
+// Lost sight of the Eye (a stalled frame, a canopy)? A player just throws another one.
+export async function watchThrownEye(action, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await watchOneThrownEye(action);
+    } catch (error) {
+      if (attempt >= tries || !/usable horizontal bearing/.test(error?.message)) throw error;
+      const stock = await action('get_inventory');
+      if (!stock?.slots?.some(stack => stack.id === EYE && stack.count > 2)) throw error;
+    }
+  }
+}
+
+async function watchOneThrownEye(action) {
   const args = { type: FLYING_EYE, radius: 28, max: 16 };
   const present = new Set((await action('get_entities', args))?.entities.map(eye => eye.uuid));
-  await hold(action, EYE);
-  await action('look', { pitch: -14 });
-  await action('use_item');
+  // Protecting Mushroom can cancel the throw (the action comes back null and no Eye flies). GQHI7U watched an empty
+  // sky three times after a spider jumped him, and gave up. A player deals with the spider, then throws again.
+  for (let tries = 0; ; tries++) {
+    await hold(action, EYE);
+    await action('look', { pitch: -14 });
+    if (await action('use_item') != null || tries >= 4) break;
+  }
   let thrown;
   let first;
+  let last;
   let bearing;
   for (let sample = 0; sample < 66; sample++) {
     const seen = await action('get_entities', args);
@@ -55,13 +75,54 @@ async function watchThrownEye(action) {
         thrown = eye.uuid;
         first = eye.pos;
       }
+      last = eye.pos;
       bearing = eyeBearing(first, eye.pos) ?? bearing;
       if (bearing?.distance >= 4) return { ...bearing, eye: thrown };
     } else if (thrown || sample >= 20) break;
     await setTimeout(70);
   }
+  // An Eye that rises and sinks straight back down is the game saying "it's right here" (JZDAi8: three Eyes in a row
+  // dropped back within 0.2 blocks of where they were thrown, and the route gave up standing on the stronghold).
+  if (first && last && Math.hypot(last[0] - first[0], last[2] - first[2]) < 1 && first[1] - last[1] >= 2) {
+    throw new StrongholdBelow(first);
+  }
   assert.ok(bearing, 'The thrown Eye of Ender did not provide a usable horizontal bearing');
   return { ...bearing, eye: thrown };
+}
+
+// Arrows keep coming while a hurt player walks on, so a player under fire stops at half health, not at eight
+// (q8HZVL: a daytime thunderstorm, two skeletons, and the route walked on from 8 HP, back to 2, and then dead).
+const underFire = player => player.threats?.some(threat => threat.distance <= 18 && ARCHER.test(threat.type));
+const closePursuer = player => player.threats?.some(threat => threat.distance < 7 && !ARCHER.test(threat.type));
+
+async function catchBreath(action, player, visited = [], rejected = new Set(), patience = 90) {
+  for (let second = 0; second < patience && player?.inWorld && !player.dead
+      && player.dimension === OVERWORLD && (player.health < 8 || player.health < 12 && underFire(player)); second++) {
+    while (player.health < 14 && second++ < patience) {
+      // In the open with an archer shooting and nothing at arm's length, a player digs in rather than trading arrows.
+      if (underFire(player) && !closePursuer(player) && player.onGround && !player.inWater
+          && await shelterUnderRangedFire(action, player).catch(() => false)) {
+        player = await action('observe');
+        if (!player?.inWorld || player.dead) return player;
+        continue;
+      }
+      if (await retreatFromNearbyMob(action, player, visited, rejected).catch(() => false)) {
+        player = await action('observe');
+        continue;
+      }
+      // Never stop to eat with a mob in reach: the meal takes almost two seconds of standing still (gLBRMw ate twice with
+      // a spider at 4-6 blocks and went from 13 to dead). Let the defend reflex swing and try to back off again.
+      const close = player.threats?.some(threat => threat.type !== 'minecraft:creeper' && threat.distance <= 8);
+      if (player.food < 20 && !close) {
+        const meal = spareExpeditionMeal(await action('get_inventory'));
+        if (meal) await eatExpeditionMeal(action, player, meal).catch(() => false);
+      }
+      await setTimeout(close ? 250 : 1000);
+      player = await action('observe');
+      if (!player?.inWorld || player.dead) return player;
+    }
+  }
+  return player;
 }
 
 export async function scoutByEye(action, uuid, report = async () => {}) {
@@ -75,7 +136,8 @@ export async function scoutByEye(action, uuid, report = async () => {}) {
   const visited = [];
   const rejected = new Set();
   for (let step = 0; step < 16; step++) {
-    const player = await action('observe');
+    // Hurt but alive, a player backs off, eats and lets health come back before walking on (jzgelc).
+    const player = await catchBreath(action, await action('observe'), visited, rejected);
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
     if (advance(player.position) >= 8) {
@@ -119,6 +181,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let closest = Infinity;
   let stalled = 0;
   let crossings = 0;
+  let sinceCloser = 0;
+  let cutThrough = false;
   let blockedSteps = 0;
   let detour;
   let side = 1;
@@ -127,28 +191,55 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let previousFooting;
   const repeatedEdges = new Map();
   for (let step = 0; step <= maxSteps; step++) {
-    const player = await action('observe');
+    // Hurt but alive, a player backs off, eats and lets health come back before walking on (jzgelc).
+    const player = await catchBreath(action, await action('observe'), travel.visited, travel.rejected);
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
+    // Mushroom announced he found the stronghold below him (HJI5dw: he led us there, then the player walked 80 blocks on
+    // along the bearing and lost him): trust his nose over the next Eye throw.
+    const found = travel.strongholdFound && await travel.strongholdFound();
+    if (found) throw new MushroomFoundStronghold(found);
+    // A creeper closing in comes before the dog, the camp and the next leg (hCzizQ: a 90-tick leg and a tether walked
+    // the player from 9 blocks to 1.7 of a creeper in the rain). Back off first, then carry on.
+    if (player.threats?.some(threat => threat.type === 'minecraft:creeper' && threat.distance <= 10)
+        && await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
     if (player.onGround && arrived(player.position)) {
       if (travel.atCamp?.(player.position) && await travel.protectCompanion?.(player, { distance: 6, regroupOnly: true })) continue;
       return player.position;
     }
     if (step === maxSteps) break;
-    if (!player.onGround) {
-      // Standing in a river is not falling: a player swims to the bank toward the goal, then walks on.
-      if (player.inWater) await swimToDryGround(action, player, false, [target.x, player.position.y, target.z]);
-      else await setTimeout(150);
+    if (!player.onGround || player.inWater) {
+      // Standing (or wading) in a river is not falling: a player swims to the bank toward the goal, then walks on.
+      if (player.inWater) {
+        // No bank toward the goal: any bank beats treading water until the step budget is gone.
+        if (!await swimToDryGround(action, player, false, [target.x, player.position.y, target.z])) {
+          const still = await action('observe');
+          if (still?.inWater) await swimToDryGround(action, still, false);
+        }
+      } else await setTimeout(150);
       continue;
     }
     if (await travel.protectCompanion?.(player)) continue;
+    // Night on the way out: a player shelters (or sleeps) with the dog instead of scouting past skeletons in the dark.
+    if (!isBedtime(player)) travel.shelteredTonight = false;
+    else if (!travel.returning && !travel.shelteredTonight) {
+      travel.shelteredTonight = true;
+      await travel.report?.('Night is falling. Shelter with Mushroom until morning, then follow the Eye again.');
+      await waitForDaylightRecovery(action, feet(player), travel.report, { protectCompanion: travel.protectCompanion });
+      continue;
+    }
     if (await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
     if (travel.uuid && !travel.protectCompanion && player.gameTime >= travel.nextCareCheck) {
-      travel.nextCareCheck = player.gameTime + (travel.returning ? 45 : 200);
+      travel.nextCareCheck = player.gameTime + (travel.returning || travel.hurtDog ? 45 : 200);
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
       if (dog) travel.lastDog = dog.pos;
-      if (travel.returning && (!dog || dog.distance > 10)) {
+      // A hurt dog gets the short leash of the walk home (qiRGFu: Mushroom stopped at 6.1 HP after zombie bites and the
+      // next leg walked the player from 8 to 43 blocks away in 11 s between 10 s checks; the run ended 9 blocks short).
+      if (dog) travel.hurtDog = dog.health < 10;
+      // Outbound too, a player doesn't walk on with the dog 24+ blocks behind in the dark (ihg5gM: Mushroom fell 36-50
+      // blocks back in a night jungle and a spider killed him alone). Go back for him first.
+      if (((travel.returning || travel.hurtDog) && (!dog || dog.distance > 10)) || (dog && dog.distance > 24)) {
         const together = await regroupExpeditionCompanion(action, travel.uuid, travel.lastDog);
         travel.lastDog = together.pos;
         continue;
@@ -160,7 +251,21 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       if (dog.health <= 8) {
         const portions = dogMealCount(await action('get_inventory'));
         assert.ok(portions > 0, 'Mushroom needs food before continuing the expedition route');
-        assert.ok(await feedAdoptedDog(action, travel.uuid, feet(player), 24), 'Could not feed Mushroom on the route');
+        // A feed can fail mid-fight (aMYSoW: zombies in a snowstorm): deal with the mobs, then try again at the
+        // next care check, as a player would. Only a dog that keeps refusing food stops the route.
+        if (await feedAdoptedDog(action, travel.uuid, feet(player), 24).catch(() => false)) travel.feedFailures = 0;
+        else {
+          travel.feedFailures = (travel.feedFailures ?? 0) + 1;
+          travel.nextCareCheck = player.gameTime + 40;
+          await retreatFromNearbyMob(action, await action('observe'), travel.visited, travel.rejected).catch(() => false);
+          // A hurt dog that keeps dodging the food (cAAFtZ: 2.7 HP, zigzagging away from zombies in a night jungle)
+          // is not a reason to give up the expedition. Go to him, then try again; only the run clock stops us.
+          if (travel.feedFailures >= 3) {
+            travel.feedFailures = 0;
+            const together = await regroupExpeditionCompanion(action, travel.uuid, travel.lastDog).catch(() => undefined);
+            if (together?.pos) travel.lastDog = together.pos;
+          }
+        }
         continue;
       }
     }
@@ -181,9 +286,28 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     if (progress < closest - 1) {
       closest = progress;
       stalled = 0;
+      sinceCloser = 0;
       repeatedEdges.clear();
+    } else if (!travel.returning && ++sinceCloser >= 40) {
+      // Outbound, 40 steps without getting a block closer is circling a lake shore (zE3MYm paced a 20-block patch for
+      // 3 minutes). Walking is not working, so first cut straight through toward the target once, as a player with a
+      // pickaxe would (zcqEl0 circled one jungle patch for 11 minutes, re-throwing from the same spot); still no closer,
+      // stop and let the callers throw another Eye from here.
+      if (!cutThrough) {
+        cutThrough = true;
+        const y = player.position.y;
+        const toward = async () => {
+          const at = (await action('observe'))?.position;
+          return at && { pos: [target.x, y, target.z], distance: Math.hypot(target.x - at.x, target.z - at.z) };
+        };
+        await tunnelTowardCompanion(action, toward, 32).catch(() => null);
+        sinceCloser = 20;
+        continue;
+      }
+      break;
     }
-    if (travel.returning) {
+    // Outbound or home: walking the same footholds twice is a loop, not progress.
+    {
       const here = feet(player);
       if (previousFooting && String(previousFooting) !== String(here)) {
         const edge = dryStepKey(previousFooting, here);
@@ -193,7 +317,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
           // Successful input does not make this a useful route if it repeatedly returns to the same shelf.
           travel.rejected.add(edge);
           campApproach = undefined;
-          await travel.report?.('The same footholds are repeating. Look for another dry route with Mushroom.');
+          await travel.report?.('The same footholds are repeating. Look for another route with Mushroom.');
         }
       }
       previousFooting = here;
@@ -631,9 +755,59 @@ export async function restockQuarryWood(action, craft, { bed, dog, timberSite, t
   return gathered;
 }
 
-export async function navigateToStronghold(action, uuid, report = async () => {}) {
+// Every bearing and fix goes to the controller log so a failed route can be judged from the trace (9YZ4lX circled a
+// dark forest for 13 minutes and nothing said where it thought the stronghold was).
+const logRoute = async (kind, value) => console.log(JSON.stringify({ at: new Date().toISOString(), action: 'eye_route', kind,
+  value: value?.bearing ? { origin: value.origin, bearing: value.bearing } : value }));
+
+class MushroomFoundStronghold extends Error {
+  constructor(pos) {
+    super('Mushroom found the stronghold');
+    this.pos = pos;
+  }
+}
+class StrongholdBelow extends MushroomFoundStronghold {}
+
+// On the way to the stronghold a player follows the dog's nose only to the stronghold (SSN1BQ: he caught the scent of
+// trial chambers, the player followed him from y 80 down to y -30, threw the second Eye underground and could never
+// get closer). Other finds are for another day.
+export function navigateToStronghold(...args) {
+  return withScentTargets(['structure.mushroom_yorkie.stronghold', 'structure.mushroom_yorkie.stronghold_portal_room'],
+    () => navigateToStrongholdNow(...args));
+}
+
+async function navigateToStrongholdNow(action, uuid, report = logRoute, { strongholdFound } = {}) {
+  const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, strongholdFound };
+  try {
+    return await followEyeBearings(action, uuid, report, travel);
+  } catch (error) {
+    if (!(error instanceof MushroomFoundStronghold)) throw error;
+    const nose = { x: error.pos[0], y: error.pos[1], z: error.pos[2] };
+    await report('dog_find', nose);
+    // His nose says "near here"; two crossed Eyes say exactly where. With a close fix in hand, a player goes to the
+    // fix (Linux canary seed 14725 on f871f01a and 340dc89a: fix at (-1520,-880), he stopped 14 blocks off at
+    // (-1534,-879), the player ended there and missed the 12-block goal every pass before had met at the fix).
+    const fix = !(error instanceof StrongholdBelow) && travel.fix;
+    const spot = fix && horizontalDistance(nose, fix) <= 32 ? { x: fix.x, y: nose.y, z: fix.z } : nose;
+    const walk = { ...travel, strongholdFound: undefined };
+    // His spot can be in a river (Linux canary seed 14725: he stood in water at y 62.5, the player waded around it for
+    // 60 steps, then regrouped with him 13 blocks off and ended outside the stronghold). Standing on the bank beside
+    // the spot is enough, and after regrouping a player walks back to it.
+    const near = pos => horizontalDistance(pos, spot) <= 6;
+    await travelToward(action, spot, near, 60, walk);
+    await withCompanion(action, OVERWORLD, uuid);
+    const here = (await action('observe'))?.position;
+    if (here && !near(here)) await travelToward(action, spot, near, 30, walk);
+    // A player checks the dog's nose with one Eye before digging: if it dives straight down, this is the place
+    // (Linux canary seed 14725: found after one throw, ended 3 blocks from his spot, and still failed the goal,
+    // which wants a second Eye thrown).
+    await watchOneThrownEye(action).catch(() => null);
+    return spot;
+  }
+}
+
+async function followEyeBearings(action, uuid, report, travel) {
   const player = await withCompanion(action, OVERWORLD, uuid);
-  const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0 };
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
   for (let sight = 0; sight < 4; sight++) {
     await report('bearing', first);
@@ -662,11 +836,29 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
         along = await travelToward(action, behind, pos => horizontalDistance(pos, first.origin) >= 10, 40, travel)
           ?? (await action('observe'))?.position;
       }
-      assert.ok(along && horizontalDistance(along, first.origin) >= 8,
-        'Could not form a dry baseline for a second Eye of Ender bearing');
-      await withCompanion(action, OVERWORLD, uuid);
-      first = { origin: along, bearing: await watchThrownEye(action) };
-      continue;
+      // Boxed in by stone (z5bLML): can't walk there, so dig there, as a player would.
+      if (!along || horizontalDistance(along, first.origin) < 8) {
+        const here = (await action('observe'))?.position;
+        if (here) {
+          const goal = [first.origin.x + first.bearing.x * 16, here.y, first.origin.z + first.bearing.z * 16];
+          const toward = async () => {
+            const at = (await action('observe'))?.position;
+            return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
+          };
+          await tunnelTowardCompanion(action, toward, 40).catch(() => null);
+          along = (await action('observe'))?.position ?? along;
+        }
+      }
+      // Stuck this time (PEi1mD: a riverbank cliff, every way a drop): keep the bearing and try the next,
+      // wider baseline instead of quitting on the first sight.
+      if (!along || horizontalDistance(along, first.origin) < 8) {
+        assert.ok(sight < 3, 'Could not form a dry baseline for a second Eye of Ender bearing');
+        continue;
+      }
+      // A throw from further along the bearing is still a second sight line: cross it with the first, as a player
+      // would (q8WLGx: throws from z 217 and z 258 crossed near the stronghold at z ~275, but each new throw replaced
+      // the last, the player walked 60 blocks past it, turned back, and ran out the clock 14 minutes later).
+      origin = along;
     }
     await withCompanion(action, OVERWORLD, uuid);
     const second = { origin, bearing: await watchThrownEye(action) };
@@ -676,8 +868,15 @@ export async function navigateToStronghold(action, uuid, report = async () => {}
     if (distance < 3_000) {
       await report('fix', estimate);
       const coarse = distance >= 180;
-      const reached = await travelToward(action, estimate, pos => horizontalDistance(pos, estimate) <= (coarse ? 40 : 6),
-        Math.min(700, 80 + Math.ceil(distance * 0.7)), travel);
+      if (!coarse) travel.fix = estimate;
+      const arrived = pos => horizontalDistance(pos, estimate) <= (coarse ? 40 : 6);
+      const budget = Math.min(700, 80 + Math.ceil(distance * 0.7));
+      let reached = await travelToward(action, estimate, arrived, budget, travel);
+      // Close to a good fix but not on it yet, a player keeps walking to it instead of striding 64+ blocks past
+      // (IaONJQ: the first two Eyes fixed the stronghold in 6 s; hills stopped the walk 15 blocks short, the route
+      // advanced along the bearing to 100 blocks east, and it took 12 minutes to come back).
+      const short = !reached && !coarse ? (await action('observe'))?.position : undefined;
+      if (short && horizontalDistance(short, estimate) <= 40) reached = await travelToward(action, estimate, arrived, budget, travel);
       if (reached) {
         await withCompanion(action, OVERWORLD, uuid);
         if (!coarse) return estimate;

@@ -64,3 +64,13 @@ test('continuous heartbeats cannot extend the raw wheel time limit', async t => 
   assert.equal(rows.at(-1).reason, 'time_limit');
   assert.equal(await yieldIfAsked(), false);
 });
+
+test('the controller lets the watcher finish a held bite before it acts (5gnMeW)', async () => {
+  const { letHeldUseFinish } = await import('./expedition-wheel.mjs');
+  // 5gnMeW handback: useTicksLeft 19 with cooked beef in hand, counting down one tick per poll here.
+  let left = 19;
+  const observe = async () => ({ mainHand: { id: 'minecraft:cooked_beef' }, agent: { useTicksLeft: Math.max(0, left--) } });
+  assert.equal(await letHeldUseFinish(observe, { wait: async () => {} }), 19);
+  assert.equal(await letHeldUseFinish(async () => ({ agent: { useTicksLeft: 0 } }), { wait: async () => {} }), 0);
+  assert.equal(await letHeldUseFinish(async () => ({ agent: { useTicksLeft: 32 } }), { wait: async () => {}, maxPolls: 3 }), 3);
+});

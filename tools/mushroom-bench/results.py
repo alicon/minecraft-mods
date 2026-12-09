@@ -23,6 +23,7 @@ TRANSPORT = re.compile(
     re.IGNORECASE,
 )
 NATIVE_DEADLINES = (
+    'The prepared rung exceeded its native tick budget',
     'The Survival controller did not finish the selected stage within its window',
     'The controller did not complete and cross the native End portal',
     'The controller did not clear the generated End crystals',

@@ -1,6 +1,5 @@
 'use strict';
 
-const { PlaytestHarness, booleanOption } = require('./harness');
 const scenarios = require('./scenarios');
 
 function parseArgs(argv) {
@@ -60,6 +59,16 @@ async function main() {
     throw new Error(`Unknown scenario: ${scenarioName}`);
   }
 
+  if (scenario.runStandalone) {
+    await scenario.runStandalone({
+      bdsPort: option(args, 'bdsPort', 'BEDROCK_BDS_PORT', ''),
+      testRealmId: option(args, 'testRealmId', 'BEDROCK_TEST_REALM_ID', ''),
+      artifactsDir: option(args, 'artifactsDir', 'ARTIFACTS_DIR', 'artifacts')
+    });
+    return;
+  }
+
+  const { PlaytestHarness, booleanOption } = require('./harness');
   const harness = new PlaytestHarness({
     host: option(args, 'host', 'HOST', 'localhost'),
     port: Number(option(args, 'port', 'PORT', '25565')),

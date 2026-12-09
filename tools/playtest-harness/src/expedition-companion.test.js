@@ -286,7 +286,7 @@ test('defense intercepts the zombie pursuing a three-health Mushroom before the 
   assert.deepEqual(hits, [zombie.id]);
   assert.equal(await defendCompanion(async name => {
     assert.equal(name, 'get_entities');
-    return { entities: [{ ...original, health: 12 }, zombie] };
+    return { entities: [{ ...original, health: 12 }, { ...zombie, pos: [-78.3, 80, 172.68] }] };
   }, owner, original.uuid), false);
 });
 
@@ -298,7 +298,7 @@ test('a zombie within striking distance of healthy Mushroom interrupts the quarr
     pos: [2.52, 71.84, 88.60], distance: 8.34 };
   const cases = [
     { threat: nearbyZombie, interrupts: true },
-    { threat: { ...nearbyZombie, pos: [1.14, 69.97, 86.22] }, interrupts: false },
+    { threat: { ...nearbyZombie, pos: [1.14, 67.97, 86.22] }, interrupts: false },
     { threat: { ...nearbyZombie, type: 'minecraft:spider' }, interrupts: false },
   ];
   for (const { threat, interrupts } of cases) {
@@ -676,4 +676,20 @@ test('a cornered player without an ongoing evade can knock back a creeper in mel
   };
   assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
   assert.deepEqual(calls, [['look', creeper.id], ['attack_entity', creeper.id]]);
+});
+
+test('holding a block never pushes the pickaxe off the hotbar', async () => {
+  const { hold } = await import('./expedition-home.mjs');
+  const slots = [{ slot: 0, id: 'minecraft:ender_eye' }, { slot: 1, id: 'minecraft:iron_pickaxe' },
+    { slot: 10, id: 'minecraft:cobblestone', count: 2 }];
+  const swaps = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 1, slots };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 10, slot: 10 }] };
+    if (name === 'click_slot') { swaps.push(args.hotbar); return {}; }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cobblestone' } };
+    throw new Error(name);
+  };
+  assert.equal(await hold(action, 'minecraft:cobblestone'), true);
+  assert.deepEqual(swaps, [2]);
 });

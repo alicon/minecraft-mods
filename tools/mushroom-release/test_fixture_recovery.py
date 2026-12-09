@@ -1,0 +1,131 @@
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import fixture_runner
+import java_autopilot
+import release
+
+
+class FixtureRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.mkdtemp()
+        self.home = Path(self.scratch)
+        self.work = self.home / 'comparison'
+        self.stage = {'id': 'find-exposed-iron', 'stage': 'prepared-iron-vein', 'before_bed': True}
+        self.pool = self.work / 'fixtures' / self.stage['id']
+        (self.home / 'dads-beast').mkdir()
+        self.addCleanup(self.clean)
+        disk = patch.object(java_autopilot, 'mac_trial_disk_has_room', return_value=True)
+        disk.start()
+        self.addCleanup(disk.stop)
+
+    def clean(self):
+        for entry in self.home.rglob('*'):
+            if entry.is_dir():
+                entry.chmod(0o700)
+        shutil.rmtree(self.home)
+
+    def manifest(self, name, seed, *, reopened=True):
+        start = self.pool / 'batch-0000' / 'generated' / self.stage['id'] / name
+        region = start / 'world' / 'region'
+        region.mkdir(parents=True)
+        (region / 'r.0.0.mca').write_bytes(b'fixture chunks')
+        (start / 'world' / 'level.dat').write_text(str(seed))
+        manifest = {'origin': 'assisted', 'seed': str(seed), 'campaign': {'stage': self.stage['stage']}}
+        (start / 'restore.json').write_text(json.dumps(manifest))
+        if reopened:
+            (start / 'restored-checkpoint.json').write_text(json.dumps({'campaign': manifest['campaign']}))
+        return start
+
+    def fresh(self, count):
+        return java_autopilot.fresh_cases(self.stage, self.work, self.home, 'abc', count)
+
+    def test_retry_collects_only_verified_planned_seeds_before_another_launch(self):
+        ledger = self.pool / 'builder-seeds.json'
+        release.save(ledger, [[1, 2, 3, 4]])
+        self.manifest('seed-1', 1, reopened=False)
+        self.manifest('seed-2', 2)
+        self.manifest('seed-3', 33)  # Manifest belongs to a different seed.
+        self.manifest('.fixture-pending', 4)
+        self.manifest('seed-5', 5)
+        self.manifest('seed-4', 4)
+        with patch.object(java_autopilot, 'snapshot', side_effect=AssertionError('allocated another batch')):
+            cases = self.fresh(4)
+            self.assertEqual({case[1] for case in cases}, {2, 4})
+            self.assertEqual(self.fresh(2), cases)
+        raw = self.pool / 'batch-0000/generated' / self.stage['id']
+        self.assertTrue((raw / 'seed-1/restore.json').is_file())
+        self.assertFalse((raw / 'seed-2').exists())
+        self.assertEqual(release.load(ledger), [[1, 2, 3, 4]])
+        self.assertEqual(list(self.pool.glob('batch-*')), [self.pool / 'batch-0000'])
+
+    def test_timeout_drains_detached_writer_before_cleanup_and_keeps_three_starts(self):
+        child = """
+import os, signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(sys.argv[1]).write_text(str(os.getpid()))
+deadline = time.monotonic() + 12
+while time.monotonic() < deadline:
+    Path('region').touch()
+    time.sleep(0.01)
+"""
+        pid_file = self.home / 'writer.pid'
+        sources = []
+
+        def unpack(_archive, _digest, source, _builder):
+            sources.append(source)
+            for seed in range(1, 5):
+                self.manifest(f'seed-{seed}', seed, reopened=seed != 2)
+            script = source / 'gradlew'
+            script.write_text(f'#!{sys.executable}\n'
+                              'import subprocess, sys, time\n'
+                              'assert "--no-daemon" in sys.argv\n'
+                              f'subprocess.Popen([sys.executable, "-c", {child!r}, {str(pid_file)!r}], '
+                              'start_new_session=True)\n'
+                              'time.sleep(12)\n')
+            script.chmod(0o700)
+
+        with patch.object(java_autopilot, 'snapshot', return_value=('archive', 'digest')) as snapshot, \
+                patch.object(java_autopilot, 'unpack', side_effect=unpack), \
+                patch.object(java_autopilot, 'randbelow', side_effect=range(1, 5)), \
+                patch.object(fixture_runner, 'BUILD_SECONDS', 1), patch.object(fixture_runner, 'DRAIN_SECONDS', 0.5):
+            cases = self.fresh(4)
+            self.assertEqual([case[1] for case in cases], [1, 3, 4])
+            self.assertFalse(sources[0].exists())
+            self.assertFalse(fixture_runner.live_groups({int(pid_file.read_text())}))
+            self.assertIn('timed out', (self.pool / 'batch-0000/native.log').read_text())
+            self.assertEqual(java_autopilot.fresh_cases(self.stage, self.work, self.home, 'abc', 4, paired=set()), cases)
+            snapshot.assert_called_once()
+
+    def test_nonzero_builder_with_no_verified_world_records_the_failure(self):
+        def unpack(_archive, _digest, source, _builder):
+            script = source / 'gradlew'
+            script.write_text('#!/bin/sh\nexit 42\n')
+            script.chmod(0o700)
+            self.manifest('seed-1', 1, reopened=False)
+
+        with patch.object(java_autopilot, 'snapshot', return_value=('archive', 'digest')), \
+                patch.object(java_autopilot, 'unpack', side_effect=unpack), \
+                patch.object(java_autopilot, 'randbelow', return_value=1):
+            with self.assertRaisesRegex(RuntimeError, 'exit 42'):
+                self.fresh(1)
+        self.assertEqual(list(self.pool.glob('seed-*')), [])
+
+    def test_two_release_lanes_share_one_failed_batch_per_tick(self):
+        queue = self.home / 'releases'
+        for lane in ('mac-java', 'linux-java'):
+            release.save(queue / lane / 'release.json', {'id': lane, 'target': lane, 'status': 'live',
+                         'submitted_at': 'now', 'based_on': 'abc', 'revision': 'def'})
+            release.save(queue / lane / 'qualification.json', {'stages': [self.stage['id']]})
+        with patch.object(java_autopilot, 'compare', side_effect=RuntimeError('No fresh starts')) as compare:
+            java_autopilot.reconcile(self.home, 'compare')
+            compare.assert_called_once()
+        for lane in ('mac-java', 'linux-java'):
+            self.assertEqual(release.load(queue / lane / 'comparison-error.json')['error'], 'No fresh starts')
+            self.assertFalse((queue / lane / 'post-release.json').exists())

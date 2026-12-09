@@ -28,7 +28,9 @@ function shouldIntercept(entity, dog, engaging = false) {
   if (!ZOMBIE.test(entity.type)) return false;
   // Start sooner if a pursuing zombie can finish the dog in one or two hits.
   if (dog.health <= 6) return gap <= 6.5 && heightGap <= 2;
-  return dog.distance <= 12 && gap <= 3 && heightGap <= 1.25;
+  // A player draws a sword on a zombie heading for their dog well before it bites, uphill or not (d07bRq: a zombie
+  // climbed a hillside after a full-health Mushroom, never came within 1.25 height, and five bites killed him).
+  return dog.distance <= 12 && gap <= 6 && heightGap <= 3;
 }
 
 export async function defendCompanion(action, player, dogUuid, record = () => {}) {
@@ -40,7 +42,10 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   // The bridge's hostile flag includes unprovoked zombified piglins.
   const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
   let threats = snapshot.entities.filter(threatensDog);
-  const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper'
+  // A creeper more than 3 blocks below both of us is on a lower floor and cannot reach (futlU8 froze 8 minutes on a
+  // ravine ledge over two creepers 6 blocks down).
+  const below = entity => entity.pos[1] < Math.min(player.position?.y ?? Infinity, dog.pos[1]) - 3;
+  const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper' && !below(entity)
     && (entity.distance <= CREEPER_DANGER || distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
     .sort((a, b) => a.distance - b.distance);
   for (const creeper of nearbyCreepers) {
@@ -53,13 +58,19 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   if (!attacker) return false;
   // The owner's shield or retreat can keep the route to Mushroom open. Let it
   // finish if a closer archer can punish a chase and the dog can still move away.
-  if (player.health <= 8 && !dog.recentlyHurt && distance(attacker.pos, dog.pos) > 3
+  // Arrows take a player from 12 to dead in seconds (Eba6Rz: 12.8 to dead in 30 s guarding Mushroom in a cave), so the
+  // owner's own retreat wins from 12 health down, not only from 8.
+  if (player.health <= 12 && !dog.recentlyHurt && distance(attacker.pos, dog.pos) > 3
       && threats.some(threat => ARCHER.test(threat.type) && threat.distance <= 12
         && threat.distance < attacker.distance)) return false;
 
   await action('stop', { closeScreen: Boolean(player.screen) });
   if (player.health < 7) {
-    if (dog.distance <= 4) await retreat(action, player, attacker);
+    // A badly hurt owner backs away from whatever is closest to them, wherever the dog is. Standing still beside a
+    // zombie because Mushroom was 5+ blocks off killed haSXk7 at 1.3 health.
+    const closest = threats.filter(threat => threat.type !== 'minecraft:creeper')
+      .sort((a, b) => a.distance - b.distance)[0] ?? attacker;
+    await retreat(action, player, closest, true);
     return true;
   }
 

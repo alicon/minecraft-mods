@@ -97,6 +97,14 @@ final class ExpeditionBenchmarkSetup {
 		level.setBlockAndUpdate(center.south(4).east(), Blocks.CRAFTING_TABLE.defaultBlockState());
 	}
 
+	// Saved fixtures keep the kit they were made with. The stronghold fixtures predate #679, so a reopened stronghold
+	// start still carried no pickaxe (fVW0Oq, after #679 went live). Add what the current kit has and the save lacks.
+	static void topUp(net.minecraft.world.entity.player.Player owner, ExpeditionBenchmarkStart start) {
+		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND && owner.getInventory().countItem(Items.IRON_PICKAXE) == 0) {
+			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+		}
+	}
+
 	static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
@@ -104,6 +112,9 @@ final class ExpeditionBenchmarkSetup {
 			inventory.add(new ItemStack(Items.ENDER_EYE, 12));
 			inventory.add(new ItemStack(Items.COOKED_MUTTON, 8));
 			inventory.add(new ItemStack(Items.IRON_SWORD));
+			inventory.add(new ItemStack(Items.TORCH, 16)); // #584: a player bound for a stronghold brings light.
+			// ...and a pickaxe: zSG5Or had none, punched stone and coal ore by hand at a block per 40 s, and ran out the clock.
+			inventory.add(new ItemStack(Items.IRON_PICKAXE));
 			return;
 		}
 		if (start.endPortalRung()) {

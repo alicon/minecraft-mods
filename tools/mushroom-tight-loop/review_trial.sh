@@ -1,0 +1,21 @@
+#!/bin/zsh
+# review_trial.sh <trial dir>: one line of trace stats plus a 12-frame contact sheet, so every finished trial gets looked at.
+d="$1"; here="${0:A:h}"; out="${TIGHT_LOOP_HOME:-$HOME/Library/Application Support/MushroomQA}/tight-loop/sheets"; mkdir -p "$out"
+id="${d##*.}"
+stats=$(python3 -I "$here/sweep.py" "$d" 2>/dev/null)
+err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
+frames=()
+if [[ ! -L "$d/progress-screenshots" ]]; then
+  frames=("$d"/progress-screenshots/95-deep-*.png(N.))
+fi
+# The native client can finish between recorder frames.
+if [[ ! -L "$d/screenshots" ]]; then
+  native=("$d"/screenshots/[0-9]*_expedition-survival-*.png(N.))
+  (( ${#native} )) && frames+=("${native[-1]}")
+fi
+n=${#frames}; sheet=""
+if (( n > 0 )); then
+  picks=(); for k in {0..11}; do i=$(( 1 + k * (n - 1) / 11 )); picks+=("${frames[$i]}"); done
+  sheet="$out/$id.png"; "$here/contact_sheet" "$sheet" 4 420 "${(@u)picks}" >/dev/null 2>&1 || sheet=""
+fi
+echo "REVIEW $stats | ${err:-no error} | sheet: ${sheet:-none}"

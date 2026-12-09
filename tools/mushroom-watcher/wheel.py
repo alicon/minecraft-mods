@@ -67,6 +67,28 @@ def tail(path, count):
     return rows[-count:]
 
 
+def route_knowledge(actions):
+    """What the Eye of Ender route already worked out, so the driver doesn't throw it away.
+
+    FjKmeV: two Eyes crossed at (-1148, 884) to the west; the watcher took the wheel without being told, threw eight
+    more Eyes and drove 300 blocks east until the run ran out of Eyes.
+    """
+    rows = [row for row in tail(actions, 20000) if row.get('action') == 'eye_route']
+    fix = next((row['value'] for row in reversed(rows) if row.get('kind') == 'fix'
+                and isinstance(row.get('value'), dict) and 'x' in row['value']), None)
+    if fix:
+        return (f"The Eyes thrown so far cross near x={fix['x']:.0f}, z={fix['z']:.0f}: the stronghold is there. "
+                'Go toward that point with go_to; only throw another Eye once you are within about 40 blocks of it.')
+    bearing = next((row['value'] for row in reversed(rows) if row.get('kind') == 'bearing'
+                    and isinstance(row.get('value'), dict) and row['value'].get('bearing')), None)
+    if bearing:
+        origin, heading = bearing['origin'], bearing['bearing']
+        target = (origin['x'] + heading['x'] * 150, origin['z'] + heading['z'] * 150)
+        return (f"The last Eye flew from x={origin['x']:.0f}, z={origin['z']:.0f} toward x={target[0]:.0f}, "
+                f"z={target[1]:.0f} (150 blocks along its bearing). Head that way.")
+    return ''
+
+
 def write_json(path, value):
     temporary = path.with_name('.' + path.name + '.tmp')
     temporary.write_text(json.dumps(value))
@@ -243,6 +265,51 @@ FAST_WINDOW = 3
 STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, fights back; below it, runs
 
 
+EYE_SPACING = 24
+# Per game, across wheel sessions: each takeover used to get one free throw (SyedXt: 6 Eyes).
+LAST_EYE_THROW = {}
+
+
+def eye_throw_refusal(name, held, here, last_throw):
+    """Eyes of Ender are the run's win condition: one throw, then travel well along it before the next."""
+    if name not in ('use_item', 'throw') or not isinstance(held, dict) or held.get('id') != 'minecraft:ender_eye':
+        return None
+    if last_throw is None or here is None:
+        return None
+    moved = ((here[0] - last_throw[0]) ** 2 + (here[2] - last_throw[2]) ** 2) ** 0.5
+    if moved >= EYE_SPACING:
+        return None
+    return (f'Refused: you threw an Eye of Ender only {moved:.0f} blocks from here. Follow its bearing with go_to at '
+            f'least {EYE_SPACING} blocks before throwing another, or hand_back and let the autopilot track Eyes.')
+
+
+SOFT = ('air', 'water', 'lava', 'fire', 'vine', 'grass', 'snow', 'torch', 'flower', 'fern')
+
+
+def drop_refusal(args, here, yaw, cells):
+    """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
+    if not isinstance(args, dict) or here is None or yaw is None or cells is None:
+        return None
+    ahead = (1 if args.get('forward') else 0) - (1 if args.get('back') else 0)
+    aside = (1 if args.get('right') else 0) - (1 if args.get('left') else 0)
+    if not ahead and not aside:
+        return None
+    turn = math.radians(yaw)
+    dx = -math.sin(turn) * ahead - math.cos(turn) * aside
+    dz = math.cos(turn) * ahead - math.sin(turn) * aside
+    norm = math.hypot(dx, dz)
+    blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
+    feet = math.floor(here[1] + 0.01)
+    for reach in (1, 2):
+        x, z = math.floor(here[0] + dx / norm * reach), math.floor(here[2] + dz / norm * reach)
+        column = [blocks.get((x, feet - depth, z), 'minecraft:air') for depth in range(0, 7)]
+        if any('lava' in b for b in column):
+            return 'Refused: lava is right there in that direction. Step another way, or hand_back.'
+        if not any(not any(soft in b for soft in SOFT) for b in column[1:4]):
+            return 'Refused: that step drops three or more blocks. Step another way, or hand_back.'
+    return None
+
+
 def where(observation):
     """The player's position in a bridge observation, or None."""
     if not isinstance(observation, dict):
@@ -292,6 +359,32 @@ def amygdala(player, history, now_s):
     return 'flight', {'name': 'move', 'arguments': {'back': True, 'jump': True, 'ticks': 20}}
 
 
+BREATH = 'minecraft:area_effect_cloud'
+
+
+def breath_escape(player, clouds):
+    """Step out of a lingering cloud (dragon's breath, splash potions): any player walks out of the purple at once.
+    Returns move arguments heading straight away from the nearest cloud the player stands in, else None."""
+    here = where(player)
+    if not here:
+        return None
+    inside = []
+    for cloud in clouds:
+        pos, radius = cloud.get('pos'), cloud.get('radius')
+        if not (isinstance(pos, list) and len(pos) == 3 and isinstance(radius, (int, float))):
+            continue
+        dx, dz = here[0] - pos[0], here[2] - pos[2]
+        reach = math.hypot(dx, dz)
+        if reach <= radius + 1 and -1 <= here[1] - pos[1] <= 3:
+            inside.append((reach, dx, dz))
+    if not inside:
+        return None
+    _, dx, dz = min(inside)
+    if abs(dx) + abs(dz) < 0.1:
+        dx = 1.0  # dead centre: any way out is shorter than staying
+    return {'forward': True, 'sprint': True, 'ticks': 20, 'yaw': math.degrees(math.atan2(-dx, dz))}
+
+
 def bridge_reflexes(bridge):
     try:
         result = bridge.call('tools/call', {'name': 'set_reflexes', 'arguments': {}}, timeout=5)
@@ -311,8 +404,6 @@ def brainstem(report, finished, actions):
     settings = bridge_reflexes(bridge)
     native_hazards = settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
     native_pressure = settings.get('nativeAmygdalaReflex') is True
-    if native_hazards and native_pressure:
-        return
     history, blocked = [], 0
     while not finished.wait(0.5):
         try:
@@ -320,6 +411,15 @@ def brainstem(report, finished, actions):
             player = reply.get('structuredContent') or {}
             if player.get('dead'):
                 continue  # no reflexes after death
+            found = bridge.call('tools/call', {'name': 'get_entities', 'arguments': {
+                'type': BREATH, 'radius': 12, 'max': 8}}, timeout=5)
+            step = breath_escape(player, (found.get('structuredContent') or {}).get('entities') or [])
+            if step:
+                result = bridge.call('tools/call', {'name': 'move', 'arguments': step}, timeout=8)
+                append(actions, {'at': now(), 'action': 'move', 'args': step, 'by': 'brainstem',
+                                 'reason': 'standing in a lingering cloud: walk out of it',
+                                 'ok': not result.get('isError')})
+                continue
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
@@ -396,6 +496,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
             system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
+        known = route_knowledge(actions)
+        if known:
+            system += '\n\n' + known
         messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
@@ -439,7 +542,29 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             else:
                                 kept.append({**step, 'tool': tool})
                         args = {**args, 'steps': kept}
+                    steps = args.get('steps') if name == 'batch' and isinstance(args.get('steps'), list) else None
+                    throws = [name] if steps is None else [step.get('tool') for step in steps]
+                    refusal = None
+                    moves = [args] if name == 'move' else [step.get('args') for step in steps or [] if step.get('tool') == 'move']
+                    if moves:
+                        seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
+                        here = where(seen)
+                        if here:
+                            spot = [math.floor(here[0]), math.floor(here[1]) - 3, math.floor(here[2])]
+                            area = (bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
+                                'center': spot, 'size': [5, 7, 5], 'format': 'json'}}) or {}).get('structuredContent') or {}
+                            yaw = seen.get('yaw') if isinstance(seen, dict) else None
+                            for move in moves:
+                                refusal = refusal or drop_refusal(move, here, yaw, area.get('cells'))
+                    if any(tool in ('use_item', 'throw') for tool in throws):
+                        seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
+                        held = seen.get('mainHand') if isinstance(seen, dict) else None
+                        refusal = refusal or eye_throw_refusal('use_item', held, where(seen), LAST_EYE_THROW.get(str(report)))
+                        if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
+                            LAST_EYE_THROW[str(report)] = where(seen)
                     try:
+                        if refusal:
+                            raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')

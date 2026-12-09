@@ -30,6 +30,14 @@ class CortisolTest(unittest.TestCase):
         self.assertLess(level, 0.3, why)
         self.assertEqual(mode, 'settled')
 
+    def test_only_failed_player_inputs_raise_failure_stress(self):
+        for action in ['observe', 'get_inventory', 'go_to']:
+            with self.subTest(action=action):
+                rows = [{'at': at(second), 'action': action, 'ok': False,
+                         'observation': {'error': 'game-thread call failed'}} for second in range(5)]
+                _, reasons, _ = cortisol.level(rows, self.now(5))
+                self.assertEqual('5 failed actions' in reasons, action == 'go_to')
+
     def test_getting_nowhere_calls_the_slow_brain_when_safe(self):
         rows = [observe(second) for second in range(0, 180, 3)]  # three minutes standing around
         level, why, mode = cortisol.level(rows, self.now(180))

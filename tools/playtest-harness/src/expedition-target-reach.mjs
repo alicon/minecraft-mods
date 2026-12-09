@@ -1,4 +1,5 @@
 import { hold } from './expedition-home.mjs';
+import { bowAim } from './expedition-ballistics.mjs';
 
 const PROJECTILE_DRAW = new Map([
   ['minecraft:bow', 24],
@@ -19,8 +20,16 @@ export function feltTarget(result) {
     : undefined;
 }
 
+// A bridge without the reach tool cannot veto an action (QhUtzo: the pinned bridge answered every can_reach with
+// "unknown tool", so 16 crystal shots were never fired and the player stood under the dragon until it died). A player
+// with no way to predict the line still takes the shot and judges by what happens.
+export async function askReach(action, args) {
+  const reach = await action('can_reach', args);
+  return /unknown tool/.test(reach?.error ?? '') ? { ok: true, status: 'unchecked' } : reach;
+}
+
 export async function findClearTarget(action, args, { allowStep = true, allowPillar = true, accept } = {}) {
-  let reach = await action('can_reach', { ...args, suggest: allowStep });
+  let reach = await askReach(action, { ...args, suggest: allowStep });
   if (!needsClearance(reach) || !reach.reposition || !allowStep) return reach;
   const { reposition, pillar } = reach;
   const pose = await action('observe');
@@ -47,7 +56,7 @@ export async function findClearTarget(action, args, { allowStep = true, allowPil
     const moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
     if (!moved?.arrived) return reach;
   }
-  reach = await action('can_reach', args);
+  reach = await askReach(action, args);
   return reach;
 }
 
@@ -64,9 +73,18 @@ export async function fireAtTarget(action, target, item, options = {}) {
   const shot = { ...target, highArc: options.highArc };
   const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
   if (!reach?.ok) return reach;
-  if (reach.aim) await action('look', reach.aim);
-  const result = await action('use_item', { ...shot, ticks });
+  let aim = reach.aim;
+  if (reach.status === 'unchecked' && item === 'minecraft:bow' && Number.isFinite(target.x)) {
+    // Unchecked: aim with our own arrow ballistics, as the harness did before the bridge could.
+    const player = await action('observe');
+    aim = player?.position && bowAim(player, [target.x, target.y, target.z], options.highArc ? 'high' : 'low');
+    if (!aim) return null;
+  }
+  if (aim) await action('look', aim);
+  // An older bridge's use_item knows no target, so the unchecked shot goes where we look.
+  const release = reach.status === 'unchecked' ? { ticks } : { ...shot, ticks };
+  const result = await action('use_item', release);
   if (result?.status !== 'uncharged') return result;
   if (!(await action('use_item', { ticks: 30 }))?.completed) return result;
-  return action('use_item', { ...shot, ticks });
+  return action('use_item', release);
 }

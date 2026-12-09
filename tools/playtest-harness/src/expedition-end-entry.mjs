@@ -1,13 +1,15 @@
 import { withScentTargets } from './expedition-scent-follow.mjs';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, lootRouteChest, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
-  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, walkNeedsStair,
+  regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, tunnelTowardCompanion, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
 import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
+import { watchThrownEye } from './expedition-eye-route.mjs';
 import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
 
 const FRAME = 'minecraft:end_portal_frame';
@@ -294,8 +296,15 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
+  let insideThrows = 0;
+  let sameTile = 0;
+  let sinceBest = 0;
+  let lastTile;
   const visited = [];
   const rejectedWalls = new Set();
+  const retriedTiles = new Set();
+  const dugFrom = new Map();
+  const droppedFrom = new Set();
   const opened = new Map();
   const checkedChests = new Set();
   let previousRoom;
@@ -309,6 +318,8 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let nextCare = 0;
   let creditedScent = action.scentProgress?.() ?? 0;
   let closest = Infinity;
+  let lastGap = Infinity;
+  let lastDogDistance = Infinity;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -320,10 +331,23 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     if (player.gameTime >= nextCare) {
       nextCare = player.gameTime + 240;
-      const dogs = await action('get_entities', { type: DOG, radius: 24 });
+      const dogs = await action('get_entities', { type: DOG, radius: 48 });
       const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      if (!dog || dog.distance > 16) {
-        lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
+      // Within 12 blocks of the portal stance a player finishes the last steps and lets the dog catch up, instead of
+      // walking 20 blocks back for him (3S3NLc got to 7.5 blocks, turned back for Mushroom at 25, and never returned).
+      // A healthy dog that is closing in is following: a player waits for him instead of walking back (4MA8Wd
+      // yo-yoed between the portal stairs and Mushroom 18 blocks down the corridor for three minutes).
+      const closing = dog && dog.health > 8 && dog.distance < lastDogDistance - 2;
+      lastDogDistance = dog?.distance ?? Infinity;
+      if (!dog || (!closing && dog.distance > (lastGap <= 12 ? 40 : 16))) {
+        try {
+          lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
+        } catch (error) {
+          // A dog that is alive and close by but cut off by stone (SSZwPn: 15-19 blocks back through a dug tunnel) is
+          // not lost: a player keeps heading for the portal room and lets him catch up along the lit route.
+          if (!dog || !(error instanceof ExpeditionStall)) throw error;
+          lastDog = dog.pos;
+        }
         continue;
       }
       lastDog = dog.pos;
@@ -334,6 +358,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
     }
     const here = strongholdFeet(player);
+    // Twenty passes on one tile is stuck, whatever each recovery reports (EuTUl8 stood 3.5 minutes on one tile while
+    // recoveries kept claiming success): skip them and go to the last resorts below.
+    sameTile = String(here) === String(lastTile) ? sameTile + 1 : 0;
+    lastTile = here;
+    // Pacing a few rooms without ever getting closer is stuck too (hwP2QW walked one 20x20 stretch for 11 minutes,
+    // never nearer than 13 blocks to the portal): forty passes without a new best distance count the same.
+    sinceBest++;
+    const stuckHere = sameTile >= 20 || sinceBest >= 40;
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
     const loot = await lootRouteChest(action, player, room.cells, checkedChests, 'stronghold');
@@ -383,8 +415,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // A player keeps going while each try gets them closer: only tries that set no new best distance spend budget.
     if (goals?.length) {
       const gap = Math.min(...goals.map(goal => Math.hypot(...goal.map((axis, index) => axis - here[index]))));
+      lastGap = gap;
       if (gap < closest - 1) {
         closest = gap;
+        sinceBest = 0;
         spent = Math.min(spent, 75);
       }
     }
@@ -393,12 +427,26 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       scoutFrame = [frame.x, frame.y, frame.z];
       scoutTarget = undefined;
     }
+    // Lost in the corridors with no portal room in sight (dGCCfg wandered 12 minutes holding 12 Eyes): a player
+    // throws an Eye, which flies toward the portal room, and heads that way. At most twice per stronghold.
+    if (!goals && ((spent > 0 && spent % 40 === 0) || sameTile === 20) && insideThrows < 2) {
+      insideThrows++;
+      const eye = await watchThrownEye(action).catch(() => null);
+      if (eye?.bearing ?? eye) {
+        const bearing = eye.bearing ?? eye;
+        if (Number.isFinite(bearing.x) && Number.isFinite(bearing.z)) {
+          surfaceFix = [here[0] + bearing.x * 48, here[1], here[2] + bearing.z * 48];
+          tried.clear();
+          scoutTarget = undefined;
+        }
+      }
+    }
     const scout = goals || room.stats?.unloadedChunks ? undefined
       : planStrongholdScout(room.cells, here, visited, rejected, tried, scoutTarget, { frame: scoutFrame, surfaceFix });
     scoutTarget = scout?.target;
     if (scoutTarget) tried.add(String(scoutTarget));
     const movementGoals = goals ?? (scoutTarget && [scoutTarget]);
-    setWalkHandoffGoal(movementGoals);
+    setWalkHandoffGoal(movementGoals, { known: Boolean(goals) });
     const clock = performance.now() - (action.scentTravelMs?.() ?? 0);
     const scentProgress = action.scentProgress?.() ?? 0;
     if (scentProgress >= creditedScent + 0.5) {
@@ -492,22 +540,76 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       continue;
     }
-    if (alignedStair) {
-      // Without a supported stair or a route to the room, let the existing
-      // progress clock expire instead of walking back to the floor we left.
-      if (measured?.trapped) break;
+    // Without a supported stair, wait for the walker, but once trapped dig as a player would instead of letting
+    // the clock run out (fbh04M stood 3 minutes in the dark, 8 blocks below the stance, pickaxe in the hotbar).
+    if (alignedStair && !(measured?.trapped || stuckHere)) {
       await setTimeout(400);
       continue;
     }
     if (goals && (needsRecovery || recovering)) {
       // Continue a verified recovery while each cut or passage still advances it.
       recovering = await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
-      if (recovering) continue;
+      if (recovering && !stuckHere) continue;
     }
     if (goals) {
       const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
-      if (moved) continue;
+      if (moved && !stuckHere) continue;
+      // Steps rejected earlier (often while Mushroom pulled us back) can be fine now: once per spot, forget them and retry.
+      if (!retriedTiles.has(String(here)) && rejected.size) {
+        retriedTiles.add(String(here));
+        rejected.clear();
+        continue;
+      }
+    }
+    // Trapped with nothing left to try (XQ9yzS stood 50 s re-surveying one tile): dig to the portal stance,
+    // as a player with a pickaxe would. Once per tile, so a dig that gets nowhere falls through to the clock.
+    // Up to three digs per tile, each toward the next-nearest approach (0wfDCh spent its one dig on a stance it could
+    // not reach and then stood 3 minutes beside Mushroom with every other approach untried).
+    const digs = dugFrom.get(String(here)) ?? 0;
+    // Scouting counts too: with the stance not yet in view the scout target is the goal (eElXT4 stood 100 s trapped on
+    // one tile while scouting, pickaxe in hand, because only a known stance unlocked the dig).
+    if (movementGoals?.length && (measured?.trapped || stuckHere) && digs < 3) {
+      dugFrom.set(String(here), digs + 1);
+      const goal = [...movementGoals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
+        - Math.hypot(...b.map((v, i) => v - here[i])))[digs % movementGoals.length];
+      const toward = async () => {
+        const at = (await action('observe'))?.position;
+        return at && { pos: goal, distance: Math.hypot(goal[0] - at.x, goal[1] - at.y, goal[2] - at.z) };
+      };
+      if (await tunnelTowardCompanion(action, toward, 48).catch(() => null)) continue;
+    }
+    // Still trapped above the portal (6M9Qoj: the room lay past a 4+ block ledge, the one dig hit infested bricks,
+    // and the player stood 3 minutes in the dark): at good health a player hops down onto solid ground toward the goal,
+    // once per tile. Never more than 3 blocks, the most Mushroom follows (8XVjyE hopped 5 into the portal room and
+    // lost the run when he couldn't come down).
+    if (goals?.length && (measured?.trapped || stuckHere) && player.health >= 16 && !droppedFrom.has(String(here))) {
+      droppedFrom.add(String(here));
+      const goal = [...goals].sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]))
+        - Math.hypot(...b.map((v, i) => v - here[i])))[0];
+      const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].sort((a, b) =>
+        Math.hypot(here[0] + a[0] - goal[0], here[2] + a[1] - goal[2])
+        - Math.hypot(here[0] + b[0] - goal[0], here[2] + b[1] - goal[2]));
+      let hopped = false;
+      for (const [sx, sz] of goal[1] < here[1] - 1 ? sides : []) {
+        const [x, z] = [here[0] + sx, here[2] + sz];
+        const column = await action('get_blocks', { center: [x, here[1] - 3, z], size: [1, 9, 1], format: 'json' });
+        const at = y => column?.cells?.find(cell => cell.y === y)?.b ?? 'minecraft:air';
+        const open = y => /air$/.test(at(y));
+        if (!open(here[1]) || !open(here[1] + 1)) continue;
+        let floor = here[1] - 1;
+        while (floor >= here[1] - 4 && open(floor)) floor--;
+        const land = at(floor);
+        if (floor < here[1] - 4 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
+        await action('move', { yaw: Math.atan2(-sx, sz) * 180 / Math.PI, forward: true, ticks: 8 });
+        await setTimeout(800);
+        resetWalkProgress(rejected, { terrainChanged: true });
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery', method: 'hop_down',
+          from: here, to: [x, floor + 1, z] }));
+        hopped = true;
+        break;
+      }
+      if (hopped) continue;
     }
     // Failed recovery leaves the same room view. Successful moves and cuts
     // continue immediately so the next stair can use the new footing.
@@ -516,7 +618,13 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   throw new Error('Could not reach a dry stance beside the generated stronghold portal before exhausting the stall budget');
 }
 
-export async function openEndPortal(action, craft, uuid, observedRing) {
+// At the End portal nothing else is worth a detour: follow no structure scent (cnZRR2: Mushroom smelled a mineshaft
+// 11 blocks off, the player trailed him 22 blocks downhill, then surveyed there and never saw the portal at the start).
+export function openEndPortal(action, craft, uuid, observedRing) {
+  return withScentTargets([], () => openEndPortalHere(action, craft, uuid, observedRing));
+}
+
+async function openEndPortalHere(action, craft, uuid, observedRing) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   const area = observedRing ? null : await action('get_blocks', { center: feet(player), size: [19, 11, 19], format: 'json' });
   const ring = observedRing ?? (area && findEndRing(area.cells, player.position));
@@ -529,8 +637,12 @@ export async function openEndPortal(action, craft, uuid, observedRing) {
   return ring;
 }
 
-export async function crossEndPortal(action, craft, uuid, observedRing) {
-  const ring = await openEndPortal(action, craft, uuid, observedRing);
+export function crossEndPortal(action, craft, uuid, observedRing) {
+  return withScentTargets([], () => crossEndPortalHere(action, craft, uuid, observedRing));
+}
+
+async function crossEndPortalHere(action, craft, uuid, observedRing) {
+  const ring = await openEndPortalHere(action, craft, uuid, observedRing);
   for (const stance of ring.approaches.filter(stance => stance[1] >= ring.center[1])) {
     if (!await approach(action, stance)) continue;
     const { position } = await action('observe');

@@ -9,6 +9,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
+	static final float FOLLOW_DISTANCE = 2.0F;
 	private static final double NEARBY_OWNER_SHELF_MARGIN = 0.75D;
 	// FollowOwnerGoal teleports at 12 blocks (TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ).
 	private static final double TELEPORT_DISTANCE_SQR = 144.0D;
@@ -17,7 +18,7 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 	private Vec3 ownerAtWarning;
 
 	MushroomTrailFollowingGoal(MushroomYorkieEntity dog) {
-		super(dog, 1.25D, 2.0F, 1.0F);
+		super(dog, 1.25D, FOLLOW_DISTANCE, 1.0F);
 		this.dog = dog;
 	}
 

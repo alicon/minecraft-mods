@@ -211,6 +211,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
+	public void endReturnOntoCanopy(GameTestHelper helper) {
+		ExpeditionFootingScenarios.endReturnOntoCanopy(helper);
+	}
+
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
 	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
 		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);

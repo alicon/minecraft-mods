@@ -193,9 +193,14 @@ async function leashWalk(pair, walker, guest, blocker) {
     blockerHealth = blocker.getComponent("minecraft:health").currentValue;
     console.warn("MUSHROOM_PLAY_BYSTANDER " + JSON.stringify({ target: pet.id, blocker: blocker.id, tick: system.currentTick }));
   }
-  await interact(walker, pet, TREAT, 1, true);
+  const fed = await interact(walker, pet, TREAT, 1, true);
   await until(() => health.currentValue === health.effectiveMax && itemCount(walker, TREAT) === 0,
-    "one treat did not heal the leashed dog and leave the walker's hand");
+    "one treat did not heal the leashed dog and leave the walker's hand").catch((error) => {
+    throw new Error(error.message + " " + JSON.stringify({
+      accepted: fed, health: health.currentValue, expectedHealth: health.effectiveMax, treats: itemCount(walker, TREAT),
+      walker: walker.location, dog: pet.location, holderIsWalker: holderOf(pet) === walker.id,
+    }));
+  });
   if (blocker) {
     check(blockerHealth === blocker.getComponent("minecraft:health").currentValue && prop(blocker, "ordered_sit"),
       "feeding the leashed dog changed the bystander");
@@ -293,14 +298,18 @@ export function startAutoplay(seconds, seed, onlyCase) {
 
     try {
       const dimension = world.getDimension("overworld");
-      const from = { x: 0, y: FLOOR, z: 0 };
-      const to = { x: 48, y: FLOOR + 34, z: 21 };
+      // Earlier probes leave beds and dogs in the saved world. Give these walks their own platform.
+      const from = { x: 256, y: FLOOR, z: 0 };
+      const to = { x: from.x + 48, y: FLOOR + 34, z: 21 };
       await world.tickingAreaManager.createTickingArea("mushroom_autoplay", { dimension, from, to });
+      const arena = new BlockVolume(from, to);
+      const [stray] = dimension.getEntities({ type: YORKIE, location: from, volume: arena.getSpan() });
+      if (stray) throw new Error(`autoplay platform already contains a Yorkie from another scenario: ${stray.id}`);
       dimension.fillBlocks(new BlockVolume(from, { ...to, y: FLOOR }), "minecraft:stone");
       world.gameRules.doMobSpawning = false;
       world.setTimeOfDay(1000);
-      const pairs = [await startPair(dimension, 5.5, "MushroomWalkerA"),
-        await startPair(dimension, 26.5, "MushroomWalkerB")];
+      const pairs = [await startPair(dimension, from.x + 5.5, "MushroomWalkerA"),
+        await startPair(dimension, from.x + 26.5, "MushroomWalkerB")];
       const cases = [
         ["survival-feed", (pair, _, variant) => food(pair, false, variant)],
         ["creative-feed", (pair, _, variant) => food(pair, true, variant)],

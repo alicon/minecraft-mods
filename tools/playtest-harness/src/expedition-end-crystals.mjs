@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
-import { fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
+import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { openCrystalCage } from './expedition-end-cage.mjs';
 import { hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 
@@ -136,7 +136,7 @@ export async function surveyedCrystalShot(action, player, crystal, heights, trie
     const key = `${crystal.uuid}:${stance}:${height}`;
     if (tried.has(key)) continue;
     const target = [crystal.pos[0], crystal.pos[1] + height, crystal.pos[2]];
-    const reach = await action('can_reach', { ...targetPoint(target), item: BOW, highArc: allowHighArc });
+    const reach = await askReach(action, { ...targetPoint(target), item: BOW, highArc: allowHighArc });
     if (reach?.ok) return { crystal, target, key, allowHighArc, highArc: reach.flightTicks > 36 };
   }
   return null;

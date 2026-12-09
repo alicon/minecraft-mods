@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.phys.Vec3;
@@ -43,7 +44,12 @@ public final class MushroomExpeditionFooting {
 			support = support.below();
 		}
 		return !level.isOutsideBuildHeight(support)
-				&& level.getBlockState(support).isFaceSturdy(level, support, Direction.UP);
+				&& supportsPaws(level, support);
+	}
+
+	// Leaves can carry entities even though they cannot support attached blocks.
+	private static boolean supportsPaws(ServerLevel level, BlockPos floor) {
+		return Block.isFaceFull(level.getBlockState(floor).getCollisionShape(level, floor), Direction.UP);
 	}
 
 	static boolean standable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {
@@ -53,7 +59,7 @@ public final class MushroomExpeditionFooting {
 		var floor = pos.below();
 		var floorState = level.getBlockState(floor);
 		var feet = level.getBlockState(pos);
-		return floorState.isFaceSturdy(level, floor, Direction.UP) && !floorState.is(Blocks.MAGMA_BLOCK)
+		return supportsPaws(level, floor) && !floorState.is(Blocks.MAGMA_BLOCK)
 				&& !floorState.is(Blocks.CAMPFIRE) && !floorState.is(Blocks.SOUL_CAMPFIRE)
 				&& feet.getFluidState().isEmpty() && !feet.is(BlockTags.FIRE) && !feet.is(Blocks.POWDER_SNOW)
 				&& level.noCollision(dog, dog.getBoundingBox().move(Vec3.atBottomCenterOf(pos).subtract(dog.position())));
