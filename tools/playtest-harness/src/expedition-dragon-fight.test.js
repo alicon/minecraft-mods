@@ -612,3 +612,16 @@ test('planEndWaterWell selects a contained 2x2 End stone basin outside the fount
   assert.equal(plan.diagonals.length, 2);
   assert.ok(plan.basin.every(([x, y, z]) => y === 60 && Math.hypot(x, z) >= 20));
 });
+
+test('returning home leaves an already-following Mushroom standing', async () => {
+  const { recallEndCompanion } = await import('./expedition-dragon-fight.mjs');
+  const dog = { id: 76, uuid: 'original', pos: [2, 63, 1], distance: 1, health: 12, sitting: false, sleeping: false };
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'observe') return { inWorld: true, health: 20, position: { x: 1, y: 63, z: 1 } };
+    assert.fail('Unexpected action on a following dog: ' + name);
+  };
+  const events = [];
+  await recallEndCompanion(action, dog.uuid, dog.pos, async kind => events.push(kind));
+  assert.deepEqual(events, ['camp_returned', 'recalled']);
+});

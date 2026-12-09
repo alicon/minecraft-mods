@@ -5,7 +5,7 @@ import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, sett
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
-import { useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { releaseSeatedCompanion } from './expedition-gear.mjs';
 import { movingBowAim } from './expedition-ballistics.mjs';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { approachEndTrail, climbEndTrailWithCompanion, walkBackToEndCamp } from './expedition-end-route.mjs';
@@ -661,7 +661,13 @@ export async function recallEndCompanion(action, uuid, shelter, report, trail) {
   }
   const dog = await regroupExpeditionCompanion(action, uuid, shelter);
   await report('camp_returned', { position: dog.pos, health: dog.health });
-  await useEmptyHandOnCompanion(action, uuid);
+  const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
+    .find(entity => entity.uuid === uuid && entity.health > 0);
+  const current = await findOriginal();
+  assert.ok(current, 'Mushroom must be present before leaving End camp');
+  if (current.sitting !== false) {
+    assert.ok(await releaseSeatedCompanion(action, uuid, findOriginal), 'Mushroom did not leave his stay order');
+  }
   await report('recalled', { previousPosition: dog.pos });
   if (trail) {
     await climbEndTrailWithCompanion(action, trail, async tile => {

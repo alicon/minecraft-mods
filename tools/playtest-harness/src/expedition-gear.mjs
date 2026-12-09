@@ -245,7 +245,7 @@ export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = 
   return releaseSeatedCompanion(action, uuid, findOriginal, { inPlace: true });
 }
 
-async function releaseSeatedCompanion(action, uuid, findOriginal, { inPlace = false } = {}) {
+export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPlace = false } = {}) {
   if (!safeInteractionFooting(await action('observe'))) return false;
   const wanted = await aimAtDog(action, uuid, { inPlace });
   if (wanted === undefined) return false;
