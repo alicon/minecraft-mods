@@ -129,23 +129,25 @@ async function waitForPortalLanding(action, dimension, failure) {
   return landing;
 }
 
-export async function collectPortalLoot(action, pos) {
-  if (!await action('look', { at: pos })) return false;
-  const player = await action('observe');
-  if (String(player?.crosshair?.pos) !== String(pos) || player.crosshair.block !== 'minecraft:chest') return false;
-  const opened = await action('interact_block', { pos });
-  if (opened?.screenOpened !== 'ContainerScreen') return false;
-  try {
-    for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT, NUGGET]) {
-      const view = await action('get_container');
-      if (view?.slots.some(slot => slot.section === 'container' && slot.id === item)) {
-        await action('transfer_items', { to: 'player', item });
+export function collectPortalLoot(action, pos) {
+  return withScentTargets([], async () => {
+    if (!await action('look', { at: pos })) return false;
+    const player = await action('observe');
+    if (String(player?.crosshair?.pos) !== String(pos) || player.crosshair.block !== 'minecraft:chest') return false;
+    const opened = await action('interact_block', { pos });
+    if (opened?.screenOpened !== 'ContainerScreen') return false;
+    try {
+      for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT, NUGGET]) {
+        const view = await action('get_container');
+        if (view?.slots.some(slot => slot.section === 'container' && slot.id === item)) {
+          await action('transfer_items', { to: 'player', item });
+        }
       }
+    } finally {
+      await action('stop', { closeScreen: true });
     }
-  } finally {
-    await action('stop', { closeScreen: true });
-  }
-  return true;
+    return true;
+  });
 }
 
 async function feedPortalCompanion(action, { uuid, pos }) {

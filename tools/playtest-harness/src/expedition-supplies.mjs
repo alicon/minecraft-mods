@@ -987,7 +987,10 @@ try {
       const scan = await action('scan_blocks', { blocks: ['chest'], radius: 16, max: 12 });
       const chest = scan?.matches.find(match => match.name === 'minecraft:chest')?.positions[0];
       assert.ok(chest && await walk(chest, 2), 'Could not reach the portal supplies chest');
-      await collectPortalLoot(action, chest);
+      assert.ok(await collectPortalLoot(action, chest), 'Could not open the portal supplies chest');
+      const { slots } = await action('get_inventory');
+      const obsidian = slots.reduce((total, stack) => total + (stack.id === 'minecraft:obsidian' ? stack.count : 0), 0);
+      assert.ok(obsidian >= 10, 'Could not collect ten obsidian from the portal supplies chest');
       goal = { position: chest };
     } else {
       await narrate('Objective', 'Cast an unlit Nether portal frame from the lava bank.');
