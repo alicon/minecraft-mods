@@ -139,7 +139,8 @@ test('a fighter landing in water beside camp swims away before fighting', async 
     if (name === 'get_blocks') return { cells };
     if (name === 'move') {
       assert.ok(args.yaw < -45 && args.yaw > -135, 'The safe swim goes east, away from camp');
-      assert.ok(args.forward && args.jump);
+      assert.ok(args.forward);
+      assert.equal(args.jump, false);
       return { completed: true };
     }
     assert.fail(name);
@@ -196,7 +197,8 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   };
   assert.equal(await retreatFromDragonThreat(action, player, [{ pos: [13.56, 59, 4.7] }]), true);
   assert.equal(actions.length, 1);
-  assert.equal(actions[0].forward && actions[0].jump, true);
+  assert.equal(actions[0].forward, true);
+  assert.equal(actions[0].jump, false);
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
@@ -226,6 +228,32 @@ test('a fighter stranded on the dry lip of a pool can escape dragon breath throu
   assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
   assert.equal(movement.length, 1);
   assert.ok(movement[0].forward && movement[0].jump);
+});
+
+test('a shallow-water retreat stays in the water while leaving dragon breath', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, inWater: true, onGround: true, health: 13.29,
+    position: { x: 43.919, y: 62, z: 20.714 } };
+  const cells = [];
+  for (let x = 42; x <= 44; x++) {
+    for (let z = 19; z <= 21; z++) {
+      cells.push({ x, y: 61, z, b: 'minecraft:end_stone' }, { x, y: 62, z, b: 'minecraft:water' });
+    }
+  }
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.forward && Math.abs(args.yaw) > 130, 'The move escapes the current cloud to the north');
+      assert.equal(args.jump, false);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, [
+    { pos: [43.85, 62.75, 21.02], radius: 3 },
+    { pos: [39.99, 62.75, 26.05], radius: 4.3866653 },
+  ]), true);
 });
 
 test('a dragon breath retreat considers the larger cloud beyond the first one', async () => {
