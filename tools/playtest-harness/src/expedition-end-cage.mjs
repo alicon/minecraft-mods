@@ -122,13 +122,19 @@ export async function descendCrystalPillar(action, player, plan, line) {
 export async function catchEndFall(action, player) {
   if (!player?.inWorld || player.dead) return false;
   if (player.onGround || player.inWater) return true;
-  await action('look', { pitch: 90 });
+  const nativeLanding = (await action('set_reflexes'))?.waterLanding === true;
   const bucket = (await action('get_inventory')).slots.find(stack => stack.id === WATER_BUCKET);
-  if (!bucket) return false;
-  if (bucket.slot < 9) {
-    if ((await action('select_slot', { slot: bucket.slot }))?.mainHand?.id !== WATER_BUCKET) return false;
+  if (nativeLanding) {
+    // The native reflex pours as soon as it can reach the ground.
+    if (bucket?.slot >= 9) await hold(action, WATER_BUCKET, { allowConsumed: true });
   } else {
-    await hold(action, WATER_BUCKET);
+    if (!bucket) return false;
+    await action('look', { pitch: 90 });
+    if (bucket.slot < 9) {
+      if ((await action('select_slot', { slot: bucket.slot }))?.mainHand?.id !== WATER_BUCKET) return false;
+    } else {
+      await hold(action, WATER_BUCKET);
+    }
   }
   let placedWater = false;
   // A dragon launch can last several seconds; at the very end the ground is
@@ -145,7 +151,8 @@ export async function catchEndFall(action, player) {
       return Boolean(confirmed?.inWorld && !confirmed.dead && confirmed.health >= 4);
     }
     const hit = landing.crosshair;
-    if (!placedWater && hit?.type === 'block' && hit.face === 'up' && hasDrySupport(hit.block)) {
+    if (!nativeLanding && !placedWater && landing.mainHand?.id === WATER_BUCKET
+        && hit?.type === 'block' && hit.face === 'up' && hasDrySupport(hit.block)) {
       placedWater = (await action('use_item'))?.success === true;
     }
     await setTimeout(20);
