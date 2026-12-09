@@ -100,7 +100,7 @@ def file_class(github, item, author, proofs):
     return github.call(f'{API}/issues', {'title': f'Visual QA · {slug}', 'body': body})
 
 
-def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False):
+def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False, prefer_before=None):
     """Select trials independently of their visual judgments and gameplay verdict."""
     runs = home / 'bench/runs'
     rows = []
@@ -109,8 +109,11 @@ def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False)
         if (row and row['context'] == anchor['context']
                 and lower <= row['started'] <= row['at'] <= upper):
             rows.append(row)
+    ordered = sorted(rows, key=lambda row: (row['at'], row['trial']), reverse=newest)
+    if prefer_before is not None:
+        ordered.sort(key=lambda row: row['at'] > prefer_before)
     chosen = {}
-    for row in sorted(rows, key=lambda row: (row['at'], row['trial']), reverse=newest):
+    for row in ordered:
         chosen.setdefault(row['seed'], row)
         if len(chosen) == SAMPLE:
             break
@@ -189,6 +192,8 @@ def publish_result(github, case, batch, author):
                  f'Live {pin["revision"]} after #{pin["pr"]} had **{new}/{SAMPLE}**. '
                  f'Mac native pin smoke {pin["native_run"]}.',
                  'The observed rate fell.' if state == 'closed' else 'The observed rate held or rose. Recheck the rule and the remaining frame evidence.']
+        if case.get('baseline_after_merge'):
+            lines.append(f'{case["baseline_after_merge"]} baseline starts ran after merge using the exact pre-fix revision.')
         lines.extend(f'- {arm} {row["run"]} · {row["outcome"]} · [public frame review]({row["url"]})'
                      for arm, rows in (('Baseline', before), ('Live', after)) for row in rows)
         github.call(f'{API}/issues/{issue}/comments', {'body': '\n\n'.join(lines)})
@@ -204,11 +209,16 @@ def advance(github, home, path, case, author, now):
     anchor = case['anchor']
     baseline = case.get('baseline', [])
     if len(baseline) < SAMPLE:
-        cutoff = stamp(fix['merged_at']) if fix else now
+        cutoff = stamp(fix['merged_at']) if fix else None
+        # Replay the observed pre-fix source when the fix shipped before three
+        # comparable starts ran. Prefer the historical captures when present.
+        upper = now if cutoff is None or anchor['at'] <= cutoff else cutoff
         baseline = cohort(home, anchor, anchor['revision'], lower=anchor['at'] - WINDOW,
-                          upper=cutoff, newest=True)
+                          upper=upper, newest=True, prefer_before=cutoff)
         if len(baseline) == SAMPLE:
             case['baseline'] = baseline
+            if cutoff is not None:
+                case['baseline_after_merge'] = sum(row['at'] > cutoff for row in baseline)
     batches = case.setdefault('batches', [])
     previous = batches[-1] if batches else {}
     if case.get('request', {}).get('protocol') != REVIEW_PROTOCOL:
