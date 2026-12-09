@@ -23,7 +23,10 @@ For Mac and Linux Java gameplay changes, submit the exact revision and register 
 build, test and feature-specific native smoke evidence with `tools/mushroom-release/java_autopilot.py`.
 The coordinator promotes qualified commits on main as soon as the host runtime is available.
 On each unattended promotion tick, the coordinator fetches `origin/main` and reads the
-exact commit’s Java build and harness results from its main-branch CI run. It runs a scored
+exact commit’s Java build and harness results from its main push workflow. If tip CI is
+pending, it searches the last eight first-parent revisions newest first, using the eight
+most recent main push runs. A failed required check at the tip holds that tick. Each host
+can advance from its own live pin to the selected green revision. The coordinator runs a scored
 public native smoke on each host and submits the receipts through the same release queue.
 Smoke state is recorded by commit and host in `releases/main-qualification/`. A native
 failure leaves that host on its current pin. A changed external bridge patch stack needs
