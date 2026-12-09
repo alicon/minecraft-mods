@@ -466,10 +466,18 @@ def brainstem(report, finished, actions):
             continue
 
 
+def drive_boundary(player, dimension=None):
+    if not isinstance(player, dict) or not player.get('inWorld') or player.get('dead'):
+        return 'player unavailable'
+    if dimension and player.get('dimension') and player['dimension'] != dimension:
+        return 'player changed dimension'
+    return None
+
+
 def observe_for_takeover(bridge):
     player = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=3).get('structuredContent')
-    if not isinstance(player, dict) or not player.get('inWorld') or player.get('dead'):
-        return player, 'player unavailable'
+    if blocked := drive_boundary(player):
+        return player, blocked
     if player.get('onFire') or player.get('inLava'):
         return player, 'player burning or in lava'
     position = where(player)
@@ -497,7 +505,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         append(actions, {'at': now(), 'action': 'watcher_drive_deferred', 'by': 'watcher', 'reason': blocked})
         return f'Rules kept control: {blocked}'
 
-    _, blocked = observe_for_takeover(bridge)
+    before, blocked = observe_for_takeover(bridge)
     if blocked:
         return defer_takeover(blocked)
     heartbeat = ask_for_wheel(report, intent)
@@ -506,6 +514,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     safe_to_drive = False
     try:
         player, blocked = observe_for_takeover(bridge)
+        blocked = blocked or drive_boundary(player, before.get('dimension'))
         safe_to_drive = blocked is None
         if blocked:
             return defer_takeover(blocked)
@@ -609,11 +618,17 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
                             LAST_EYE_THROW[str(report)] = where(seen)
                     try:
+                        if 'respawn' in throws:
+                            done, reason = True, 'Rules owns respawn'
+                            raise RuntimeError(reason)
                         if refusal:
                             raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
+                        if name == 'observe' and ok and isinstance(result, dict):
+                            if boundary := drive_boundary(result, player.get('dimension')):
+                                done, reason = True, boundary
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
                     felt = efference(args, last_seen, where(result)) if name == 'move' else None

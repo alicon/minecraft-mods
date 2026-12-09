@@ -154,6 +154,43 @@ class WheelTests(unittest.TestCase):
     def test_linux_frames_keep_their_native_mime_type(self):
         self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
 
+    def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
+        healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
+        cases = (
+            ({**healthy, 'dead': True}, 'player unavailable'),
+            ({**healthy, 'dimension': 'minecraft:overworld'}, 'player changed dimension'),
+        )
+        for observed, expected in cases:
+            with self.subTest(observed=observed), TemporaryDirectory() as folder, \
+                    patch('wheel.Bridge') as connection, patch('wheel.ask_for_wheel') as ask, \
+                    patch('wheel.brainstem'), patch('wheel.chat') as chat:
+                report = Path(folder)
+                (report / wheel.BRIDGE).touch()
+                bridge = connection.return_value
+                bridge.call.side_effect = [
+                    {'structuredContent': healthy}, {'structuredContent': healthy},
+                    {'tools': []}, {'structuredContent': observed}, {'structuredContent': {'ok': True}},
+                ]
+
+                def grant(*_):
+                    (report / wheel.REQUEST).touch()
+                    (report / wheel.GRANT).touch()
+                    return lambda: None
+
+                ask.side_effect = grant
+                chat.side_effect = [
+                    {'role': 'assistant', 'tool_calls': [
+                        {'id': name, 'function': {'name': name, 'arguments': '{}'}}
+                        for name in ('observe', 'respawn')
+                    ]},
+                    {'role': 'assistant', 'tool_calls': []},
+                ]
+                reason = wheel.drive(report, 'key', 'm', 'shoot an End crystal', lambda: None, print)
+                self.assertEqual(expected, reason)
+                tools = [call.args[1]['name'] for call in bridge.call.call_args_list if call.args[0] == 'tools/call']
+                self.assertEqual(['observe', 'observe', 'observe'], tools)
+                self.assertFalse((report / wheel.REQUEST).exists())
+
 
 class BrainstemTests(unittest.TestCase):
     def test_native_bridge_owns_both_reflexes_without_parallel_watcher_actions(self):
