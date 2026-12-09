@@ -113,6 +113,23 @@ class WheelTests(unittest.TestCase):
             ask.assert_not_called()
             self.assertFalse((report / wheel.REQUEST).exists())
 
+    def test_a_takeover_leaves_portal_transit_with_rules(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.side_effect = [
+                {'structuredContent': {
+                    'inWorld': True, 'health': 20,
+                    'position': {'x': -24.5, 'y': 80, 'z': -27.5},
+                }},
+                {'structuredContent': {'cells': [{'x': -25, 'y': 80, 'z': -28, 'b': 'minecraft:nether_portal'}]}},
+            ]
+            ask.return_value = None
+            reason = wheel.drive(report, 'key', 'm', 'walk over to Mushroom', lambda: None, print)
+            self.assertIn('portal', reason)
+            ask.assert_not_called()
+            self.assertEqual(bridge.return_value.call.call_args.args[1]['arguments']['center'], [-25, 80, -28])
+
     def test_a_granted_takeover_hands_back_if_the_player_caught_fire_while_waiting(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask, \
                 patch('wheel.chat') as chat:
