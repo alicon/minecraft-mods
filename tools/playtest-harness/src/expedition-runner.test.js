@@ -553,6 +553,36 @@ test('assisted benchmark restores enter their native campaign phases', { timeout
   }
 });
 
+test('a prepared trial records its chosen brain settings before opening the watcher bridge', { timeout: 10_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-brain-start-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const report = join(root, 'report');
+  try {
+    await mkdir(dirname(source), { recursive: true });
+    await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+    await mkdir(config, { recursive: true });
+    // Stop at bridge publication so the test checks the ordering without starting a game or a server.
+    await mkdir(join(report, 'bridge.json'), { recursive: true });
+    await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+      bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: 1,
+    }));
+    const status = join(report, 'status');
+    await writeFile(status, 'ready');
+    await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+      cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+        MUSHROOM_EXPEDITION_STAGE: 'prepared-end-arena', MUSHROOM_EXPEDITION_RESUME: '0',
+        MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_PRIVATE_RUN: '0',
+        MUSHROOM_BRAIN_KNOBS: '{"watcherDrive":false,"slowBrain":false}' },
+    }), error => /rename.*bridge\.json/.test(error.stderr));
+    const settings = JSON.parse(await readFile(join(report, 'brain-knobs.json'), 'utf8'));
+    assert.equal(settings.watcherDrive, false);
+    assert.equal(settings.slowBrain, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {
   const { campaignMilestone, campaignSaveDue, isRewindableFailure, milestoneRank } = await import('./expedition-checkpoint.mjs');
   const interval = 15 * 60_000;
