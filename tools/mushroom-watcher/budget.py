@@ -16,7 +16,8 @@ import urllib.request
 from pathlib import Path
 
 # USD per million tokens: (input, cached input, output). Override with MUSHROOM_WATCH_PRICES as JSON.
-PRICES = {'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0)}
+PRICES = {'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0),
+          'codex': (0.0, 0.0, 0.0)}
 ESSENTIAL = {'look'}
 
 
@@ -92,8 +93,82 @@ def record(model, kind, usage):
     return amount
 
 
+# Calls that can take their time go through Codex on the owner's ChatGPT plan, so the OpenAI API credit pays only
+# for the fast brain's quick looks and steering (owner, 2026-12-08). MUSHROOM_WATCH_SLOW_VIA=openai restores the API.
+SLOW = {'deep', 'sleep'}
+# The stuck-and-settled planner needs an answer in seconds, so it gets the coach's proven fast pairing (about 5 s with
+# screenshots); between-game lessons can take their time with the stronger model.
+CODEX_MODELS = {'deep': (os.environ.get('MUSHROOM_WATCH_DEEP_CODEX_MODEL', 'gpt-6.1-terra'), 'low'),
+                'sleep': (os.environ.get('MUSHROOM_WATCH_SLEEP_CODEX_MODEL', 'gpt-6.2-sol'), 'medium')}
+CODEX = os.environ.get('MUSHROOM_WATCH_CODEX',
+                       '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+
+
+def via_codex(kind):
+    return kind in SLOW and os.environ.get('MUSHROOM_WATCH_SLOW_VIA', 'codex') == 'codex' and os.access(CODEX, os.X_OK)
+
+
+def codex_prompt(body, folder):
+    """The chat body as one Codex prompt plus image files; tool offers become a JSON field to fill in."""
+    import base64
+    lines, images = [], []
+    for message in body.get('messages', []):
+        content = message.get('content')
+        for part in content if isinstance(content, list) else [{'type': 'text', 'text': content or ''}]:
+            if part.get('type') == 'text':
+                lines.append(part['text'])
+            elif part.get('type') == 'image_url':
+                url = part['image_url']['url']
+                head, _, data = url.partition(',')
+                path = Path(folder) / f'frame-{len(images)}.{"jpg" if "jpeg" in head else "png"}'
+                path.write_bytes(base64.b64decode(data))
+                images.append(str(path))
+                lines.append(f'(image {len(images)} attached)')
+    if body.get('tools'):
+        offers = [{'name': tool['function']['name'], 'description': tool['function'].get('description', ''),
+                   'parameters': tool['function'].get('parameters', {})} for tool in body['tools']]
+        lines.append('You may also call at most one of these skills by adding "skill_calls": [{"name": ..., '
+                     '"arguments": {...}}] to your JSON: ' + json.dumps(offers))
+    if body.get('response_format', {}).get('type') == 'json_object' or body.get('tools'):
+        lines.append('Reply with only the JSON object, no prose and no code fences.')
+    return '\n\n'.join(lines), images
+
+
+def codex_call(body, timeout, kind='deep'):
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        prompt, images = codex_prompt(body, folder)
+        answer = Path(folder) / 'answer.txt'
+        argv = [CODEX, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only',
+                '-C', folder, '-o', str(answer)]
+        model, effort = CODEX_MODELS.get(kind, CODEX_MODELS['deep'])
+        argv += ['-m', model, '-c', f'model_reasoning_effort={effort!r}']
+        for image in images:
+            argv += ['-i', image]
+        subprocess.run([*argv, '-'], input=prompt, text=True, capture_output=True, timeout=max(timeout, 240), check=True)
+        text = answer.read_text().strip()
+    if text.startswith('```'):
+        text = text.strip('`').partition('\n')[2].rsplit('```', 1)[0]
+    message = {'role': 'assistant', 'content': text}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict) and parsed.get('skill_calls'):
+        calls = parsed.pop('skill_calls')
+        message['content'] = json.dumps(parsed)
+        message['tool_calls'] = [{'id': f'codex-{i}', 'type': 'function', 'function': {
+            'name': call['name'], 'arguments': json.dumps(call.get('arguments', {}))}} for i, call in enumerate(calls)]
+    return {'model': 'codex', 'choices': [{'message': message}], 'usage': {}}
+
+
 def call(body, key, timeout, kind):
     """POST a chat completion if today's budget allows this kind of call, and record what it cost."""
+    if via_codex(kind):
+        reply = codex_call(body, timeout, kind)
+        record('codex', kind, {})
+        return reply
     if not allows(kind):
         raise OverBudget(f'daily watcher budget reached (${spent():.2f} of ${cap():.2f}); {kind} waits for tomorrow')
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
