@@ -1,11 +1,11 @@
 from io import BytesIO
 from pathlib import Path
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, TimeoutExpired
 import tarfile
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from linux_worker import collect_linux_trial, fetch_report
 
@@ -49,6 +49,29 @@ class LinuxCollectionTests(unittest.TestCase):
         worker.worker.return_value = {'state': 'interrupted'}
         worker.command.side_effect = CalledProcessError(5, ['systemctl', 'stop'])
         self.collect(worker, Event())
+        worker.command.assert_not_called()
+
+    def test_status_timeout_while_running_retries_the_read_and_collects_the_same_job(self):
+        worker = Mock()
+        worker.worker.side_effect = [{'state': 'running'}, TimeoutExpired(['inspect'], 20), {'state': 'interrupted'}]
+        stop = Mock(wraps=Event())
+        stop.wait.return_value = False
+        with patch('linux_worker.time.sleep') as wait:
+            self.collect(worker, stop)
+        worker.command.assert_not_called()
+        self.assertEqual(worker.worker.call_args_list, [call('inspect', 'linux-fixture')] * 3)
+        wait.assert_called_once_with(1)
+
+    def test_persistent_status_timeout_stops_retrying_without_stopping_the_unobserved_job(self):
+        worker = Mock()
+        worker.worker.side_effect = TimeoutExpired(['inspect'], 20)
+        with TemporaryDirectory() as temp, patch('linux_worker.time.sleep') as wait:
+            root = Path(temp)
+            with self.assertRaises(TimeoutExpired):
+                collect_linux_trial(worker, 'linux-fixture', {'max_ticks': 600, 'tick_rate': 20},
+                                    root, Event(), root / 'live')
+        self.assertEqual(worker.worker.call_args_list, [call('inspect', 'linux-fixture')] * 3)
+        self.assertEqual(wait.call_args_list, [call(1), call(2)])
         worker.command.assert_not_called()
 
     def test_unit_removed_between_inspect_and_stop_is_reinspected(self):
