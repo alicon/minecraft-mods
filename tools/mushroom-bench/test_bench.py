@@ -345,12 +345,16 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', failure))
 
     def test_native_stage_deadline_takes_precedence_over_bridge_shutdown(self):
-        message = 'The Survival controller did not finish the selected stage within its window'
-        self.write(status='failed',
-                   playtest_log='[time] Result | Run stopped. fetch failed\n',
-                   controller_log='TypeError: fetch failed\n  [cause]: Error: read ECONNRESET\n',
-                   game_log=f'[time] [Server thread/INFO] Stopping server\nCaused by: java.lang.AssertionError: {message}\n')
-        self.assertEqual(classify(self.report, PASS, 1), ('timeout', message))
+        for reason, suffix in (
+                ('The Survival controller did not finish the selected stage within its window', ''),
+                ('The prepared rung exceeded its native tick budget', ': reach-portal-room')):
+            with self.subTest(reason=reason):
+                self.write(status='failed',
+                           playtest_log='[time] Result | Run stopped. fetch failed\n',
+                           controller_log='TypeError: fetch failed\n  [cause]: Error: read ECONNRESET\n',
+                           game_log=f'[time] [Server thread/INFO] Stopping server\n'
+                                    f'Caused by: java.lang.AssertionError: {reason}{suffix}\n')
+                self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
 
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
