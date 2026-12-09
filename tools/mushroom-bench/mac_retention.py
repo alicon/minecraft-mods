@@ -22,7 +22,9 @@ from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room, volume_has_roo
 MAC_WORKSPACE = Path('/private/tmp') if Path('/private/tmp').is_dir() else Path(tempfile.gettempdir())
 REPO = Path(__file__).resolve().parents[2]
 SOURCE_ARCHIVE = re.compile(r'([a-f0-9]{40})-([a-f0-9]{64})\.zip')
-SOURCE_ARCHIVE_IDLE_SECONDS = 6 * 3600
+# A stalled ship qualification can rebuild exact sources from Git. Keep an hour
+# of nearby retries warm while leaving older verified archives available for reclaim.
+SOURCE_ARCHIVE_IDLE_SECONDS = 3600
 
 
 @contextmanager

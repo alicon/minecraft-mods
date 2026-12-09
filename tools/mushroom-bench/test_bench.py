@@ -710,8 +710,8 @@ class MacWorkerTests(unittest.TestCase):
                 os.utime(archive, (age, age))
                 return archive
 
-            cold = create('a' * 40, 'a' * 40, 1)
-            recent = create('b' * 40, 'b' * 40, 95_000)
+            cold = create('a' * 40, 'a' * 40, 100_000 - 2 * 3600)
+            recent = create('b' * 40, 'b' * 40, 100_000 - 30 * 60)
             mislabeled = create('c' * 40, 'd' * 40, 1)
             corrupt = create('e' * 40, 'e' * 40, 1)
             with corrupt.open('ab') as output:
