@@ -10,7 +10,7 @@ mkdir -p "$app"
 seen="$app/../seen.txt"
 [ -f "$seen" ] || find "$HOME/Library/Application Support/MushroomQA/bench/runs" -mindepth 5 -maxdepth 5 \
   -type d -name 'expedition-survival.*' > "$seen"
-cp "$src/tight_loop.py" "$src/review_trial.sh" "$src/sweep.py" "$app/"
+cp "$src/tight_loop.py" "$src/review_trial.sh" "$src/sweep.py" "$src/brain_search.py" "$app/"
 /usr/bin/swiftc -O "$src/contact_sheet.swift" -o "$app/contact_sheet"
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
