@@ -24,10 +24,10 @@ test('End camp rejects a mat over the void and construction on an isolated footh
   assert.equal(planEndCamp(cells, [101.5, 49, 1.5], [101, 49, 1]), null);
 });
 
-test('a prepared camp adds side cover without releasing the original seated dog', async () => {
+async function buildCamp(startsSeated) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
-  const dog = { uuid: 'original', health: 12, sitting: true, pos: [100.5, 49, 0.5], distance: 2 };
+  const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
   for (let x = 99; x <= 102; x++) {
     for (let z = -1; z <= 2; z++) cells.push({ x, y: 51, z, b: 'minecraft:obsidian' });
   }
@@ -35,11 +35,21 @@ test('a prepared camp adds side cover without releasing the original seated dog'
     { id: 'mushroom_yorkie:camp_mat', slot: 1, count: 1 }];
   let selected;
   let position = { x: 99.5, y: 49, z: 0.5 };
+  let readsSinceUse = 0;
+  let uses = 0;
   const placements = [];
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, position };
-      case 'get_entities': return { entities: [dog] };
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, position,
+        crosshair: { id: dog.id } };
+      case 'get_entities':
+        if (uses && ++readsSinceUse === 2) {
+          dog.sitting = true;
+          dog.pos = [101.1, 49, 0.5];
+        }
+        return { entities: [{ ...dog }] };
+      case 'look': return {};
+      case 'interact_entity': uses++; return { success: true };
       case 'get_blocks': return { cells };
       case 'set_reflexes': return {};
       case 'go_to': {
@@ -59,8 +69,12 @@ test('a prepared camp adds side cover without releasing the original seated dog'
     }
   };
   const result = await shelterAtEndArrival(action, dog.uuid, () => {});
-  assert.deepEqual(result.shelter, [100, 49, 0]);
+  assert.deepEqual(result.shelter, [startsSeated ? 100 : 101, 49, 0]);
+  assert.equal(uses, startsSeated ? 0 : 1);
   assert.ok(placements.some(({ pos, block }) => pos[1] === 49 && block === 'minecraft:cobblestone'));
   assert.ok(placements.some(({ pos, block }) => String(pos) === String(result.mat)
     && block === 'mushroom_yorkie:camp_mat'));
-});
+}
+
+test('a prepared camp adds side cover without releasing the original seated dog', () => buildCamp(true));
+test('End camp waits for a delayed sit and builds around the new footing', () => buildCamp(false));

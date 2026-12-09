@@ -73,10 +73,15 @@ export async function shelterAtEndArrival(action, uuid, report) {
       await setTimeout(250);
       continue;
     }
-    if (!dog.sitting) await useEmptyHandOnCompanion(action, uuid);
-    const stopped = await observeDog();
-    if (!stopped?.sitting || String(tile(stopped.pos)) !== String(tile(dog.pos))) {
-      throw await companionPrerequisiteError(uuid, 'Mushroom moved from the camp footing', ['M1-exists', 'M5-stuck', 'M7-stay']);
+    if (!dog.sitting) {
+      await useEmptyHandOnCompanion(action, uuid);
+      // The use can succeed before the server reports the sit. Plan again from
+      // the position where Mushroom actually stopped.
+      for (let check = 0; check < 6; check++) {
+        await setTimeout(150);
+        if ((await observeDog())?.sitting) break;
+      }
+      continue;
     }
     const pos = (await action('observe')).position;
     if (String(tile([pos.x, pos.y, pos.z])) !== String(plan.entrance)) {
@@ -94,11 +99,11 @@ export async function shelterAtEndArrival(action, uuid, report) {
     }
     const mat = await markExpeditionCamp(action, plan.mat);
     const parked = await observeDog();
-    if (!parked || !(close(parked.pos, stopped.pos) < 0.75)) {
+    if (!parked || !(close(parked.pos, dog.pos) < 0.75)) {
       throw await companionPrerequisiteError(uuid, 'Mushroom left the covered End camp', ['M1-exists', 'M5-stuck', 'M7-stay']);
     }
     const shelter = tile(parked.pos);
-    if (String(shelter) !== String(tile(stopped.pos))) {
+    if (String(shelter) !== String(tile(dog.pos))) {
       // An entity can slide across a tile boundary while remaining next to
       // the same post. Check the actual cover before playing away from camp.
       const roof = offset(shelter, 0, 2, 0);
