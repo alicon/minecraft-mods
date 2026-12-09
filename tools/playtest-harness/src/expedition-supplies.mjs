@@ -1,3 +1,4 @@
+import { recordBrainKnobs } from './brain-knobs.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
 import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
@@ -1633,7 +1634,8 @@ async function playExpedition(start, stage, continued, takeover) {
   });
   const inventory = await action('get_inventory');
   const policyMode = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
-  const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
+  const policy = await expeditionPolicy(policyMode, coachingFile, narrate,
+    await recordBrainKnobs(dirname(statusFile)));
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
   const designHome = await expeditionHomeDesignRequests(dirname(statusFile), action);

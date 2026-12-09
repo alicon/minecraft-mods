@@ -171,12 +171,23 @@ def objective(report):
     return next((line.split('Objective |', 1)[1].strip() for line in reversed(lines) if 'Objective |' in line), '')
 
 
-def avatar_may_drive():
-    """The Mushroom QA menu's Avatar control setting: 'rules' keeps the watcher's hands off the controls."""
+def avatar_may_drive(knobs=None):
+    """The menu's Avatar control setting ('rules' keeps hands off) and this trial's watcherDrive knob."""
+    if knobs is not None and knobs.get('watcherDrive') is False:
+        return False
     try:
         return json.loads((QA_HOME / 'avatar-policy.json').read_text()).get('policy') != 'rules'
     except (OSError, ValueError, AttributeError):
         return True
+
+
+def brain_knobs(report):
+    """The trial's brain knobs (tools/playtest-harness/src/brain-knobs.mjs writes them); {} keeps the defaults."""
+    try:
+        knobs = json.loads((report / 'brain-knobs.json').read_text())
+        return knobs if isinstance(knobs, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def skill_reply(message):
@@ -284,10 +295,13 @@ def main():
     deep = {'thread': None, 'plan': None, 'at': -1e9}
     memory = hippocampus.Hippocampus(report)
     skills = wheel.SkillMailbox(report)
-    returned_at = -HANDBACK_GRACE_SECONDS
+    knobs = brain_knobs(report)
+    grace = knobs.get('handbackGrace', HANDBACK_GRACE_SECONDS)
+    every = float(knobs.get('watcherEvery', args.every))
+    returned_at = -grace
 
     def rested():
-        return mode == 'danger' or time.monotonic() - returned_at >= HANDBACK_GRACE_SECONDS
+        return mode == 'danger' or time.monotonic() - returned_at >= grace
 
 
     def speak(line, kinds=frozenset()):
@@ -316,7 +330,8 @@ def main():
         wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
-        if (stress >= cortisol.DEEP_AT and mode == 'settled' and frames and deep['thread'] is None
+        if (knobs.get('slowBrain', True) and stress >= cortisol.DEEP_AT and mode == 'settled' and frames
+                and deep['thread'] is None
                 and time.monotonic() - deep['at'] >= args.deep_cooldown and budget.allows('deep')):
             deep['at'] = time.monotonic()
             speak('Okay, stop. Let me actually think.', frozenset({'deep'}))
@@ -343,7 +358,7 @@ def main():
             speak(plan.get('line'), frozenset({'deep'}))
             intent = plan.get('intent')
             raw_fallback = plan.get('take_wheel') is True or not skills.available
-            if (raw_fallback and not skill_requested and not skills.active() and rested() and avatar_may_drive()
+            if (raw_fallback and not skill_requested and not skills.active() and rested() and avatar_may_drive(knobs)
                     and isinstance(intent, str) and intent.strip()):
                 intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
@@ -361,7 +376,7 @@ def main():
             print('    (deep plan dropped: in danger)', flush=True)
 
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
-        due = time.monotonic() - last_look >= args.every * (1 - 0.6 * stress)  # stressed: glance more often
+        due = time.monotonic() - last_look >= every * (1 - 0.6 * stress)  # stressed: glance more often
         if frames and (due or new_bumps):
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
@@ -397,7 +412,7 @@ def main():
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
                     and not thinking and not skill_requested and not skills.active() and mode != 'danger'
-                    and not patient and rested() and budget.allows('drive') and avatar_may_drive()):
+                    and not patient and rested() and budget.allows('drive') and avatar_may_drive(knobs)):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:

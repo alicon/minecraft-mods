@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { brainKnobs, jevAsksAt } from './brain-knobs.mjs';
 import { campaignCoach, writeCampaignCoachHandoff } from './expedition-coach.mjs';
 
 // Jev spends real OpenRouter credit (the owner's $68 on 2026-12-08), so every run on this machine shares one ledger
@@ -29,12 +30,12 @@ async function recordJevSpend(costUsd) {
   }
 }
 
-export async function expeditionPolicy(mode, coachingFile, narrate) {
+export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brainKnobs()) {
   if (mode === 'rules' || mode === 'fleet-hybrid') return {};
   if (mode === 'hybrid') {
     const report = dirname(coachingFile);
-    const coach = await campaignCoach(report, narrate);
-    const tactics = await expeditionPolicy('jev', coachingFile, narrate).catch(async error => {
+    const coach = knobs.coach ? await campaignCoach(report, narrate) : undefined;
+    const tactics = await expeditionPolicy('jev', coachingFile, narrate, knobs).catch(async error => {
       if (!error.message.startsWith('Set OPENROUTER_API_KEY')) throw error;
       await narrate('Decision', 'Jev is unavailable. Rules will choose tactics and the campaign coach can still change the goal.');
       return {};
@@ -50,7 +51,8 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     'find-generic-password', '-a', userInfo().username, '-s', 'mushroom-qa-openrouter', '-w',
   ], { encoding: 'utf8', timeout: 7_000 }).stdout?.trim();
   if (!key) throw new Error('Set OPENROUTER_API_KEY or add the Mushroom QA OpenRouter key to Keychain');
-  const limits = { scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16 };
+  const limits = Object.fromEntries(Object.entries({ scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16 })
+    .map(([stage, limit]) => [stage, Math.max(0, Math.round(limit * knobs.jevQuota))]));
   const budgetFile = join(dirname(coachingFile), 'jev-budget.json');
   const recorded = await readFile(budgetFile, 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -59,15 +61,16 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
   const saved = JSON.parse(recorded);
   const remaining = Object.fromEntries(Object.entries(limits).map(([stage, limit]) => {
     const value = saved[stage] ?? limit;
-    if (!Number.isInteger(value) || value < 0 || value > limit) throw new Error('Invalid saved Jev request budget');
-    return [stage, value];
+    if (!Number.isInteger(value) || value < 0) throw new Error('Invalid saved Jev request budget');
+    return [stage, Math.min(value, limit)]; // a resumed trial may carry a quota from a larger knob setting
   }));
   const lastDecisionTick = new Map();
   let unavailable = false;
   async function ask(player, stage, state, instructions, criteria, fallback) {
     // Keep the existing saved scouting quota shared across both materials.
     const budgetStage = stage === 'scout_for_timber' ? 'scout_for_wool' : stage;
-    if (unavailable || !remaining[budgetStage] || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < 45) {
+    if (unavailable || !jevAsksAt(knobs, stage) || !remaining[budgetStage]
+      || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < knobs.jevGapTicks) {
       return fallback;
     }
     if (await jevSpent() >= spendCap()) {
@@ -86,10 +89,10 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     if (coaching) trace.coaching = coaching;
     try {
       const response = await fetch('https://openrouter.ai/api/alpha/decisions', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4_000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(knobs.jevTimeoutMs),
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'typesafe/jev-1.14',
+          model: knobs.jevModel,
           state: { ...state, health: player.health, hunger: player.food, timeOfDay: player.timeOfDay, coaching },
           questions: { next: { type: 'choice', instructions, criteria } },
         }),
