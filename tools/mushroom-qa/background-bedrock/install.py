@@ -13,11 +13,14 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import rejoin
 from runner import LABEL, read_json, write_json
 
 JOB = "com.alicon.mushroom-background-bedrock"
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+REJOIN_FILES = ("scripts/bedrock_smoke.py", "scripts/smoke-bedrock-headless.py",
+                "tools/playtest-harness/src", "tools/playtest-harness/bedrock")
 
 
 def make_bundle(path, addon):
@@ -53,6 +56,60 @@ exit $LASTEXITCODE
                    input=script, text=True, timeout=40, check=True)
 
 
+def ship_rejoin(home, archive, revision):
+    worker = rejoin.linux_worker(home)
+    root = worker.root / rejoin.CASE
+    server = root / rejoin.ARCHIVE
+    checksum = f"{rejoin.ARCHIVE_SHA256}  {server}\n".encode()
+    worker.command("mkdir", "-p", root)
+    try:
+        worker.command("sha256sum", "--check", "--status", payload=checksum)
+    except subprocess.CalledProcessError:
+        with archive.open("rb") as source:
+            worker.command("bash", "-ceu", """
+                stage=$(mktemp "$1.XXXXXXXX")
+                trap 'rm -f -- "$stage"' EXIT
+                cat > "$stage"
+                printf '%s  %s\n' "$2" "$stage" | sha256sum --check --status
+                mv -f -- "$stage" "$1"
+            """, rejoin.CASE, server, rejoin.ARCHIVE_SHA256, stdin=source, timeout=180)
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch)
+        contents = subprocess.check_output(["git", "archive", revision, *REJOIN_FILES], cwd=REPO)
+        subprocess.run(["tar", "-xf", "-", "-C", source], input=contents, check=True)
+        subprocess.run(["go", "build", "-o", source / "bedrock-visit", "."], check=True,
+                       cwd=source / "tools/playtest-harness/bedrock",
+                       env={**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"})
+        with tempfile.TemporaryFile() as bundle:
+            subprocess.run(["tar", "-czf", "-", "-C", source, "."], stdout=bundle, check=True)
+            bundle.seek(0)
+            worker.command("bash", "-ceu", """
+                stage=$(mktemp -d "$1/.source.XXXXXXXX")
+                trap 'rm -rf -- "$stage"' EXIT
+                tar -xzf - -C "$stage"
+                if [ ! -d "$1/$2" ]; then mv -T -- "$stage" "$1/$2"; fi
+            """, rejoin.CASE, root, revision, stdin=bundle, timeout=90)
+
+
+def install_rejoin(archive):
+    qa = Path.home() / "Library/Application Support/MushroomQA"
+    home = qa / "background-bedrock"
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    if not (home / "config.json").is_file():
+        raise ValueError("Install the existing background Bedrock rotation first")
+    ship_rejoin(home, archive, revision)
+    with (home / "runner.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for name in ("rejoin.py", "runner.py"):
+            stage = home / (name + ".next")
+            path = (HERE / name).relative_to(REPO)
+            stage.write_bytes(subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=REPO))
+            stage.replace(home / name)
+        config = read_json(home / "config.json")
+        write_json(home / "config.json", dict(config, rejoin_revision=revision))
+    print(home)
+
+
 def install(addon):
     qa = Path.home() / "Library/Application Support/MushroomQA"
     home = qa / "background-bedrock"
@@ -63,8 +120,12 @@ def install(addon):
         make_bundle(archive, addon)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         ship(home, digest, archive)
-        shutil.copyfile(HERE / "runner.py", home / "runner.py")
-        write_json(home / "config.json", {"bundle_sha256": digest})
+        for name in ("rejoin.py", "runner.py"):
+            shutil.copyfile(HERE / name, home / name)
+        config_path = home / "config.json"
+        config = read_json(config_path)
+        config.pop("canary", None)
+        write_json(config_path, dict(config, bundle_sha256=digest))
         config = qa / "meta-supervisor/config.json"
         settings = read_json(config)
         settings.setdefault("adapters", {})[LABEL] = {
@@ -89,5 +150,12 @@ def install(addon):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("addon", type=Path)
-    install(parser.parse_args().addon.resolve(strict=True))
+    parser.add_argument("addon", type=Path, nargs="?")
+    parser.add_argument("--rejoin-archive", type=Path, help="Install the headless case using the pinned Linux BDS zip")
+    args = parser.parse_args()
+    if bool(args.addon) == bool(args.rejoin_archive):
+        parser.error("provide the add-on or --rejoin-archive")
+    if args.rejoin_archive:
+        install_rejoin(args.rejoin_archive.resolve(strict=True))
+    else:
+        install(args.addon.resolve(strict=True))
