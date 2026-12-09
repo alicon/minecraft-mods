@@ -192,6 +192,11 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		return MushroomYorkieStateQueries.ownerIsCreative(this);
 	}
 
+	@Override
+	protected double getDefaultGravity() {
+		return MushroomYorkieStateQueries.restingInDoghouse(this) ? 0.0D : super.getDefaultGravity();
+	}
+
 	boolean isMushroomSleeping() {
 		return this.entityData.get(DATA_SLEEPING);
 	}
