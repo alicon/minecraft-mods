@@ -151,3 +151,24 @@ while time.monotonic() < deadline:
                          ['linux-current', 'mac-current', 'mac-old', 'linux-old'])
         self.assertEqual([call.kwargs.get('priority', False) for call in compare.call_args_list],
                          [True, True, False, False])
+
+    def test_a_live_cutover_interrupts_backfill_after_its_current_pair(self):
+        queue = self.home / 'releases'
+        linux_pin = queue / 'production-linux-java.json'
+        for name, revision, when in [('old-one', 'a', '1'), ('old-two', 'b', '2'), ('new-live', 'c', '3')]:
+            release.save(queue / name / 'release.json', {'id': name, 'target': 'linux-java', 'status': 'live',
+                         'submitted_at': when, 'based_on': 'base', 'revision': revision})
+            release.save(queue / name / 'qualification.json', {'stages': [self.stage['id']]})
+        release.save(linux_pin, {'revision': 'earlier'})
+
+        def finish_pair(*args, **kwargs):
+            release.save(linux_pin, {'revision': 'c'})
+            return {}
+
+        with patch.object(java_autopilot, 'compare', side_effect=finish_pair) as compare:
+            java_autopilot.reconcile(self.home, 'compare')
+            self.assertEqual([call.args[2]['id'] for call in compare.call_args_list], ['old-one'])
+            compare.reset_mock()
+            java_autopilot.reconcile(self.home, 'compare')
+            self.assertEqual(compare.call_args_list[0].args[2]['id'], 'new-live')
+            self.assertTrue(compare.call_args_list[0].kwargs['priority'])
