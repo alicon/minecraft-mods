@@ -327,13 +327,24 @@ test('a regroup trail starts from the last same-level contact with the original 
 
 test('the return to an expedition bed verifies the original living dog nearby', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   const home = [0, 64, 0];
   let position = { x: 8.5, y: 64, z: 0.5 };
   const moved = [];
+  const scentSteps = [];
+  const followScent = createScentFollower({
+    now: () => 10_000,
+    readNotice: async () => ({ at: 9_000, target: 'structure.mushroom_yorkie.mineshaft' }),
+    action: async () => ({ entities: [
+      { uuid: 'original', health: 9, pos: [16.5, 64, 0.5], sitting: false, sleeping: false },
+    ] }),
+    advance: async (_player, target) => { scentSteps.push(target); return false; },
+    report: () => {},
+  });
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld',
-        onGround: true, health: 20, gameTime: 100, position };
+      case 'observe': return followScent({ inWorld: true, dimension: 'minecraft:overworld',
+        onGround: true, health: 20, gameTime: 100, timeOfDay: 1000, position }, 'original');
       case 'get_entities': return { entities: [
         { uuid: 'different', health: 12, distance: 1, pos: [0.5, 64, 0.5] },
         { uuid: 'original', health: 9, distance: 2, pos: [position.x + 2, 64, 0.5] },
@@ -349,6 +360,7 @@ test('the return to an expedition bed verifies the original living dog nearby', 
   };
   const outbound = [home, [6, 64, 0], [23, 64, 0], [8, 64, 0]];
   const returned = await returnToCampWithCompanion(action, 'original', home, outbound);
+  assert.deepEqual(scentSteps, [], 'A new scent should not take over the return to camp');
   assert.ok(moved.length > 0);
   assert.ok(moved.every(pos => pos[0] <= 8), 'An old outbound errand should not pull the player away from camp');
   assert.equal(returned.dog.uuid, 'original');

@@ -540,11 +540,12 @@ export function lastCompanionSighting(trace, uuid) {
 export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], quarryTrail, optionalDestination,
 } = {}) {
-  return walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, quarryTrail, optionalDestination });
+  return withScentTargets([], () =>
+    walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, quarryTrail, optionalDestination }));
 }
 
 export async function returnToCampAfterLoss(action, bed, trail) {
-  return walkBackToCamp(action, bed, trail, {});
+  return withScentTargets([], () => walkBackToCamp(action, bed, trail, {}));
 }
 
 async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, quarryTrail, optionalDestination }) {
