@@ -22,7 +22,7 @@ class OwnerMeasureTest(unittest.TestCase):
         self.spec = dict(host='linux', base='1' * 40, candidate='2' * 40,
                          stage='reach-portal-room', pairs=30, issue=301,
                          public_roster='3' * 64, held_out_commitment='4' * 64,
-                         gate_home='feature-evidence/round/gate-home',
+                         gate_home='feature-evidence/round.k2X7/gate-home',
                          declaration='https://github.com/alicon/minecraft-mods/issues/301#issuecomment-1')
         measure.write_json(self.meta / 'declared-round.json', self.spec)
         self.stage = self.spec['stage']
@@ -77,6 +77,12 @@ class OwnerMeasureTest(unittest.TestCase):
         self.path.symlink_to(self.home / 'held-out.json')
         with patch.object(measure, 'read_json', side_effect=AssertionError('followed linked evidence')):
             self.assertEqual(measure.declared_round(self.home, self.spec)['state'], 'awaiting matching aggregate')
+
+    def test_rejects_traversal_and_private_gate_directories(self):
+        for component in ('..', '.hidden', 'held-out', 'sealed', 'private'):
+            root = f'feature-evidence/{component}/gate-home'
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, 'Invalid public gate declaration'):
+                measure.declared_round(self.home, dict(self.spec, gate_home=root))
 
     def test_terminal_aggregate_requires_both_cohorts_and_projects_only_public_scores(self):
         self.complete()
