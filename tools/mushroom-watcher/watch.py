@@ -171,6 +171,14 @@ def objective(report):
     return next((line.split('Objective |', 1)[1].strip() for line in reversed(lines) if 'Objective |' in line), '')
 
 
+def avatar_may_drive():
+    """The Mushroom QA menu's Avatar control setting: 'rules' keeps the watcher's hands off the controls."""
+    try:
+        return json.loads((QA_HOME / 'avatar-policy.json').read_text()).get('policy') != 'rules'
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def skill_reply(message):
     result = json.loads(message['content']) if message.get('content') else {}
     if message.get('tool_calls'):
@@ -335,13 +343,14 @@ def main():
             speak(plan.get('line'), frozenset({'deep'}))
             intent = plan.get('intent')
             raw_fallback = plan.get('take_wheel') is True or not skills.available
-            if (raw_fallback and not skill_requested and not skills.active() and rested()
+            if (raw_fallback and not skill_requested and not skills.active() and rested() and avatar_may_drive()
                     and isinstance(intent, str) and intent.strip()):
                 intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
                 try:
-                    outcome = wheel.drive(report, key, args.deep_model, intent, frame, speak,
-                                          effort='low', plan=plan.get('plan'), memory=memory.recall(time.time()))
+                    # The plan came from the slow brain; steering it step by step is fast work for the fast model.
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak,
+                                          plan=plan.get('plan'), memory=memory.recall(time.time()))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)
@@ -388,7 +397,7 @@ def main():
             thinking = deep['thread'] is not None  # the slow brain is about to drive; don't grab the wheel first
             if (verdict.get('take_wheel') is True and isinstance(intent, str) and intent.strip()
                     and not thinking and not skill_requested and not skills.active() and mode != 'danger'
-                    and not patient and rested() and budget.allows('drive')):
+                    and not patient and rested() and budget.allows('drive') and avatar_may_drive()):
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
