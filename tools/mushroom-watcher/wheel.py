@@ -399,7 +399,7 @@ def bridge_reflexes(bridge):
         return {}
 
 
-def brainstem(report, finished, actions):
+def brainstem(report, finished, actions, hand_back=None):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
     threat near -> the amygdala fights back or runs."""
@@ -421,6 +421,9 @@ def brainstem(report, finished, actions):
                 'type': BREATH, 'radius': 12, 'max': 8}}, timeout=5)
             step = breath_escape(player, (found.get('structuredContent') or {}).get('entities') or [])
             if step:
+                if hand_back and player.get('dimension') == 'minecraft:the_end':
+                    hand_back('player in a lingering cloud')
+                    return
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': step}, timeout=8)
                 append(actions, {'at': now(), 'action': 'move', 'args': step, 'by': 'brainstem',
                                  'reason': 'standing in a lingering cloud: walk out of it',
@@ -523,19 +526,32 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
             (report / REQUEST).unlink(missing_ok=True)
     grant = report / GRANT
     finished = threading.Event()
+    lease = threading.Lock()
+    released_for = None
+
+    def hand_back_for_hazard(reason):
+        nonlocal released_for
+        with lease:
+            if finished.is_set():
+                return
+            released_for = reason
+            finished.set()
+            (report / REQUEST).unlink(missing_ok=True)
+            append(actions, {'at': now(), 'action': 'watcher_drive_interrupted', 'by': 'watcher', 'reason': reason})
 
     def keep_lease():
         while not finished.wait(5):
-            if not grant.exists():
-                break
-            try:
-                heartbeat()
-            except OSError:
-                break
+            with lease:
+                if finished.is_set() or not grant.exists():
+                    break
+                try:
+                    heartbeat()
+                except OSError:
+                    break
 
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
-    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions), daemon=True)
+    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions, hand_back_for_hazard), daemon=True)
     reflexes.start()
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
@@ -555,7 +571,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
-            if not grant.exists():
+            if finished.is_set() or not grant.exists():
                 reason = 'the controller took the wheel back'
                 break
             message = chat(model, key, messages, tools, effort)
@@ -566,7 +582,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                 break
             done = False
             for call in calls:
-                if not grant.exists():
+                if finished.is_set() or not grant.exists():
                     done, reason = True, 'the controller took the wheel back'
                     break
                 name = call['function']['name'].removeprefix('functions.')
@@ -618,6 +634,9 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
                             LAST_EYE_THROW[str(report)] = where(seen)
                     try:
+                        if finished.is_set():
+                            done, reason = True, 'the controller took the wheel back'
+                            raise RuntimeError(reason)
                         if 'respawn' in throws:
                             done, reason = True, 'Rules owns respawn'
                             raise RuntimeError(reason)
@@ -658,5 +677,6 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         keeper.join()
         reflexes.join(timeout=6)
         (report / REQUEST).unlink(missing_ok=True)
+        reason = released_for or reason
         append(actions, {'at': now(), 'action': 'watcher_hand_back', 'by': 'watcher', 'reason': reason})
     return reason

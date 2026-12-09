@@ -191,8 +191,74 @@ class WheelTests(unittest.TestCase):
                 self.assertEqual(['observe', 'observe', 'observe'], tools)
                 self.assertFalse((report / wheel.REQUEST).exists())
 
+    def test_hazard_hands_back_the_wheel_while_avatar_is_waiting_for_a_reply(self):
+        began_chat = threading.Event()
+        returned = threading.Event()
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem') as reflex, patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            request = report / wheel.REQUEST
+            healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:the_end'}}
+            bridge = connection.return_value
+            bridge.call.side_effect = [healthy, healthy, {'tools': []}]
+
+            def grant(*_):
+                request.touch()
+                (report / wheel.GRANT).touch()
+                return lambda: None
+
+            def detect_cloud(report, finished, actions, hand_back):
+                if began_chat.wait(2):
+                    hand_back('player in a lingering cloud')
+                    returned.set()
+
+            def delayed_reply(*_):
+                began_chat.set()
+                self.assertTrue(returned.wait(2))
+                self.assertFalse(request.exists())
+                return {'role': 'assistant', 'tool_calls': [
+                    {'id': 'late', 'function': {'name': 'go_to', 'arguments': '{}'}}
+                ]}
+
+            ask.side_effect = grant
+            reflex.side_effect = detect_cloud
+            chat.side_effect = delayed_reply
+            result = wheel.drive(report, 'key', 'm', 'take the next shot', lambda: None, print)
+            self.assertEqual('player in a lingering cloud', result)
+            self.assertEqual(3, bridge.call.call_count)
+
 
 class BrainstemTests(unittest.TestCase):
+    def test_an_end_cloud_returns_control_before_a_reflex_walk(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
+            report = Path(folder)
+            actions = report / 'actions.jsonl'
+            bridge = connection.return_value
+            bridge.call.side_effect = [
+                {'structuredContent': {}},
+                {'structuredContent': {'dimension': 'minecraft:the_end', 'health': 10,
+                                       'position': {'x': 61.5, 'y': 60, 'z': -4.5}}},
+                {'structuredContent': {'entities': [{'pos': [61, 60, -4], 'radius': 4}]}},
+                {'structuredContent': {}},
+            ]
+            finished = threading.Event()
+            reasons = []
+
+            def hand_back(reason):
+                reasons.append(reason)
+                finished.set()
+
+            timer = threading.Timer(0.8, finished.set)
+            try:
+                timer.start()
+                wheel.brainstem(report, finished, actions, hand_back)
+            finally:
+                timer.cancel()
+            self.assertEqual(reasons, ['player in a lingering cloud'])
+            tools = [call.args[1]['name'] for call in bridge.call.call_args_list]
+            self.assertEqual(tools, ['set_reflexes', 'observe', 'get_entities'])
+
     def test_native_bridge_owns_both_reflexes_without_parallel_watcher_actions(self):
         with patch('wheel.Bridge') as connection:
             bridge = connection.return_value
