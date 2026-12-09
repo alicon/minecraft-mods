@@ -14,12 +14,14 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
+import zipfile
 
 from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from heldout import HeldOut
 from ladders import LadderRoster
-from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
+from mac_retention import (discard_idle_source_archives, discard_mac_fixture_copy, mac_trial_disk_has_room,
+                           make_room_for_mac_trial)
 from results import classify, compare, fisher_exact, headline, native_scenario_score, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
@@ -692,6 +694,36 @@ class MacWorkerTests(unittest.TestCase):
                 self.assertEqual((failure / 'level.dat').read_text(), 'retained world')
             log = (qa / 'bench' / 'retention.jsonl').read_text().splitlines()
             self.assertEqual([json.loads(line)['removed'] for line in log], [str(fixtures[1][0])])
+
+    def test_mac_source_cache_reclaims_only_cold_verified_git_archives(self):
+        with tempfile.TemporaryDirectory() as temp:
+            qa = Path(temp)
+            cache = qa / 'bench' / 'snapshots'
+            cache.mkdir(parents=True)
+
+            def create(revision, embedded_revision, age):
+                draft = cache / 'draft.zip'
+                with zipfile.ZipFile(draft, 'w') as archive:
+                    archive.writestr('gradlew', b'fixture')
+                    archive.comment = embedded_revision.encode()
+                archive = draft.rename(cache / f'{revision}-{sha256(draft)}.zip')
+                os.utime(archive, (age, age))
+                return archive
+
+            cold = create('a' * 40, 'a' * 40, 1)
+            recent = create('b' * 40, 'b' * 40, 95_000)
+            mislabeled = create('c' * 40, 'd' * 40, 1)
+            corrupt = create('e' * 40, 'e' * 40, 1)
+            with corrupt.open('ab') as output:
+                output.write(b'different payload')
+            with patch('mac_retention.time.time', return_value=100_000), \
+                    patch('mac_retention.subprocess.run', return_value=Namespace(returncode=0)), \
+                    patch('mac_retention.volume_has_room', return_value=False):
+                discard_idle_source_archives(qa)
+            self.assertFalse(cold.exists())
+            self.assertTrue(all(path.is_file() for path in (recent, mislabeled, corrupt)))
+            row = json.loads((cache / 'retention.jsonl').read_text())
+            self.assertEqual(row['revision'], 'a' * 40)
 
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):

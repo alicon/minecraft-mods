@@ -17,7 +17,7 @@ from bench_mix import WORK, mix, partition, seat_order
 from fixtures import prepare_restore, read_json, sha256, unpack, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
-from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
+from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial, source_cache_lock
 from results import (LAUNCH_PASS, classify, native_scenario_score, read_log, record_creative_kit, record_native_proof,
                      violation_counts, wall_timeout_seconds)
 
@@ -233,13 +233,12 @@ def snapshot(revision, target):
         ).strip())
         digest = sha256(built)
         archive = target / f'{revision}-{digest}.zip'
-        if not archive.exists():
-            try:
+        with source_cache_lock(target):
+            with suppress(FileExistsError):
                 os.link(built, archive)
-            except FileExistsError:
-                pass
-        if sha256(archive) != digest:
-            raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+            if sha256(archive) != digest:
+                raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+            archive.touch()
         return archive, digest
 
 

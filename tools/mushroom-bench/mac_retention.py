@@ -1,23 +1,70 @@
 """Retain scored Mac benchmark evidence while removing disposable work."""
 
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
-from fixtures import now, read_json
+from fixtures import now, read_json, sha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-pool'))
-from mac_disk import mac_disk_has_room, volume_has_room  # noqa: E402
+from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room, volume_has_room  # noqa: E402
 
 MAC_WORKSPACE = Path('/private/tmp') if Path('/private/tmp').is_dir() else Path(tempfile.gettempdir())
+REPO = Path(__file__).resolve().parents[2]
+SOURCE_ARCHIVE = re.compile(r'([a-f0-9]{40})-([a-f0-9]{64})\.zip')
+SOURCE_ARCHIVE_IDLE_SECONDS = 6 * 3600
+
+
+@contextmanager
+def source_cache_lock(root):
+    with (root / 'cache.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def discard_idle_source_archives(qa_home):
+    """Under pressure, reclaim cold Mac cache files that Git can rebuild exactly."""
+    root = qa_home / 'bench/snapshots'
+    if root.is_symlink() or not root.is_dir():
+        return
+    cutoff = time.time() - SOURCE_ARCHIVE_IDLE_SECONDS
+    with source_cache_lock(root):
+        cold = []
+        for path in root.glob('*.zip'):
+            with suppress(OSError):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                    cold.append((info.st_mtime, path, info.st_size))
+        for _, path, size in sorted(cold):
+            if volume_has_room(qa_home, MAC_DISK_CEILING_PERCENT - 1):
+                break
+            match = SOURCE_ARCHIVE.fullmatch(path.name)
+            if not match:
+                continue
+            revision, digest = match.groups()
+            with suppress(OSError, zipfile.BadZipFile):
+                if subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', revision + '^{commit}'],
+                                  capture_output=True).returncode:
+                    continue
+                with zipfile.ZipFile(path) as archive:
+                    if archive.comment != revision.encode():
+                        continue
+                if sha256(path) != digest:
+                    continue
+                path.unlink()
+                with (root / 'retention.jsonl').open('a') as log:
+                    log.write(json.dumps({'at': now(), 'kind': 'rebuildable-git-archive', 'revision': revision,
+                                          'sha256': digest, 'bytes': size}) + '\n')
 
 
 def mac_launcher_alive(pid):
@@ -106,6 +153,7 @@ def make_room_for_mac_trial(qa_home):
         lock.truncate()
         lock.write('sweep\n')
         lock.flush()
+        discard_idle_source_archives(qa_home)
         for root, (_, row) in scored_mac_copies(qa_home):
             if mac_trial_disk_has_room(qa_home):
                 break
