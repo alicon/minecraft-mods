@@ -8,3 +8,10 @@ The launchd service reviews finished trials. Failures, slow passes and stuck run
 - Inspect `claims/<claim>.json` for the trial, disposition and public URL, and `workers/<claim>/worker.log` for worker errors. Provider failures retry with backoff up to an hour. Existing worker leases survive service restarts. Before publishing, the service checks #553 for its stable claim marker under the authenticated account.
 - On upgrade, unfinished entries in the original ledger are imported once. Previous worker logs and worktrees remain available. The six-hour pending queue expiry still applies.
 - Run `python3 -m unittest discover` in this folder to include the service interruption test. For a disposable installation, set `TIGHT_LOOP_HOME`, `TIGHT_LOOP_REPO`, `TIGHT_LOOP_WORKTREES`, `TIGHT_LOOP_GH` and `TIGHT_LOOP_CODEX`. The `tick` command runs one normal service cycle and `once` scans without dispatch.
+
+The same worker response can include one public visual judgment. When it cites existing
+native frames, the worker writes `visual-review.json` in the public trial directory and
+includes its JSON in the #553 receipt. The schema is in `tools/mushroom-qa/visual_review.py`.
+Frame names refer to `progress-screenshots/`. A null judgment records only the disposition.
+Private and text-only trials are excluded before review. The existing incident supervisor
+groups a class after three distinct public trials finish within a rolling 24 hours.

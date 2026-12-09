@@ -26,7 +26,7 @@ def wait_for(read):
 class RestartService(unittest.TestCase):
     def test_interrupt_and_reconcile_one_public_review(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             qa = root / 'qa'
             state = qa / 'tight-loop'
             state.mkdir(parents=True)
@@ -36,6 +36,11 @@ class RestartService(unittest.TestCase):
             trial.mkdir(parents=True)
             (trial / 'status').write_text('failed')
             (trial / 'contact-sheet.png').touch()
+            (trial / 'progress-screenshots').mkdir()
+            (trial / 'progress-screenshots/95-deep-0012.png').touch()
+            review = {'class': 'dark-tunnel', 'evidence_frames': ['95-deep-0012.png'],
+                      'player_would': 'Place a torch.', 'rule': 'Light the working face.', 'confidence': .9}
+            (root / 'model.json').write_text(json.dumps({'visual_review': review, 'disposition': 'QA owns replay.'}))
             remote = root / 'remote'
             repo = root / 'repo'
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(remote)], check=True)
@@ -60,7 +65,7 @@ case "$*" in *"-i "*"contact-sheet.png -- -") ;; *) exit 23 ;; esac
 echo ran >> "$STUB/invocations"
 while test ! -e "$STUB/continue"; do sleep .1; done
 while test "$1" != "-o"; do shift; done
-echo 'Review from fixture. QA owns replay.' > "$2"
+cat "$STUB/model.json" > "$2"
 """)
             for executable in (gh, codex):
                 executable.chmod(0o755)
@@ -110,3 +115,5 @@ echo 'Review from fixture. QA owns replay.' > "$2"
             self.assertEqual((root / 'result').read_text().splitlines(), [job()['result']])
             self.assertEqual(job()['claim'], claim_path.stem)
             self.assertEqual(job()['evidence'], str(trial))
+            self.assertEqual(json.loads((trial / 'visual-review.json').read_text()), review)
+            self.assertIn(review['rule'], (state / 'workers' / job()['claim'] / 'public.md').read_text())

@@ -16,6 +16,7 @@ import time
 
 from incident_candidates import CHECK_FILE, produce_candidate
 from incidents import read_packet, signature
+from visual_review import public_trial, validate
 from providers import CODEX_APP, advise, run_provider
 from qa_team import IMPLEMENTATION_MODEL, operator_context
 from supervisor import QA_HOME, inspect_job, start_job, write_json
@@ -84,6 +85,16 @@ def replay(home, item):
             source = (home / event['report']).resolve()
             if home.resolve() not in source.parents:
                 continue
+            if event.get('scope') == 'visual':
+                if not public_trial(home / 'bench/runs', source.parent) or source != home / event['report']:
+                    continue
+                try:
+                    review = validate(read_packet(source), source.parent)
+                except ValueError:
+                    continue
+                evidence.append({'run': event['run'], 'matches': review['class'] == event['transition'],
+                                 'frames': review['evidence_frames'], 'rule': review['rule']})
+                continue
             report = read_packet(source)
             if not report or report.get('run', event['run']) != event['run']:
                 continue
@@ -102,7 +113,7 @@ def replay(home, item):
                         frames.append({'image': step['image'], 'sha256': hashlib.sha256(image.read_bytes()).hexdigest()})
             evidence.append({'run': event['run'], 'matches': matches,
                              'verdict': copied.get('status'), 'frames': frames})
-    reproduced = len({entry['run'] for entry in evidence if entry['matches']}) >= 2
+    reproduced = len({entry['run'] for entry in evidence if entry['matches']}) >= (3 if item.get('scope') == 'visual' else 2)
     return {'reproduced': reproduced, 'receipts': evidence}
 
 
@@ -199,6 +210,8 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
         )
     images = []
     for event in reversed(item['history'][-2:]):
+        if event.get('scope') == 'visual':  # The original worker already inspected the native frames.
+            continue
         if not event.get('report'):
             continue
         folder = (home / event['report']).resolve().parent

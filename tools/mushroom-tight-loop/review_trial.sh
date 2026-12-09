@@ -4,10 +4,13 @@ d="$1"; here="${0:A:h}"; out="${TIGHT_LOOP_HOME:-$HOME/Library/Application Suppo
 id="${d##*.}"
 stats=$(python3 -I "$here/sweep.py" "$d" 2>/dev/null)
 err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
-frames=("${(@f)$(ls "$d/progress-screenshots" 2>/dev/null | grep '^95-deep' | sort)}")
+frames=()
+if [[ ! -L "$d/progress-screenshots" ]]; then
+  frames=("$d"/progress-screenshots/95-deep-*.png(N.))
+fi
 n=${#frames}; sheet=""
 if (( n > 0 )); then
-  picks=(); for k in {0..11}; do i=$(( 1 + k * (n - 1) / 11 )); picks+=("$d/progress-screenshots/${frames[$i]}"); done
+  picks=(); for k in {0..11}; do i=$(( 1 + k * (n - 1) / 11 )); picks+=("${frames[$i]}"); done
   sheet="$out/$id.png"; "$here/contact_sheet" "$sheet" 4 420 "${(@u)picks}" >/dev/null 2>&1 || sheet=""
 fi
 echo "REVIEW $stats | ${err:-no error} | sheet: ${sheet:-none}"

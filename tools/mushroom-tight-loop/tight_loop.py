@@ -30,6 +30,10 @@ QA = Path(os.environ.get('TIGHT_LOOP_HOME', HOME / 'Library/Application Support/
 RUNS = QA / 'bench/runs'
 STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
+# launchd runs Python in isolated mode. Use the installed sibling or its source location.
+sys.path.insert(0, str(HERE if (HERE / 'visual_review.py').is_file() else HERE.parent / 'mushroom-qa'))
+from visual_review import ANSWER_SCHEMA, public_trial, recent_classes, validate
+
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
 WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
 CODEX = os.environ.get('TIGHT_LOOP_CODEX', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
@@ -225,6 +229,9 @@ class Loop:
             key = str(trial)
             if key in self.seen:
                 continue
+            if not public_trial(RUNS, trial):
+                self.mark(trial)
+                continue
             if claim_id(key) in self.jobs:
                 self.mark(trial)
                 continue
@@ -271,6 +278,9 @@ class Loop:
             self.launch(item, allowed=True)
 
     def launch(self, job, allowed):
+        if not public_trial(RUNS, Path(job['trial'])):
+            self.put(job, state='excluded', reason='outside public media scope')
+            return
         folder = STATE / 'workers' / job['claim']
         folder.mkdir(exist_ok=True)
         with (folder / 'lock').open('a') as lock:
@@ -305,6 +315,9 @@ class Loop:
 
 
 def worker(job, folder, lock_fd):
+    trial = Path(job['trial'])
+    if not public_trial(RUNS, trial):
+        return
     marker = 'mushroom-review-' + job['claim']
     author = gh('api', 'user', '--jq', '.login')
     def receipt(url):
@@ -353,9 +366,22 @@ def worker(job, folder, lock_fd):
         tmp.unlink(missing_ok=True)
         args = [CODEX, 'exec', '-s', 'read-only' if job['public_only'] else 'danger-full-access',
                 '-o', str(tmp)]
-        sheet = Path(job['sheet']) if job.get('sheet') else Path(job['trial']) / 'contact-sheet.png'
-        if sheet.is_file():
-            args.extend(['-i', str(sheet)])
+        sheet = trial / 'contact-sheet.png'
+        if not sheet.is_file():
+            # Older public runs can have only the sheet produced by review_trial.sh.
+            sheet = STATE / 'sheets' / (trial.name.split('.')[-1] + '.png')
+        if sheet.is_file() and sheet.resolve() == sheet:
+            schema = folder / 'answer-schema.json'
+            save(schema, ANSWER_SCHEMA)
+            args.extend(['--output-schema', str(schema), '-i', str(sheet)])
+            prompt += ("\nReturn the requested disposition in disposition. For visual_review answer: "
+                       "What would a competent player have done differently? Name exactly one general rule, "
+                       "a short kebab-case behavior class, and the concrete player action. Cite native frame "
+                       "basenames from progress-screenshots (95-deep-NNNN.png). Inspect the cited frames. "
+                       "Use the stage goal, postmortem findings and first error as context. Use null when "
+                       "the frames do not establish a behavior worth changing. Keep all fields public. "
+                       "Reuse a matching existing class or postmortem finding kind when the evidence fits. "
+                       f"Existing visual classes: {recent_classes(QA)}.")
         env = dict(os.environ, PATH=f"{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
         # --image accepts multiple arguments. End its list before selecting stdin.
         subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
@@ -363,9 +389,26 @@ def worker(job, folder, lock_fd):
         if not tmp.read_text().strip():
             raise ValueError('Codex returned an empty review')
         os.replace(tmp, answer)
+    if not public_trial(RUNS, trial):
+        return
+    disposition = answer.read_text().strip()
+    if (folder / 'answer-schema.json').is_file():
+        response = json.loads(disposition)
+        disposition = response['disposition']
+        if not isinstance(disposition, str) or not disposition.strip():
+            raise ValueError('Missing public disposition')
+        if response['visual_review'] is not None:
+            try:
+                review = validate(response['visual_review'], trial)
+            except ValueError as error:
+                # Keep the paid response and its disposition. Never retry a model to repair evidence.
+                disposition += f'\n\nVisual evidence rejected: {error}.'
+            else:
+                save(trial / 'visual-review.json', review)
+                disposition += '\n\n```json\n' + json.dumps(review, indent=2) + '\n```'
     body = folder / 'public.md'
     body.write_text(f"<!-- {marker} -->\nCodex for {author} reviewed trial `{job['id']}` "
-                    f"at `{job['revision'][:12]}` ({job['rung']}).\n\n{answer.read_text().strip()}\n")
+                    f"at `{job['revision'][:12]}` ({job['rung']}).\n\n{disposition}\n")
     url = gh('issue', 'comment', '553', '-R', PROJECT, '--body-file', str(body))
     receipt(url)
 
