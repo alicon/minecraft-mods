@@ -51,8 +51,9 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
     'find-generic-password', '-a', userInfo().username, '-s', 'mushroom-qa-openrouter', '-w',
   ], { encoding: 'utf8', timeout: 7_000 }).stdout?.trim();
   if (!key) throw new Error('Set OPENROUTER_API_KEY or add the Mushroom QA OpenRouter key to Keychain');
-  const limits = Object.fromEntries(Object.entries({ scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16 })
-    .map(([stage, limit]) => [stage, Math.max(0, Math.round(limit * knobs.jevQuota))]));
+  const limits = Object.fromEntries(Object.entries({
+    scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16, mine_target: 24, camp_supplies: 8,
+  }).map(([stage, limit]) => [stage, Math.max(0, Math.round(limit * knobs.jevQuota))]));
   const budgetFile = join(dirname(coachingFile), 'jev-budget.json');
   const recorded = await readFile(budgetFile, 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -181,6 +182,24 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
       choices, fallback);
   }
 
+  async function chooseMiningTarget(player, targets) {
+    if (targets.length < 2) return targets[0];
+    const labels = ['a', 'b', 'c'];
+    const criteria = Object.fromEntries(targets.slice(0, labels.length).map(({ pos, block, reach }, index) =>
+      [labels[index], `Try ${block} at ${pos.join(', ')} first (${reach.toFixed(1)} blocks away).`]));
+    const choice = await ask(player, 'mine_target', { goal: 'Gather the remaining materials for the current kit.' },
+      'Choose which block to aim at first. Prefer iron for the kit when available, coal for missing fuel, and shorter reach when otherwise equal.',
+      criteria, labels[0]);
+    return targets[labels.indexOf(choice)];
+  }
+
+  function chooseCampSupplies(player, progress, fallback) {
+    return ask(player, 'camp_supplies', { goal: 'Gather food and stone near the shelter before dark.', ...progress },
+      'Choose which job to do first. Consider hunger, packed food, and the daylight remaining.',
+      { forage: 'Forage beside the shelter before gathering stone.', mine: 'Gather stone for tools before foraging.' },
+      fallback);
+  }
+
   async function choosePortalScoutRoute(player, routes, destination) {
     if (routes.length < 2) return routes[0];
     const offset = ([x, y, z]) => [
@@ -208,6 +227,6 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
     chooseRoute: (player, routes, sheep) => chooseScoutingRoute(player, routes, sheep, false),
     chooseTimberRoute: (player, routes) => chooseScoutingRoute(player, routes, undefined, true),
     choosePortalScoutRoute,
-    chooseWork, chooseEscape,
+    chooseWork, chooseEscape, chooseMiningTarget, chooseCampSupplies,
   };
 }
