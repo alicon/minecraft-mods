@@ -25,7 +25,7 @@ from mac_retention import (discard_idle_source_archives, discard_mac_fixture_cop
 from results import classify, compare, fisher_exact, headline, native_scenario_score, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
-                    launch_trial, legacy_debug_view, wall_timeout_seconds)
+                    launch_trial, legacy_debug_view, snapshot, unpack, wall_timeout_seconds)
 
 
 PASS = {
@@ -33,6 +33,38 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class SnapshotRecoveryTests(unittest.TestCase):
+    def test_standing_unpack_repairs_a_bad_or_evicted_snapshot(self):
+        revision = '1' * 40
+        launcher = 'scripts/run-mushroom-java-survival.sh'
+
+        def build(args, **kwargs):
+            archive = Path(args[-1]) / 'worker.zip'
+            with zipfile.ZipFile(archive, 'w') as bundle:
+                bundle.writestr(zipfile.ZipInfo('gradlew'), '#!/bin/sh\n')
+                bundle.writestr(zipfile.ZipInfo(launcher), f"expedition_archive_revision='{revision}'\n")
+            return str(archive)
+
+        with tempfile.TemporaryDirectory() as directory, patch('worker.subprocess.check_output', side_effect=build) as builder:
+            root = Path(directory)
+            archive, digest = snapshot(revision, root / 'snapshots')
+            for problem in ('corrupt', 'evicted'):
+                with self.subTest(problem=problem):
+                    if problem == 'corrupt':
+                        archive.write_bytes(b'bad bytes')
+                    else:
+                        archive.unlink()
+                    source = root / problem
+                    unpack(archive, digest, source, revision)
+                    self.assertEqual(sha256(archive), digest)
+                    self.assertIn(revision, (source / launcher).read_text())
+            unexpected = root / 'unexpected'
+            with self.assertRaisesRegex(ValueError, 'differs from the declared SHA-256'):
+                unpack(archive, '0' * 64, unexpected, revision)
+            self.assertFalse(unexpected.exists())
+            self.assertEqual(builder.call_count, 4)
 
 
 class BenchmarkCloseTests(unittest.TestCase):

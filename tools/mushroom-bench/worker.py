@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from bench_mix import WORK, mix, partition, seat_order
-from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from fixtures import SnapshotUnavailable, prepare_restore, read_json, sha256, unpack as unpack_verified, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial, source_cache_lock
@@ -237,9 +237,21 @@ def snapshot(revision, target):
             with suppress(FileExistsError):
                 os.link(built, archive)
             if sha256(archive) != digest:
-                raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+                os.replace(built, archive)
+                if sha256(archive) != digest:
+                    raise SnapshotUnavailable(f'Worker archive SHA-256 mismatch after repair: {archive}')
             archive.touch()
         return archive, digest
+
+
+def unpack(archive, digest, source, revision):
+    try:
+        unpack_verified(archive, digest, source, revision)
+    except SnapshotUnavailable:
+        repaired, rebuilt_digest = snapshot(revision, archive.parent)
+        if rebuilt_digest != digest:
+            raise SnapshotUnavailable(f'Rebuilt archive differs from the declared SHA-256: {archive}')
+        unpack_verified(repaired, digest, source, revision)
 
 
 def environment(runtime, revision, root, segment, seed, port, restore, tick_rate):
