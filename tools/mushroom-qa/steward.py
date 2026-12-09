@@ -15,8 +15,8 @@ over at least MIN_SPAN since its last new run, it is in a loop (fast or slow, th
   2. open or update one GitHub issue with the evidence, and queue Sol a one-line notice,
   3. relaunch it when its installed code or config changes or the issue is closed. The next loop pauses it again.
 
-Once an hour a slow-brain review (spend-capped by the watcher's budget) reads every lane's last hour and the
-newest screenshot and files anything odd the rule can't see. It reports; only the rule pauses.
+Once an hour a slow-brain review (spend-capped by the watcher's budget) reviews recent recorded runs
+from unpaused lanes and files anything odd the rule can't see. It reports; only the rule pauses.
 
 State: meta-supervisor/steward.json (also the heartbeat). Log: meta-supervisor/steward.log.
 """
@@ -250,19 +250,28 @@ def review(home, now, state, github, log=print):
     if now - state.get('reviewed_at', 0) < REVIEW_EVERY:
         return
     state['reviewed_at'] = now
+    summary = {}
+    for lane, (_, _, pause_name, _, _) in LANES.items():
+        if (home / pause_name).exists():
+            continue
+        completed = runs(home, lane, now - REVIEW_EVERY)[-25:]
+        if completed:
+            summary[lane] = [{k: row[k] for k in ('status', 'scenario', 'reason')} for row in completed]
+    if not summary:
+        state['last_review'] = []
+        return
+
     releases = sorted((home / 'releases').glob('watcher-*/source/tools/mushroom-watcher'), key=lambda p: p.stat().st_mtime)
     if not releases:
         return
     sys.path.insert(0, str(releases[-1]))
     import budget  # noqa: E402  (the watcher's daily spend cap)
     import watch  # noqa: E402
-    summary = {lane: [{k: row[k] for k in ('status', 'scenario', 'reason')} for row in runs(home, lane, now - 3600)][-25:]
-               for lane in LANES}
     content = [{'type': 'text', 'text': (
         'You oversee automated Minecraft QA test lanes for a mod about a Yorkie companion. Below is each lane\'s '
         'last hour of runs. Flag anything that looks wrong that a simple repeat counter would miss: wrong world '
-        'or game mode, a test that passes without testing anything, impossible timings, a lane silently idle, '
-        'evidence that contradicts its verdict. Ignore normal variety. Reply JSON only: {"anomalies": [{"lane": '
+        'or game mode, a test that passes without testing anything, impossible timings, or evidence that contradicts '
+        'its verdict. Only report findings grounded in these recorded runs. Reply JSON only: {"anomalies": [{"lane": '
         '"...", "what": "...", "why_it_matters": "...", "severity": "low|high"}]}\n\n' + json.dumps(summary)[:30000])}]
     body = {'model': 'gpt-5', 'reasoning_effort': 'medium', 'response_format': {'type': 'json_object'},
             'messages': [{'role': 'user', 'content': content}]}
@@ -274,7 +283,7 @@ def review(home, now, state, github, log=print):
         return
     state['last_review'] = anomalies
     for item in anomalies:
-        if item.get('severity') == 'high' and github and item.get('lane') in LANES:
+        if item.get('severity') == 'high' and github and item.get('lane') in summary:
             github.call(f'/repos/{REPO}/issues', {
                 'title': f"{item['lane']}: {str(item.get('what'))[:90]}",
                 'body': (f"Parent: #{LANES[item['lane']][4]} · flagged by the fleet steward's hourly review "
