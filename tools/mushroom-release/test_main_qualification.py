@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,38 @@ import release
 
 
 class MainQualificationTest(unittest.TestCase):
+    def test_mac_can_register_while_linux_native_smoke_is_still_waiting(self):
+        revision, base = 'a' * 40, 'b' * 40
+        mac_registered = Event()
+        linux_saw_mac = []
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            directory = queue / 'main-qualification' / revision
+            directory.mkdir(parents=True)
+            for lane in ('mac', 'linux'):
+                release.save(queue / f'production-{lane}-java.json', {'revision': base})
+
+            def smoke(home, attempt, lane, base, revision, files, checks):
+                if lane == 'linux':
+                    linux_saw_mac.append(mac_registered.wait(1))
+                return {'target': f'{lane}-java', 'revision': revision}
+
+            def register(home, candidate, proof):
+                if candidate == f'mac-java-{revision}':
+                    mac_registered.set()
+
+            with (patch.object(main, 'qualified_source', return_value=(revision, directory, {})),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(release, 'submit'),
+                  patch.object(release, 'git', return_value=''),
+                  patch.object(main, 'qualify_native', side_effect=smoke)):
+                main.qualify_main(home, register)
+
+            self.assertEqual(linux_saw_mac, [True])
+            self.assertEqual(release.load(directory / 'mac.json')['state'], 'qualified')
+            self.assertEqual(release.load(directory / 'linux.json')['state'], 'qualified')
+
     def test_requires_build_and_harness_for_the_exact_main_commit(self):
         revision = 'a' * 40
         runs = [{'databaseId': 31, 'headSha': revision}]
@@ -126,17 +159,21 @@ class MainQualificationTest(unittest.TestCase):
                 target = queue / candidate / 'qualification.json'
                 release.save(target, release.load(proof))
 
+            def qualify(home, attempt, lane, base, revision, files, checks):
+                if lane == 'mac':
+                    raise ForwardCheckFailed('failed')
+                return {'revision': revision}
+
             directory = queue / 'main-qualification' / revision
             directory.mkdir(parents=True)
             with (patch.object(main, 'qualified_source', return_value=(revision, directory, {'harness': {}, 'build': {}})),
                   patch.object(release, 'submit', side_effect=submit),
                   patch.object(release, 'git', return_value='tools/playtest-harness/src/expedition-home.mjs'),
                   patch.object(main.subprocess, 'run', return_value=main.subprocess.CompletedProcess([], 0)),
-                  patch.object(main, 'qualify_native', side_effect=[{'revision': revision}, ForwardCheckFailed('failed'),
-                                                                    ForwardCheckFailed('failed')]) as smoke):
+                  patch.object(main, 'qualify_native', side_effect=qualify) as smoke):
                 for _ in range(3):  # a failed smoke is retried once, then final
                     main.qualify_main(home, register, revision=revision)
-                self.assertEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac', 'mac'])
+                self.assertCountEqual([call.args[2] for call in smoke.call_args_list], ['linux', 'mac', 'mac'])
                 self.assertEqual(release.load(queue / 'main-qualification' / revision / 'mac.json')['state'], 'failed')
                 self.assertTrue((queue / f'linux-java-{revision}/qualification.json').is_file())
                 self.assertFalse((queue / f'mac-java-{revision}/qualification.json').exists())
