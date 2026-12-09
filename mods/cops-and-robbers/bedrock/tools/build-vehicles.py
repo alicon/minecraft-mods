@@ -1,24 +1,14 @@
-"""Convert the original Java vehicle cuboids and UV offsets to Bedrock geometry."""
+"""Build the Bedrock patrol vehicles and verify their texture atlases."""
 
 import argparse
 import json
 from pathlib import Path
-import re
+import struct
 
 MOD = Path(__file__).resolve().parents[2]
-JAVA = MOD / "src/client/java/dev/alicon/copsrobbers/client/render/PoliceCruiserModel.java"
-TARGET = MOD / "bedrock/resource_pack/models/entity/vehicle.geo.json"
-NUMBER = r"[-+]?(?:\d+\.\d+|\d+)"
-BOX = re.compile(
-    r'root\.addOrReplaceChild\("([^"]+)",\s*CubeListBuilder\.create\(\)\s*'
-    r'\.texOffs\((\d+),\s*(\d+)\)\s*'
-    r'\.addBox\(([^)]*)\),\s*PartPose\.offset\(([^)]*)\)\);'
-)
-WHEEL = re.compile(r'addWheel\(root,\s*"([^"]+)",\s*(' + NUMBER + r')F,\s*(' + NUMBER + r')F\);')
-
-
-def numbers(source):
-    return [float(value) for value in re.findall(r"(" + NUMBER + r")F", source)]
+RESOURCES = MOD / "bedrock/resource_pack"
+TARGET = RESOURCES / "models/entity/vehicle.geo.json"
+PARTS = Path(__file__).with_name("vehicle-parts.json")
 
 
 def bone(name, uv, box, offset):
@@ -35,14 +25,9 @@ def bone(name, uv, box, offset):
 
 
 def build():
-    source = JAVA.read_text(encoding="utf-8")
+    parts = json.loads(PARTS.read_text(encoding="utf-8"))
     bones = [{"name": "root", "pivot": [0, 0, 0]}]
-    for name, u, v, box, offset in BOX.findall(source):
-        bones.append(bone(name, [int(u), int(v)], numbers(box), numbers(offset)))
-    for name, x, z in WHEEL.findall(source):
-        bones.append(bone(name, [104, 56], [-2.5, -4.5, -4.5, 5, 9, 9], [float(x), 18, float(z)]))
-    if len(bones) != 27:
-        raise ValueError("The Java vehicle model changed. Verify the Bedrock conversion.")
+    bones.extend(bone(**part) for part in parts)
     return {
         "format_version": "1.12.0",
         "minecraft:geometry": [{
@@ -57,11 +42,33 @@ def build():
     }
 
 
+def validate_entity_atlases(vehicle):
+    crew = json.loads((RESOURCES / "models/entity/crew.geo.json").read_text(encoding="utf-8"))
+    dimensions = {}
+    for model in (crew, vehicle):
+        description = model["minecraft:geometry"][0]["description"]
+        dimensions[description["identifier"]] = description["texture_width"], description["texture_height"]
+    for definition in sorted((RESOURCES / "entity").glob("*.entity.json")):
+        entity = json.loads(definition.read_text(encoding="utf-8"))["minecraft:client_entity"]["description"]
+        expected = dimensions.get(entity["geometry"]["default"])
+        if expected is None:
+            continue
+        texture = RESOURCES / (entity["textures"]["default"] + ".png")
+        with texture.open("rb") as stream:
+            header = stream.read(24)
+        if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            raise ValueError(f"{texture.name} has no PNG dimensions")
+        if struct.unpack(">II", header[16:24]) != expected:
+            raise ValueError(f"{texture.name} must match its {expected[0]}×{expected[1]} Bedrock geometry atlas")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    data = json.dumps(build(), indent=2) + "\n"
+    vehicle = build()
+    validate_entity_atlases(vehicle)
+    data = json.dumps(vehicle, indent=2) + "\n"
     if args.check:
         if not TARGET.is_file() or TARGET.read_text(encoding="utf-8") != data:
             parser.error("Generated vehicle geometry is stale. Rerun build-vehicles.py.")

@@ -12,6 +12,8 @@ npm --prefix tools/bedrock ci
 npm --prefix tools/bedrock run check
 ```
 
+The patrol entities use Bedrock texture atlases paired with their resource-pack geometry. Structure-kit icons share the Java item art.
+
 Open the `.mcaddon` in Minecraft Bedrock on Windows, iPhone, or iPad. Activate **Cops and Robbers (Behavior)** in a disposable world and confirm its resource pack is active.
 
 ## Place a kit

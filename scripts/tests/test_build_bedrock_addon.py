@@ -57,7 +57,7 @@ class BedrockPackageTests(unittest.TestCase):
                     expected = (ADDON / "behavior_pack" / script["entry"]).read_bytes()
                     self.assertEqual(behavior.read(script["entry"]), expected)
 
-    def test_cops_archive_uses_current_java_assets_and_separate_ids(self):
+    def test_cops_archive_shares_item_art_and_bundles_matching_entity_atlases(self):
         cops = builder.ROOT / "mods" / "cops-and-robbers"
         bedrock = cops / "bedrock"
         subprocess.run([sys.executable, str(bedrock / "tools/build-structures.py"), "--check"], check=True)
@@ -76,10 +76,11 @@ class BedrockPackageTests(unittest.TestCase):
                         self.assertIn(f"items/{name}_kit.json", behavior.namelist())
                         art = cops / "src/main/resources/assets/cops_robbers" / f"textures/item/{name}_kit.png"
                         self.assertEqual(resource.read(f"textures/alicon/cops_robbers/items/{name}_kit.png"), art.read_bytes())
-                    for name in ("police_cruiser", "fire_truck", "bank_robber"):
+                    for name in ("police_cruiser", "fire_truck", "bank_robber", "cop", "teller", "fireman"):
                         self.assertIn(f"entities/{name}.json", behavior.namelist())
-                        art = cops / "src/main/resources/assets/cops_robbers" / f"textures/entity/{name}.png"
-                        self.assertEqual(resource.read(f"textures/alicon/cops_robbers/entity/{name}.png"), art.read_bytes())
+                        path = f"textures/alicon/cops_robbers/entity/{name}.png"
+                        art = bedrock / "resource_pack" / path
+                        self.assertEqual(resource.read(path), art.read_bytes())
 
     def test_regroup_recipe_and_art_are_in_the_narwhal_archive(self):
         narwhal = builder.ROOT / "mods" / "narwhal-together"
