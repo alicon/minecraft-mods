@@ -1073,6 +1073,30 @@ test('a solid corridor wall is opened only if it connects two dry routes to the 
   assert.equal(opened([...floor, cell(0, 64, 2, 'lava')]), null);
 });
 
+test('overlapping iron bars prompt a short outward step onto surveyed open footing', async () => {
+  const { stepOffStrongholdBarrier } = await import('./expedition-end-entry.mjs');
+  const stance = {
+    inWorld: true, onGround: true, health: 20, position: { x: 0.86, y: 64, z: 0.55 },
+  };
+  const room = { cells: [
+    cell(0, 64, 0, 'iron_bars'), cell(-1, 63, 0, 'stone_bricks'), cell(1, 63, 0, 'stone_bricks'),
+    cell(0, 63, 1, 'stone_bricks'), cell(0, 64, 1, 'lava'), cell(0, 63, -1, 'stone_bricks'),
+  ] };
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'move') {
+      actions.push(args);
+      return { completed: true };
+    }
+    assert.equal(name, 'observe');
+    return { ...stance, position: { x: 1.25, y: 64, z: 0.55 } };
+  };
+  assert.equal(await stepOffStrongholdBarrier(action, stance, [0, 64, 0], room, new Set()), true);
+  assert.equal(actions.length, 1);
+  assert.ok(actions[0].yaw < -85 && actions[0].yaw > -100);
+  assert.equal(actions[0].ticks, 5);
+});
+
 test('an operable door takes priority over a nearer cut, while iron doors are left intact', async () => {
   const { strongholdPassage } = await import('./expedition-end-entry.mjs');
   const from = [0, 64, 0];

@@ -23,6 +23,7 @@ const SIDES = [[-1, 0], [0, -1], [1, 0], [0, 1]];
 const RING = SIDES.flatMap(([dx, dz]) => [-1, 0, 1].map(offset => [2 * dx + offset * dz, 2 * dz + offset * dx]));
 const INTERIOR = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]));
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
+const THIN_BARRIER = /^minecraft:(?:iron_bars|\w+_fence)$/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const TRAPPED_PORTAL_RESURVEY_MS = 1_000;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
@@ -289,6 +290,25 @@ export async function surveyPortalRoom(action, here, player) {
   }
 }
 
+export async function stepOffStrongholdBarrier(action, player, here, room, tried) {
+  const [x, y, z] = here;
+  if (player.inWater || room.stats?.unloadedChunks || !room.cells.some(cell =>
+    cell.x === x && cell.y === y && cell.z === z && THIN_BARRIER.test(cell.b))) return false;
+  // The collision lookahead can reject every walk when our feet overlap thin bars.
+  // Step outward to the nearest supported open tile, then survey again.
+  const blocks = new Map(room.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const exits = SIDES.map(([dx, dz]) => [x + dx, y, z + dz]).filter(([tx, ty, tz]) =>
+    hasDrySupport(blocks.get(String([tx, ty - 1, tz]))) && free(blocks.get(String([tx, ty, tz])))
+    && free(blocks.get(String([tx, ty + 1, tz]))) && !tried.has(dryStepKey(here, [tx, ty, tz])));
+  const target = exits.sort((first, second) => distance(first, player.position) - distance(second, player.position))[0];
+  if (!target) return false;
+  tried.add(dryStepKey(here, target));
+  const dx = target[0] + 0.5 - player.position.x;
+  const dz = target[2] + 0.5 - player.position.z;
+  await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 5 });
+  return settleOnDryStep(action, target, setTimeout, true, 8, strongholdFeet);
+}
+
 export function findStrongholdPortalRoom(action, uuid, report = async () => {}, { surfaceFix } = {}) {
   const rejected = new Set();
   return withScentTargets(['structure.mushroom_yorkie.stronghold_portal_room'], () =>
@@ -302,6 +322,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let lastTile;
   const visited = [];
   const rejectedWalls = new Set();
+  const barrierExits = new Set();
   const retriedTiles = new Set();
   const dugFrom = new Map();
   const droppedFrom = new Set();
@@ -368,6 +389,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const stuckHere = sameTile >= 20 || sinceBest >= 40;
     const room = await action('get_blocks', { center: here, size: [39, 13, 39], format: 'json' });
     if (!room) continue;
+    if (await stepOffStrongholdBarrier(action, player, here, room, barrierExits)) continue;
     const loot = await lootRouteChest(action, player, room.cells, checkedChests, 'stronghold');
     if (loot?.chest) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'loot_chest',
       chest: loot.chest, items: loot.items }));
