@@ -107,6 +107,17 @@ class ActionTests(RuleTests):
         steward.step(self.home, self.now, log=lambda _: None)
         self.assertIn('observed_at', json.loads((self.home / 'meta-supervisor/steward.json').read_text()))
 
+    def test_paused_and_empty_lanes_do_not_send_a_review(self):
+        result(self.home, 1, self.now - 60, 'passed')
+        (self.home / 'switch-supervisor/paused').write_text('Paused by the owner')
+        state = {'last_review': [{'lane': LANE, 'what': 'previous review'}]}
+        # An empty watcher install will raise an import error if review reaches it.
+        watcher = self.home / 'releases/watcher-test/source/tools/mushroom-watcher'
+        watcher.mkdir(parents=True)
+        steward.review(self.home, self.now, state, github=None)
+        self.assertEqual(state['reviewed_at'], self.now)
+        self.assertEqual(state['last_review'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
