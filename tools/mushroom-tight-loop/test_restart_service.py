@@ -1,0 +1,109 @@
+"""Kill the actual service at its durable boundaries, using local worker and GitHub doubles."""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+APP = Path(__file__).with_name('tight_loop.py').resolve()
+
+
+def wait_for(read):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        result = read()
+        if result:
+            return result
+        time.sleep(.05)
+    raise AssertionError(f'Timed out waiting for {read}')
+
+
+class RestartService(unittest.TestCase):
+    def test_interrupt_and_reconcile_one_public_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            qa = root / 'qa'
+            state = qa / 'tight-loop'
+            state.mkdir(parents=True)
+            (state / 'REVIEW_ONLY').touch()
+            (qa / 'strategy.json').write_text('{"strategy":"off"}')
+            trial = qa / 'bench/runs/rev/rung/seed/stamp/expedition-survival.realpath'
+            trial.mkdir(parents=True)
+            (trial / 'status').write_text('failed')
+            remote = root / 'remote'
+            repo = root / 'repo'
+            subprocess.run(['git', 'init', '-q', '-b', 'main', str(remote)], check=True)
+            subprocess.run(['git', '-C', str(remote), '-c', 'user.name=test', '-c', 'user.email=test@example.org',
+                            'commit', '-q', '--allow-empty', '-m', 'fixture'], check=True)
+            subprocess.run(['git', 'clone', '-q', str(remote), str(repo)], check=True)
+            gh = root / 'gh'
+            gh.write_text("""#!/bin/sh
+case "$*" in
+'api user --jq .login') echo tester ;;
+'api --paginate'*) test ! -f "$STUB/result" || cat "$STUB/result" ;;
+'issue comment'*)
+    echo https://example.org/553/1 >> "$STUB/result"
+    kill -KILL "$PPID"
+    ;;
+esac
+""")
+            codex = root / 'codex'
+            codex.write_text("""#!/bin/sh
+echo ran >> "$STUB/invocations"
+while test ! -e "$STUB/continue"; do sleep .1; done
+while test "$1" != "-o"; do shift; done
+echo 'Review from fixture. QA owns replay.' > "$2"
+""")
+            for executable in (gh, codex):
+                executable.chmod(0o755)
+            env = dict(os.environ, STUB=tmp, TIGHT_LOOP_HOME=str(qa), TIGHT_LOOP_REPO=str(repo),
+                       TIGHT_LOOP_WORKTREES=str(root / 'trees'), TIGHT_LOOP_GH=str(gh),
+                       TIGHT_LOOP_CODEX=str(codex), TIGHT_LOOP_RETRY_SECONDS='0')
+            def service(*args):
+                return subprocess.Popen([sys.executable, str(APP), *args], env=env)
+
+            def tick():
+                self.assertEqual(service('tick').wait(timeout=20), 0)
+
+            def stop(proc):
+                proc.send_signal(signal.SIGKILL)
+                proc.wait(timeout=10)
+
+            proc = service()
+            try:
+                wait_for(lambda: (state / 'heartbeat.json').exists())
+            finally:
+                stop(proc)
+            claim_path, = (state / 'claims').glob('*.json')
+            def job():
+                return json.loads(claim_path.read_text())
+            self.assertEqual(job()['state'], 'pending')
+            (qa / 'strategy.json').write_text('{"strategy":"tight-loop-one"}')
+            (state / 'PAUSE').touch()
+            tick()
+            self.assertEqual(job()['state'], 'pending')
+            (state / 'PAUSE').unlink()
+            proc = service()
+            try:
+                wait_for(lambda: (root / 'invocations').exists())
+                self.assertEqual(job()['state'], 'claimed')
+            finally:
+                stop(proc)
+            tick()  # The surviving worker owns the lock.
+            (root / 'continue').touch()
+            wait_for(lambda: (root / 'result').exists())
+            # GitHub accepted the comment and the stub killed the worker before local ack.
+            def done():
+                tick()
+                return job()['state'] == 'done'
+            wait_for(done)
+            tick()
+            self.assertEqual((root / 'invocations').read_text(), 'ran\n')
+            self.assertEqual((root / 'result').read_text().splitlines(), [job()['result']])
+            self.assertEqual(job()['claim'], claim_path.stem)
+            self.assertEqual(job()['evidence'], str(trial))
