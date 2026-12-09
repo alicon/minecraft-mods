@@ -354,6 +354,31 @@ test('the natural casting retry looks for a lava pool before distant ruined fram
     { preferNaturalCasting: true }), error => error === noticedLava);
 });
 
+test('a stocked player surveys the nearby lava bank before nightfall', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const reachedSurvey = new Error('Reached the nearby bank survey');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 10_876,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:water_bucket', count: 1 },
+      { id: 'minecraft:flint_and_steel', count: 1 },
+      { id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 0 },
+      { id: 'minecraft:cobblestone', count: 64 },
+      { id: 'minecraft:cobblestone', count: 64 },
+      { id: 'minecraft:cobblestone', count: 64 },
+    ] };
+    if (name === 'get_blocks') {
+      if (args.size[0] === 29) throw reachedSurvey;
+      return { cells: Array.from({ length: 12 }, (_, index) =>
+        ({ x: 2 + index % 4, y: 63, z: Math.floor(index / 4), b: 'minecraft:lava' })) };
+    }
+    assert.fail(`Unexpected action before surveying nearby lava: ${name}`);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition')), reachedSurvey);
+});
+
 test('campaign advice can redirect the portal scout from lava to ruined frames', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const ruinsSurvey = new Error('Reached the first ruins survey');

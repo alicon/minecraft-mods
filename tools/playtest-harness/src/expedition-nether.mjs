@@ -5,7 +5,7 @@ import { portalScoutGoals } from './expedition-coach.mjs';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
   feedAdoptedDog, forageExpeditionMeal,
-  joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
+  isBedtime, joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
   waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
 import { askCompanionToStay, packFieldBed, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -858,7 +858,8 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
           new Set(['minecraft:dirt', 'minecraft:coarse_dirt', 'minecraft:cobblestone']))) continue;
     }
     let castingGravel;
-    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 9500
+    // A stocked player can check the bank already in sight before it is time to shelter.
+    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && !isBedtime(player)
         && player.onGround && !player.inWater && player.health >= 16 && player.food >= 14
         && !player.threats?.some(threat => threat.distance <= 12)
         && nearbyLavaCount >= 10) {
