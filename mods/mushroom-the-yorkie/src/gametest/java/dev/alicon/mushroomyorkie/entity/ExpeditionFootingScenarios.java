@@ -11,6 +11,19 @@ final class ExpeditionFootingScenarios {
 	private ExpeditionFootingScenarios() {
 	}
 
+	static void endReturnOntoCanopy(GameTestHelper helper) {
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 2, 2);
+		var owner = helper.absolutePos(new BlockPos(6, 5, 6));
+		var landing = owner.east();
+		var level = helper.getLevel();
+		level.setBlockAndUpdate(landing.below(), Blocks.SPRUCE_LEAVES.defaultBlockState());
+		level.setBlockAndUpdate(landing, Blocks.SNOW.defaultBlockState());
+		helper.assertTrue(Vec3.atBottomCenterOf(landing).equals(
+				MushroomExpeditionFooting.findOwnerTravelLanding(level, dog, owner)),
+				"Mushroom needs a portal landing on the snow-dusted spruce canopy");
+		helper.succeed();
+	}
+
 	static void followsCliffBend(GameTestHelper helper) {
 		// Surface heights from the expedition fall, with the ravine floor twelve blocks below the rim.
 		int[][] surface = {
