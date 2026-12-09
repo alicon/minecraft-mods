@@ -229,6 +229,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
           ['M1-exists', 'M3-follow', 'M5-stuck']);
       }
       if (lastDogPosition && regroupChecks % 6 === 0) await returnToShelter(action, lastDogPosition, 3);
+      action.reportStationary?.('companion', player.gameTime);
       await setTimeout(300);
       continue;
     }

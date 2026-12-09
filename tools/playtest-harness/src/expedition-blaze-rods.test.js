@@ -19,6 +19,25 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
+test('fortress scouting reports a deliberate wait for the original companion', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const continued = new Error('rechecking the approach');
+  const waits = [];
+  let observations = 0;
+  const action = async name => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'get_entities') {
+      return { entities: [{ uuid: original, health: 12, distance: 10.79, pos: [13.5, 72, 25.74] }] };
+    }
+    assert.equal(name, 'observe');
+    if (observations++) throw continued;
+    return { inWorld: true, onGround: true, health: 20, position: { x: 13.5, y: 72, z: 36.54 }, gameTime: 618 };
+  };
+  action.reportStationary = (activity, gameTime) => waits.push([activity, gameTime]);
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [10, 72, 6] }), error => error === continued);
+  assert.deepEqual(waits, [['companion', 618]]);
+});
+
 for (const status of ['blocked', 'ok', 'closed-during-draw']) {
   test(`the blaze shot uses the native target guard: ${status}`, async () => {
     const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
