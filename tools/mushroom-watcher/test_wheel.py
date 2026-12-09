@@ -113,6 +113,18 @@ class WheelTests(unittest.TestCase):
             ask.assert_not_called()
             self.assertFalse((report / wheel.REQUEST).exists())
 
+    def test_a_takeover_leaves_an_enderman_refuge_to_rules_at_full_health(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            bridge.return_value.call.return_value = {'structuredContent': {
+                'inWorld': True, 'dimension': 'minecraft:the_end', 'health': 20, 'inWater': True, 'air': 300,
+                'threats': [{'type': 'minecraft:enderman', 'distance': 1.8}],
+            }}
+            reason = wheel.drive(report, 'key', 'm', 'leave the water to shoot a crystal', lambda: None, print)
+            self.assertEqual('Rules kept control: player recovering from Endermen', reason)
+            ask.assert_not_called()
+
     def test_a_takeover_leaves_portal_transit_with_rules(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
             report = Path(folder)
@@ -230,6 +242,32 @@ class WheelTests(unittest.TestCase):
 
 
 class BrainstemTests(unittest.TestCase):
+    def test_avatar_returns_control_when_an_enderman_pursues_a_wounded_player(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
+            report = Path(folder)
+            bridge = connection.return_value
+            bridge.call.side_effect = [
+                {'structuredContent': {}},
+                {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:the_end', 'health': 12,
+                                       'threats': [{'type': 'minecraft:enderman', 'distance': 2}]}},
+                {'structuredContent': {'entities': []}},
+            ]
+            finished = threading.Event()
+            reasons = []
+
+            def hand_back(reason):
+                reasons.append(reason)
+                finished.set()
+
+            timer = threading.Timer(0.8, finished.set)
+            try:
+                timer.start()
+                wheel.brainstem(report, finished, report / 'actions.jsonl', hand_back)
+            finally:
+                timer.cancel()
+            self.assertEqual(reasons, ['player recovering from Endermen'])
+            self.assertFalse((report / 'actions.jsonl').exists())
+
     def test_an_end_cloud_returns_control_before_a_reflex_walk(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
             report = Path(folder)
