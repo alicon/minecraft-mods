@@ -12,6 +12,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const MAX_GAP = 12;
 const SHORT_ROUTE_GAP = 24;
 const RESUME_GAP = 8;
+const REGROUP_SPOT_RADIUS = 3;
 const WAIT_MS = 10_000;
 const SIGHT_WINDOW_TICKS = 60;
 
@@ -30,6 +31,11 @@ function following(dog) {
 
 function distanceTo(point, dog) {
   return Math.hypot(point[0] + 0.5 - dog.pos[0], point[1] - dog.pos[1], point[2] + 0.5 - dog.pos[2]);
+}
+
+function nearRegroupSpot(regroup, position) {
+  return regroup && Math.hypot(...regroup.position.map((coordinate, axis) => coordinate - position[axis]))
+    <= REGROUP_SPOT_RADIUS;
 }
 
 function backStep(trail, player, dog) {
@@ -80,7 +86,7 @@ export function createCompanionTether(action, regroup, report, {
       context.lastRegroup = undefined;
       return;
     }
-    if (context.lastRegroup?.tile !== String(standingTile(dog.pos))) context.lastRegroup = undefined;
+    if (!nearRegroupSpot(context.lastRegroup, dog.pos)) context.lastRegroup = undefined;
 
     const sameWindow = context.sightings.filter(({ tick }) => player.gameTime - tick <= SIGHT_WINDOW_TICKS);
     const growing = sameWindow.some(({ gap }) => dog.distance - gap >= 2);
@@ -138,9 +144,12 @@ export function createCompanionTether(action, regroup, report, {
 
   function recordRegroup(uuid, dog) {
     if (dog?.pos) {
-      const tile = String(standingTile(dog.pos));
       const previous = context.lastRegroup;
-      context.lastRegroup = { tile, count: previous?.tile === tile ? previous.count + 1 : 1 };
+      // The original spot stays fixed so pacing within it does not erase the
+      // returns or let later returns gradually shift the reference position.
+      context.lastRegroup = nearRegroupSpot(previous, dog.pos)
+        ? { position: previous.position, count: previous.count + 1 }
+        : { position: dog.pos, count: 1 };
     }
     report('companion_tether', { state: 'regrouped', dog: uuid, gap: dog?.distance,
       position: dog?.pos, evidence: 'walkable_route' });
