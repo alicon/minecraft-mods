@@ -45,6 +45,15 @@ function backStep(trail, player, dog) {
     && distanceTo([tx, ty, tz], dog) <= dog.distance - 1);
 }
 
+async function backStepNearLava(action, player, step) {
+  const { x, y, z } = player.position;
+  const from = standingTile([x, y, z]);
+  const center = from.map((value, axis) => Math.floor((value + step[axis]) / 2));
+  const size = from.map((value, axis) => Math.abs(value - step[axis]) + (axis === 1 ? 5 : 3));
+  const terrain = await action('get_blocks', { center, size, format: 'json' });
+  return terrain?.cells?.some(cell => cell.b === 'minecraft:lava');
+}
+
 export async function hasCompanionWalkRoute(action, player, dog) {
   if (!player.onGround || player.inWater) return false;
   const { x, y, z } = player.position;
@@ -167,7 +176,9 @@ export function createCompanionTether(action, regroup, report, {
       return;
     }
     const step = player.onGround && backStep(trail, player, dog);
-    if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
+    if (step && !await backStepNearLava(action, player, step)) {
+      await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
+    }
 
     let lastPosition = dog.pos;
     do {

@@ -89,6 +89,15 @@ test('after ten seconds apart on flat ground, call the existing regroup route', 
   assert.deepEqual(states, ['hold', 'return', 'regrouped']);
 });
 
+test('a recent trail tile does not justify a shortcut across lava during regroup', async () => {
+  const { sample, calls, states } = await rig(undefined, [{ x: 3, y: 63, z: 0, b: 'minecraft:lava' }]);
+  await sample(owner(200, 0.5, 64, 0.5), dog(9, [-8.5, 64, 0.5]));
+  await sample(owner(238, 5.5, 64, 0.5), dog(14, [-8.5, 64, 0.5]));
+
+  assert.deepEqual(calls.map(call => [call.name, call.time]), [['stop', 0], ['regroup', 10_000]]);
+  assert.deepEqual(states, ['hold', 'return', 'regrouped']);
+});
+
 test('repeated returns to a dog pacing near the same spot allow a bounded approach', async () => {
   const { sample, states } = await rig(undefined, [], () => [[19, 64, 0]]);
   const here = (tick, x) => owner(tick, x, 64, 0.5);
