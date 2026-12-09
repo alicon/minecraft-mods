@@ -17,11 +17,13 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.item.BedItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import org.lwjgl.glfw.GLFW;
 
 final class ExpeditionClientLifecycle {
@@ -79,12 +81,8 @@ final class ExpeditionClientLifecycle {
 					});
 				}
 				if (!met) throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
-				// The server can confirm arrival while the client still shows the terrain loading screen.
 				var destination = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).level().dimension());
-				context.waitFor(client -> client.screen == null && client.level != null && client.player != null
-						&& client.level.dimension().equals(destination)
-						&& client.levelRenderer.isSectionCompiledAndVisible(client.player.blockPosition()));
-				context.takeScreenshot("expedition-survival-" + label);
+				captureGoal(context, destination, label);
 				System.out.println(proof);
 				return;
 			}
@@ -93,6 +91,14 @@ final class ExpeditionClientLifecycle {
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The prepared rung exceeded its native tick budget: " + label);
+	}
+
+	static void captureGoal(ClientGameTestContext context, ResourceKey<Level> destination, String label) {
+		// The server can confirm arrival while the client still shows the terrain loading screen.
+		context.waitFor(client -> client.screen == null && client.level != null && client.player != null
+				&& client.level.dimension().equals(destination)
+				&& client.levelRenderer.isSectionCompiledAndVisible(client.player.blockPosition()));
+		context.takeScreenshot("expedition-survival-" + label);
 	}
 
 	static void configureClient(ClientGameTestContext context, Path report) {
