@@ -6,6 +6,7 @@ import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hu
 import { COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const ROD = 'minecraft:blaze_rod';
 const POWDER = 'minecraft:blaze_powder';
@@ -297,7 +298,11 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
 }
 
-export async function parkCompanion(action, uuid, opening, shelter) {
+export function parkCompanion(action, uuid, opening, shelter) {
+  return withScentTargets([], () => parkAtShelter(action, uuid, opening, shelter));
+}
+
+async function parkAtShelter(action, uuid, opening, shelter) {
   await returnToShelter(action, shelter, 0, uuid);
   const mat = await markExpeditionCamp(action);
   let steppedCloser = false;

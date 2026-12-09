@@ -23,8 +23,14 @@ for (const missedFirstAim of [false, true]) test(missedFirstAim
   ? 'the Nether camp steps closer on verified dry footing if the stay click cannot reach'
   : 'the Nether camp uses the brief moment Mushroom is within interaction reach', async () => {
   const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
   const dog = { id: 63, uuid: original, health: 12, distance: 3.51, pos: [-1.25, 68, 20.73], sleeping: false };
+  const followFortressScent = createScentFollower({
+    action: async () => ({ entities: [{ ...dog, sitting: false }] }),
+    readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.nether_fortress' }),
+    report: () => assert.fail('The player left the camp to follow the fortress scent before parking Mushroom'),
+  });
   let marked = false;
   let placed;
   let sampled = false;
@@ -32,8 +38,11 @@ for (const missedFirstAim of [false, true]) test(missedFirstAim
   let sitting = false;
   let z = 17.46;
   const action = async (name, args) => {
-    if (name === 'observe') return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether',
-      health: 20, position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {} };
+    if (name === 'observe') {
+      const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_nether', health: 20,
+        position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {} };
+      return marked ? followFortressScent(player, original) : player;
+    }
     if (name === 'get_inventory') return { selectedSlot: 2, slots: placed ? [] : [mat] };
     if (name === 'select_slot') return { mainHand: mat };
     if (name === 'get_blocks') return { cells: (placed ? [[-3, 17], [-3, 18]] : [[-2, 16]])
