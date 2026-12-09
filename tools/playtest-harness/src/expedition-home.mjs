@@ -791,7 +791,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress,
+    guardProgress = false, finalGoal, onProgress, escapeHazards = false,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -837,7 +837,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
   }
   const fence = !avoid && volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z && WOODEN_FENCE.test(cell.b));
-  let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  let pos = escapeHazards && !volume.stats?.unloadedChunks
+    ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
+      { ...footing, escapeHazards }) : null;
+  pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
