@@ -231,8 +231,8 @@ export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = 
   const [x, y, z] = here;
   const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
-  const roof = ([x, y, z]) => volume.cells.some(cell => cell.x === x && cell.y === y + 2 && cell.z === z
-    && hasDrySupport(cell.b));
+  const roof = ([x, y, z]) => volume.cells.some(cell => cell.x === x && cell.z === z
+    && cell.y >= y + 2 && cell.y <= y + 3 && hasDrySupport(cell.b));
   if (!roof(here)) return false;
   const targets = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]].filter(pos => {
     const range = Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2]);
