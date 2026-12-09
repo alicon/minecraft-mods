@@ -399,19 +399,22 @@ def bridge_reflexes(bridge):
         return {}
 
 
-def enderman_recovery(player):
-    """Leave a nearby Enderman and the player's water refuge to the End controller."""
+def end_recovery(player):
+    """Leave arena water and recovery from close Endermen to the End controller."""
     if player.get('dimension') != 'minecraft:the_end':
-        return False
-    if not any(threat.get('type') == 'minecraft:enderman'
-               and isinstance(threat.get('distance'), (int, float)) and threat['distance'] < 5
-               for threat in player.get('threats') or []):
-        return False
+        return None
     if player.get('inWater'):
         air = player.get('air')
-        return not isinstance(air, (int, float)) or air >= AIR_LOW
+        if not isinstance(air, (int, float)) or air >= AIR_LOW:
+            return 'player in End water'
+        return None
     health = player.get('health')
-    return isinstance(health, (int, float)) and health < 16
+    if isinstance(health, (int, float)) and health < 16 and any(
+            threat.get('type') == 'minecraft:enderman'
+            and isinstance(threat.get('distance'), (int, float)) and threat['distance'] < 5
+            for threat in player.get('threats') or []):
+        return 'player recovering from Endermen'
+    return None
 
 
 def brainstem(report, finished, actions, hand_back=None):
@@ -444,8 +447,8 @@ def brainstem(report, finished, actions, hand_back=None):
                                  'reason': 'standing in a lingering cloud: walk out of it',
                                  'ok': not result.get('isError')})
                 continue
-            if hand_back and enderman_recovery(player):
-                hand_back('player recovering from Endermen')
+            if hand_back and (recovery := end_recovery(player)):
+                hand_back(recovery)
                 return
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
@@ -492,9 +495,7 @@ def drive_boundary(player, dimension=None):
         return 'player unavailable'
     if dimension and player.get('dimension') and player['dimension'] != dimension:
         return 'player changed dimension'
-    if enderman_recovery(player):
-        return 'player recovering from Endermen'
-    return None
+    return end_recovery(player)
 
 
 def observe_for_takeover(bridge):
