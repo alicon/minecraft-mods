@@ -596,10 +596,8 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false } 
   if (inPlace && !safeInteractionFooting(await action('observe'))) return false;
   await selectEmptyHand(action);
   const entityId = await aimAtDog(action, uuid, { inPlace });
-  if (inPlace) {
-    const owner = await action('observe');
-    if (entityId === undefined || !safeInteractionFooting(owner) || owner.crosshair?.id !== entityId) return false;
-  }
+  // In-place aim already checked footing and the crosshair. Click while the dog is lined up.
+  if (inPlace && entityId === undefined) return false;
   const used = await action('interact_entity', { entityId });
   if (inPlace) return used?.success === true;
   assert.ok(used?.success, 'Mushroom did not accept the stay or recall interaction');
