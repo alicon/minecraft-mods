@@ -93,6 +93,7 @@ def recent_classes(home):
 
 
 SHA = r'[0-9a-f]{40}'
+REVIEW_PROTOCOL = 2
 TARGET_FIELDS = {
     'class': FIELDS['class'],
     'outcome': {'enum': ['present', 'absent', 'unclear']},
@@ -143,7 +144,26 @@ def opportunity(runs, trial):
 
 
 def measurement_claim(request, trial):
-    return hashlib.sha256(f'{request["id"]}|{trial}'.encode()).hexdigest()[:24]
+    identity = f'{request["id"]}|{trial}'
+    if request.get('protocol'):
+        identity += f'|{request["protocol"]}'
+    return hashlib.sha256(identity.encode()).hexdigest()[:24]
+
+
+def measurement_reference(runs, trial, slug):
+    if not public_trial(runs, trial):
+        return '', ()
+    path = trial / 'visual-review.json'
+    if path.is_symlink():
+        return '', ()
+    try:
+        review = validate(json.loads(path.read_text()), trial)
+    except (OSError, ValueError):
+        return '', ()
+    if review['class'] != slug:
+        return '', ()
+    frames = tuple(trial / 'progress-screenshots' / frame for frame in review['evidence_frames'][:2])
+    return review['player_would'], frames
 
 
 def validate_measurement(review, trial, slug):

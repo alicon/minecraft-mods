@@ -8,7 +8,8 @@ from urllib.error import HTTPError
 from incidents import read_packet
 from steward import GitHub, REPO, stamp
 from supervisor import write_json
-from visual_review import SHA, SLUG, WINDOW, measurement_claim, opportunity, public_trial, validate, validate_measurement
+from visual_review import (REVIEW_PROTOCOL, SHA, SLUG, WINDOW, measurement_claim, opportunity,
+                           public_trial, validate, validate_measurement)
 
 API = f'/repos/{REPO}'
 REF = 'qa/visual-class-proofs'
@@ -208,7 +209,19 @@ def advance(github, home, path, case, author, now):
                           upper=cutoff, newest=True)
         if len(baseline) == SAMPLE:
             case['baseline'] = baseline
-    request = {'slug': case['slug'], 'rule': case['rule'], 'id': path.stem}
+    batches = case.setdefault('batches', [])
+    previous = batches[-1] if batches else {}
+    if case.get('request', {}).get('protocol') != REVIEW_PROTOCOL:
+        case['baseline_reviews'] = [row for row in case.get('baseline_reviews', ()) if row['outcome'] != 'unclear']
+        after = [row for row in previous.get('after', ()) if row['outcome'] != 'unclear']
+        if previous.get('disposition') == 'inconclusive':
+            # Better evidence reopens the same comparison once. Keep the original observations.
+            identity = hashlib.sha256(f'{previous["id"]}|{REVIEW_PROTOCOL}'.encode()).hexdigest()[:24]
+            batches.append({'id': identity, 'pin': previous['pin'], 'trials': previous['trials'], 'after': after})
+        elif previous and not previous.get('finished'):
+            previous['after'] = after
+    request = {'slug': case['slug'], 'rule': case['rule'], 'id': path.stem,
+               'protocol': REVIEW_PROTOCOL, 'reference_trial': anchor['trial']}
     case['request'] = dict(request, trials=[row['trial'] for row in case.get('baseline', [])])
     case['status'] = 'waiting for comparable baseline'
     if len(baseline) < SAMPLE:
@@ -219,7 +232,6 @@ def advance(github, home, path, case, author, now):
         return
     case['status'] = 'waiting for verified live pin'
     pin = verified_pin(github, home, fix)
-    batches = case.setdefault('batches', [])
     pending = batches[-1] if batches and not batches[-1].get('finished') else None
     if pending:
         # A frozen cohort remains attributable even if production advances while reviews run.
@@ -231,7 +243,8 @@ def advance(github, home, path, case, author, now):
         previous = batches[-1] if batches else {}
         case['status'] = 'waiting for comparable live opportunities'
         if previous.get('pin', {}).get('fix') == pin['fix'] and now < previous['finished'] + WINDOW:
-            case['status'] = 'measured; surveillance due after 24 hours'
+            case['status'] = ('inconclusive frame evidence' if previous.get('disposition') == 'inconclusive'
+                              else 'measured; surveillance due after 24 hours')
             return
         lower = max(pin['at'], previous.get('finished', 0))
         identity = hashlib.sha256(f'{path.stem}|{pin["revision"]}|{pin["fix"]}|{lower}'.encode()).hexdigest()[:24]

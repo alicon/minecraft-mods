@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/mushroom-qa'))
 from class_outcomes import API, advance, cohort, frame_proofs, publish_result, step, verified_pin
-from visual_review import measurement_claim, opportunity
+from visual_review import REVIEW_PROTOCOL, measurement_claim, measurement_reference, opportunity
 
 BASE = 'a' * 40
 LIVE = 'b' * 40
@@ -99,8 +99,8 @@ class OutcomesTest(unittest.TestCase):
                             'at': (trial / 'status').stat().st_mtime})
         return {'scenario': SLUG, 'scope': 'visual', 'history': history}
 
-    def review(self, trial, index, result):
-        claim = measurement_claim({'id': SLUG}, trial)
+    def review(self, trial, index, result, protocol=REVIEW_PROTOCOL):
+        claim = measurement_claim({'id': SLUG, 'protocol': protocol}, trial)
         folder = self.home / 'tight-loop/workers' / claim
         self.save(folder / 'receipt.json', {'result': f'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-{index}'})
         self.save(folder / 'measurement.json', {'class': SLUG, 'outcome': result,
@@ -178,6 +178,34 @@ class OutcomesTest(unittest.TestCase):
         for missing in ('unclear', 'absent'):
             rows = [{'run': n, 'outcome': missing, 'url': 'proof'} for n in range(3)]
             self.assertIsNone(publish_result(self.github, case, {'before': rows, 'after': rows}, 'example'))
+        self.assertEqual(self.github.writes, [])
+
+    def test_reopens_inconclusive_legacy_cohort_once_and_keeps_its_proof(self):
+        baseline = [self.trial(BASE, n, 100 + n) for n in range(3)]
+        case = self.check(200, self.incident(baseline))
+        action, frames = measurement_reference(self.runs, baseline[-1], SLUG)
+        self.assertEqual((action, frames), ('Example action', (baseline[-1] / 'progress-screenshots' / FRAME,)))
+        self.pin()
+        live = [self.trial(LIVE, n, 450 + n) for n in range(3, 6)]
+        rows = [{'run': trial.name, 'outcome': 'unclear', 'url': 'legacy', 'frames': []}
+                for trial in baseline + live]
+        case.pop('request')
+        case['baseline_reviews'] = rows[:3]
+        case['batches'] = [dict(id='legacy', trials=[opportunity(self.runs, trial) for trial in live],
+                                pin=verified_pin(self.github, self.home, self.github.fix),
+                                before=rows[:3], after=rows[3:], disposition='inconclusive', finished=499)]
+        self.save(self.path, case)
+        reopened = self.check(500)
+        self.assertEqual(reopened['request']['trials'], [row['trial'] for row in case['baseline']] + list(map(str, live)))
+        self.assertEqual(reopened['request']['protocol'], REVIEW_PROTOCOL)
+        self.assertEqual(reopened['batches'][0], case['batches'][0])
+        self.assertEqual(reopened['batches'][1]['after'], [])
+        for i, trial in enumerate(baseline + live):
+            self.review(trial, i, 'unclear')
+        self.assertEqual(self.check(800)['status'], 'inconclusive frame evidence')
+        subsequent = self.check(1100)
+        self.assertEqual(subsequent['status'], 'inconclusive frame evidence')
+        self.assertEqual(len(subsequent['batches']), 2)
         self.assertEqual(self.github.writes, [])
 
     def test_comparable_cohort_excludes_wrong_source_and_linked_metadata(self):
