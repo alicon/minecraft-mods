@@ -60,9 +60,17 @@ def sha256(path):
     return digest.hexdigest()
 
 
+class SnapshotUnavailable(ValueError):
+    """The cached worker archive is missing or differs from its receipt."""
+
+
 def unpack(archive, digest, source, revision):
-    if sha256(archive) != digest:
-        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+    try:
+        actual = sha256(archive)
+    except FileNotFoundError as error:
+        raise SnapshotUnavailable(f'Missing worker archive: {archive}') from error
+    if actual != digest:
+        raise SnapshotUnavailable(f'Worker archive SHA-256 mismatch: {archive}')
     with zipfile.ZipFile(archive) as repo:
         for name in repo.namelist():
             path = Path(name)
