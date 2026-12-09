@@ -1,4 +1,4 @@
-"""Run one background Bedrock gameplay case on Dad's Beast WSL."""
+"""Run one scheduled background Bedrock case on a fleet worker."""
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import rejoin
 
 CASES = (
     ("owner-walk", "Survival companion follow"),
@@ -125,6 +127,34 @@ def pending_scenario(home, bundle):
     return None, {}
 
 
+def tick_rejoin(home, revision, rotation_path, rotation, now, publish):
+    run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
+    directory = home / "evidence" / run
+    directory.mkdir(parents=True)
+    details = dict(run=run, scenario=rejoin.TITLE, case=rejoin.CASE,
+                   trigger="rotation", worker=rejoin.WORKER, cadence_seconds=rejoin.CADENCE,
+                   revision=revision, server_archive=rejoin.ARCHIVE, server_sha256=rejoin.ARCHIVE_SHA256,
+                   started_utc=datetime.fromtimestamp(now, timezone.utc).isoformat())
+    # Claim the slot before contacting the worker. A crash leaves a bounded retry.
+    rotation["rejoin_next_at"] = now + rejoin.RETRY
+    write_json(rotation_path, rotation)
+    publish("running", "Checking two visits to a fresh disposable Bedrock server.", **details)
+    try:
+        passed = rejoin.run(home, revision, directory)
+        reason = ("Both visits loaded terrain and the server confirmed both spawns and disconnects."
+                  if passed else "The rejoin smoke lacked complete client and server evidence.")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        passed = False
+        reason = f"The rejoin worker could not finish ({type(error).__name__})."
+    if passed:
+        rotation["rejoin_next_at"] = now + rejoin.CADENCE
+        write_json(rotation_path, rotation)
+    result = publish("passed" if passed else "blocked", reason,
+                     next_at=datetime.fromtimestamp(rotation["rejoin_next_at"], timezone.utc).isoformat(),
+                     **details)
+    write_json(directory / "result.json", result)
+
+
 def tick(home):
     state_path = home / "status.json"
     rotation_path = home / "rotation.json"
@@ -134,16 +164,31 @@ def tick(home):
         write_json(state_path, data)
         return data
 
-    if (home / "paused").exists():
+    try:
+        pause = (home / "paused").read_text().partition("\n")[0]
+    except FileNotFoundError:
+        pause = None
+    held_by_steward = pause == "mushroom-qa-steward"
+    if (pause is not None and not held_by_steward) or (home.parent / "meta-supervisor/application-paused").exists():
         publish("paused", "The background Bedrock gameplay runner is paused.")
         return
+    config = read_json(home / "config.json")
     rotation = read_json(rotation_path)
-    if time.time() < rotation.get("retry_at", 0):
+    now = time.time()
+    revision = config.get("rejoin_revision")
+    # The steward holds repetitive gameplay. The low-frequency rejoin probe has its own budget.
+    if revision and now >= rotation.get("rejoin_next_at", 0):
+        tick_rejoin(home, revision, rotation_path, rotation, now, publish)
+        return
+    if held_by_steward:
+        publish("paused", "The steward paused the background Bedrock gameplay cases.")
+        return
+    if now < rotation.get("retry_at", 0):
         publish("cooldown", rotation["reason"], retry_at=rotation["retry_at"])
         return
     index = rotation.get("next", 0)
     seed = (119 + index) % 1_000_000_000
-    bundle = read_json(home / "config.json")["bundle_sha256"]
+    bundle = config["bundle_sha256"]
     passes = rotation.get("passes", {}) if rotation.get("bundle_sha256") == bundle else {}
     cases = [item for item in CASES if passes.get(item[0], 0) < 5]
     case, title = (cases[index % len(cases)] if cases and index % 3 != 2 else (MIXED, MIXED_TITLE))
@@ -194,9 +239,9 @@ def tick(home):
         write_json(request_path, dict(request, run=run, finished=True))
     if status == "passed" and case != MIXED:
         passes[case] = passes.get(case, 0) + 1
-    write_json(rotation_path, {"next":index + int(request_path is None), "reason":reason,
-                               "bundle_sha256": bundle, "passes": passes,
-                               "retry_at":time.time() + 60 if status == "blocked" else 0})
+    write_json(rotation_path, dict(rotation, next=index + int(request_path is None), reason=reason,
+                                  bundle_sha256=bundle, passes=passes,
+                                  retry_at=time.time() + 60 if status == "blocked" else 0))
 
 
 def main():

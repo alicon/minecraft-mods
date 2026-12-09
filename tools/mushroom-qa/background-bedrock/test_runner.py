@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import rejoin
 from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
 
 PROOF = '''MUSHROOM_PLAY_BUILD {"case":"owner-walk","seed":119}
@@ -55,11 +56,34 @@ class BackgroundBedrockTest(unittest.TestCase):
     def test_paused_runner_does_not_contact_worker(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
+            write_json(home / "config.json", {"rejoin_revision": "a" * 40})
             (home / "paused").touch()
-            with patch("runner.run_remote") as launch:
+            with patch("runner.run_remote") as launch, patch("rejoin.run") as headless:
                 tick(home)
             launch.assert_not_called()
+            headless.assert_not_called()
             self.assertEqual(read_json(home / "status.json")["status"], "paused")
+
+    def test_due_rejoin_runs_under_steward_hold_and_keeps_its_cadence(self):
+        for passed, interval in ((True, rejoin.CADENCE), (False, rejoin.RETRY)):
+            with self.subTest(passed=passed), TemporaryDirectory() as folder:
+                home = Path(folder)
+                revision = "a" * 40
+                write_json(home / "config.json", {"rejoin_revision": revision})
+                write_json(home / "rotation.json", {"next": 99, "retry_at": 200, "reason": "old cooldown"})
+                (home / "paused").write_text("mushroom-qa-steward\npaused")
+                with patch("runner.time.time", return_value=100), patch("rejoin.run", return_value=passed) as worker:
+                    tick(home)
+                    report = read_json(home / "status.json")
+                    directory = home / "evidence" / report["run"]
+                    worker.assert_called_once_with(home, revision, directory)
+                    self.assertEqual((report["status"], report["case"], report["trigger"]),
+                                     ("passed" if passed else "blocked", rejoin.CASE, "rotation"))
+                    self.assertEqual(read_json(directory / "result.json"), report)
+                    rotation = read_json(home / "rotation.json")
+                    self.assertEqual((rotation["next"], rotation["rejoin_next_at"]), (99, 100 + interval))
+                    tick(home)
+                    worker.assert_called_once()
 
     def test_server_preflight_preserves_the_failing_assertion(self):
         with TemporaryDirectory() as folder:
