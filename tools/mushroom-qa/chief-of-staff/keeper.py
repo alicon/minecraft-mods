@@ -41,10 +41,19 @@ def wanted():
 def session_pid():
     try:
         pid = int(PIDFILE.read_text().strip())
-        os.kill(pid, 0)
+        cmd = subprocess.run(['/bin/ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True)
+        if not cmd.stdout.strip().endswith(' -I ' + str(HERE / 'session.py')) or os.getpgid(pid) != pid:
+            return None
         return pid
     except (OSError, ValueError):
         return None
+
+
+def profile_changed():
+    def read(name):
+        path = HERE / name
+        return json.loads(path.read_text()) if path.exists() else {}
+    return read('profile.json') != read('active-profile.json')
 
 
 def open_window():
@@ -70,7 +79,10 @@ def run():
     last_open = 0.0
     while True:
         pid = session_pid()
-        if wanted():
+        if pid and wanted() and profile_changed():
+            stop_session(pid)
+            last_open = 0
+        elif wanted():
             if pid is None and time.time() - last_open >= OPEN_BACKOFF:
                 last_open = time.time()
                 try:
