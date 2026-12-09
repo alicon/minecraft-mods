@@ -62,6 +62,32 @@ class FollowLivePinTest(unittest.TestCase):
         self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.second)
 
 
+class QualificationReceiptTest(unittest.TestCase):
+    def test_late_smoke_cannot_replace_a_published_witness(self):
+        with TemporaryDirectory() as directory, patch.object(java_autopilot, 'qualified'):
+            home = Path(directory)
+            queue = home / 'releases'
+            revision = 'a' * 40
+            candidate_id = f'linux-java-{revision}'
+            work = queue / candidate_id
+            work.mkdir(parents=True)
+            pin = queue / 'production-linux-java.json'
+            receipt = work / 'qualification.json'
+            alternate = home / 'late-smoke.json'
+            original = {'smoke': {'run': 'first'}}
+            later = {'smoke': {'run': 'late'}}
+            release.save(alternate, later)
+            for status, cutover in [('queued', False), ('awaiting-native-canary', True),
+                                    ('live', True), ('live', False), ('rolled-back', False)]:
+                with self.subTest(status=status, cutover=cutover):
+                    release.save(work / 'release.json', {'id': candidate_id, 'target': 'linux-java',
+                                                       'revision': revision, 'status': status})
+                    release.save(receipt, original)
+                    release.save(pin, {'candidate': candidate_id} if cutover else {})
+                    java_autopilot.register(home, candidate_id, alternate)
+                    self.assertEqual(release.load(receipt), later if status == 'queued' else original)
+
+
 if __name__ == '__main__':
     unittest.main()
 
