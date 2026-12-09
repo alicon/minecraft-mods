@@ -240,6 +240,7 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
 def compare(home, work, candidate, evidence, *, priority=False):
     work.mkdir(parents=True, exist_ok=True)
     previous, current = candidate['based_on'], candidate['revision']
+    results = release.load(work / 'summary.json', {})
     plan = work / 'plan.json'
     if not plan.exists():
         release.save(plan, {'base': previous, 'candidate': current, 'stages': evidence['stages'],
@@ -252,13 +253,18 @@ def compare(home, work, candidate, evidence, *, priority=False):
     worker = LinuxBenchmark(settings)
     base_runtime = worker.worker('runtime', previous)
     if not base_runtime:
+        if not priority:
+            return results
         raise RuntimeError('The saved Linux comparison runtime is unavailable')
     if not worker.worker('runtime', current):
+        # Historical pairs can use spare capacity while both runtimes are
+        # cached. Only a live comparison can rebuild an evicted runtime.
+        if not priority:
+            return results
         if (base_runtime['bridge_sha256'], base_runtime.get('baritone_sha256')) != (
                 evidence['bridge_sha256'], evidence['baritone_sha256']):
             raise RuntimeError('The exact changed bridge runtime must be staged on Linux')
         prepare_linux_revisions(home, previous, [current])
-    results = release.load(work / 'summary.json', {})
     for name in evidence['stages']:
         if results.get(name, {}).get('complete'):
             continue
