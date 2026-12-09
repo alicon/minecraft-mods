@@ -80,12 +80,17 @@ public final class SquirrelModel extends EntityModel<SquirrelRenderer.SquirrelRe
 		super.setupAnim(state);
 		float treePitch = state.treePitch;
 		this.pivot.xRot = -treePitch * Mth.DEG_TO_RAD;
-		float freeLook = 1.0F - Math.min(Math.abs(treePitch) / 78.0F, 1.0F);
+		float treeRoll = state.treeRoll;
+		this.pivot.zRot = treeRoll * Mth.DEG_TO_RAD;
+		float freeLook = Math.max(0.0F, 1.0F - Math.abs(treePitch) / 78.0F) * (1.0F - treeRoll / 180.0F);
 		this.head.xRot = state.xRot * Mth.DEG_TO_RAD * freeLook;
 		this.head.yRot = state.yRot * Mth.DEG_TO_RAD * freeLook;
-		this.tail.xRot = -0.08F + Mth.sin(state.ageInTicks * 0.08F) * 0.05F;
-		this.tail.yRot = Mth.sin(state.ageInTicks * 0.25F) * 0.16F;
 		float walk = state.walkAnimationPos * 0.9F;
+		float stride = Mth.clamp(state.walkAnimationSpeed, 0.0F, 1.0F);
+		this.tail.xRot = -0.08F + Mth.sin(state.ageInTicks * 0.08F) * 0.05F
+				- stride * (0.25F + 0.14F * Mth.cos(2.0F * walk));
+		this.tail.yRot = Mth.sin(state.ageInTicks * 0.25F) * 0.16F;
+		this.tail.zRot = Mth.sin(state.ageInTicks * 0.13F) * 0.04F + Mth.sin(walk) * stride * 0.55F;
 		float speed = state.walkAnimationSpeed;
 		this.frontLeftLeg.xRot = Mth.cos(walk) * 1.3F * speed;
 		this.backRightLeg.xRot = Mth.cos(walk) * 1.3F * speed;

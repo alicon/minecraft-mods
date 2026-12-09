@@ -76,12 +76,17 @@ public final class SquirrelModel extends EntityModel<SquirrelEntity> {
 	public void setupAnim(SquirrelEntity entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {
 		float treePitch = entity.treePosePitch(ageInTicks - entity.tickCount);
 		this.pivot.xRot = -treePitch * Mth.DEG_TO_RAD;
-		float freeLook = 1.0F - Math.min(Math.abs(treePitch) / 78.0F, 1.0F);
+		float treeRoll = entity.treePoseRoll(ageInTicks - entity.tickCount);
+		this.pivot.zRot = treeRoll * Mth.DEG_TO_RAD;
+		float freeLook = Math.max(0.0F, 1.0F - Math.abs(treePitch) / 78.0F) * (1.0F - treeRoll / 180.0F);
 		this.head.xRot = headPitch * Mth.DEG_TO_RAD * freeLook;
 		this.head.yRot = netHeadYaw * Mth.DEG_TO_RAD * freeLook;
-		this.tail.xRot = -0.08F + Mth.sin(ageInTicks * 0.08F) * 0.05F;
-		this.tail.yRot = Mth.sin(ageInTicks * 0.25F) * 0.16F;
 		float walk = limbSwing * 0.9F;
+		float stride = Mth.clamp(limbSwingAmount, 0.0F, 1.0F);
+		this.tail.xRot = -0.08F + Mth.sin(ageInTicks * 0.08F) * 0.05F
+				- stride * (0.25F + 0.14F * Mth.cos(2.0F * walk));
+		this.tail.yRot = Mth.sin(ageInTicks * 0.25F) * 0.16F;
+		this.tail.zRot = Mth.sin(ageInTicks * 0.13F) * 0.04F + Mth.sin(walk) * stride * 0.55F;
 		this.frontLeftLeg.xRot = Mth.cos(walk) * 1.3F * limbSwingAmount;
 		this.backRightLeg.xRot = Mth.cos(walk) * 1.3F * limbSwingAmount;
 		this.frontRightLeg.xRot = Mth.cos(walk + Mth.PI) * 1.3F * limbSwingAmount;
