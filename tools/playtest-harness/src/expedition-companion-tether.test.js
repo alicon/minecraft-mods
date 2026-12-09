@@ -89,7 +89,7 @@ test('after ten seconds apart on flat ground, call the existing regroup route', 
   assert.deepEqual(states, ['hold', 'return', 'regrouped']);
 });
 
-test('repeated returns to a stationary dog allow one bounded approach to a known goal', async () => {
+test('repeated returns to a dog pacing near the same spot allow a bounded approach', async () => {
   const { sample, states } = await rig(undefined, [], () => [[19, 64, 0]]);
   const here = (tick, x) => owner(tick, x, 64, 0.5);
   const fixedDog = gap => dog(gap, [0.5, 64, 0.5]);
@@ -99,13 +99,14 @@ test('repeated returns to a stationary dog allow one bounded approach to a known
   await sample(here(300, 14.5), fixedDog(14));
   assert.equal(states.filter(state => state === 'hold').length, 2);
 
+  await sample(here(320, 12.5), dog(13, [0.5, 64, -1.5]));
   await sample(here(340, 14.5), fixedDog(14), [19, 64, 0]);
   assert.equal(states.filter(state => state === 'hold').length, 2);
 
   await sample(here(380, 23.5), fixedDog(23), [26, 64, 0]);
   assert.equal(states.filter(state => state === 'hold').length, 3);
 
-  await sample(here(420, 15.5), dog(12, [3.5, 64, 0.5]), [19, 64, 0]);
+  await sample(here(420, 16.5), dog(12, [4.5, 64, 0.5]), [19, 64, 0]);
   assert.equal(states.filter(state => state === 'hold').length, 4);
 });
 
