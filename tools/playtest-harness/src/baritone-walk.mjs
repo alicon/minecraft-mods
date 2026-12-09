@@ -66,8 +66,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
       record('path-terminal', { status, target: [x, y, z] });
     }
     if (paused) {
-      await afterPause?.(await action('observe'));
-      return walked;
+      return (await afterPause?.(await action('observe'))) ?? walked;
     }
     if (status.state !== 'arrived') {
       // The mover already named the block in the way ("blocked by minecraft:stone at x,y,z; break it or go around").

@@ -113,6 +113,15 @@ export function createCompanionTether(action, regroup, report, {
     recovering = true;
     try {
       await catchUp(player, dog, context.trail);
+      const current = await action('observe');
+      if (current?.position && current.dimension === player.dimension) {
+        const { x, y, z } = current.position;
+        const from = player.position;
+        // A movement command planned before backtracking belongs to the old stance.
+        if (String(standingTile([x, y, z])) !== String(standingTile([from.x, from.y, from.z]))) {
+          return { arrived: false, reason: 'interrupted: regrouped with Mushroom', position: [x, y, z] };
+        }
+      }
     } finally {
       context.sightings.length = 0;
       recovering = false;

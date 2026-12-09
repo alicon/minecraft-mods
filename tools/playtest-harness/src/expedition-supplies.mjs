@@ -404,8 +404,9 @@ async function runAction(name, args = {}) {
   if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   if (rulesTravel) {
-    await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
+    const interrupted = await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
     lastRulesTravelObservation = lastPlayer;
+    if (interrupted) return interrupted;
   }
   // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
   // A player who can tell tries another way first, but when the route comes back to the same block it is the way
