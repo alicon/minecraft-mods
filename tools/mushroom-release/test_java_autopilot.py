@@ -64,3 +64,23 @@ class FollowLivePinTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FixtureAdmissionTest(unittest.TestCase):
+    def test_background_builder_yields_without_consuming_seeds(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            work = home / 'comparison'
+            stage = {'id': 'find-exposed-iron'}
+            pool = home / 'dads-beast'
+            pool.mkdir()
+            marker = home / java_autopilot.MAC_STOP
+            marker.parent.mkdir(parents=True)
+            with patch.object(java_autopilot, 'practice_cases', return_value=[]), patch.object(java_autopilot, 'snapshot') as snapshot:
+                with (pool / 'bench-mac-0.lock').open('a') as seat:
+                    java_autopilot.fcntl.flock(seat, java_autopilot.fcntl.LOCK_EX)
+                    self.assertEqual(java_autopilot.fresh_cases(stage, work, home, 'abc', 4), [])
+                marker.write_text('main release smoke 42')
+                self.assertEqual(java_autopilot.fresh_cases(stage, work, home, 'abc', 4), [])
+                snapshot.assert_not_called()
+            self.assertFalse((work / 'fixtures' / stage['id'] / 'builder-seeds.json').exists())

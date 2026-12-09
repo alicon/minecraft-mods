@@ -16,7 +16,7 @@ from threading import Event
 
 import release
 from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
-from main_qualification import application_paused, qualify_main
+from main_qualification import MAC_STOP, application_paused, qualify_main
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
@@ -90,32 +90,35 @@ def fresh_cases(stage, work, home, revision, count):
     cases = {case[1]: case for case in practice_cases(work / 'fixtures', stage)}
     if len(cases) >= count:
         return list(cases.values())
-    seed_count = min(4, count - len(cases))
-    seeds = {randbelow(1 << 62) for _ in range(seed_count)}
-    if len(seeds) != seed_count:
-        return list(cases.values())
-    release.save(pick_path, [*batches, sorted(seeds)])
-    runtime = home / 'mac-runtime'
-    configured = release.load(home / 'fixture-builder.json', {})
-    builder = configured['revision'] if stage['id'] in configured.get('stages', ()) else revision
-    archive, digest = snapshot(builder, home / 'bench/snapshots')
-    batch = directory / f"batch-{len(batches):04d}"
-    batch.mkdir()
-    output = batch / 'generated'
-    env = {**os.environ, 'JAVA_HOME': str(runtime / 'jdk21/Contents/Home'),
-           'GRADLE_USER_HOME': str(runtime / 'gradle'), 'MUSHROOM_BENCH_FIXTURE_SEEDS': ','.join(map(str, sorted(seeds))),
-           'MUSHROOM_BENCH_FIXTURE_START': stage['id'], 'MUSHROOM_BENCH_FIXTURE_OUTPUT': str(output),
-           'MUSHROOM_BENCH_FIXTURE_PRACTICE': '1', 'MUSHROOM_BENCH_FIXTURE_CONTINUE': '1',
-           'MUSHROOM_BENCH_FIXTURE_PACK_BED': '1'}
-    with (home / 'dads-beast' / 'bench-mac-0.lock').open('a') as seat, \
-            tempfile.TemporaryDirectory(prefix='mushroom-release-fixture-') as source, (batch / 'native.log').open('wb') as log:
-        fcntl.flock(seat, fcntl.LOCK_EX)
-        if not mac_trial_disk_has_room(home):
+    with (home / 'dads-beast' / 'bench-mac-0.lock').open('a') as seat:
+        try:
+            fcntl.flock(seat, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
             return list(cases.values())
-        unpack(archive, digest, Path(source), builder)
-        subprocess.run(['./gradlew', '--max-workers=2', '-Ptarget_minecraft_version=1.21.11',
-                        '-Pclient_game_tests', '-Pyorkie_benchmark_fixtures', ':mushroom-the-yorkie:runClientGameTest'],
-                       cwd=source, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+        if (home / MAC_STOP).exists() or not mac_trial_disk_has_room(home):
+            return list(cases.values())
+        seed_count = min(4, count - len(cases))
+        seeds = {randbelow(1 << 62) for _ in range(seed_count)}
+        if len(seeds) != seed_count:
+            return list(cases.values())
+        release.save(pick_path, [*batches, sorted(seeds)])
+        runtime = home / 'mac-runtime'
+        configured = release.load(home / 'fixture-builder.json', {})
+        builder = configured['revision'] if stage['id'] in configured.get('stages', ()) else revision
+        archive, digest = snapshot(builder, home / 'bench/snapshots')
+        batch = directory / f"batch-{len(batches):04d}"
+        batch.mkdir()
+        output = batch / 'generated'
+        env = {**os.environ, 'JAVA_HOME': str(runtime / 'jdk21/Contents/Home'),
+               'GRADLE_USER_HOME': str(runtime / 'gradle'), 'MUSHROOM_BENCH_FIXTURE_SEEDS': ','.join(map(str, sorted(seeds))),
+               'MUSHROOM_BENCH_FIXTURE_START': stage['id'], 'MUSHROOM_BENCH_FIXTURE_OUTPUT': str(output),
+               'MUSHROOM_BENCH_FIXTURE_PRACTICE': '1', 'MUSHROOM_BENCH_FIXTURE_CONTINUE': '1',
+               'MUSHROOM_BENCH_FIXTURE_PACK_BED': '1'}
+        with tempfile.TemporaryDirectory(prefix='mushroom-release-fixture-') as source, (batch / 'native.log').open('wb') as log:
+            unpack(archive, digest, Path(source), builder)
+            subprocess.run(['./gradlew', '--max-workers=2', '-Ptarget_minecraft_version=1.21.11',
+                            '-Pclient_game_tests', '-Pyorkie_benchmark_fixtures', ':mushroom-the-yorkie:runClientGameTest'],
+                           cwd=source, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=900)
         restore = sorted((output / stage['id']).glob('seed-*/restore.json'))
         installed = add_practice_fixtures(home, work / 'fixtures', stage, restore)
     if installed:
