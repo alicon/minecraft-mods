@@ -306,8 +306,7 @@ def step(home, incidents, now, *, github_factory=GitHub):
         proofs = frame_proofs(home, items[slug]) if slug in items else []
         if not case.get('issue') and len(proofs) < SAMPLE:
             return
-        checkout = read_packet(home / 'meta-supervisor/config.json').get('checkout')
-        github = github_factory(checkout or Path.home() / 'Documents/Codex/tight-loop/repo')
+        github = github_factory(home)
         author = github.call('/user')['login']
         if not case.get('issue'):
             issue = file_class(github, items[slug], author, proofs)
