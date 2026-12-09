@@ -151,6 +151,9 @@ class OutcomesTest(unittest.TestCase):
         for i, trial in enumerate(after):
             self.review(trial, i + 3, 'absent')
         self.assertEqual(self.check(800)['status'], 'measured; issue closed')
+        # Public baseline reviews remain measurable after the original native frames age out.
+        for trial in before:
+            (trial / 'progress-screenshots' / FRAME).unlink()
         later = [self.trial(LIVE, n, 900 + n) for n in range(9, 12)]
         for i, trial in enumerate(later):
             self.review(trial, i + 9, 'present')

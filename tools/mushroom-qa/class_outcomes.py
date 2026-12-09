@@ -99,13 +99,13 @@ def file_class(github, item, author, proofs):
     return github.call(f'{API}/issues', {'title': f'Visual QA · {slug}', 'body': body})
 
 
-def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False, excluded=()):
+def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False):
     """Select trials independently of their visual judgments and gameplay verdict."""
     runs = home / 'bench/runs'
     rows = []
     for trial in (runs / revision / anchor['rung']).glob('*/*/expedition-survival.*'):
         row = opportunity(runs, trial)
-        if (row and row['context'] == anchor['context'] and row['trial'] not in excluded
+        if (row and row['context'] == anchor['context']
                 and lower <= row['started'] <= row['at'] <= upper):
             rows.append(row)
     chosen = {}
@@ -149,10 +149,13 @@ def verified_pin(github, home, fix):
             'pr': fix['number']}
 
 
-def outcomes(home, request, rows):
-    reviewed = []
+def outcomes(home, request, rows, previous=()):
+    # A public receipt already verified against native frames survives evidence retention.
+    reviewed = {row['run']: row for row in previous}
     for row in rows:
         trial = Path(row['trial'])
+        if trial.name in reviewed:
+            continue
         claim = measurement_claim(request, trial)
         worker = home / 'tight-loop/workers' / claim
         url = read_packet(worker / 'receipt.json').get('result', '')
@@ -162,8 +165,9 @@ def outcomes(home, request, rows):
             review = validate_measurement(read_packet(worker / 'measurement.json'), trial, request['slug'])
         except ValueError:
             continue
-        reviewed.append({'run': trial.name, 'outcome': review['outcome'], 'url': url})
-    return reviewed
+        reviewed[trial.name] = {'run': trial.name, 'outcome': review['outcome'], 'url': url,
+                                'frames': review['evidence_frames']}
+    return list(reviewed.values())
 
 
 def publish_result(github, case, batch, author):
@@ -209,7 +213,7 @@ def advance(github, home, path, case, author, now):
     case['status'] = 'waiting for comparable baseline'
     if len(baseline) < SAMPLE:
         return
-    case['baseline_reviews'] = outcomes(home, request, baseline)
+    case['baseline_reviews'] = outcomes(home, request, baseline, case.get('baseline_reviews', ()))
     case['status'] = 'waiting for linked merged fix'
     if not fix:
         return
@@ -239,7 +243,7 @@ def advance(github, home, path, case, author, now):
         batches.append(batch)
     case['request']['trials'].extend(row['trial'] for row in batch['trials'])
     batch['before'] = case['baseline_reviews']
-    batch['after'] = outcomes(home, request, batch['trials'])
+    batch['after'] = outcomes(home, request, batch['trials'], batch.get('after', ()))
     case['status'] = 'waiting for explicit frame reviews'
     # Persist the observations before making any issue state change.
     write_json(path, case)
