@@ -91,6 +91,7 @@ async function swimAwayFromHazards(action, player, danger) {
   const passable = id => !id || /^minecraft:(?:air|cave_air|void_air)$/.test(id) || isWaterColumnBlock(id);
   const clearance = (x, z) => Math.min(...danger.map(hazard => hazardClearance(hazard, [x, player.position.y, z])));
   const [x, y, z] = here;
+  const canWade = player.inWater && hasDrySupport(at(x, y - 1, z));
   const current = [player.position.x, player.position.y, player.position.z];
   const exits = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
     .filter(([tx, tz]) => [y, y + 1].some(height => {
@@ -101,13 +102,16 @@ async function swimAwayFromHazards(action, player, danger) {
         && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
         && (hasDrySupport(footing) || isWaterColumnBlock(footing));
     }))
-    .map(([x, z]) => ({ x: x + 0.5, z: z + 0.5, clearance: clearance(x + 0.5, z + 0.5) }))
+    .map(([tx, tz]) => ({
+      x: tx + 0.5, z: tz + 0.5, clearance: clearance(tx + 0.5, tz + 0.5),
+      jump: !canWade || !isWaterColumnBlock(at(tx, y, tz)) || !hasDrySupport(at(tx, y - 1, tz)),
+    }))
     .filter(exit => saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
     .sort((a, b) => b.clearance - a.clearance);
   const exit = exits[0];
   if (!exit) return false;
   const yaw = Math.atan2(player.position.x - exit.x, exit.z - player.position.z) * 180 / Math.PI;
-  return Boolean((await action('move', { yaw, forward: true, jump: true, ticks: 10 }))?.completed);
+  return Boolean((await action('move', { yaw, forward: true, jump: exit.jump, ticks: 10 }))?.completed);
 }
 
 export async function enterEndermanRefuge(action, player) {
