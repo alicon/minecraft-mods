@@ -12,6 +12,7 @@ import { askCompanionToStay, packFieldBed, prepareShelteredCampMat, recallNearby
 import { enterShelter, findShelteredBed, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, refreshCastingIntakes } from './expedition-portal-site.mjs';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -247,7 +248,12 @@ async function enterFieldBedShelter(action, site, companionUuid) {
   return false;
 }
 
-export async function prepareNetherPortal(action, craft, camp, {
+export function prepareNetherPortal(action, craft, camp, options) {
+  return withScentTargets(['structure.mushroom_yorkie.ruined_portal'], () =>
+    surveyAndPrepareNetherPortal(action, craft, camp, options));
+}
+
+async function surveyAndPrepareNetherPortal(action, craft, camp, {
   companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
   preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff, onScoutReplan, fieldShelter = false,
 } = {}) {
@@ -1113,7 +1119,11 @@ export async function stageNetherPortal(action, uuid, landing) {
   }, 'The player and original Mushroom could not safely wait at the dry portal site');
 }
 
-export async function lightNetherPortal(action, hold, { frame, lighter }) {
+export function lightNetherPortal(action, hold, prepared) {
+  return withScentTargets([], () => lightPortalFrame(action, hold, prepared));
+}
+
+async function lightPortalFrame(action, hold, { frame, lighter }) {
   await walkToPortalLanding(action, frame.landing);
   if (frame.clear?.length) {
     for (const pos of frame.clear) {

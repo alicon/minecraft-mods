@@ -38,7 +38,7 @@ import {
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
-import { createScentFollower, isFollowingScent } from './expedition-scent-follow.mjs';
+import { createScentFollower, isFollowingScent, withScentTargets } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -971,13 +971,15 @@ try {
     let goal;
     if (rung === 'find-dry-portal-site') {
       await narrate('Objective', 'Find dry footing for a Nether portal beside the lava bank.');
-      const player = await action('observe');
-      const center = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-      const terrain = await action('get_blocks', { center, size: [33, 13, 33], format: 'json' });
-      const site = findPortalCastingSite(terrain, player);
-      assert.ok(site, 'Could not find a dry portal site at the lava bank');
-      await stageNetherPortal(action, companion, site.path.at(-1));
-      goal = { position: site.origin };
+      goal = await withScentTargets([], async () => {
+        const player = await action('observe');
+        const center = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+        const terrain = await action('get_blocks', { center, size: [33, 13, 33], format: 'json' });
+        const site = findPortalCastingSite(terrain, player);
+        assert.ok(site, 'Could not find a dry portal site at the lava bank');
+        await stageNetherPortal(action, companion, site.path.at(-1));
+        return { position: site.origin };
+      });
     } else if (rung === 'gather-portal-obsidian') {
       await narrate('Objective', 'Recover ten obsidian from the ruined portal supplies.');
       const scan = await action('scan_blocks', { blocks: ['chest'], radius: 16, max: 12 });

@@ -683,6 +683,7 @@ test('a critically wounded portal scout checks a retreat from an immediate threa
 
 test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
   const { lightNetherPortal, prepareNetherPortal } = await import('./expedition-nether.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   const chest = [2, 0, 3];
   const cells = [...portalCells('x', [-1, 2]), { x: 2, y: 0, z: 3, b: 'minecraft:chest' }];
   const stock = [];
@@ -693,9 +694,19 @@ test('a ruin scout repairs and lights the opening using only recovered chest sup
   let held;
   let repaired = false;
   let lit = false;
+  let clock = 1_000;
+  const followScent = createScentFollower({
+    action: async () => ({ entities: [{ uuid: 'original', pos: [9.5, 0, 3.5], health: 12, sitting: false,
+      sleeping: false }] }),
+    followMoving: () => assert.fail('A mineshaft scent must not pull the player away from the portal'),
+    readNotice: async () => ({ at: clock, target: 'structure.mushroom_yorkie.mineshaft' }),
+    report: () => {}, now: () => clock,
+  });
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return player;
+      case 'observe':
+        clock += 1_000;
+        return followScent(player, 'original');
       case 'get_inventory': return { slots: stock };
       case 'get_blocks': return { cells: lit ? [{ x: 0, y: 0, z: 0, b: 'minecraft:nether_portal' }] : cells };
       case 'look': assert.deepEqual(args.at, chest); return {};
