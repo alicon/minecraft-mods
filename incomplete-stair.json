@@ -1,0 +1,41 @@
+{
+  "start": {
+    "x": -34.43372973585021,
+    "y": 28,
+    "z": 1357.504382500322
+  },
+  "dogStart": [
+    -34.44,
+    25,
+    1357.57
+  ],
+  "ok": true,
+  "afterStep": {
+    "x": -35.57903374847829,
+    "y": 27,
+    "z": 1357.499703024452
+  },
+  "stepHealth": 20,
+  "end": {
+    "x": -35.48325240817255,
+    "y": 26,
+    "z": 1358.699999988079
+  },
+  "ownerHealth": 20,
+  "dog": {
+    "id": 64,
+    "uuid": "1b71133d-fc03-4cd7-b9ac-9637f6aa7d4c",
+    "type": "mushroom_yorkie:mushroom_yorkie",
+    "pos": [
+      -34.44,
+      25,
+      1357.57
+    ],
+    "distance": 1.83,
+    "health": 12,
+    "recentlyHurt": false,
+    "sitting": false,
+    "sleeping": false
+  },
+  "connected": false
+}

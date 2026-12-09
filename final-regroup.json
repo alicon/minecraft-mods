@@ -1,0 +1,61 @@
+{
+  "start": {
+    "x": -34.43372973585021,
+    "y": 28,
+    "z": 1357.504382500322
+  },
+  "initialDogHealth": 11,
+  "initialTool": {
+    "id": "minecraft:iron_pickaxe",
+    "count": 1,
+    "damage": 71,
+    "maxDamage": 250
+  },
+  "ownerHealth": 20,
+  "dogHealth": 11,
+  "dog": "1b71133d-fc03-4cd7-b9ac-9637f6aa7d4c",
+  "gap": 1.46,
+  "connected": true,
+  "elapsedSeconds": 11.415624667,
+  "movements": [
+    {
+      "wanted": [
+        -36,
+        27,
+        1357
+      ],
+      "arrived": true,
+      "position": [
+        -35.27,
+        28,
+        1357.5
+      ]
+    },
+    {
+      "wanted": [
+        -36,
+        26,
+        1356
+      ],
+      "arrived": true,
+      "position": [
+        -35.52,
+        27,
+        1356.67
+      ]
+    },
+    {
+      "wanted": [
+        -35,
+        26,
+        1356
+      ],
+      "arrived": true,
+      "position": [
+        -34.66,
+        26,
+        1356.47
+      ]
+    }
+  ]
+}
