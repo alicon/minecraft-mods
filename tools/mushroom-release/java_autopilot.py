@@ -15,6 +15,7 @@ import tempfile
 from threading import Event
 
 import release
+from fixture_runner import FixtureDrainError, run_builder
 from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
 from main_qualification import MAC_STOP, application_paused, qualify_main
 
@@ -81,14 +82,47 @@ def comparison_work(home, candidate, evidence):
     return home / 'releases' / 'java-comparisons' / sha
 
 
-def fresh_cases(stage, work, home, revision, count):
+def collect_batch(home, root, stage, batch, seeds, cases):
+    """Publish each atomically renamed native start through the normal freeze validator."""
+    output = batch / 'generated' / stage['id']
+    for seed in seeds:
+        if seed in cases:
+            continue
+        source = output / f'seed-{seed}' / 'restore.json'
+        if source.parent.is_symlink() or not source.is_file():
+            continue
+        try:
+            if str(release.load(source)['seed']) != str(seed):
+                raise ValueError('manifest seed differs from the requested seed')
+            archive, = add_practice_fixtures(home, root, stage, [source])
+        except (FileNotFoundError, AttributeError, KeyError, TypeError, ValueError) as error:
+            print(f'Skipped fixture {source}: {error}', file=sys.stderr, flush=True)
+            continue
+        cases[seed] = (archive.name, seed, archive)
+    if output.exists():
+        if all(seed in cases for seed in seeds):
+            shutil.rmtree(batch / 'generated')
+        else:
+            # Keep rejected and unfinished sources with their log. A frozen
+            # world already has its own verified copy, even after a restart.
+            for seed in cases.keys() & set(seeds):
+                closed = output / f'seed-{seed}'
+                if closed.is_dir() and not closed.is_symlink():
+                    shutil.rmtree(closed)
+
+
+def unpaired_case(cases, paired):
+    return next((case for case in cases if release.load(case[2] / 'fixture.json')['sha256_of_tar'] not in paired), None)
+
+
+def fresh_cases(stage, work, home, revision, count, *, paired=None):
     """Build named public starts on new seeds and preserve the exact paired archives."""
-    directory = work / 'fixtures' / stage['id']
+    root = work / 'fixtures'
+    directory = root / stage['id']
     directory.mkdir(parents=True, exist_ok=True)
     pick_path = directory / 'builder-seeds.json'
-    batches = release.load(pick_path, [])
-    cases = {case[1]: case for case in practice_cases(work / 'fixtures', stage)}
-    if len(cases) >= count:
+    cases = {case[1]: case for case in practice_cases(root, stage)}
+    if len(cases) >= count or (paired is not None and unpaired_case(cases.values(), paired)):
         return list(cases.values())
     with (home / 'dads-beast' / 'bench-mac-0.lock').open('a') as seat:
         try:
@@ -97,16 +131,24 @@ def fresh_cases(stage, work, home, revision, count):
             return list(cases.values())
         if (home / MAC_STOP).exists() or not mac_trial_disk_has_room(home):
             return list(cases.values())
+        batches = release.load(pick_path, [])
+        previous = len(cases)
+        cases = {case[1]: case for case in practice_cases(root, stage)}
+        for index, requested in enumerate(batches):
+            collect_batch(home, root, stage, directory / f'batch-{index:04d}', requested, cases)
+        if len(cases) > previous or len(cases) >= count or (home / MAC_STOP).exists():
+            return sorted(cases.values())
         seed_count = min(4, count - len(cases))
+        used = set(cases).union(*batches)
         seeds = {randbelow(1 << 62) for _ in range(seed_count)}
-        if len(seeds) != seed_count:
+        if len(seeds) != seed_count or seeds & used:
             return list(cases.values())
-        release.save(pick_path, [*batches, sorted(seeds)])
         runtime = home / 'mac-runtime'
         configured = release.load(home / 'fixture-builder.json', {})
         builder = configured['revision'] if stage['id'] in configured.get('stages', ()) else revision
         archive, digest = snapshot(builder, home / 'bench/snapshots')
         batch = directory / f"batch-{len(batches):04d}"
+        release.save(pick_path, [*batches, sorted(seeds)])
         batch.mkdir()
         output = batch / 'generated'
         env = {**os.environ, 'JAVA_HOME': str(runtime / 'jdk21/Contents/Home'),
@@ -114,18 +156,22 @@ def fresh_cases(stage, work, home, revision, count):
                'MUSHROOM_BENCH_FIXTURE_START': stage['id'], 'MUSHROOM_BENCH_FIXTURE_OUTPUT': str(output),
                'MUSHROOM_BENCH_FIXTURE_PRACTICE': '1', 'MUSHROOM_BENCH_FIXTURE_CONTINUE': '1',
                'MUSHROOM_BENCH_FIXTURE_PACK_BED': '1'}
-        with tempfile.TemporaryDirectory(prefix='mushroom-release-fixture-') as source, (batch / 'native.log').open('wb') as log:
-            unpack(archive, digest, Path(source), builder)
-            subprocess.run(['./gradlew', '--max-workers=2', '-Ptarget_minecraft_version=1.21.11',
-                            '-Pclient_game_tests', '-Pyorkie_benchmark_fixtures', ':mushroom-the-yorkie:runClientGameTest'],
-                           cwd=source, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=900)
-        restore = sorted((output / stage['id']).glob('seed-*/restore.json'))
-        installed = add_practice_fixtures(home, work / 'fixtures', stage, restore)
-    if installed:
-        shutil.rmtree(output)
-    if not installed:
-        raise RuntimeError(f'No fresh starts for {stage["id"]}. See {batch / "native.log"}')
-    return list(practice_cases(work / 'fixtures', stage))
+        with (batch / 'native.log').open('wb') as log:
+            source = Path(tempfile.mkdtemp(prefix='mushroom-release-fixture-'))
+            try:
+                unpack(archive, digest, source, builder)
+                outcome = run_builder(source, env, log, seat)
+                log.write(f'\nComparison fixture builder: {outcome}\n'.encode())
+            except FixtureDrainError:
+                raise  # Preserve the source for any surviving writer.
+            except BaseException:
+                shutil.rmtree(source)
+                raise
+            shutil.rmtree(source)
+        collect_batch(home, root, stage, batch, sorted(seeds), cases)
+        if len(cases) == previous:
+            raise RuntimeError(f'No fresh starts for {stage["id"]} ({outcome}). See {batch / "native.log"}')
+        return sorted(cases.values())
 
 
 def launch_match_arm(home, work, key, segment, case, revision, settings, worker):
@@ -192,9 +238,9 @@ def compare(home, work, candidate, evidence):
         # Keep a bounded comparison if the harness itself is broken.
         if count > 2 * PAIR_COUNT:
             raise RuntimeError(f'Too many unscored {name} trials')
-        cases = fresh_cases(definition, work, home, current, count)
         used = {p['fixture_sha256'] for p in pairs}
-        next_case = next((c for c in cases if release.load(c[2] / 'fixture.json')['sha256_of_tar'] not in used), None)
+        cases = fresh_cases(definition, work, home, current, count, paired=used)
+        next_case = unpaired_case(cases, used)
         if next_case is None:
             return results
         fixture, seed, archive = next_case
@@ -291,6 +337,7 @@ def reconcile(home, mode):
             sync_serial_mac(home)
         return
     compared = {}
+    failed = {}
     for candidate, work, evidence in qualified_jobs:
         receipt = work / 'post-release.json'
         if receipt.exists() or evidence.get('forwarded_gate'):
@@ -298,12 +345,16 @@ def reconcile(home, mode):
         check = comparison_work(home, candidate, evidence)
         check.mkdir(parents=True, exist_ok=True)
         try:
+            if check in failed:
+                raise RuntimeError(failed[check])
             if check not in compared:
                 with release.lock(check / 'comparison.lock'):
                     compared[check] = compare(home, check, candidate, evidence)
             results = compared[check]
             finish_comparison(receipt, check, evidence['stages'], results)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            if check not in compared:
+                failed[check] = str(error)
             release.save(work / 'comparison-error.json', {'error': str(error), 'at': release.timestamp()})
             print(f"{candidate['id']} comparison: {error}", file=sys.stderr)
 
