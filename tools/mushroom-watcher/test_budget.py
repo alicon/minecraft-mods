@@ -38,6 +38,45 @@ class BudgetTest(unittest.TestCase):
                 budget.call({'model': 'gpt-5'}, 'key', 5, 'look')
             post.assert_not_called()
 
+    def fake_codex(self, answer):
+        script = os.path.join(self.home.name, 'codex')
+        with open(script, 'w') as handle:
+            handle.write('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; [ "$1" = -i ] && echo "$2" >> '
+                         f'{self.home.name}/images; shift; done\ncat > {self.home.name}/prompt\n'
+                         f"printf '%s' '{answer}' > \"$out\"\n")
+        os.chmod(script, 0o755)
+        return mock.patch.object(budget, 'CODEX', script)
+
+    def test_slow_calls_go_through_codex_and_cost_nothing(self):
+        body = {'model': 'gpt-5', 'response_format': {'type': 'json_object'}, 'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'plan please'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='}}]}]}
+        budget.record('gpt-5', 'drive', {'prompt_tokens': 2_000_000})  # far over today's cap
+        with self.fake_codex('{"plan": "dig up"}'), mock.patch('urllib.request.urlopen') as post:
+            reply = budget.call(body, 'key', 5, 'deep')
+            post.assert_not_called()
+        self.assertEqual(reply['choices'][0]['message']['content'], '{"plan": "dig up"}')
+        with open(os.path.join(self.home.name, 'prompt')) as prompt:
+            self.assertIn('plan please', prompt.read())
+        with open(os.path.join(self.home.name, 'images')) as images:
+            self.assertEqual(len(images.read().split()), 1)
+        self.assertEqual(budget.spent(), 2.5)
+
+    def test_codex_skill_calls_become_tool_calls(self):
+        body = {'model': 'gpt-5', 'messages': [{'role': 'user', 'content': 'stuck'}],
+                'tools': [{'type': 'function', 'function': {'name': 'dig', 'parameters': {}}}]}
+        with self.fake_codex('{"why": "wall", "skill_calls": [{"name": "dig", "arguments": {"dir": "up"}}]}'):
+            message = budget.call(body, 'key', 5, 'deep')['choices'][0]['message']
+        self.assertEqual(message['tool_calls'][0]['function']['name'], 'dig')
+        self.assertEqual(message['content'], '{"why": "wall"}')
+
+    def test_fast_calls_still_use_the_api(self):
+        reply = mock.MagicMock()
+        reply.__enter__.return_value.read.return_value = b'{"choices": [], "usage": {}}'
+        with self.fake_codex('{}'), mock.patch('urllib.request.urlopen', return_value=reply) as post:
+            budget.call({'model': 'gpt-5-mini'}, 'key', 5, 'look')
+            post.assert_called_once()
+
     def test_only_the_newest_screenshot_is_resent(self):
         shot = {'type': 'image_url', 'image_url': {'url': 'data:x'}}
         messages = [{'role': 'system', 'content': 's'},
