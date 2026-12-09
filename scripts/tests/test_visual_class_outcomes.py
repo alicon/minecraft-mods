@@ -180,6 +180,19 @@ class OutcomesTest(unittest.TestCase):
             self.assertIsNone(publish_result(self.github, case, {'before': rows, 'after': rows}, 'example'))
         self.assertEqual(self.github.writes, [])
 
+    def test_exact_baseline_can_finish_after_a_fast_fix_without_switching_source(self):
+        baseline = self.trial(BASE, 1, 120)
+        other = [self.trial(LIVE, n, 100 + n) for n in (2, 3)]
+        self.check(200, self.incident([*other, baseline]))
+        self.pin()
+        first = self.trial(BASE, 4, 410)
+        second = self.trial(BASE, 5, 420)
+        self.trial(BASE, 6, 430, stage='another-stage')
+        self.trial(LIVE, 7, 440)
+        case = self.check(500)
+        self.assertEqual([row['trial'] for row in case['baseline']], list(map(str, (baseline, second, first))))
+        self.assertEqual(case['baseline_after_merge'], 2)
+
     def test_reopens_inconclusive_legacy_cohort_once_and_keeps_its_proof(self):
         baseline = [self.trial(BASE, n, 100 + n) for n in range(3)]
         case = self.check(200, self.incident(baseline))
