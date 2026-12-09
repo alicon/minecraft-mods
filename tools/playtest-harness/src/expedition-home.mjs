@@ -3332,11 +3332,17 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     if (!result?.broken) continue;
     alreadyMined.add(String(minedAt));
     const { entities } = await action('get_entities', { type: 'item', radius: 6 });
-    for (const item of entities.filter(entity => drops.has(entity.item?.id))) {
+    const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
+    for (const item of nearbyDrops) {
       await collectMineDrop(action, item, bed, protectedGround);
     }
-    await setTimeout(125);
-    return sumDrops(await action('get_inventory')) > before;
+    // Reaching a fresh drop can precede the game's pickup delay.
+    const pickupChecks = nearbyDrops.length ? 4 : 1;
+    for (let check = 0; check < pickupChecks; check++) {
+      await setTimeout(125);
+      if (sumDrops(await action('get_inventory')) > before) return true;
+    }
+    return false;
   }
   return false;
 }

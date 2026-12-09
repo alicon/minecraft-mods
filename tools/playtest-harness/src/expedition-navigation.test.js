@@ -2721,6 +2721,35 @@ test('quarry pickup still counts cobblestone that enters inventory before the wa
     new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
 });
 
+test('quarry pickup waits for inventory after reaching a freshly mined drop', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [1, 64, 0];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 347, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [1.5, 64, 0.5] };
+  let arrived = false;
+  let pickupChecks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: { pos: stone, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: arrived && ++pickupChecks >= 2 ? [pick, drop.item] : [pick] };
+      case 'look': return {};
+      case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        assert.equal(arrived, false);
+        arrived = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [50, 64, 0], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
+  assert.equal(pickupChecks, 2);
+});
+
 test('the starter quarry removes the observed soil cap over nearby stone', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const home = [71, 71, 57];
