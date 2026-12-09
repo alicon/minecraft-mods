@@ -372,6 +372,37 @@ test('the owner changes footing when a grass block hides a dog already within re
   assert.deepEqual(used, [original.id]);
 });
 
+test('an in-place stay command retargets Mushroom as he moves past the owner', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, position: { x: -2.5, y: 68, z: 17.59 } };
+  const dog = { id: 63, uuid: 'original', health: 12 };
+  let aims = 0;
+  const used = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1 }], selectedSlot: 2 };
+    if (name === 'get_entities') {
+      const distance = aims === 0 ? 2.97 : aims === 1 ? 3.4 : 4.74;
+      return { entities: [{ ...dog, distance }] };
+    }
+    if (name === 'look') {
+      assert.equal(args.entityId, dog.id);
+      aims++;
+      return {};
+    }
+    if (name === 'observe') {
+      return { ...owner, crosshair: aims === 2 ? { id: dog.id } : { block: 'minecraft:nether_bricks' } };
+    }
+    if (name === 'interact_entity') {
+      used.push(args.entityId);
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { inPlace: true }), true);
+  assert.equal(aims, 2);
+  assert.deepEqual(used, [dog.id]);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
