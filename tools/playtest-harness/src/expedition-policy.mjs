@@ -89,7 +89,7 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4_000),
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'typesafe/jev-1.13',
+          model: 'typesafe/jev-1.14',
           state: { ...state, health: player.health, hunger: player.food, timeOfDay: player.timeOfDay, coaching },
           questions: { next: { type: 'choice', instructions, criteria } },
         }),
