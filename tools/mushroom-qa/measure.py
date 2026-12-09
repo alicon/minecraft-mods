@@ -50,7 +50,8 @@ def declared_round(home, spec):
     if (not matches(SHA, base) or not matches(SHA, candidate) or base == candidate
             or not matches(SLUG, stage) or host not in ('linux', 'mac') or type(pairs) is not int or pairs < 1
             or root.parts[:1] != ('feature-evidence',) or root.name != 'gate-home'
-            or any(not matches(r'[a-zA-Z0-9_-]+', p) or p in ('held-out', 'sealed', 'private') for p in root.parts)
+            or any(not matches(r'[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*', p)
+                   or p in ('held-out', 'sealed', 'private') for p in root.parts)
             or not all(matches(DIGEST, spec[k]) for k in ('public_roster', 'held_out_commitment'))
             or not matches(re.escape(f'{PROJECT}/issues/{spec["issue"]}#issuecomment-') + '[0-9]+', spec['declaration'])):
         raise ValueError('Invalid public gate declaration')
