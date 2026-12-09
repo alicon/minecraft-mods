@@ -158,3 +158,51 @@ test('the player leaves an exposed Nether camp before stopping to eat', async ()
   }, landing);
   assert.equal(bites, 1);
 });
+
+test('a player cornered by a blaze builds cover before eating', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const pose = { x: -9.7, y: 72, z: 13.51 };
+  const shooter = { type: 'minecraft:blaze', health: 12, pos: [-5.66, 72, 7.42] };
+  const terrain = [];
+  for (let x = -11; x <= -3; x++) {
+    for (let z = 6; z <= 14; z++) {
+      terrain.push({ x, y: 71, z, b: 'minecraft:nether_bricks' });
+      if (x === -11 || z === 14) {
+        for (const y of [72, 73]) terrain.push({ x, y, z, b: 'minecraft:nether_bricks' });
+      }
+    }
+  }
+  const food = { slot: 0, id: meal, count: 1 };
+  const cobble = { slot: 1, id: 'minecraft:cobblestone', count: 2 };
+  let selected = food;
+  let recovered = false;
+  const placed = [];
+  await restAtShelter(async (name, args) => {
+    switch (name) {
+      case 'observe': return { position: pose, inWorld: true, dimension: 'minecraft:the_nether',
+        onGround: true, health: recovered ? 17 : 10, food: recovered ? 20 : 15 };
+      case 'set_reflexes': return {};
+      case 'get_entities': return { entities: [shooter] };
+      case 'get_blocks': return { cells: terrain };
+      case 'get_inventory': return { slots: [food, cobble], mainHand: selected, selectedSlot: selected.slot };
+      case 'select_slot':
+        selected = args.slot === food.slot ? food : cobble;
+        return { mainHand: selected };
+      case 'place_block': {
+        assert.equal(selected, cobble);
+        const [x, y, z] = args.pos;
+        placed.push(args.pos);
+        terrain.push({ x, y, z, b: cobble.id });
+        return { blockAtPos: cobble.id };
+      }
+      case 'look': return { pitch: args.pitch };
+      case 'use_item':
+        assert.equal(selected, food);
+        assert.deepEqual(placed, [[-10, 72, 12], [-10, 73, 12]]);
+        recovered = true;
+        return { completed: true, food: 20 };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  }, [-10, 72, 13]);
+  assert.equal(recovered, true);
+});
