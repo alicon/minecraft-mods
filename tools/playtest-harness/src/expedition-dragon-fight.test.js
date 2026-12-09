@@ -153,6 +153,38 @@ test('flying dragon aim leads the exposed head and falls back to the body when t
   assert.equal(leadDragonShot(player, frame(90, -2, 21), frame(104, 0, 21), 5), null);
 });
 
+test('an airborne dragon shot uses the observed lead on a bridge without can_reach', async () => {
+  const { leadDragonShot, shootFlyingDragon } = await import('./expedition-dragon-fight.mjs');
+  const { bowAim } = await import('./expedition-ballistics.mjs');
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  const player = { gameTime: 104, position: { x: 0, y: 60, z: 0 }, mainHand: bow };
+  const dragonAt = x => ({ id: 38, uuid: 'original', perched: false, health: 190.5, parts: [
+    { name: 'head', center: [x, 68, 21] }, { name: 'body', center: [x, 69, 28] },
+  ] });
+  const previous = { tick: 100, dragon: dragonAt(-1) };
+  const dragon = dragonAt(0);
+  const lead = leadDragonShot(player, previous, { tick: player.gameTime, dragon }, 32);
+  let releases = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [bow], mainHand: bow, selectedSlot: 0 };
+    if (name === 'select_slot') return { selectedSlot: 0, mainHand: bow };
+    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'observe') return player;
+    if (name === 'look') {
+      assert.deepEqual(args, bowAim(player, lead.target));
+      return args;
+    }
+    if (name === 'use_item') {
+      assert.deepEqual(args, { ticks: 32 });
+      releases++;
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal((await shootFlyingDragon(action, player, dragon, previous))?.part, lead.part);
+  assert.equal(releases, 1);
+});
+
 test('a low incoming dragon sweep calls for a sidestep toward the island', async () => {
   const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
   const player = { position: { x: -18.5, y: 59, z: 31.63 } };

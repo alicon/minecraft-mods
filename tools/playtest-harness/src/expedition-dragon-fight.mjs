@@ -73,11 +73,17 @@ async function observeDragon(action) {
   return view?.entities.find(entity => entity.parts?.some(part => part.name === 'head'));
 }
 
-export async function shootFlyingDragon(action, player, dragon) {
-  const result = await fireAtTarget(action, { entityId: dragon.id }, BOW, { ticks: 32 });
+export async function shootFlyingDragon(action, player, dragon, previous) {
+  const ticks = 32;
+  const lead = previous && previous.dragon.uuid === dragon.uuid && !previous.dragon.perched
+    ? leadDragonShot(player, previous, { tick: player.gameTime, dragon }, ticks) : null;
+  const body = partCenter(dragon, 'body');
+  const fallbackPoint = lead?.target ?? body ?? partCenter(dragon, 'head');
+  const result = await fireAtTarget(action, { entityId: dragon.id }, BOW, { ticks, fallbackPoint });
   if (!result?.completed) return null;
   return { tick: result.reachability?.gameTime ?? player.gameTime, before: dragon.health,
-    part: 'head', flightTicks: result.reachability?.flightTicks ?? 30 };
+    part: result.reachability ? 'head' : lead?.part ?? (body ? 'body' : 'head'),
+    flightTicks: result.reachability?.flightTicks ?? lead?.flightTicks ?? 30 };
 }
 
 export function findEndFountain(positions) {
@@ -432,7 +438,8 @@ export async function fightEndDragon(action, report, progress = {},
     // same type as their parent. Include all eight parts plus the dragon.
     const dragon = await observeDragon(action);
     const dragonFrame = dragon && { tick: player.gameTime, dragon };
-    const dodge = shootWhileFlying ? dragonSweepDodge(player, lastDragonFrame, dragonFrame, fountain) : null;
+    const previousDragonFrame = lastDragonFrame;
+    const dodge = shootWhileFlying ? dragonSweepDodge(player, previousDragonFrame, dragonFrame, fountain) : null;
     lastDragonFrame = dragonFrame;
     if (!dragon && seenDragon) {
       const exit = await action('scan_blocks', { blocks: ['end_portal'], center: fountain, radius: 5, max: 20 });
@@ -636,7 +643,7 @@ export async function fightEndDragon(action, report, progress = {},
         && player.health >= 14 && player.gameTime >= nextShot
         && dragon.distance >= 12 && dragon.distance <= 58
         && !endermanNearby) {
-      const shot = await shootFlyingDragon(action, player, dragon);
+      const shot = await shootFlyingDragon(action, player, dragon, previousDragonFrame);
       const ammunition = await action('get_inventory');
       if (ammunition?.slots) shots = arrowCount(ammunition);
       nextShot = player.gameTime + 55;
