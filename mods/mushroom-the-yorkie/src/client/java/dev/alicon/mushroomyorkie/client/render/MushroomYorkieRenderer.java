@@ -1,6 +1,8 @@
 package dev.alicon.mushroomyorkie.client.render;
 
 import dev.alicon.mushroomyorkie.MushroomTheYorkie;
+import dev.alicon.mushroomyorkie.block.DoghouseBlock;
+import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.entity.MushroomYorkieEntity;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
@@ -28,6 +30,13 @@ public final class MushroomYorkieRenderer extends MobRenderer<MushroomYorkieEnti
 	public void extractRenderState(MushroomYorkieEntity entity, MushroomYorkieRenderState state, float partialTick) {
 		super.extractRenderState(entity, state, partialTick);
 		state.sleeping = entity.isCurledUpSleeping();
+		if (state.sleeping) {
+			var shelter = entity.level().getBlockState(entity.blockPosition());
+			if (shelter.is(ModBlocks.DOGHOUSE)) {
+				// Client body tracking can still point along the approach after the dog has curled up.
+				state.bodyRot = shelter.getValue(DoghouseBlock.FACING).toYRot();
+			}
+		}
 		state.sitting = entity.isInSittingPose() || entity.isOrderedToSit();
 		state.harness = entity.hasHarness();
 		state.vest = entity.hasExpeditionVest();

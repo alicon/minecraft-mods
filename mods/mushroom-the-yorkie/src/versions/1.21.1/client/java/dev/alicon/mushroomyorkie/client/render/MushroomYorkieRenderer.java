@@ -1,6 +1,9 @@
 package dev.alicon.mushroomyorkie.client.render;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.alicon.mushroomyorkie.MushroomTheYorkie;
+import dev.alicon.mushroomyorkie.block.DoghouseBlock;
+import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.entity.MushroomYorkieEntity;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
@@ -27,6 +30,18 @@ public final class MushroomYorkieRenderer extends MobRenderer<MushroomYorkieEnti
 
 		float elapsed = MushroomYorkieEntity.FLIGHT_TRICK_DURATION_TICKS - ticks + partialTick;
 		return Math.clamp(elapsed / MushroomYorkieEntity.FLIGHT_TRICK_DURATION_TICKS, 0.0F, 1.0F);
+	}
+
+	@Override
+	protected void setupRotations(MushroomYorkieEntity entity, PoseStack poses, float age, float yaw,
+			float partialTick, float scale) {
+		if (entity.isCurledUpSleeping()) {
+			var shelter = entity.level().getBlockState(entity.blockPosition());
+			if (shelter.is(ModBlocks.DOGHOUSE)) {
+				yaw = shelter.getValue(DoghouseBlock.FACING).toYRot();
+			}
+		}
+		super.setupRotations(entity, poses, age, yaw, partialTick, scale);
 	}
 
 	@Override
