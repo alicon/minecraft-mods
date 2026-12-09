@@ -94,13 +94,14 @@ test('the crystal run takes a dry route away from an incoming dragon fireball be
       if (args && 'interruptOnDamage' in args) changes.push(args.interruptOnDamage);
       return { interruptOnDamage: changes.at(-1) ?? true };
     }
-    if (name === 'go_to') {
-      assert.ok(args.pos[0] < 0);
-      assert.equal(autoDefend, false, 'Nearby passive Endermen must not trigger bridge melee');
-      assert.deepEqual(changes, [false]);
-      throw escape;
-    }
     assert.fail(`Unexpected action before retreat: ${name}`);
+  };
+  action.evade = async (name, args) => {
+    if (name !== 'go_to') return action(name, args);
+    assert.ok(args.pos[0] < 0);
+    assert.equal(autoDefend, false, 'Nearby passive Endermen must not trigger bridge melee');
+    assert.deepEqual(changes, [false]);
+    throw escape;
   };
   await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => assert.fail('No crystal should be fired at')),
     error => error === escape);
