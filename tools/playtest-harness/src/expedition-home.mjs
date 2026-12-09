@@ -3305,14 +3305,13 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     if (wanted.has(hit?.block) && safeOre.has(String(minedAt)) && await selectBreakingTool(action, hit.block)) {
       result = await action('break_block', { pos: minedAt, maxTicks: 115 });
     }
-    if (!result && player.onGround && y === py && Math.abs(px - x) + Math.abs(pz - z) === 1
-        && protectedGround.has(supportAbove)) {
+    if (!result && player.onGround && String(hit?.pos) === supportAbove) {
       const view = await action('observe');
       if (view?.onGround && String(feet(view)) === `${px},${py},${pz}` && String(view.crosshair?.pos) === supportAbove) {
-        // At this steep angle the center ray can hit the stair above the ore.
-        // Aim just inside the near face and still require the native hit to match.
-        const dx = x + 0.5 + 0.48 * (px - x) - view.position.x;
-        const dz = z + 0.5 + 0.48 * (pz - z) - view.position.z;
+        // The block above can hide the center while a side face is in reach.
+        // Aim just inside the nearest side and require the native hit to match.
+        const dx = Math.max(x + 0.02, Math.min(x + 0.98, view.position.x)) - view.position.x;
+        const dz = Math.max(z + 0.02, Math.min(z + 0.98, view.position.z)) - view.position.z;
         const dy = y + 0.5 - view.position.y - 1.62;
         minedAt = pos;
         result = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
