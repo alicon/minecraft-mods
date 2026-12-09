@@ -59,7 +59,7 @@ export async function retreatFromDragonThreat(action, player, danger) {
   }
 }
 
-function endCampHazard([x, , z], height) {
+export function endCampHazard([x, , z], height) {
   return { pos: [x + 0.5, height, z + 0.5], radius: 12 };
 }
 
