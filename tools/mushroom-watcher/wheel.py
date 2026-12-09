@@ -472,6 +472,17 @@ def observe_for_takeover(bridge):
         return player, 'player unavailable'
     if player.get('onFire') or player.get('inLava'):
         return player, 'player burning or in lava'
+    position = where(player)
+    if position:
+        # Standing still inside a portal is part of the native transition.
+        center = [math.floor(axis) for axis in position]
+        terrain = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
+            'center': center, 'size': [1, 1, 1], 'format': 'json',
+        }}, timeout=3).get('structuredContent')
+        if isinstance(terrain, dict) and any(cell.get('b') in (
+            'minecraft:nether_portal', 'minecraft:end_portal', 'minecraft:end_gateway',
+        ) for cell in terrain.get('cells') or []):
+            return player, 'player in a portal'
     return player, None
 
 
