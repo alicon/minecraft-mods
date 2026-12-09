@@ -23,3 +23,44 @@ test('End camp rejects a mat over the void and construction on an isolated footh
   const cells = [{ x: 101, y: 48, z: 1, b: 'minecraft:obsidian' }];
   assert.equal(planEndCamp(cells, [101.5, 49, 1.5], [101, 49, 1]), null);
 });
+
+test('a prepared camp adds side cover without releasing the original seated dog', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  const cells = platform();
+  const dog = { uuid: 'original', health: 12, sitting: true, pos: [100.5, 49, 0.5], distance: 2 };
+  for (let x = 99; x <= 102; x++) {
+    for (let z = -1; z <= 2; z++) cells.push({ x, y: 51, z, b: 'minecraft:obsidian' });
+  }
+  const slots = [{ id: 'minecraft:cobblestone', slot: 0, count: 64 },
+    { id: 'mushroom_yorkie:camp_mat', slot: 1, count: 1 }];
+  let selected;
+  let position = { x: 99.5, y: 49, z: 0.5 };
+  const placements = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, position };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells };
+      case 'set_reflexes': return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'select_slot':
+        selected = slots.find(item => item.slot === args.slot);
+        return { mainHand: selected };
+      case 'get_inventory': return { slots, mainHand: selected };
+      case 'place_block':
+        placements.push({ pos: args.pos, block: selected.id });
+        return { blockAtPos: selected.id };
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await shelterAtEndArrival(action, dog.uuid, () => {});
+  assert.deepEqual(result.shelter, [100, 49, 0]);
+  assert.ok(placements.some(({ pos, block }) => pos[1] === 49 && block === 'minecraft:cobblestone'));
+  assert.ok(placements.some(({ pos, block }) => String(pos) === String(result.mat)
+    && block === 'mushroom_yorkie:camp_mat'));
+});

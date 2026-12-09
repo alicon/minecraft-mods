@@ -73,9 +73,9 @@ export async function shelterAtEndArrival(action, uuid, report) {
       await setTimeout(250);
       continue;
     }
-    await useEmptyHandOnCompanion(action, uuid);
+    if (!dog.sitting) await useEmptyHandOnCompanion(action, uuid);
     const stopped = await observeDog();
-    if (!stopped || String(tile(stopped.pos)) !== String(tile(dog.pos))) {
+    if (!stopped?.sitting || String(tile(stopped.pos)) !== String(tile(dog.pos))) {
       throw await companionPrerequisiteError(uuid, 'Mushroom moved from the camp footing', ['M1-exists', 'M5-stuck', 'M7-stay']);
     }
     const pos = (await action('observe')).position;
