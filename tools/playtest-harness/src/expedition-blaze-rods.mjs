@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
+import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
@@ -18,6 +18,7 @@ const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
 const FIREBALL_COVER = /^minecraft:(?:netherrack|nether_(?:bricks|quartz_ore|gold_ore)|red_nether_bricks|cobblestone|obsidian|bedrock|blackstone|basalt|smooth_basalt|(?:polished_|gilded_)blackstone|(?:cracked_)?polished_blackstone_bricks)$/;
+const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 const CARE_HEALTH = 11.5;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
@@ -87,12 +88,12 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
   }));
 }
 
-async function buildBlazeCover(action, cells, cover, shooters, player, blocked) {
+async function buildBlazeCover(action, cells, cover, shooters, player, blocked, placed) {
   const [x, y, z] = feet(player);
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const pose = [player.position.x, player.position.y, player.position.z];
   // Only build a pillar that would block the shots from the current footing.
-  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+  for (const [dx, dz] of SIDES) {
     const base = [x + dx, y, z + dz];
     const top = [x + dx, y + 1, z + dz];
     if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))
@@ -107,23 +108,58 @@ async function buildBlazeCover(action, cells, cover, shooters, player, blocked) 
         blocked.add(String(base));
         return false;
       }
+      placed.add(String(pos));
     }
     return true;
   }
   return false;
 }
 
+async function openTemporaryCoverExit(action, player, landing, placed) {
+  const here = feet(player);
+  const [x, y, z] = here;
+  const volume = await action('get_blocks', { center: here, size: [17, 9, 17], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  if (dryWaypoint(volume.cells, here, [], landing)) return true;
+  const own = new Set(volume.cells.filter(cell => cell.b === COBBLESTONE)
+    .map(cell => String([cell.x, cell.y, cell.z])).filter(key => placed.has(key)));
+  const exits = SIDES.map(([dx, dz]) => [x + dx, y, z + dz]).sort((a, b) => distance(a, landing) - distance(b, landing));
+  for (const exit of exits) {
+    const [tx, ty, tz] = exit;
+    const blocks = [[tx, ty + 1, tz], exit].filter(pos => own.has(String(pos)));
+    if (!blocks.length) continue;
+    const opening = new Set(blocks.map(String));
+    const cleared = volume.cells.filter(cell => !opening.has(String([cell.x, cell.y, cell.z])));
+    if (!dryWaypoint(cleared, here, [], landing, undefined, new Set(), undefined, [exit])) continue;
+    for (const pos of blocks) {
+      const current = await action('observe');
+      if (!current?.inWorld || current.dead || current.dimension !== NETHER || !current.onGround
+          || current.health < 17 || current.onFire || current.threats?.some(threat => threat.distance <= 8)
+          || String(feet(current)) !== String(here)) return false;
+      if (!(await breakVisible(action, pos, undefined, { expectedBlock: COBBLESTONE }))?.broken) return false;
+      placed.delete(String(pos));
+    }
+    return true;
+  }
+  return true;
+}
+
 export async function restAtShelter(action, landing) {
   const visited = [];
   const rejected = new Set();
   const rejectedCover = new Set();
+  const temporaryCover = new Set();
   const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
   try {
     for (let watch = 0; watch < 90; watch++) {
       const player = await action('observe');
       assert.ok(player?.inWorld && !player.dead && player.dimension === NETHER, 'The player did not survive the Nether retreat');
-      if (player.health >= 17 && !player.onFire) return;
+      if (player.health >= 17 && !player.onFire) {
+        if (!temporaryCover.size || await openTemporaryCoverExit(action, player, landing, temporaryCover)) return;
+        await setTimeout(500);
+        continue;
+      }
       const here = feet(player);
       const view = await action('get_entities', { type: BLAZE, radius: 28, max: 24 });
       if (!view?.entities || !player.onGround) {
@@ -150,7 +186,7 @@ export async function restAtShelter(action, landing) {
             if (!moved?.arrived) rejected.add(dryStepKey(here, step));
           } else if (!await stepOut(action, player, visited, landing, undefined, rejected, undefined, shooters,
             40, { volume: area })
-              && !await buildBlazeCover(action, area.cells, cover, shooters, player, rejectedCover)) {
+              && !await buildBlazeCover(action, area.cells, cover, shooters, player, rejectedCover, temporaryCover)) {
             await setTimeout(125);
           }
           continue;

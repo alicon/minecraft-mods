@@ -252,3 +252,65 @@ test('a player cornered by a blaze builds cover before eating', async () => {
   }, [-10, 72, 13]);
   assert.equal(recovered, true);
 });
+
+test('a recovered player opens a dry exit through its own temporary cover', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const terrain = new Map();
+  const add = (x, y, z, b) => terrain.set(String([x, y, z]), { x, y, z, b });
+  for (let x = 19; x <= 25; x++) {
+    for (let z = 18; z <= 27; z++) {
+      add(x, 72, z, 'minecraft:nether_bricks');
+      if (x === 19 || z === 27) {
+        add(x, 73, z, 'minecraft:nether_bricks');
+        add(x, 74, z, 'minecraft:nether_bricks');
+      }
+    }
+  }
+  const food = { slot: 0, id: meal, count: 1 };
+  const cobble = { slot: 1, id: 'minecraft:cobblestone', count: 4 };
+  const pick = { slot: 2, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 0 };
+  const slots = [food, cobble, pick];
+  const placed = [];
+  const broken = [];
+  let selected = food;
+  let recovered = false;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position: { x: 20.4987, y: 73, z: placed.length < 2 ? 26.3273 : 26.5674 }, inWorld: true,
+        dimension: 'minecraft:the_nether', onGround: true, health: recovered ? 20 : 10,
+        food: recovered ? 20 : 15, crosshair };
+      case 'set_reflexes': return {};
+      case 'get_entities': return { entities: recovered ? [] : [{ health: 8, pos: [23.89, 73, 19.8] }] };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'go_to': return { arrived: false, reason: 'blocked' };
+      case 'get_inventory': return { slots, selectedSlot: selected.slot, mainHand: selected };
+      case 'select_slot':
+        selected = slots[args.slot];
+        return { mainHand: selected };
+      case 'place_block':
+        assert.equal(selected, cobble);
+        placed.push(args.pos);
+        add(...args.pos, cobble.id);
+        return { blockAtPos: cobble.id };
+      case 'look':
+        crosshair = args.at && { pos: args.at, block: terrain.get(String(args.at))?.b };
+        return {};
+      case 'use_item':
+        assert.equal(selected, food);
+        assert.equal(placed.length, 4);
+        recovered = true;
+        return { completed: true, food: 20 };
+      case 'break_block':
+        assert.equal(recovered, true);
+        assert.equal(selected, pick);
+        assert.ok(placed.some(pos => String(pos) === String(args.pos)));
+        broken.push(args.pos);
+        terrain.delete(String(args.pos));
+        return { broken: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await restAtShelter(action, [21, 73, 16]);
+  assert.deepEqual(broken, [[20, 74, 25], [20, 73, 25]]);
+});
