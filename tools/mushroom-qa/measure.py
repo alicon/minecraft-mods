@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 import sqlite3
 
-from class_outcomes import COMMENT, SAMPLE
+from measure_visual import latest_visual_outcome, visual_findings
 from supervisor import QA_HOME, epoch, read_json, write_json
-from visual_review import SHA, SLUG, opportunity, validate
+from visual_review import SHA, SLUG
 
 PROJECT = 'https://github.com/alicon/minecraft-mods'
 RUN = r'expedition-survival\.[a-zA-Z0-9_-]+'
@@ -152,57 +152,6 @@ def latest_comparison(home):
     return {'state': 'awaiting completed matched comparison'}
 
 
-def visual_findings(home):
-    meta = home / 'meta-supervisor'
-    incidents = read_json(meta / 'incidents.json').get('incidents', {}).values()
-    ranked = []
-    mismatches = []
-    for item in incidents:
-        slug = item.get('scenario')
-        if item.get('scope') != 'visual' or not matches(SLUG, slug):
-            continue
-        case = aggregate(home, meta / 'visual-classes' / (slug + '.json'))
-        issue = case.get('issue')
-        if type(issue) is not int or issue <= 0 or case.get('slug') != slug:
-            continue
-        filed = {n for n in case.get('filed_proofs', []) if matches(RUN, n)}
-        if len(filed) < SAMPLE:
-            continue
-        link = f'{PROJECT}/issues/{issue}'
-        history = {e['run']: e for e in item.get('history', []) if e.get('run') in filed}
-        batches = [b for b in case.get('batches', []) if b.get('disposition') in ('open', 'closed')]
-        if not batches or batches[-1]['disposition'] != 'closed':
-            occurrences = {e.get('run') for e in item.get('history', []) if e.get('class') == slug}
-            ranked.append((len(occurrences), max((e['at'] for e in history.values()), default=0), slug,
-                           dict(behavior=slug, evidence=link, filed_public_trials=len(filed), measurement=case.get('status'))))
-        for name, event in history.items():
-            trial = (home / event['report']).parent
-            if trial.name != name or home / event['report'] != trial / 'visual-review.json':
-                continue
-            context = opportunity(home / 'bench/runs', trial)
-            if not context:
-                continue
-            review = aggregate(home, trial / 'visual-review.json')
-            try:
-                validate(review, trial)
-            except ValueError:
-                continue
-            claim = sha256(str(trial).encode()).hexdigest()[:24]
-            proof = aggregate(home, home / 'tight-loop/workers' / claim / 'receipt.json')
-            url = proof.get('result', '')
-            if (proof.get('evidence') != str(trial) or review['class'] != slug or not matches(COMMENT, url)):
-                continue
-            with (trial / 'playtest.log').open('rb') as log:
-                log.seek(max(0, log.seek(0, 2) - 4096))
-                tail = log.read().decode(errors='replace')
-            if ('] Verification | The native game test passed.' in tail and
-                    re.search(r'^Benchmark native \| [^\n]+ passed: ' + re.escape(context['rung']) + r'$', tail, re.M)):
-                mismatches.append((context['at'], dict(native_score='pass', stage=context['rung'], run=name,
-                                                       visible_behavior=slug, review=url, frames=link)))
-    return (max(ranked, key=lambda row: row[:3])[-1] if ranked else None,
-            max(mismatches, key=lambda row: row[0])[1] if mismatches else None)
-
-
 def candidate_queue(home):
     """The convergence phase already owns assignment, gate workers and forward promotion."""
     database = home / 'knowledge/knowledge.sqlite3'
@@ -243,10 +192,10 @@ def reconcile(home, spec):
         fcntl.flock(lock, fcntl.LOCK_EX)
         gate = declared_round(home, spec)
         pins = read_json(home / 'dads-beast/pool-config.json').get('fleet_campaign_rollout', {})
-        worst, drift = visual_findings(home)
+        worst, drift = visual_findings(home, aggregate)
         result = dict(declared_gate=gate, candidate_queue=candidate_queue(home), shipped={h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')},
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
-                      score_vs_screen=drift)
+                      score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'
         if result != read_json(path):
             write_json(path, result)

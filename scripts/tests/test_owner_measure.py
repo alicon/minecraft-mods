@@ -134,6 +134,57 @@ class OwnerMeasureTest(unittest.TestCase):
         measure.write_json(comparison / 'plan.json', dict(plan, candidate=base))
         self.assertNotIn('stages', measure.latest_comparison(self.home))
 
+    def test_public_pass_needs_matching_review_frames_and_published_worker_receipt(self):
+        trial = self.home / 'bench/runs' / self.candidate / self.stage / 'seed-42-a/when/expedition-survival.test'
+        (trial / 'progress-screenshots').mkdir(parents=True)
+        frame = '95-deep-0001.png'
+        (trial / 'progress-screenshots' / frame).touch()
+        (trial / 'source-build.txt').write_text('Revision ' + self.candidate)
+        (trial / 'status').write_text('finished')
+        (trial / 'campaign-launch').write_text('mode=restore\nstage=prepared-stronghold\nwalk_driver=baritone')
+        (trial / 'start').touch()
+        (trial / 'playtest.log').write_text('Started the Survival controller. Stage prepared-stronghold, policy rules.\n'
+                                            '[time] Verification | The native game test passed.\n'
+                                            'Benchmark native | Expedition native stronghold passed: ' + self.stage)
+        slug = 'hollow-arrival'
+        review = trial / 'visual-review.json'
+        measure.write_json(review, dict(evidence_frames=[frame], rule='Explore other exits.', player_would='Turn.',
+                                        confidence=.95, **{'class': slug}))
+        cases = self.meta / 'visual-classes'
+        cases.mkdir()
+        measure.write_json(cases / (slug + '.json'), dict(slug=slug, issue=728, status='waiting',
+                           filed_proofs=[trial.name, 'expedition-survival.b', 'expedition-survival.c']))
+        event = dict(run=trial.name, at=1, report=str(review.relative_to(self.home)), **{'class': slug})
+        measure.write_json(self.meta / 'incidents.json', dict(incidents=dict(a=dict(scope='visual', scenario=slug,
+                                                                                     history=[event]))))
+        claim = measure.sha256(str(trial).encode()).hexdigest()[:24]
+        worker = self.home / 'tight-loop/workers' / claim
+        worker.mkdir(parents=True)
+        link = 'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-123'
+        measure.write_json(worker / 'receipt.json', dict(evidence=str(trial), result=link))
+        worst, mismatch = measure.visual_findings(self.home, measure.aggregate)
+        self.assertEqual((worst['behavior'], mismatch['review']), (slug, link))
+        (trial / '.mushroom-private-benchmark').touch()
+        self.assertIsNone(measure.visual_findings(self.home, measure.aggregate)[1])
+
+    def test_measured_class_remains_visible_after_closure(self):
+        cases = self.meta / 'visual-classes'
+        cases.mkdir()
+        def arm(prefix, count):
+            return [dict(run=prefix + str(i), outcome='present' if i < count else 'absent',
+                         url=f'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-{i+1}')
+                    for i in range(3)]
+        batch = dict(finished=1, disposition='closed', pin=dict(revision=self.candidate),
+                     before=arm('a', 3), after=arm('b', 1))
+        case = dict(slug='hollow-arrival', issue=728, anchor=dict(revision=self.spec['base']), batches=[batch])
+        path = cases / 'hollow-arrival.json'
+        measure.write_json(path, case)
+        result = measure.latest_visual_outcome(self.meta)
+        self.assertEqual((result['baseline_occurrences'], result['live_occurrences']), (3, 1))
+        batch['after'][0]['outcome'] = 'unclear'
+        measure.write_json(path, case)
+        self.assertIsNone(measure.latest_visual_outcome(self.meta))
+
     def test_release_requires_same_live_config_native_smoke_and_lane(self):
         work = self.home / 'releases' / ('linux-java-' + self.candidate)
         work.mkdir(parents=True)
