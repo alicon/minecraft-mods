@@ -190,11 +190,16 @@ test('an interrupted bow draw leaves the last arrow available for a later pass',
       positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
     if (name === 'get_entities') {
       return { entities: args.type === 'minecraft:ender_dragon' ? [
-        { uuid: 'dragon', perched: false, health: 200, distance: 20,
+        { id: 52, uuid: 'dragon', perched: false, health: 200, distance: 20,
           parts: [{ id: 56, name: 'head', center: [33, 66, 0] }] },
       ] : [] };
     }
     if (name === 'look') return args;
+    if (name === 'select_slot') return { mainHand: bow };
+    if (name === 'can_reach') {
+      assert.equal(args.entityId, 52);
+      return { status: 'ok', ok: true };
+    }
     if (name === 'use_item') {
       assert.equal(args.ticks, 32);
       if (++draws === 1) return { completed: false };
@@ -606,4 +611,17 @@ test('planEndWaterWell selects a contained 2x2 End stone basin outside the fount
   assert.equal(plan.basin.length, 4);
   assert.equal(plan.diagonals.length, 2);
   assert.ok(plan.basin.every(([x, y, z]) => y === 60 && Math.hypot(x, z) >= 20));
+});
+
+test('returning home leaves an already-following Mushroom standing', async () => {
+  const { recallEndCompanion } = await import('./expedition-dragon-fight.mjs');
+  const dog = { id: 76, uuid: 'original', pos: [2, 63, 1], distance: 1, health: 12, sitting: false, sleeping: false };
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'observe') return { inWorld: true, health: 20, position: { x: 1, y: 63, z: 1 } };
+    assert.fail('Unexpected action on a following dog: ' + name);
+  };
+  const events = [];
+  await recallEndCompanion(action, dog.uuid, dog.pos, async kind => events.push(kind));
+  assert.deepEqual(events, ['camp_returned', 'recalled']);
 });

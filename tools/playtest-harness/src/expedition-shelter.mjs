@@ -4,6 +4,9 @@ import { dryWaypoint, hasDrySupport, hasPlacedBed } from './expedition-navigatio
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
 const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_door$/;
+const OPENABLE_PASSAGE = /^minecraft:[a-z0-9_]+_(?:door|fence_gate|trapdoor)$/;
+export const canOpenPassage = block => OPENABLE_PASSAGE.test(block ?? '')
+  && block !== 'minecraft:iron_door' && block !== 'minecraft:iron_trapdoor';
 const ROOF = /^minecraft:(?:cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
 const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -88,10 +91,11 @@ export async function useShelterDoor(action, door) {
   return false;
 }
 
-export async function enterShelter(action, site, { beforeClosing } = {}) {
+export async function enterShelter(action, site, { beforeClosing, requireClosed = false } = {}) {
   if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
   if (beforeClosing && !await beforeClosing()) return false;
   if (await useShelterDoor(action, site.door)) return true;
+  if (requireClosed) return false;
   // A villager can block Use after the player has already crossed the door.
   // Keep the verified bed when the owner is standing safely inside the room.
   const inside = await action('observe');

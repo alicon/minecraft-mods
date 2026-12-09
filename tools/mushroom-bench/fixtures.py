@@ -1,9 +1,12 @@
 """Freeze closed Java saves and prepare independent restores."""
 
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
+from runpy import run_path
 import shutil
 import stat
 import tarfile
@@ -38,6 +41,15 @@ def write_json(path, data):
             os.replace(pending, path)
         finally:
             pending.unlink(missing_ok=True)
+
+
+def set_qa_brightness(game_directory):
+    """Seed the disposable client's gamma before either pinned arm starts."""
+    options = game_directory / 'options.txt'
+    options.parent.mkdir(parents=True, exist_ok=True)
+    lines = options.read_text(encoding='utf-8').splitlines() if options.exists() else []
+    lines = [line for line in lines if not line.startswith('gamma:')]
+    options.write_text('\n'.join([*lines, 'gamma:1.0', '']), encoding='utf-8')
 
 
 def sha256(path):
@@ -120,15 +132,133 @@ def protect_fixture(path):
         entry.chmod(0o555 if entry.is_dir() else 0o444)
 
 
-def freeze_segment(root, segment, sources, provenance=None):
+@lru_cache(maxsize=1)
+def multiverse_route():
+    quests = Path(__file__).parents[1] / 'mushroom-multiverse' / 'quests.py'
+    return run_path(str(quests))
+
+
+def verify_prepared_manifest(path, segment, seed):
+    manifest = read_json(path)
+    campaign = manifest.get('campaign') or {}
+    if (path.is_symlink() or manifest.get('origin') != 'assisted' or str(manifest.get('seed')) != str(seed)
+            or manifest.get('continuation') or campaign.get('stage') != segment['stage']):
+        raise ValueError(f'{segment["id"]} requires a closed assisted save for its exact stage and seed')
+    if segment.get('benchmark_start') is not None and manifest.get('benchmark_start') != segment['benchmark_start']:
+        raise ValueError(f'{segment["id"]} requires its own prepared starting state')
+    if segment.get('milestone_pass') is True:
+        phase = multiverse_route()['checkpoint_milestone'](campaign)
+        if phase != segment['transition'][0]:
+            raise ValueError(f'{segment["id"]} requires the campaign checkpoint at its starting milestone')
+    if not segment.get('before_bed'):
+        slots = (manifest.get('inventory') or {}).get('slots') or []
+        if not any(isinstance(slot, dict) and str(slot.get('id', '')).endswith('_bed') for slot in slots):
+            raise ValueError(f'{segment["id"]} requires a bed in its prepared inventory')
+    return manifest
+
+
+PRACTICE_START = re.compile(r'seed-(-?[0-9]+)-[a-f0-9]{16}\Z')
+
+
+def practice_cases(root, segment):
+    directory = root / segment['id']
+    if directory.is_symlink():
+        raise ValueError('Practice pools must use local public fixture directories')
+    for archive in sorted(directory.glob('seed-*')):
+        match = PRACTICE_START.fullmatch(archive.name)
+        if not match or archive.is_symlink() or not archive.is_dir():
+            continue
+        seed = int(match[1])
+        fixture = read_json(archive / 'fixture.json')
+        if (fixture['seed'] != seed or fixture['origin'] != 'assisted'
+                or sha256(archive / 'restore.json') != fixture['restore_sha256']):
+            raise ValueError(f'Practice fixture identity disagrees with its archive: {archive.name}')
+        yield archive.name, seed, archive
+
+
+def practice_start_summary(case, outcomes):
+    fixture, _, archive = case
+    profile = read_json(archive / 'fixture.json').get('practice', {})
+    wins = outcomes.get('pass', 0)
+    return {
+        'id': fixture,
+        'kind': profile.get('kind', 'archived'),
+        'biome': profile.get('biome'),
+        'weather': profile.get('weather'),
+        'time_of_day': profile.get('time_of_day'),
+        'spare_food': profile.get('spare_food'),
+        'wins': wins,
+        'tries': wins + outcomes.get('fail', 0),
+        'unscored': outcomes.get('unscored', 0),
+    }
+
+
+def has_harvested_start(root, segment, seed, from_start):
+    for _, other_seed, archive in practice_cases(root, segment):
+        if other_seed != seed:
+            continue
+        provenance = read_json(archive / 'fixture.json').get('practice', {})
+        if provenance.get('kind') == 'harvested' and provenance.get('from_start') == from_start:
+            return True
+    return False
+
+
+def add_practice_fixtures(home, root, segment, sources, *, harvested=False, from_start=None):
+    private = home / 'bench/held-out'
+    if root.resolve().is_relative_to(private.resolve()):
+        raise ValueError('Public practice cannot publish into the sealed fixture store')
+    installed = []
+    for source in sources:
+        if source.resolve().is_relative_to(private.resolve()):
+            raise ValueError('A sealed fixture cannot be added to public practice')
+        data = read_json(source)
+        seed = int(data['seed'])
+        verify_prepared_manifest(source, segment, seed)
+        world = source.parent / 'world'
+        reopened = source.with_name('restored-checkpoint.json')
+        native_handoff = harvested and data.get('practice', {}).get('kind') == 'harvested'
+        reopened_start = reopened.is_file() and read_json(reopened).get('campaign') == data['campaign']
+        if world.is_symlink() or (world / 'session.lock').exists() or not (reopened_start or native_handoff):
+            raise ValueError('Public practice requires a closed save with native start evidence')
+        reserved = any(isinstance(row, dict) and row.get('seed') == seed
+                       for path in private.glob('*/prepared-v*/roster*.json')
+                       for rows in read_json(path).get('segments', {}).values() for row in rows)
+        if reserved or any(private.glob(f'**/seed-{seed}/restore.json')):
+            raise ValueError('The practice start is reserved for the sealed cohort')
+        pool = root / segment['id']
+        pool.mkdir(parents=True, exist_ok=True)
+        if pool.is_symlink() or not pool.resolve().is_relative_to(root.resolve()):
+            raise ValueError('Practice pools must use local public fixture directories')
+        if harvested and has_harvested_start(root, segment, seed, from_start):
+            continue
+        practice = dict(data.get('practice', {}))
+        if harvested and from_start is not None:
+            practice['from_start'] = from_start
+        with tempfile.TemporaryDirectory(dir=pool, prefix='.practice-') as temporary:
+            pending = Path(temporary) / 'fixture'
+            copy_fixture(source, pending, data, 'assisted', {'practice': practice})
+            record = read_json(pending / 'fixture.json')
+            tag = hashlib.sha256((record['restore_sha256'] + record['sha256_of_tar']).encode()).hexdigest()[:16]
+            target = pool / f'seed-{seed}-{tag}'
+            if not target.exists():
+                try:
+                    pending.rename(target)
+                except FileExistsError:
+                    pass
+                protect_fixture(target)
+            installed.append(target)
+    return installed
+
+
+def freeze_segment(root, segment, sources, provenance=None, *, cohort_size=K):
     start = segment['start']
-    if start['kind'] != 'archive' or len(sources) != K:
-        raise ValueError(f'Freezing requires exactly {K} archived sources for {segment["id"]}')
+    if start['kind'] != 'archive' or len(sources) != cohort_size:
+        raise ValueError(f'Freezing requires exactly {cohort_size} archived sources for {segment["id"]}')
     target = root / segment['id']
     if target.exists():
         raise FileExistsError(f'Frozen segment already exists: {target}')
     manifests = [(path, read_json(path)) for path in sources]
-    if len({int(data['seed']) for _, data in manifests}) != K:
+    if len({int(data['seed']) for _, data in manifests}) != cohort_size:
         raise ValueError('Sources must have distinct world seeds')
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix='.freeze-') as temp:
@@ -157,6 +287,11 @@ def freeze_segment(root, segment, sources, provenance=None):
                 if ((world / 'session.lock').exists() or not reopen.is_file()
                         or read_json(reopen).get('campaign') != data['campaign']):
                     raise ValueError(f'Expected matching native reopen evidence from a closed assisted save at {source}')
+            elif segment.get('transition'):
+                verify_prepared_manifest(source, segment, int(data['seed']))
+                reopen = source.parent / 'restored-checkpoint.json'
+                valid = not (world / 'session.lock').exists() and reopen.is_file()
+                valid = valid and read_json(reopen).get('campaign') == data['campaign']
             else:
                 valid = data['campaign']['stage'] == segment['stage']
             if not valid:
@@ -177,7 +312,7 @@ def freeze_segment(root, segment, sources, provenance=None):
     return target
 
 
-def cases(root, segment, k):
+def cases(root, segment, k, *, cohort_size=K):
     start = segment['start']
     kind = start['kind']
     if kind == 'unavailable':
@@ -191,8 +326,8 @@ def cases(root, segment, k):
         raise ValueError(f'Unknown start kind: {kind}')
     index = root / start['fixture']
     names = read_json(index)
-    if len(set(names)) != K or len(names) != K:
-        raise ValueError(f'{index} needs exactly {K} distinct fixture IDs')
+    if len(set(names)) != cohort_size or len(names) != cohort_size:
+        raise ValueError(f'{index} needs exactly {cohort_size} distinct fixture IDs')
     fixtures = []
     for name in names[:k]:
         if Path(name).name != name or not name.startswith('seed-'):

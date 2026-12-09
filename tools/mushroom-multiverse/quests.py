@@ -51,20 +51,80 @@ BENCHMARK_OBJECTIVES = {
 }
 
 
+def public_rung_starts(rows):
+    if not isinstance(rows, list):
+        return []
+    starts = []
+    for row in rows:
+        if not isinstance(row, dict) or not re.fullmatch(r"seed--?[0-9]+-[a-f0-9]{16}", str(row.get("id"))):
+            continue
+        wins, tries, unscored = (row.get(field) for field in ("wins", "tries", "unscored"))
+        if any(type(value) is not int for value in (wins, tries, unscored)) or not 0 <= wins <= tries or unscored < 0:
+            continue
+        start = {"id": row["id"]}
+        for field in ("kind", "biome", "weather"):
+            if isinstance(row.get(field), str):
+                start[field] = row[field]
+        for field in ("time_of_day", "spare_food"):
+            if type(row.get(field)) is int and row[field] >= 0:
+                start[field] = row[field]
+        start.update(wins=wins, tries=tries, unscored=unscored, rate=wins / tries if tries else None)
+        starts.append(start)
+    return sorted(starts, key=lambda row: (row["rate"] is None, row["rate"] or 0, -row["tries"], row["id"]))
+
+
+def ladder_progress(qa_home):
+    lanes = []
+    for lane in ("mac", "linux", "windows"):
+        try:
+            payload = json.loads((qa_home / "bench" / "ladders" / f"progress-{lane}.json").read_text())
+            scores = payload["rungs"]
+            if not isinstance(scores, dict) or payload.get("host") != lane:
+                continue
+            items = []
+            for name, row in scores.items():
+                tries, wins, parked = row.get("tries"), row.get("wins"), row.get("parked")
+                if (type(tries) is not int or type(wins) is not int or type(parked) is not bool
+                        or not 0 <= wins <= tries <= 10):
+                    continue
+                label = row.get("label") or name.replace("-", " ").capitalize()
+                item = {"id": name, "label": label, "tries": tries, "wins": wins, "rate": wins / tries if tries else None,
+                        "parked": parked}
+                starts = row.get("start_count")
+                if type(starts) is int and starts >= 0:
+                    item["start_count"] = starts
+                    item["starts"] = public_rung_starts(row.get("starts"))
+                edge = row.get("transition")
+                if isinstance(edge, list) and len(edge) == 2 and all(isinstance(key, str) and key in INDEX for key in edge):
+                    item["transition"] = edge
+                    item["milestone_pass"] = row.get("milestone_pass") is True
+                items.append(item)
+            if items:
+                lanes.append({"host": lane, "rungs": items})
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return {"lanes": lanes}
+
+
 def benchmark_quest(segment, stage):
     if isinstance(segment, str) and segment in BENCHMARK_OBJECTIVES:
         return {"kind": "side", "objective": BENCHMARK_OBJECTIVES[segment]}
     return describe({"stage": stage})
 
 
+def checkpoint_milestone(campaign):
+    phase = campaign.get("phase")
+    if phase == "iron" and (campaign.get("earnedIronPickaxe") is True or campaign.get("hasWaterBucket") is True):
+        return "filled-bucket" if campaign.get("hasWaterBucket") is True else "iron-pickaxe"
+    if phase == "iron" and campaign.get("firstIronHome") is True:
+        return "iron-home"
+    return phase
+
+
 def milestone(campaign):
     if not isinstance(campaign, dict) or campaign.get("stage") != "expedition":
         return None
-    phase = campaign.get("phase")
-    if phase == "iron" and (campaign.get("earnedIronPickaxe") is True or campaign.get("hasWaterBucket") is True):
-        return INDEX["filled-bucket" if campaign.get("hasWaterBucket") is True else "iron-pickaxe"]
-    if phase == "iron" and campaign.get("firstIronHome") is True:
-        return INDEX["iron-home"]
+    phase = checkpoint_milestone(campaign)
     # A controller's home value alone cannot verify the final return.
     return INDEX.get(phase) if phase != "home" else None
 

@@ -20,6 +20,20 @@ final class ExpeditionEndKitClientScenario {
 	private ExpeditionEndKitClientScenario() {
 	}
 
+	static void runPreparedKit(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		if (recovery == null || recovery.benchmarkStart() != ExpeditionBenchmarkStart.END_KIT) {
+			throw new AssertionError("The End loadout needs its closed prepared save");
+		}
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2600,
+				"Expedition native prepared End kit passed:", (owner, dog) -> {
+			var stock = owner.getInventory();
+			return stock.countItem(Items.BOW) == 1 && stock.countItem(Items.ARROW) >= 96
+					&& stock.countItem(Items.WATER_BUCKET) == 2 && stock.countItem(Items.COOKED_BEEF) >= 16
+					&& stock.countItem(Items.IRON_SWORD) == 1 && stock.countItem(Items.ENDER_EYE) >= 12;
+		});
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		var fixture = server.computeOnServer(minecraft -> {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));

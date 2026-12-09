@@ -99,6 +99,10 @@ final class ExpeditionEyeRouteClientScenario {
 		throw new AssertionError("The controller did not advance toward the observed Eye of Ender bearing");
 	}
 
+	static BlockPos preparedStrongholdStart(ServerLevel level, BlockPos origin) {
+		return findLandApproach(level, origin, 54).start();
+	}
+
 	private static Approach findLandApproach(ServerLevel level, BlockPos origin, int distance) {
 		var examined = new HashSet<BlockPos>();
 		for (BlockPos probe : List.of(origin, origin.east(2500), origin.south(2500), origin.west(2500), origin.north(2500))) {

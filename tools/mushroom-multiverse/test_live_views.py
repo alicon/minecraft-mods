@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from live_views import LiveCapture, fleet_hosts, list_views
+from live_views import LiveCapture, LiveViewIndex, fleet_hosts, list_views
 import server
 
 
@@ -32,16 +32,40 @@ class LiveViewsTest(unittest.TestCase):
         pool = self.qa / 'dads-beast'
         pool.mkdir(parents=True)
         (pool / 'pool-state.json').write_text(json.dumps({
+            'at_utc': '2026-12-05T00:00:00+00:00',
             'bench_slots': {'linux': 4, 'windows': 0},
             'linux': {'status': 'online', 'bench_active_count': 2, 'starting_count': 1,
                       'available_bytes': 26 * 1024**3, 'transport': 'operator-local'},
             'windows': {'status': 'offline', 'reason': 'booted on demand'},
         }))
-        linux, windows = fleet_hosts(self.qa)
+        linux, windows = fleet_hosts(self.qa, now=1796428800)
         self.assertEqual(linux, {'platform': 'linux', 'label': "Dad's Beast · Linux Java", 'status': 'online',
                                  'slots': 4, 'active': 2, 'starting': 1, 'available_gib': 26.0})
         self.assertEqual(windows['status'], 'offline')
         self.assertEqual(windows['reason'], 'booted on demand')
+
+    def test_expired_pool_sample_does_not_mask_the_configured_host_states(self):
+        pool = self.qa / 'dads-beast'
+        pool.mkdir(parents=True)
+        (pool / 'pool-config.json').write_text(json.dumps({
+            'dads_beast_os': 'linux', 'bench_slots': {'linux': 11},
+        }))
+        (pool / 'pool-state.json').write_text(json.dumps({
+            'at_utc': '2026-12-05T00:00:00+00:00',
+            'linux': {'status': 'online', 'bench_active_count': 2, 'available_bytes': 26 * 1024**3},
+        }))
+        linux, windows = fleet_hosts(self.qa, now=1796429100)
+        self.assertEqual((linux['status'], linux['slots'], linux['active'], linux['available_gib']),
+                         ('stale', 11, None, None))
+        self.assertEqual((windows['status'], windows['reason']), ('offline', 'booted on demand'))
+
+    def test_discovery_is_reused_within_the_frame_refresh_window(self):
+        index = LiveViewIndex()
+        with patch('live_views.time.monotonic', side_effect=[10, 12, 14, 15]), \
+                patch('live_views.list_views', side_effect=[['first'], ['refreshed']]) as discover:
+            self.assertEqual(index.get(self.qa, discover), ('first',))
+            self.assertEqual(index.get(self.qa, discover), ('first',))
+            self.assertEqual(index.get(self.qa, discover), ('refreshed',))
 
     def report(self, name, stage="expedition", status="ready", age=0):
         if stage == "assisted":
@@ -124,6 +148,18 @@ class LiveViewsTest(unittest.TestCase):
         self.assertRegex((root / 'linux-live-view-request').read_text(), r'^99-live-multiverse-[a-f0-9]{16}$')
         (root / 'linux-live-frame.png').write_bytes(FRAME)
         self.assertEqual(capture.frame(view), FRAME)
+
+    def test_dojo_thinking_prioritizes_the_same_narration_sent_to_chat(self):
+        run = 'linux-' + 'a' * 24
+        root = self.qa / 'bench/linux-live' / run
+        root.mkdir(parents=True)
+        lines = ['Dojo · gap · Jump the Gap · white belt', 'Try 3', 'Decision · Trying: sprint',
+                 'NEW RECORD · plains', 'Avatar · I did it. I’m going to pretend that was easy.']
+        (root / 'linux-debug-view.json').write_text(json.dumps({'run': run, 'lines': lines}))
+        view, = list_views(self.qa, self.temp)
+        summary = view.summary()
+        self.assertEqual(summary['thinking'], 'NEW RECORD · ' + lines[-1])
+        self.assertEqual(summary['debug_lines'], lines)
 
     def test_mac_frozen_benchmark_shows_lines_when_it_cannot_capture(self):
         report = self.qa / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt/expedition-survival.abcdef"

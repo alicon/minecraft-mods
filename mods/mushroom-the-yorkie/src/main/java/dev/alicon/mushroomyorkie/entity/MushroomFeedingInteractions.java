@@ -43,7 +43,8 @@ public final class MushroomFeedingInteractions {
 
 				feedTreat(yorkie, player, hand, stack);
 				boolean trainingReward = yorkie.level() instanceof ServerLevel level
-						&& yorkie.leaveItTraining.reward(level, yorkie, player);
+						&& (yorkie.leaveItTraining.reward(level, yorkie, player)
+								|| yorkie.diveTraining.reward(level, yorkie, player));
 				if (!trainingReward) {
 					MushroomFoodStatus.show(player, yorkie);
 				}

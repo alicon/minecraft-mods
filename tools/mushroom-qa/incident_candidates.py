@@ -230,6 +230,10 @@ def produce_candidate(home, item, receipt, implement, log):
                    "candidate_revision": commit, "patch_sha256": hashlib.sha256(patch).hexdigest(),
                    "test": str(test), "runner": runner, "baseline": "failed at the supplied assertion",
                    "candidate": "passed", "native_verification": "pending"}
+        if item.get('visual_class_issue'):
+            handoff.update(issue=item['visual_class_issue'],
+                           pr_body=f"Refs #{item['visual_class_issue']}\n\n"
+                                   f"<!-- mushroom-visual-fix:{item['scenario']} -->")
         write_json(receipt.with_suffix(".pr.json"), handoff)
         return {"state": "candidate verified offline", "reason": "The same regression failed on the base and passed on the candidate",
                 "revision": revision, "artifact": artifact.name, "handoff": handoff}

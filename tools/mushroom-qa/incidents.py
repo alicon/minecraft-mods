@@ -9,6 +9,7 @@ import sqlite3
 
 import java_feeding
 from campaign_stalls import stall_events
+from visual_review import WINDOW as VISUAL_WINDOW, visual_review_events
 
 START_TIMEOUT = 180
 NO_PROGRESS_TIMEOUT = 600
@@ -75,6 +76,7 @@ def evidence_seed(value):
 
 
 def report_events(home, now):
+    yield from visual_review_events(home, now)
     yield from stall_events(home, now)
     standalone = (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build')
     monitored = (home / 'meta-supervisor/native-evaluations').glob('*/monitor-*/reports/*/feeding-fixture-build')
@@ -324,7 +326,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
 
     incidents = {key: item for key, item in saved.get('incidents', {}).items() if belongs_to_runner(item)}
     candidates = {key: item for key, item in saved.get('candidates', {}).items() if belongs_to_runner(item)}
-    seen = {key: at for key, at in saved.get('seen', {}).items() if at >= now - LOOKBACK}
+    seen = {key: at for key, at in saved.get('seen', {}).items()
+            if at >= now - (VISUAL_WINDOW if key.startswith('visual|') else LOOKBACK)}
     progress = saved.get('progress', {})
     events = list(report_events(home, now) if reports is None else reports)
     live = java_activity(home, now) if java is None else java
@@ -425,6 +428,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
             def matches(item):
                 if item['platform'] != platform or event['at'] <= item['last_at']:
                     return False
+                if item['scope'] == 'visual':
+                    return False  # Visual improvement needs a matched behavior measurement.
                 if event.get('proof_scope'):
                     return item['scope'] == event['proof_scope'] and item['scenario'] == scenario
                 if item['scope'] == 'lane':
@@ -451,17 +456,22 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
                      (seeded_assertion and item['fingerprint'] == fingerprint.rsplit('|', 1)[0]
                       and evidence_seed(item['latest'].get('seed')) == evidence_seed(event.get('seed'))))
                      and item['state'] != 'resolved'), None)
+        visual = event['scope'] == 'visual'
         if item is None:
             item = candidates.get(fingerprint)
-            if item is None or event['at'] - item['last_at'] > REPEAT_WINDOW:
+            if item is None or (not visual and event['at'] - item['last_at'] > REPEAT_WINDOW):
                 item = {'fingerprint': fingerprint, 'platform': platform, 'scenario': scenario,
                         'scope': event['scope'], 'kind': event['kind'], 'first_at': event['at'],
                         'attempts': 0, 'history': []}
-        item['last_at'] = event['at']
+        if visual and not item.get('id'):
+            item['history'] = [past for past in item['history'] if past['at'] >= now - VISUAL_WINDOW]
+            item['attempts'] = len(item['history'])
+            item['first_at'] = min([event['at']] + [past['at'] for past in item['history']])
+        item['last_at'] = max(event['at'], item.get('last_at', event['at']))
         item['attempts'] += 1
-        item['latest'] = event
-        item['history'] = [*item['history'][-5:], event]
-        if item.get('id') or item['attempts'] >= 2 or event.get('deadline') or seeded_assertion:
+        item['history'] = sorted([*item['history'], event], key=lambda row: row['at'])[-6:]
+        item['latest'] = item['history'][-1]
+        if item.get('id') or item['attempts'] >= (3 if visual else 2) or event.get('deadline') or seeded_assertion:
             if not item.get('id'):
                 incident_id = hashlib.sha256(f'{fingerprint}|{item["first_at"]}'.encode()).hexdigest()[:16]
                 item.update(id=incident_id, state='open', owner='QA supervisor',
@@ -474,7 +484,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     incidents = {key: item for key, item in incidents.items()
                  if item['state'] != 'resolved' or item['resolved_at'] >= now - 7 * 86400}
     return {'incidents': incidents, 'seen': seen, 'progress': progress,
-            'candidates': {key: item for key, item in candidates.items() if item['last_at'] >= now - REPEAT_WINDOW}}
+            'candidates': {key: item for key, item in candidates.items()
+                           if item['last_at'] >= now - (VISUAL_WINDOW if item['scope'] == 'visual' else REPEAT_WINDOW)}}
 
 
 def incident_summary(state, receipts):

@@ -16,13 +16,20 @@ if [ ! -f "$expedition_jar" ]; then
 fi
 expedition_node=${MUSHROOM_EXPEDITION_NODE:-node}
 command -v "$expedition_node" >/dev/null
+export MUSHROOM_EXPEDITION_LIVE_VIEW="${MUSHROOM_EXPEDITION_LIVE_VIEW:-1}"
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
+export MUSHROOM_EXPEDITION_SMOOTH_LOOK="${MUSHROOM_EXPEDITION_SMOOTH_LOOK:-1}"
 case "$MUSHROOM_EXPEDITION_STAGE" in
-  assisted|adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|scouted-trail|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake|dojo) ;;
+  assisted|adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|scouted-trail|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake|dojo|strip-mining|cave-expedition|forest-fire|deep-dive|prepared-smelt|prepared-craft|prepared-nether-portal|prepared-iron-vein|prepared-iron-field|prepared-adoption|prepared-starter-gather|prepared-portal-bank|prepared-fortress|prepared-end-kit|prepared-stronghold|prepared-end-portal|prepared-end-camp|prepared-end-arena) ;;
   *) echo "Unknown MUSHROOM_EXPEDITION_STAGE: $MUSHROOM_EXPEDITION_STAGE" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
+expedition_bench_tools=tools/mushroom-bench
+if [ -n "${MUSHROOM_LINUX_MANIFEST:-}" ]; then
+  # The Linux workspace uses the tools in its own exact runtime snapshot.
+  expedition_bench_tools="${MUSHROOM_LINUX_MANIFEST%/*}/source/tools/mushroom-bench"
+fi
 if [ "$(uname -s)" = Darwin ]; then
   expedition_background="$HOME/Library/Application Support/MushroomQA/mac-runtime/mushroom-background.jar"
   case "${JAVA_TOOL_OPTIONS:-}" in
@@ -160,6 +167,12 @@ else
     > "$expedition_report/campaign-launch"
 fi
 
+expedition_chat_debug="${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}"
+printf 'chat_debug=%s\n' "$expedition_chat_debug" >> "$expedition_report/campaign-launch"
+if [ "${MUSHROOM_EXPEDITION_WALK_DRIVER:-}" = baritone ]; then
+  printf 'walk_driver=baritone\n' >> "$expedition_report/campaign-launch"
+fi
+
 expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"
 printf '%s' "$expedition_owner" > "$expedition_owner_file"
@@ -173,12 +186,22 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
 done
 expedition_controller=0
 expedition_debug_view=
+expedition_deep_record=
 expedition_chat=
-if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
+# The hazard probe verifies the client reflex without sending any controller actions.
+if [ -f "$MUSHROOM_EXPEDITION_STATUS" ] && [ "${MUSHROOM_EXPEDITION_HAZARD_PROBE:-0}" != 1 ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
-  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
+  # Deep-dive mode: frames every 1.5 s for the postmortem's contact sheet (MUSHROOM_DEEP_DIVE=0 turns it off).
+  if [ "${MUSHROOM_DEEP_DIVE:-1}" != 0 ] && [ "$MUSHROOM_EXPEDITION_LIVE_VIEW" = 1 ] &&
+    [ "${MUSHROOM_EXPEDITION_PRIVATE_RUN:-0}" != 1 ] &&
+    [ -f "$expedition_bench_tools/deep_record.py" ] &&
+    command -v python3 >/dev/null 2>&1; then
+    python3 -I "$expedition_bench_tools/deep_record.py" "$expedition_report" > "$expedition_report/deep-record.log" 2>&1 &
+    expedition_deep_record=$!
+  fi
+  if [ "$expedition_chat_debug" != 0 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
       > "$expedition_report/chat-debug.log" 2>&1 &
     expedition_chat=$!
@@ -191,9 +214,10 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-live-controller.mjs || expedition_controller=$?
   else
+    # The watcher can append actions while the Survival controller yields the wheel.
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-supplies.mjs \
-      > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
+      >> "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
   fi
   if [ "$expedition_controller" -ne 0 ] && [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ] \
     && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
@@ -204,7 +228,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
-for child in "$expedition_debug_view" "$expedition_chat"; do
+for child in "$expedition_debug_view" "$expedition_deep_record" "$expedition_chat"; do
   if [ -n "$child" ]; then
     kill "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true
@@ -222,6 +246,11 @@ expedition_native_status=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   expedition_native_status=$(cat "$MUSHROOM_EXPEDITION_STATUS")
 fi
+if [ "${MUSHROOM_POSTMORTEM_BENCH:-0}" != 1 ] && [ -s "$expedition_report/actions.jsonl" ] &&
+  [ -f "$expedition_bench_tools/postmortem.py" ] && command -v python3 >/dev/null 2>&1; then
+  python3 "$expedition_bench_tools/postmortem.py" "$expedition_report" --write \
+    > "$expedition_report/postmortem.log" 2>&1 || true
+fi
 expedition_controller_failed=0
 if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \
   && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
@@ -236,6 +265,10 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
 elif [ "$expedition_result" -ne 0 ] || [ "$expedition_controller_failed" = 1 ] \
   || [ "$expedition_native_status" != finished ]; then
+  if [ -f "$expedition_report/contact-sheet.png" ]; then
+    printf '[%s] Archive | Failure contact sheet: contact-sheet.png\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
+  fi
   expedition_save='mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival'
   if [ -f "$expedition_save/level.dat" ] &&
     [ -n "$(find "$expedition_save/level.dat" -newer "$expedition_report/start" -print)" ]; then

@@ -23,7 +23,7 @@ STARTERS = ('trail-ruins', 'vault', 'ancient-city', 'meet-warden', 'introducing-
 TOPICS = re.compile(r'ruins|vault|trial|village|cave|mountain|boat|mangrove|sneak|forest|nether|biome|survival', re.I)
 CAPABILITIES = ('taming and ownership', 'stay and follow', 'recall and recovery', 'lead handoff', 'feeding and healing',
                 'fetch and item persistence', 'boat and water travel', 'camp shelter', 'host and guest shared state')
-CREATIVE_CYCLE_SECONDS = 21600
+CREATIVE_CYCLE_SECONDS = 900
 CREATIVE_PLATFORM = 'Mac · Java'
 
 

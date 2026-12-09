@@ -14,8 +14,10 @@ import subprocess
 import tempfile
 import time
 
+from class_outcomes import step as measure_visual_classes
 from incident_candidates import CHECK_FILE, produce_candidate
 from incidents import read_packet, signature
+from visual_review import public_trial, validate
 from providers import CODEX_APP, advise, run_provider
 from qa_team import IMPLEMENTATION_MODEL, operator_context
 from supervisor import QA_HOME, inspect_job, start_job, write_json
@@ -84,6 +86,16 @@ def replay(home, item):
             source = (home / event['report']).resolve()
             if home.resolve() not in source.parents:
                 continue
+            if event.get('scope') == 'visual':
+                if not public_trial(home / 'bench/runs', source.parent) or source != home / event['report']:
+                    continue
+                try:
+                    review = validate(read_packet(source), source.parent)
+                except ValueError:
+                    continue
+                evidence.append({'run': event['run'], 'matches': review['class'] == event['transition'],
+                                 'frames': review['evidence_frames'], 'rule': review['rule']})
+                continue
             report = read_packet(source)
             if not report or report.get('run', event['run']) != event['run']:
                 continue
@@ -102,7 +114,7 @@ def replay(home, item):
                         frames.append({'image': step['image'], 'sha256': hashlib.sha256(image.read_bytes()).hexdigest()})
             evidence.append({'run': event['run'], 'matches': matches,
                              'verdict': copied.get('status'), 'frames': frames})
-    reproduced = len({entry['run'] for entry in evidence if entry['matches']}) >= 2
+    reproduced = len({entry['run'] for entry in evidence if entry['matches']}) >= (3 if item.get('scope') == 'visual' else 2)
     return {'reproduced': reproduced, 'receipts': evidence}
 
 
@@ -199,13 +211,19 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
         )
     images = []
     for event in reversed(item['history'][-2:]):
+        if event.get('scope') == 'visual':  # The original worker already inspected the native frames.
+            continue
         if not event.get('report'):
             continue
         folder = (home / event['report']).resolve().parent
-        if home.resolve() not in folder.parents:
+        if home.resolve() not in folder.parents or 'held-out' in folder.parts:
             continue
         names = [step['image'] for step in reversed(event.get('steps', [])) if step.get('image')]
-        for name in ['failure.jpg', *names, 'latest.jpg']:
+        private = any((path / flag).exists() for path in (folder, folder.parent, folder.parent.parent)
+                      for flag in ('.mushroom-private-benchmark', '.mushroom-text-only'))
+        if private:
+            continue
+        for name in ['contact-sheet.png', 'failure.jpg', *names, 'latest.jpg']:
             image = (folder / name).resolve()
             with suppress(OSError):
                 if image.parent == folder and image.is_file() and image.stat().st_size <= 2_000_000:
@@ -466,10 +484,15 @@ def run_once(home, now=None, *, reviewer=assess):
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        measure_visual_classes(home, state.get("incidents", {}), now)
         claim = select_incident(state, receipts, now)
         if claim is None:
             return
         item, shape, existing_plan, followup = claim
+        if item['scope'] == 'visual':
+            class_case = read_packet(meta / 'visual-classes' / (item['scenario'] + '.json'))
+            if class_case.get('issue'):
+                item = dict(item, visual_class_issue=class_case['issue'])
         path = receipts / f'{item["id"]}.json'
         if item['latest'].get('operator_step'):
             write_json(path, {'shape': shape, 'started_at': int(now), 'state': 'operator_needed',

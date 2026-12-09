@@ -16,6 +16,11 @@ test('a quiet night stop crafts torches and verifies one on dry ground beside th
       case 'get_inventory': return { slots };
       case 'get_blocks': return { cells: [{ x: 2, y: 63, z: 0, b: 'minecraft:stone' },
         ...(placed ? [{ x: 2, y: 64, z: 0, b: torch }] : [])] };
+      case 'craft':
+        assert.deepEqual(args, { item: torch, count: 4 });
+        crafted++;
+        slots.push({ id: torch, count: 4, slot: 3 });
+        return { success: true };
       case 'select_slot': return { mainHand: { id: torch } };
       case 'place_block':
         assert.deepEqual(args.pos, spot);
@@ -24,17 +29,11 @@ test('a quiet night stop crafts torches and verifies one on dry ground beside th
       default: assert.fail(name);
     }
   };
-  const craft = async (item, amount) => {
-    assert.equal(item, torch);
-    assert.equal(amount, 4);
-    crafted++;
-    slots.push({ id: item, count: amount, slot: 3 });
-  };
   player.threats = [{ type: 'minecraft:skeleton', distance: 14 }];
-  assert.equal(await lightOverworldShelter(action, craft), undefined);
+  assert.equal(await lightOverworldShelter(action), undefined);
   assert.equal(crafted, 0);
   player.threats = [];
-  assert.deepEqual(await lightOverworldShelter(action, craft), spot);
-  assert.equal(await lightOverworldShelter(action, craft), undefined);
+  assert.deepEqual(await lightOverworldShelter(action), spot);
+  assert.equal(await lightOverworldShelter(action), undefined);
   assert.equal(crafted, 1);
 });

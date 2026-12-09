@@ -56,7 +56,7 @@ class LinuxRetentionTests(unittest.TestCase):
             below_target = SimpleNamespace(f_blocks=100, f_bfree=31, f_bavail=31)
             with patch('mac_disk.os.statvfs', return_value=above_stop):
                 self.assertFalse(linux_disk_has_room(bench))
-            with patch('mac_disk.os.statvfs', side_effect=[above_stop, above_stop, below_target, below_target]):
+            with patch('mac_disk.os.statvfs', side_effect=[above_stop, above_stop, below_target, below_target, below_target]):
                 self.assertTrue(sweep(bench))
             self.assertFalse((jobs / 'old/work').exists())
             self.assertFalse((jobs / 'old/reports/fixture-world').exists())

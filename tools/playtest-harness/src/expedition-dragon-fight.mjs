@@ -5,8 +5,9 @@ import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, sett
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
-import { useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { bowAim, movingBowAim } from './expedition-ballistics.mjs';
+import { releaseSeatedCompanion } from './expedition-gear.mjs';
+import { movingBowAim } from './expedition-ballistics.mjs';
+import { fireAtTarget } from './expedition-target-reach.mjs';
 import { approachEndTrail, climbEndTrailWithCompanion, walkBackToEndCamp } from './expedition-end-route.mjs';
 
 const END = 'minecraft:the_end';
@@ -82,40 +83,11 @@ function endermanThatHit(player, previousHealth) {
   return undefined;
 }
 
-async function shootFlyingDragon(action, player, dragon) {
-  const initialAim = bowAim(player, partCenter(dragon, 'body') ?? partCenter(dragon, 'head'));
-  if (!initialAim) return null;
-  if (player.mainHand?.id !== BOW) await hold(action, BOW);
-  await action('look', initialAim);
-  let drawError;
-  let drawFinished = false;
-  const draw = action('use_item', { ticks: 32 }).catch(error => { drawError = error; })
-    .finally(() => { drawFinished = true; });
-  let previous;
-  let lead;
-  try {
-    for (let check = 0; check < 10; check++) {
-      await setTimeout(140);
-      const pose = await action('observe');
-      const left = pose?.agent?.useTicksLeft ?? 0;
-      if (left < 3 || !pose.onGround || pose.health < player.health - 1) break;
-      const target = await observeDragon(action);
-      if (!target || target.perched || target.uuid !== dragon.uuid) break;
-      const sample = { tick: pose.gameTime, dragon: target };
-      if (previous && left <= 15) {
-        const candidate = leadDragonShot(pose, previous, sample, left);
-        if (candidate && await action('look', candidate.aim) && !drawFinished) {
-          lead = { tick: pose.gameTime, before: target.health, flightTicks: candidate.flightTicks, part: candidate.part };
-        }
-      }
-      previous = sample;
-    }
-  } finally {
-    const release = await draw;
-    if (drawError) throw drawError;
-    if (!release?.completed) lead = null;
-  }
-  return lead;
+export async function shootFlyingDragon(action, player, dragon) {
+  const result = await fireAtTarget(action, { entityId: dragon.id }, BOW, { ticks: 32 });
+  if (!result?.completed) return null;
+  return { tick: result.reachability?.gameTime ?? player.gameTime, before: dragon.health,
+    part: 'head', flightTicks: result.reachability?.flightTicks ?? 30 };
 }
 
 export function findEndFountain(positions) {
@@ -689,7 +661,13 @@ export async function recallEndCompanion(action, uuid, shelter, report, trail) {
   }
   const dog = await regroupExpeditionCompanion(action, uuid, shelter);
   await report('camp_returned', { position: dog.pos, health: dog.health });
-  await useEmptyHandOnCompanion(action, uuid);
+  const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
+    .find(entity => entity.uuid === uuid && entity.health > 0);
+  const current = await findOriginal();
+  assert.ok(current, 'Mushroom must be present before leaving End camp');
+  if (current.sitting !== false) {
+    assert.ok(await releaseSeatedCompanion(action, uuid, findOriginal), 'Mushroom did not leave his stay order');
+  }
   await report('recalled', { previousPosition: dog.pos });
   if (trail) {
     await climbEndTrailWithCompanion(action, trail, async tile => {

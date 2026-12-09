@@ -79,16 +79,20 @@ At one-third health or less, he stops charging hostile mobs and seeks safe
 footing when he sees one within eight blocks. He can do this before taking
 another hit, even without a marked mat.
 
-Hold meat, fish, or a Yorkie Treat to pause a scent trail and give Mushroom
-a chance to come close for feeding.
+Keep Mushroom alive and close in Survival and he can sniff out a nearby
+structure. Follow his prompts. He waits or comes back if you fall behind.
+A stronghold scent points to where to look below ground. Once inside the
+stronghold, Mushroom can lead through its corridors to the End portal room
+and announce the discovery when you catch up inside. Hold meat, fish, or a
+Yorkie Treat to pause a trail and give him a chance to come close for feeding.
 
 ## Field Guide and Leave it
 
 The first Survival adoption gives the player a Field Guide. Craft a
 replacement with a book and string. Hold it and use the normal Use/Interact
 binding to read it. Crouch and use it to cue the closest owned Mushroom within
-16 blocks. The book opens to the next exercise for that dog. The final page
-records the locations where he earned his paws.
+16 blocks. The book opens to the next exercise for that dog. The Leave it memories page
+records the locations where he earned those paws.
 
 Call him while he is chasing a squirrel in sight. Wait for him to turn back
 and come within two blocks, then use a Yorkie Treat on him. Try again with a
@@ -99,6 +103,16 @@ him. Earned paws belong to the dog and survive rejoining and dimension travel.
 If he misses a cue, try again in the open with him awake and off the lead.
 A borrowed lead stays with its handler. An unfinished cue expires or clears
 when you leave the world, so you can start the exercise again on another day.
+
+## Dive training
+
+Swim side by side with Mushroom. When he surfaces and the game prompts you,
+give him a Yorkie Treat, then rest together on shore before the next lesson.
+The Dive Training page shows his progress. After three rewarded swims he can
+follow you underwater, hold twice as much air, and look for a nearby air pocket
+when his breath runs low. Three more rewarded lessons with both of you
+submerged earn master diver, which lets Mushroom breathe underwater.
+Earned lessons stay with the dog across saves.
 
 ## Water and vehicle recovery
 
@@ -158,4 +172,4 @@ Potty warnings happen at most until one outdoor relief per Minecraft day. If Mus
 - `structureScentBarkIntervalTicks`: bark cadence while leading, waiting, or recovering the scent.
 - `structureScentRecoveryTicks`: how long Mushroom sniffs around before giving up after losing a trail.
 - `structureScentMaxTrailRiseBlocks`: vertical terrain change that can break the scent, used to make mountains feel like real obstacles.
-- `structureScentTargets`: enabled target ids. Defaults are `village`, `woodland_mansion`, `pillager_outpost`, `swamp_hut`, `ruined_portal`, and `fortress`. In the Nether, a following Mushroom can catch the scent of a nearby generated Nether fortress and lead on local, dry footing. Existing installations using the old default list gain `fortress` automatically. Add `fortress` to a custom list to enable it there.
+- `structureScentTargets`: enabled target IDs. The default covers villages, woodland mansions, pillager outposts, swamp huts, ruined portals, Nether fortresses, strongholds and their End portal rooms, ancient cities, mineshafts, desert pyramids, jungle temples, shipwrecks, buried treasure, trail ruins, ocean ruins and monuments, igloos, trial chambers, bastions, Nether fossils, and End cities. Old default lists upgrade automatically. Custom lists keep their valid selections. Use `stronghold_portal_room` to enable the lead inside a stronghold and `stronghold` to discover the stronghold itself.

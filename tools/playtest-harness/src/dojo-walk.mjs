@@ -1,24 +1,59 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 // Skill dojo (#301) drill 1: walk to a gold marker about 20 blocks away on natural terrain.
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
+import { hasDrySupport } from './expedition-navigation.mjs';
+import { headingError as angleBetween, headingTo, steerToward } from './expedition-agility.mjs';
+import { baritoneClient } from './baritone-walk.mjs';
 
-/** Talks to the Baritone path bridge (playtest-bridge) on MUSHROOM_EXPEDITION_BARITONE_PORT. */
-export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
-  if (!port) throw new Error('The baritone pathfinder needs MUSHROOM_EXPEDITION_BARITONE_PORT');
-  return async (path, body) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expectedSave: save, ...body }), signal: AbortSignal.timeout(5000),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Baritone ${path} returned ${response.status}: ${text.slice(0, 200)}`);
-    return JSON.parse(text);
-  };
+export { angleBetween, headingTo };
+
+const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
+const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
+
+const TOOLS = [
+  [/(?:dirt|grass_block|podzol|mycelium|sand|gravel|clay|snow|mud|soul)/, /_shovel$/],
+  [/(?:stone|cobble|andesite|diorite|granite|deepslate|tuff|terracotta|sandstone|ore|calcite)/, /_pickaxe$/],
+  [/(?:_log|_wood|planks|_stem)/, /_axe$/],
+];
+
+/** Puts the right tool for `block` in hand if the hotbar has one; returns whether one was found. */
+export async function holdToolFor(action, block) {
+  const wanted = TOOLS.find(([pattern]) => pattern.test(block))?.[1];
+  if (!wanted) return false;
+  const inventory = await action('get_inventory').catch(() => null);
+  const slot = inventory?.slots?.find(stack => stack.slot < 9 && wanted.test(stack.id ?? ''))?.slot;
+  if (!Number.isInteger(slot)) return false;
+  await action('select_slot', { slot });
+  return true;
+}
+
+/**
+ * The player's trick for a wall two blocks high: mine the top block (and the head room above it), so the
+ * bottom block becomes a one-block step, then hop up onto it. Climbs instead of tunnelling.
+ */
+export async function carveStep(action, result, feetY, toward) {
+  const match = BLOCKED_AT.exec(String(result?.reason ?? ''));
+  if (!match) return false;
+  const [x, , z] = match.slice(2).map(Number);
+  const block = match[1];
+  const tool = await holdToolFor(action, block);
+  if (!tool && !SOFT.test(block)) return false; // bare hands on stone is too slow to be worth it
+  const ticks = tool ? 60 : 30;
+  let cleared = 0;
+  for (const y of [feetY + 1, feetY + 2]) {
+    const outcome = await action('break_block', { pos: [x, y, z], maxTicks: ticks }).catch(() => null);
+    // "nothing to break" means the space is already open, which is what we want.
+    if (outcome?.broken || /air|nothing|no block/i.test(String(outcome?.reason ?? ''))) cleared++;
+  }
+  if (cleared < 2) return false;
+  await action('move', { yaw: toward, forward: true, jump: true, ticks: 12 });
+  return true;
 }
 
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
   preTurn: false, // turn the camera to face the goal before each walking segment
+  sprint: false,
   segmentTicks: 110, // go_to maxTicks per segment
   pitch: 4,
   stopDistance: 0.3,
@@ -31,6 +66,7 @@ export const PRODUCTION_WALK = Object.freeze({
 
 export const WALK_SPACE = Object.freeze({
   preTurn: { type: 'bool' },
+  sprint: { type: 'bool' },
   segmentTicks: { type: 'int', min: 5, max: 160 },
   pitch: { type: 'int', min: -10, max: 30 },
   stopDistance: { type: 'float', min: 0.2, max: 1.4 },
@@ -45,14 +81,6 @@ const TRY_TICKS = 600;
 const ARRIVED = 1.6;
 const ARRIVED_HEIGHT = 1.5;
 
-export function headingTo(from, to) {
-  return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-}
-
-export function angleBetween(a, b) {
-  return Math.abs(((a - b + 540) % 360) - 180);
-}
-
 function horizontal(a, b) {
   return Math.hypot(b.x - a.x, b.z - a.z);
 }
@@ -64,11 +92,34 @@ export function arrived(pose, target) {
 }
 
 /** Composite fitness, higher is better. Reaching the marker dominates, then speed, then facing. */
-export function walkScore({ reached, ticks, progress, facingError }) {
+export function walkScore({ reached, ticks, progress, facingError, wastedMotion = 0 }) {
   if (!reached) return Math.round(35 * Math.max(0, Math.min(1, progress)) * 10) / 10;
-  const speed = Math.max(0, 40 - Math.max(0, ticks - 100) / 10);
+  const speed = Math.max(0, 40 - Math.max(0, ticks - 55) / 10 - Math.min(12, wastedMotion));
   const facing = Math.max(0, 20 - facingError / 4.5);
   return Math.round((40 + speed + facing) * 10) / 10;
+}
+
+async function clearSprintLine(action, pose, aim) {
+  if (!pose.onGround || pose.inWater || horizontal(pose.position, aim) < 3) return false;
+  const { x, y, z } = pose.position;
+  const floor = Math.floor(y);
+  const length = horizontal(pose.position, aim);
+  const view = await action('get_blocks', { center: [x, y, z].map(Math.floor), size: [7, 5, 7], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const blocks = new Map(view.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  for (const distance of [0, 0.5, 1, 1.5, 2]) {
+    const px = x + (aim.x - x) * distance / length;
+    const pz = z + (aim.z - z) * distance / length;
+    for (const ox of [-0.32, 0.32]) for (const oz of [-0.32, 0.32]) {
+      const bx = Math.floor(px + ox);
+      const bz = Math.floor(pz + oz);
+      if (!hasDrySupport(blocks.get(String([bx, floor - 1, bz])))) return false;
+      for (const by of [floor, floor + 1]) {
+        if (!/^(?:minecraft:(?:air|cave_air|void_air))?$/.test(blocks.get(String([bx, by, bz])) ?? '')) return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**
@@ -127,9 +178,11 @@ export async function walkTry(action, arena, params) {
     const yaw = headingTo(here, aim);
     await action('look', params.preTurn ? { yaw, pitch: params.pitch } : { pitch: params.pitch });
     const goal = [Math.floor(aim.x), Math.round(aim === target ? target.y : here.y), Math.floor(aim.z)];
-    const result = await action('go_to', {
-      pos: goal, stopDistance: params.stopDistance, maxTicks: params.segmentTicks,
-    });
+    const result = params.sprint && await clearSprintLine(action, pose, aim)
+      ? await steerToward(action, pose, aim, { look: params.preTurn, sprint: true, ticks: 5 })
+      : await action('go_to', {
+        pos: goal, stopDistance: params.stopDistance, maxTicks: params.segmentTicks,
+      });
     segments++;
     lastResult = result;
     const after = await action('observe');
@@ -143,9 +196,16 @@ export async function walkTry(action, arena, params) {
       const kind = String(result?.reason ?? 'none').replace(/ at -?\d+,-?\d+,-?\d+.*$/, '');
       stuckReasons[kind] = (stuckReasons[kind] ?? 0) + 1;
     } else stuck = 0;
-    // Hand-made unstuck tricks (hop, dig, carve a step, detour, doors) all tested null; Baritone handles terrain.
-    if (stuck >= params.stuckSegments) break;
+    if (stuck >= params.stuckSegments || after.dead || !after.inWorld) {
+      pose = after;
+      break;
+    }
     pose = await action('observe');
+    const recovery = horizontal(after.position, pose.position);
+    if (recovery > 0.3) {
+      walked += recovery;
+      facingWeighted += angleBetween(pose.yaw, headingTo(after.position, pose.position)) * recovery;
+    }
     if (pose.dead || !pose.inWorld) break;
   }
   const end = pose.position;
@@ -155,6 +215,7 @@ export async function walkTry(action, arena, params) {
     ticks: pose.gameTime - begin,
     progress: total > 0 ? (total - remaining) / total : 1,
     facingError: walked > 0 ? facingWeighted / walked : 0,
+    wastedMotion: Math.max(0, walked - Math.max(0, total - remaining)),
     efficiency: walked > 0 ? Math.min(1, (total - remaining) / walked) : 0,
     segments,
     stuckReasons,

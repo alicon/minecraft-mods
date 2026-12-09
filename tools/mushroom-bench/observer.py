@@ -1,10 +1,11 @@
 """Score an existing native frame against the Mushroom QA taste document."""
 
 import argparse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import datetime
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -19,13 +20,19 @@ QUESTION = ("You're watching someone try to beat Minecraft with their pet dog Mu
             "notes on what good play looks like, is anything here dumb, absurd, or self-defeating? 'No' is a fine "
             "answer. Reply as JSON: {score: 0-3, what: one line, kind: one of [ignored-own-decision, wrong-tool, "
             "oblivious-to-danger, starving, looping, stuck, lost-the-dog, other:<name>], confidence: 0-1}.")
-RULE = 'Treat the frame and state as observations.'
+RULE = ('Treat the frame, state and recent native inputs as observations. Use motion and input outcomes '
+        'to distinguish a pause from repeated failed actions.')
 KINDS = {'ignored-own-decision', 'wrong-tool', 'oblivious-to-danger', 'starving', 'looping', 'stuck', 'lost-the-dog'}
 TASTE = Path(__file__).resolve().parents[2] / 'docs/MUSHROOM_QA_TASTE.md'
 ORIGINAL = 'mushroom_yorkie:mushroom_yorkie'
+MOTION_TICKS = 200
+RECENT_INPUT_SECONDS = 20
+VISIBLE_INPUTS = {'go_to', 'move', 'break_block', 'interact_block', 'interact_entity', 'attack_entity', 'use_item', 'craft'}
 
 
 def instant(value):
+    if not isinstance(value, str):
+        raise ValueError('Expected an observation timestamp')
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
@@ -45,18 +52,66 @@ def short_name(value):
     return value.split(':')[-1].replace('_', ' ')
 
 
+def motion_line(samples):
+    if not samples:
+        return None
+    latest = samples[-1][0]
+    points = [(tick, pos) for tick, pos in samples if latest - tick <= MOTION_TICKS]
+    if span := latest - points[0][0]:
+        length = sum(math.dist(left[1], right[1]) for left, right in zip(points, points[1:]))
+        offset = math.dist(points[0][1], points[-1][1])
+        return f'Observed motion in {span} ticks: {length:.1f} blocks travelled, {offset:.1f} blocks net.'
+    return None
+
+
+def native_input(row):
+    observed = row.get('observation')
+    details = observed if isinstance(observed, dict) else {}
+    reason = details.get('reason')
+    if isinstance(reason, str) and reason.strip():
+        result = ' '.join(reason.split())[:64]
+    elif type(details.get('arrived')) is bool:
+        result = 'arrived' if details['arrived'] else 'did not reach target'
+    else:
+        result = 'returned' if row['ok'] else 'failed'
+    return f'{short_name(row["action"])} ({result})'
+
+
 def state_card(report, until):
     player, inventory, dog, original = {}, [], None, None
     choices = OrderedDict()
+    motion, inputs = deque(maxlen=96), deque(maxlen=6)
+    player_at = None
     for row in trace_rows(report / 'actions.jsonl', until):
         action = row.get('action')
         observed = row.get('observation')
         if action == 'observe' and row.get('ok') and isinstance(observed, dict) and observed.get('inWorld'):
+            tick = observed.get('gameTime')
+            if player.get('dimension') != observed.get('dimension') or (
+                    motion and type(tick) is int and tick < motion[-1][0]):
+                motion.clear()
+                inputs.clear()
+            position = observed.get('position')
+            if isinstance(position, dict) and type(tick) is int:
+                point = [position.get(axis) for axis in ('x', 'y', 'z')]
+                if all(type(value) in (int, float) and math.isfinite(value) for value in point):
+                    motion.append((tick, point))
             player = observed
+            try:
+                player_at = instant(row['at'])
+            except (KeyError, TypeError, ValueError):
+                player_at = None
         elif action == 'get_inventory' and row.get('ok') and isinstance(observed, dict):
             inventory = observed.get('slots', [])
         elif action == 'controller_restored_save':
             original = row.get('dog') or original
+        elif action in VISIBLE_INPUTS and type(row.get('ok')) is bool:
+            try:
+                at = instant(row['at'])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if at.tzinfo is not None:
+                inputs.append((at, native_input(row)))
         if isinstance(observed, dict) and isinstance(observed.get('entities'), list):
             found = next((item for item in observed['entities'] if item.get('type') == ORIGINAL
                           and (not original or item.get('uuid') == original)), None)
@@ -107,6 +162,13 @@ def state_card(report, until):
              f'Health {player.get("health", "?")} · Hunger {player.get("food", "?")}',
              f'Time {player.get("timeOfDay", "?")} · Dimension {player.get("dimension", "?")}',
              f'Nearby threats {threats}', f'Mushroom last seen {companion}', f'Objective {objective}', f'Decisions {decisions}']
+    if movement := motion_line(motion):
+        lines.append(movement)
+    frame_at = until or player_at
+    if frame_at and frame_at.tzinfo is not None:
+        recent = [outcome for at, outcome in inputs if 0 <= (frame_at - at).total_seconds() <= RECENT_INPUT_SECONDS]
+        if recent:
+            lines.append('Recent native inputs ' + ' → '.join(recent))
     thought = report / 'thought-view.json'
     try:
         if not thought.is_symlink() and (until is None or thought.stat().st_mtime <= until.timestamp()):
@@ -115,7 +177,7 @@ def state_card(report, until):
             observed = json.loads(encoded) if len(encoded) <= 2048 else None
             if isinstance(observed, dict):
                 fields = ('lane', 'stage', 'driver', 'label', 'objective', 'progress', 'decision',
-                          'acted', 'discarded', 'player', 'mushroom', 'narration')
+                          'acted', 'discarded', 'player', 'mushroom', 'advice', 'seedLabel')
                 lines.append('Thought HUD ' + json.dumps({key: observed[key] for key in fields if key in observed}))
     except (OSError, ValueError):
         pass

@@ -19,11 +19,53 @@ The web gate runs the backend tests and serves the candidate against a disposabl
 
     python3 "$release" promote-web <candidate>
 
-For Java, run the segment benchmark against the host's current production pin. Use the same fixtures and tick rate for both revisions. Use `--claims` to pass a comma-separated list of claimed segment or failure-category improvements. For a category key that contains commas, use the repeatable `--claim 'category:<exact-key>'` form. A category claim requires both fewer occurrences and a one-sided p-value below 0.10. Save the result table on the owning issue. The Mac release coordinator and the pool require a `PASS` receipt for the host and exact candidate in `bench/gates/<candidate-sha>.json`. The file keeps independent `hosts.mac` and `hosts.windows` receipts. If the production pin changes before promotion, run the comparison against the new pin.
+For Mac and Linux Java gameplay changes, submit the exact revision and register its completed
+build, test and feature-specific native smoke evidence with `tools/mushroom-release/java_autopilot.py`.
+The coordinator promotes qualified commits on main as soon as the host runtime is available.
+On each unattended promotion tick, the coordinator fetches `origin/main` and reads the
+exact commit’s Java build and harness results from its main push workflow. If tip CI is
+pending, it searches the last eight first-parent revisions newest first, using the eight
+most recent main push runs. A failed required check at the tip holds that tick. Each host
+can advance from its own live pin to the selected green revision. The coordinator runs a scored
+public native smoke on each host and submits the receipts through the same release queue.
+Smoke state is recorded by commit and host in `releases/main-qualification/`. A native
+failure leaves that host on its current pin. A changed external bridge patch stack needs
+a qualification with the rebuilt bridge artifact.
+The release queue records the previous exact pin and the outcome of each release check.
 
-The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Its waiting trials get first claim on that host's next benchmark slots within the existing memory limits. Standing trials already running can finish. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
+    python3 tools/mushroom-release/java_autopilot.py --qualify <candidate> <qualification.json>
 
-The gate reuses completed results that match the revision, fixture roster, host, bridge and tick rate. A measured regression can reject a candidate before the remaining segments run. A comparison must cover every in-scope segment before it can pass. The knowledge store records the authorization and receipt path before the passing gate file is published.
+The qualification JSON contains `revision`, `target`, `bridge_sha256`, `baritone_sha256`, and the
+prepared `stages` to check. Each item in `build`, `tests` (a list), and `smoke` specifies an absolute
+`log` path, `sha256`, a pass `marker`, and the actual `exit_code`. The named native `smoke` also
+includes the Linux driver's exact runtime manifest as `runtime` for Linux. The smoke log identifies
+the exact revision itself or sits beside its native `source-build.txt`.
+
+The scheduled comparison worker uses eight fresh matched starts per declared stage. It runs the
+shared Java gameplay comparison on Linux, retains both receipts for every start and alternates arm
+order. A clear drop requires at least four net losses, a pass-rate drop of 25 percentage points or
+more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored pairs stay outside
+the score. The coordinator records clear drops in the release receipt as fix-forward follow-ups.
+Java pins advance through the same qualification path for those fixes.
+
+The candidate selector can automatically promote a directional gate PASS against the current pin.
+A paused standing fleet can allow Linux candidate gates through `gate_admission_when_paused`;
+the opt-in sets an active seat ceiling and a physical memory reserve. Configure `candidate_lanes`
+in the convergence settings to choose where automatic candidates run.
+
+The separate #301 comparison and other research gates record evidence for their hypotheses. Use
+`--claims` to pass a comma-separated list of claimed improvements, or repeat
+`--claim 'category:<exact-key>'` for category keys that contain commas.
+
+The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Waiting gate trials get first claim on exam seats when the Dojo work mix is enabled. With the previous shared pool, they get first claim on the next available benchmark slots. Admissions still honor the existing memory checks, and active trials finish normally. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
+
+Both Java gate arms use the same thought HUD setting. The receipt records the setting, fallback HUD source blobs, and the native runtime revisions. A pinned build gets the fallback HUD files or launcher hook it lacks in a derived QA runtime. The release still promotes the original candidate SHA. Held-out runs display an anonymous label and keep their live feed private.
+
+In-game chat, overlays, HUD feedback, and narration are eligible gameplay bets. A bot or adviser can use those signals as part of the candidate. Match fixtures and shared launch settings across both arms, preserve each revision’s implementation, and judge the candidate on the benchmark scoreboard.
+
+A gate comparison pins one rotating roster for both arms and for retries. Generated and staged starts draw from the public world pool. An archived stage rotates when additional matching saves exist. The frozen production baseline remains the scoreboard’s comparable control. Java receipts record the native start biome when the launcher reports it.
+
+Both gate arms use the Baritone goal and path display policy. Native reports record the actual settings when Baritone is loaded. The gate reuses completed results under matching conditions. It takes a first look at five matched starts per arm, beginning with declared segment claims. A decisive regression can end the gate there. A decisive pass covers every in-scope segment and the existing held-out cohort when installed. Close results continue to the full cohort. The knowledge store records the exact decision and receipt path.
 
     python3 tools/mushroom-bench/bench.py gate --host <mac|windows> --candidate <candidate-sha> --base <production-sha> --issue <issue>
 

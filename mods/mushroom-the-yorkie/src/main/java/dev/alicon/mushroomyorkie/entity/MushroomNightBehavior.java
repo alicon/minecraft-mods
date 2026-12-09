@@ -34,7 +34,16 @@ final class MushroomNightBehavior {
 		return yorkie.isTame()
 				&& !MushroomYorkieStateQueries.ownerIsCreativeFlying(yorkie)
 				&& isNight(level)
+				&& ownerSettled(yorkie)
 				&& (isInside(level, yorkie) || MushroomDomesticLocator.findNearestDoghouse(level, yorkie.blockPosition()) != null);
+	}
+
+	// A dog curls up where its owner is, not behind them: underground counts as "inside", and QyCLoe's Mushroom fell
+	// asleep in a stronghold corridor 35 blocks from the portal room while his owner walked on, and the run timed out
+	// shuttling between them. With the owner more than 10 blocks off in the same world, he follows instead.
+	private static boolean ownerSettled(MushroomYorkieEntity yorkie) {
+		var owner = yorkie.getOwner();
+		return owner == null || owner.level() != yorkie.level() || yorkie.distanceToSqr(owner) <= 10.0 * 10.0;
 	}
 
 	static boolean shouldAskToGoOutside(MushroomYorkieEntity yorkie, ServerLevel level) {

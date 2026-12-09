@@ -643,7 +643,7 @@ export async function prepareNetherPortal(action, craft, camp, {
           from: here, dog: companionUuid, gameTime: player.gameTime, daylightWaits }));
         await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
           lightShelter: fieldShelter ? async () => {
-            const spot = await lightOverworldShelter(action, craft);
+            const spot = await lightOverworldShelter(action);
             if (spot) console.log(JSON.stringify({ at: new Date().toISOString(),
               action: 'portal_scout_lit_shelter', position: spot }));
             return Boolean(spot);
@@ -1047,10 +1047,26 @@ async function waitFor(action, predicate, description) {
 }
 
 export async function withCompanion(action, dimension, uuid) {
+  let fetchedFarDog = false;
   return waitFor(action, async player => {
     if (player.dimension !== dimension) return false;
-    const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
-    return dogs?.entities.some(dog => dog.uuid === uuid && dog.health > 0);
+    const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 64 });
+    const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    if (!dog) return false;
+    if (!(dog.distance > 24) || !dog.pos) return true;
+    // He ran off or lagged far behind: a player walks back to their dog instead of waiting, minding lava and
+    // drops on the way (a raw walk once crossed a portal-room lava pool), so use the careful regroup route.
+    if (dimension === 'minecraft:overworld' && !fetchedFarDog) {
+      fetchedFarDog = true;
+      try {
+        await regroupExpeditionCompanion(action, uuid, dog.pos);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    await action('go_to', { pos: dog.pos.map(Math.floor), stopDistance: 4, maxTicks: 120 });
+    return false;
   }, () => companionPrerequisiteError(uuid, 'The player and original living Mushroom did not arrive together in '
     + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension']));
 }

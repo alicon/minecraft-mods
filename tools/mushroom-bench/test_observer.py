@@ -71,6 +71,33 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT id,kind,tick,purpose FROM wtf').fetchall(),
                                  [(identity, 'starving', 741, 'calibration')])
 
+    def test_card_shows_repeated_inputs_and_stationary_footing_before_the_frame(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            def sample(at, tick):
+                return {'action': 'observe', 'at': at, 'ok': True,
+                        'observation': {'inWorld': True, 'gameTime': tick, 'dimension': 'minecraft:overworld',
+                                        'position': {'x': 8, 'y': 65, 'z': 3}}}
+
+            def walk(at, reason):
+                return {'action': 'go_to', 'at': at, 'ok': True,
+                        'observation': {'arrived': False, 'reason': reason}}
+
+            end = '2026-12-05T19:15:10Z'
+            events = [walk('2026-12-05T19:14:30Z', 'old target'),
+                      sample('2026-12-05T19:15:00Z', 100),
+                      walk('2026-12-05T19:15:01Z', 'blocked by stone'),
+                      walk('2026-12-05T19:15:06Z', 'blocked by stone'),
+                      sample(end, 300), walk('2026-12-05T19:15:11Z', 'future target')]
+            (root / 'actions.jsonl').write_text('\n'.join(map(json.dumps, events)))
+            tick, card = state_card(root, instant(end))
+            self.assertEqual(tick, 300)
+            self.assertIn('200 ticks: 0.0 blocks travelled, 0.0 blocks net', card)
+            self.assertIn('go to (blocked by stone) → go to (blocked by stone)', card)
+            self.assertNotIn('old target', card)
+            self.assertNotIn('future target', card)
+            self.assertLessEqual(len(card.splitlines()), 15)
+
     def test_a_queued_live_verdict_survives_a_store_failure_and_replays_at_capture_time(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

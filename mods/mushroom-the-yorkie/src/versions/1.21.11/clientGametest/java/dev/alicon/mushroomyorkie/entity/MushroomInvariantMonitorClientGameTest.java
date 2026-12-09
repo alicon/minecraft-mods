@@ -32,6 +32,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(client -> ExpeditionSound.install(null));
 		boolean playerVitals = Boolean.getBoolean("mushroom.expedition.playerVitalsTest");
 		if (!playerVitals && !Boolean.getBoolean("mushroom.expedition.invariantTest")) return;
 		try {

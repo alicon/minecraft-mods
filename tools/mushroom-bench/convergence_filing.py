@@ -60,9 +60,9 @@ def issue_item(bet, request_id):
             'title': f'Structural bet · {bet["title"]} [{identity[:8]}]', 'evidence': body}
 
 
-def comment_with_marker(github, marker):
+def comment_with_marker(github, marker, issue=EPIC):
     for page in range(1, 101):
-        batch = github.request('GET', f'/issues/{EPIC}/comments?per_page=100&page={page}')
+        batch = github.request('GET', f'/issues/{issue}/comments?per_page=100&page={page}')
         for comment in batch:
             if marker in (comment.get('body') or ''):
                 return comment
@@ -71,7 +71,7 @@ def comment_with_marker(github, marker):
     raise ValueError('Search exceeded the epic comment page limit')
 
 
-def post_memo(github, root, request_id, body, *, marker_namespace='mushroom-convergence'):
+def post_memo(github, root, request_id, body, *, marker_namespace='mushroom-convergence', issue=EPIC):
     marker = f'<!-- {marker_namespace}:{request_id} -->'
     checkpoint = root / 'memo-publication.json'
     if checkpoint.is_file():
@@ -79,18 +79,18 @@ def post_memo(github, root, request_id, body, *, marker_namespace='mushroom-conv
         if receipt.get('id'):
             comment = github.request('GET', f'/issues/comments/{receipt["id"]}')
             if (marker not in (comment.get('body') or '') or comment['html_url'] != receipt['url']
-                    or not comment['issue_url'].endswith(f'/issues/{EPIC}')):
+                    or not comment['issue_url'].endswith(f'/issues/{issue}')):
                 raise ValueError('The saved memo receipt points to a different review')
             return receipt
     else:
         receipt = {}
-    existing = comment_with_marker(github, marker)
+    existing = comment_with_marker(github, marker, issue)
     if existing is None:
         if receipt.get('sending'):
             raise ValueError('GitHub has not confirmed the earlier convergence memo attempt')
         write_json(checkpoint, {'sending': True})
         try:
-            existing = github.request('POST', f'/issues/{EPIC}/comments', {'body': marker + '\n\n' + body})
+            existing = github.request('POST', f'/issues/{issue}/comments', {'body': marker + '\n\n' + body})
         except HTTPError as error:
             if 400 <= error.code < 500 and error.code != 408:
                 checkpoint.unlink()

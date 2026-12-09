@@ -1,11 +1,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import bet_queue
-from bet_factory import assign
-from bet_selection import confirmed_pass
-from fixtures import write_json
+from bet_factory import assign, claims
+from bet_selection import confirmed_pass, private_roster
+from fixtures import sha256, write_json
+from gate_transfer import publish_transfer
 from kb import KNOWLEDGE_DATABASE, record_gate_result, writer
 
 
@@ -36,6 +38,21 @@ class BetFactoryTests(unittest.TestCase):
                 bet_queue.begin_gate(db, 2, CANDIDATE, BASE, 'windows')
             self.assertEqual(rows, assign(db, {'mac': BASE, 'linux': BASE}, {'mac': 8, 'linux': 11}))
 
+    def test_structural_bets_get_the_next_open_lane(self):
+        with writer(self.database) as db:
+            self.register(db, 1)
+            self.register(db, 2)
+            self.register(db, 3)
+            db.execute("UPDATE candidate_bet SET state='passed', lane='mac' WHERE issue=1")
+            db.execute("UPDATE candidate_bet SET novelty='tweak' WHERE issue=2")
+            rows = assign(db, {'mac': BASE}, {'mac': 8}, held_out_ready=set())
+            self.assertEqual([(row['issue'], row['state']) for row in rows],
+                             [(1, 'passed'), (2, 'queued'), (3, 'building')])
+
+    def test_dojo_offer_uses_one_paired_improvement_claim(self):
+        row = {'offer_scope': '["reach-portal-room"]', 'offer_claim': 'reach-portal-room'}
+        self.assertEqual(claims(row), ['--claim', 'metric:dumb-share:reach-portal-room'])
+
     def test_current_pass_must_match_the_generation_and_exact_host(self):
         with writer(self.database) as db:
             self.register(db, 1)
@@ -44,6 +61,15 @@ class BetFactoryTests(unittest.TestCase):
         receipt = {'version': 1, 'candidate': CANDIDATE, 'base': BASE, 'host': 'mac', 'verdict': 'PASS',
                    'at': '2026-12-05T04:00:00+00:00', 'reason': 'Declared improvement measured',
                    'measured_scope': ['S0-adopt']}
+        write_json(path, receipt)
+        with self.assertRaisesRegex(ValueError, 'currently installed private roster'):
+            confirmed_pass(self.home, {'candidate': CANDIDATE, 'lane': 'mac'})
+        roster = private_roster(self.home, 'mac')
+        write_json(roster, {'version': 1})
+        roster.parent.chmod(0o700)
+        roster.chmod(0o600)
+        receipt.update(held_out={'verdict': 'PASS', 'segments': ['S0-adopt']},
+                       held_out_roster={'sha256': sha256(roster)}, overfit_suspect=[], scope=['S0-adopt'])
         record_gate_result(self.home, path, receipt)
         with writer(self.database) as db:
             row, = bet_queue.inventory(db)
@@ -52,8 +78,33 @@ class BetFactoryTests(unittest.TestCase):
         write_json(path, {**receipt, 'reason': 'different result'})
         with self.assertRaisesRegex(ValueError, 'same measured PASS'):
             confirmed_pass(self.home, row)
-        with self.assertRaisesRegex(RuntimeError, 'did not grant PASS'):
+        with self.assertRaisesRegex(ValueError, 'currently installed private roster'):
             confirmed_pass(self.home, {**row, 'lane': 'linux'})
+
+    def test_different_profile_cannot_select_or_publish_a_transfer(self):
+        path = self.home / 'bench/gates' / f'{CANDIDATE}.json'
+        with writer(self.database) as db:
+            self.register(db, 1)
+            bet_queue.begin_gate(db, 1, CANDIDATE, BASE, 'mac')
+            db.execute("INSERT INTO candidate_transfer VALUES (1, 301, '/verified.jar', 'profile')")
+        ordinary = {'version': 1, 'candidate': CANDIDATE, 'base': BASE, 'host': 'mac', 'verdict': 'PASS',
+                    'at': '2026-12-05T04:00:00+00:00', 'reason': 'Declared improvement measured',
+                    'measured_scope': ['S0-adopt']}
+        record_gate_result(self.home, path, ordinary)
+        with writer(self.database) as db:
+            self.assertEqual(bet_queue.inventory(db)[0]['state'], 'gating')
+        exact = {**ordinary, 'baritone_sha256': {'candidate': 'profile'}, 'held_out_attempts': ['private-fixture']}
+        record_gate_result(self.home, path, exact)
+        write_json(path, {'version': 2, 'hosts': {'mac': exact}})
+        with writer(self.database) as db:
+            row, = bet_queue.inventory(db)
+        with patch('gate_transfer.github_client'), patch('gate_transfer.gate_table', return_value='Visible summary'), \
+                patch('gate_transfer.post_memo') as publish:
+            publish_transfer(self.home, row)
+        self.assertEqual(publish.call_args.kwargs['issue'], 301)
+        self.assertIn(CANDIDATE, publish.call_args.args[3])
+        self.assertIn('private comparison still required', publish.call_args.args[3])
+        self.assertNotIn('private-fixture', publish.call_args.args[3])
 
     def test_recombined_proposals_reference_existing_retired_lineage(self):
         with writer(self.database) as db:

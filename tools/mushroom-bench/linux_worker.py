@@ -5,14 +5,18 @@ from contextlib import suppress
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
 
 from fixtures import read_json, write_json
+from gate import BARITONE_OVERLAY
+from java_information import hud_debug_value
 from linux_job import fixture_key
-from results import read_log, violation_counts, wall_timeout_seconds
-from worker import LinuxBenchmark
+from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
+from worker import LinuxBenchmark, clean_source_build
+from linux_release import record as record_collected, release_due  # noqa: E402
 
 
 def publish_owner_view(worker, job_id, root, view, last_request):
@@ -37,7 +41,8 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 def fetch_report(worker, job_id, root):
     with tempfile.TemporaryFile() as payload:
-        worker.command('tar', '-cf', '-', '--exclude=fixture-world', '--exclude=work', '--exclude=session.lock',
+        worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
+                       '--exclude=session.lock',
                        '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
         payload.seek(0)
         with tarfile.open(fileobj=payload) as archive:
@@ -73,12 +78,20 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         'revision': revision, 'runtime_sha256': runtime['runtime_sha256'], 'bridge_sha256': bridge_digest,
         'slot': slot, 'display': settings['display'], 'heap_mib': settings.get('heap_mib', 1792),
         'fps_cap': settings.get('fps_cap', 60), 'stage': segment['stage'], 'seed': seed, 'fixture': fixture_id,
+        'segment': segment['id'],
         'max_ticks': segment['max_ticks'], 'pass': segment['pass'], 'tick_rate': tick_rate,
-        'environment': segment.get('environment', {}), 'origin': segment['start']['origin'],
+        'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment), **segment.get('environment', {})},
+        'origin': segment['start']['origin'],
         'fixture_sha256': manifest.get('sha256_of_tar'), 'restore_sha256': manifest.get('restore_sha256'),
     }
-    if watch:
+    public = request['environment'].get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1'
+    if runtime.get('baritone_sha256'):
+        request.update(baritone_sha256=runtime['baritone_sha256'], walk_driver='baritone')
+    if watch and public:
         request['owner_live_view'] = True
+    if public and (request['environment'].get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1'
+                   or request['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'):
+        request['owner_thought_view'] = True
     job_id = 'linux-' + hashlib.sha256(str(root).encode()).hexdigest()[:24]
     unit = f'mushroom-qa-{job_id}.service'
     root.mkdir(parents=True, exist_ok=False)
@@ -97,7 +110,7 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
 def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     unit = f'mushroom-qa-{job_id}.service'
     deadline = time.monotonic() + wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=185)
-    view_root = live_root / job_id if request.get('owner_live_view') is True else None
+    view_root = live_root / job_id if request.get('owner_live_view') is True or request.get('owner_thought_view') is True else None
     last_request = None
     try:
         state = worker.worker('inspect', job_id)
@@ -110,24 +123,47 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     finally:
         if view_root is not None:
             shutil.rmtree(view_root, ignore_errors=True)
-    if state['state'] != 'scored':
-        worker.command('sudo', '-n', 'systemctl', 'stop', unit, timeout=60)
-        state = worker.worker('inspect', job_id)
+    if state['state'] == 'running':
+        try:
+            worker.command('sudo', '-n', 'systemctl', 'stop', unit, timeout=60)
+        except subprocess.CalledProcessError as error:
+            # --collect can remove the unit between the inspection and stop.
+            if error.returncode != 5:
+                raise
+            state = worker.worker('inspect', job_id)
+            if state['state'] not in ('scored', 'interrupted', 'staged'):
+                raise
+        else:
+            state = worker.worker('inspect', job_id)
     fetch_report(worker, job_id, root)
     if state['state'] != 'scored':
         return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
                 'category': 'Linux benchmark produced no scored native receipt', 'report': str(root)}
     result = read_json(root / 'scored.json')
+    record_collected(live_root.parent, job_id, root)
+    try:  # free Linux copies the Mac already holds; never let this fail the trial
+        release_due(worker, live_root.parent)
+    except Exception as error:  # noqa: BLE001
+        print(f'Linux report release skipped: {error}', file=sys.stderr)
     if result != state['receipt'] or any(result.get(key) != value for key, value in request.items()):
         raise ValueError('Linux benchmark returned a receipt for different native inputs')
     local = (root / result['report']).resolve()
     if not local.is_relative_to(root.resolve()) or not local.is_dir():
         raise ValueError('Linux benchmark receipt names an invalid native report')
     if (result['outcome'] != 'fail-harness'
-            and read_log(local, 'source-build.txt').strip() != f"Revision {request['revision']}"):
+            and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
-    return {**result, 'report': str(local), 'mushroom_violations': violation_counts(local),
-            'player_violations': violation_counts(local, subject='player')}
+    collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
+                 'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
+    if request.get('baritone_sha256'):
+        settings = local / 'baritone-settings.json'
+        observed = read_json(settings) if settings.is_file() else {}
+        collected['baritone_settings'] = observed or None
+        if (result['outcome'] != 'fail-harness'
+                and (not isinstance(observed, dict)
+                     or any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()))):
+            collected.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
+    return record_creative_kit(collected, local, request['stage'], request.get('environment', {}))
 
 
 def recover_linux_trial(pool, root, stop):

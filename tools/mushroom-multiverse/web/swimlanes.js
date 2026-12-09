@@ -204,8 +204,13 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
       supervision.state==="blocked" ? "Test blocked" :
       supervision.state==="held" ? "Test paused" : ""
     );
-    const caption=switchState || pieces.join(" · ") || reportedCaption || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
-    const title=el("span",{class:"swim-label-title"},lane.platform);
+    const linuxCapacity=supervision?.label && supervision.target != null && supervision.active != null
+      ? [supervision.active+"/"+supervision.target+" active",
+         supervision.starting ? supervision.starting+" starting" : "",
+         supervision.available_gib != null ? supervision.available_gib+" GiB available" : ""].filter(Boolean).join(" · ") : "";
+    const offline=supervision?.state==="offline" ? "Offline" : "";
+    const caption=switchState || offline || linuxCapacity || pieces.join(" · ") || reportedCaption || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
+    const title=el("span",{class:"swim-label-title"},supervision?.label || lane.platform);
     const summary=el("small",live && lane.observed?{title:"Last checked "+format(time,lane.observed)}:{},caption);
     const reason=supervision?.reason && !["playing","at_capacity","running"].includes(supervision.state)
       ? [el("small",{class:"swim-supervision",title:supervision.reason},supervision.reason)] : [];

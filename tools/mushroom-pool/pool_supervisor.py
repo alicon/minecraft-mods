@@ -101,7 +101,16 @@ def benchmark_host_receipts(path, revision):
     return hosts
 
 
-def require_benchmark_pass(qa_home, revision, *, host, base=None):
+ROSTER_NAME = re.compile(r"roster(?:-[a-f0-9]{16})?\.json\Z")
+
+
+def prepared_roster_version(ladder_root):
+    return max((int(file.parent.name[1:]) for file in ladder_root.glob("v*/roster*.json")
+                if ROSTER_NAME.fullmatch(file.name) and re.fullmatch(r"v[1-9][0-9]*", file.parent.name)),
+               default=0)
+
+
+def require_benchmark_pass(qa_home, revision, *, host, base=None, frozen_roster=False):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
     path = qa_home / "bench" / "gates" / f"{revision}.json"
@@ -117,17 +126,42 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
     roster = qa_home / "bench" / "held-out" / host / "roster.json"
-    if base is not None and (roster.parent.exists() or roster.parent.is_symlink()):
-        paths = receipt.get("changed_paths", [])
-        exempt = receipt.get("scope") == [] and (
-            (receipt.get("reason") == "no measurable effect"
-             and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
-            or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+    paths = receipt.get("changed_paths", [])
+    exempt = receipt.get("scope") == [] and (
+        (receipt.get("reason") == "no measurable effect"
+         and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
+        or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+    ladder_root = qa_home / "bench" / "ladders" / host
+    installed = prepared_roster_version(ladder_root)
+    prepared = receipt.get("prepared_ladder")
+    if prepared is not None and not isinstance(prepared, dict):
+        raise RuntimeError("The prepared gate has an invalid roster identity.")
+    if (base is not None and installed >= 2 and not exempt and not frozen_roster
+            and (prepared or {}).get("version") != installed):
+        raise RuntimeError("A new promotion requires the current prepared rung gate.")
+    if prepared is not None:
+        version = prepared.get("version")
+        if type(version) is not int or version < 3:
+            raise RuntimeError("The prepared gate has an invalid roster version.")
+        manifest = prepared.get("manifest", "roster.json")
+        if not isinstance(manifest, str) or not ROSTER_NAME.fullmatch(manifest):
+            raise RuntimeError("The prepared gate has an invalid roster name.")
+        public = ladder_root / f"v{version}" / manifest
+        body = public.read_bytes() if public.is_file() else b""
+        scope = set(receipt.get("scope") or ())
+        if (not body or hashlib.sha256(body).hexdigest() != prepared.get("sha256")
+                or not receipt.get("full_suite") or not scope
+                or scope != set(receipt.get("measured_scope") or ())
+                or scope != set(json.loads(body).get("rungs") or ())):
+            raise RuntimeError("The prepared gate needs the complete current public comparison.")
+        roster = roster.parent / f"prepared-v{version}" / manifest
+    if prepared or (base is not None and (roster.parent.exists() or roster.parent.is_symlink())):
         if not exempt:
             cohort = receipt.get("held_out", {})
             identity = receipt.get("held_out_roster", {})
             scope = receipt.get("scope") or []
-            if (roster.parent.is_symlink() or not roster.is_file() or roster.is_symlink()
+            if (roster.parent.is_symlink() or roster.parent.parent.is_symlink()
+                    or not roster.is_file() or roster.is_symlink()
                     or roster.parent.stat().st_mode & 0o077 or roster.stat().st_mode & 0o077
                     or not scope or cohort.get("verdict") != "PASS"
                     or set(cohort.get("segments", ())) != set(scope) or receipt.get("overfit_suspect") != []
@@ -498,8 +532,10 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
-    # Each benchmark worker has its own source directory per slot.
-    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+    # A slot can keep separate standard and assisted source trees under its worker directory.
+    bench_active = sum(root.name.startswith("mushroom-bench-") or
+                       (root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-"))
+                       for root in live_java_roots)
 
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
@@ -1414,7 +1450,10 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
         and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
         and (exploration_only or fleet_broker_path().is_file())
     )
+    mac_profile = mac
     mac = {"revision": mac_pin} if mac_enabled else {}
+    if mac_enabled and mac_profile.get("walking_profile"):
+        mac["walking_profile"] = mac_profile["walking_profile"]
     windows = {"revision": revision, "sha256": digest} if windows_enabled else {}
     if exploration_only:
         for pin in (mac, windows):
@@ -1426,6 +1465,8 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, explora
 def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
     policy = rollout.get("policy", "fleet-hybrid") if rollout else "rules"
     if host == "mac":
+        if rollout and rollout.get("walking_profile"):
+            options["walking_profile"] = rollout["walking_profile"]
         return spawn_mac_client(rollout["revision"] if rollout else revision, policy, port, seed, **options)
     if rollout:
         return spawn_windows_client(rollout["revision"], policy, port, seed,
@@ -1880,7 +1921,7 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=(), comparison_archive=None, side_trip=None):
+                     *, shared_zones=(), comparison_archive=None, side_trip=None, walking_profile=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     if side_trip:
@@ -1894,6 +1935,19 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
     jar_path = jar_candidates[0].resolve()
+    baritone = None
+    if walking_profile:
+        digest = walking_profile.get("baritone_sha256", "")
+        bridge = walking_profile.get("bridge_sha256", "")
+        if (walking_profile.get("driver") != "baritone" or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not re.fullmatch(r"[a-f0-9]{64}", bridge)):
+            raise ValueError("The Mac Java walking profile has invalid exact artifact digests")
+        baritone = MAC_RUNTIME / f"baritone-{digest}.jar"
+        if not baritone.is_file() or hashlib.sha256(baritone.read_bytes()).hexdigest() != digest:
+            raise ValueError("The Mac Java walking profile needs its promoted Baritone artifact")
+        jar_path = next((path.resolve() for path in jar_candidates if hashlib.sha256(path.read_bytes()).hexdigest() == bridge), None)
+        if jar_path is None:
+            raise ValueError("The Mac Java walking profile needs its promoted mc-agent bridge")
 
     if not (work / "gradlew").is_file():
         pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
@@ -1946,6 +2000,16 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
     if background_jar.is_file():
         env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
                                     f'-javaagent:"{background_jar}"')
+
+    if baritone:
+        with socket.socket() as bridge_socket:
+            bridge_socket.bind(("127.0.0.1", 0))
+            baritone_port = bridge_socket.getsockname()[1]
+        if baritone_port == port:
+            raise RuntimeError("The Mac Java walking bridge needs a second loopback port")
+        env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(baritone),
+                   MUSHROOM_EXPEDITION_BARITONE_PORT=str(baritone_port),
+                   MUSHROOM_EXPEDITION_WALK_DRIVER="baritone")
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()

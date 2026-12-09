@@ -33,10 +33,7 @@ final class ExpeditionEndReturnClientScenario {
 		try (var world = recovery.openCopy(builder)) {
 			save = world.getWorldSave();
 			world.getClientWorld().waitForChunksRender();
-			context.waitFor(client -> client.screen == null && client.level.dimension().equals(Level.END)
-					&& client.player.getUUID().equals(ownerId)
-					&& !client.level.getEntities(client.player, client.player.getBoundingBox().inflate(128),
-							entity -> entity instanceof EnderDragon).isEmpty(), 300);
+			awaitArchivedOwner(context, ownerId);
 			var server = world.getServer();
 			MushroomInvariantMonitor.install(server, ownerId, () -> dogId, status.getParent());
 			var start = server.computeOnServer(minecraft -> {
@@ -72,6 +69,7 @@ final class ExpeditionEndReturnClientScenario {
 			ExpeditionTickRate.apply(server, status);
 			Path handoffState = status.resolveSibling("live-handoff-safety");
 			if (live) Files.writeString(handoffState, "running");
+			boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 			Files.writeString(status, "ready");
 
 			boolean victory = false;
@@ -98,6 +96,7 @@ final class ExpeditionEndReturnClientScenario {
 						context.takeScreenshot("expedition-survival-end-return-home");
 						break;
 					}
+					if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 					context.waitTicks(5);
 				}
 				if (!victory || !"finished".equals(Files.readString(status))) {
@@ -115,6 +114,20 @@ final class ExpeditionEndReturnClientScenario {
 		}
 		Files.writeString(status.resolveSibling("end-return-verified"), dogId.toString());
 		System.out.printf("Expedition archived End victory, return and reload passed: dog=%s owner=%s%n", dogId, ownerId);
+	}
+
+	private static void awaitArchivedOwner(ClientGameTestContext context, UUID ownerId) {
+		try {
+			context.waitFor(client -> client.screen == null && client.level != null
+					&& client.level.dimension().equals(Level.END) && client.player != null
+					&& client.player.getUUID().equals(ownerId), 300);
+		} catch (AssertionError failure) {
+			var observed = context.computeOnClient(client -> "dimension="
+					+ (client.level == null ? "unloaded" : client.level.dimension().identifier())
+					+ ", original owner=" + (client.player != null && client.player.getUUID().equals(ownerId))
+					+ ", screen=" + (client.screen == null ? "none" : client.screen.getClass().getSimpleName()));
+			throw new AssertionError("The archived owner could not take control in the End: " + observed, failure);
+		}
 	}
 
 	private static void verifyVictory(TestServerContext server, UUID ownerId, UUID dogId, Start start) {

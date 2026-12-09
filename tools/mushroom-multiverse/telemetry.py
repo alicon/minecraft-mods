@@ -18,6 +18,7 @@ import urllib.request
 
 from audit import QA_HOME, ROOT, connect, identity, initialize, put
 from ingest import GITHUB, STAMP, add_image, clean, read, read_json, tail
+from live_views import windows_on_demand
 from quests import benchmark_quest, campaign_quest, describe, local_quest, store_quest, worker_quest
 from timeline_data import SAMPLE_TTL, epoch
 
@@ -317,7 +318,10 @@ def mac_benchmark_reports(roots, sampled):
     reports, quests, unresolved = {}, {}, set()
     bench = (QA_HOME / "bench").resolve()
     for root in roots:
-        if not root.name.startswith("mushroom-bench-") or (root / ".mushroom-private-benchmark").is_file():
+        benchmark = root.name.startswith("mushroom-bench-") or (
+            root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-")
+        )
+        if not benchmark or (root / ".mushroom-private-benchmark").is_file():
             continue
         launch = read_json(root / "benchmark-view.json")
         if not isinstance(launch, dict) or not isinstance(launch.get("report_root"), str):
@@ -478,8 +482,7 @@ def linux_clients(sampled):
 
 def windows_clients(sampled):
     pool = read_json(QA_HOME / "dads-beast/pool-state.json")
-    if (isinstance(pool, dict) and 0 <= sampled - epoch(pool.get("at_utc")) <= SAMPLE_TTL
-            and (pool.get("windows") or {}).get("reason") == "booted on demand"):
+    if windows_on_demand(QA_HOME, pool if isinstance(pool, dict) else {}):
         return {}, True
     reporter = (QA_HOME/"dads-beast/worker-report.ps1").read_text(encoding="utf-8")
     quests = Path(__file__).with_name("windows_quests.ps1").read_text(encoding="utf-8")

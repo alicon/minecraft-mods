@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
@@ -17,9 +18,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.Vec3;
@@ -55,7 +58,19 @@ final class MushroomInvariantMonitor {
 			var monitor = ACTIVE.get(to.getServer());
 			if (monitor != null && owner.getUUID().equals(monitor.ownerId)) monitor.crossedPortal(owner, from);
 		});
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+			var monitor = activeFor(entity);
+			if (monitor != null && amount > 0 && monitor.combatDamage(entity, source) != null) {
+				monitor.priorCombatHit.put(entity, new PriorCombatHit(source, entity.getHealth()));
+			}
+			return true;
+		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			var active = activeFor(entity);
+			if (active != null) {
+				// AFTER_DAMAGE is not emitted for a fatal hit. The remaining health is its effective damage.
+				active.recordCombatHealthLoss(entity, source, true);
+			}
 			if (entity instanceof MushroomYorkieEntity dog && dog.level() instanceof ServerLevel level) {
 				var monitor = ACTIVE.get(level.getServer());
 				if (monitor != null && dog.getUUID().equals(monitor.knownOriginal())) {
@@ -64,6 +79,8 @@ final class MushroomInvariantMonitor {
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
+			var active = activeFor(entity);
+			if (active != null) active.recordCombatHealthLoss(entity, source, !blocked && damage > 0);
 			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity) {
 				observeOwnerCombat(owner.level().getServer(), owner);
 			}
@@ -77,6 +94,10 @@ final class MushroomInvariantMonitor {
 		});
 	}
 
+	private enum CombatDamage { DEALT, FROM_MOBS }
+	private record PriorCombatHit(DamageSource source, float healthBefore) {}
+
+	private final Map<LivingEntity, PriorCombatHit> priorCombatHit = new WeakHashMap<>();
 	private final UUID ownerId;
 	private final Supplier<UUID> expeditionDog;
 	private final MushroomViolationReport evidence;
@@ -103,6 +124,7 @@ final class MushroomInvariantMonitor {
 		this.ownerId = ownerId;
 		this.expeditionDog = expeditionDog;
 		this.evidence = new MushroomViolationReport(report);
+		this.evidence.recordCombatDamage(0, 0);
 		this.playerVitals = new PlayerVitalMonitor(report);
 	}
 
@@ -131,6 +153,26 @@ final class MushroomInvariantMonitor {
 		return server.getPlayerList().getPlayer(ownerId);
 	}
 
+	private static MushroomInvariantMonitor activeFor(LivingEntity entity) {
+		return entity.level() instanceof ServerLevel level ? ACTIVE.get(level.getServer()) : null;
+	}
+
+	private CombatDamage combatDamage(LivingEntity victim, DamageSource source) {
+		var attacker = source.getEntity();
+		if (victim.getUUID().equals(ownerId)) return attacker instanceof Mob ? CombatDamage.FROM_MOBS : null;
+		return attacker instanceof ServerPlayer owner && owner.getUUID().equals(ownerId) ? CombatDamage.DEALT : null;
+	}
+
+	private void recordCombatHealthLoss(LivingEntity victim, DamageSource source, boolean applied) {
+		var pending = priorCombatHit.remove(victim);
+		if (!applied || pending == null || pending.source() != source) return;
+		float damage = pending.healthBefore() - victim.getHealth();
+		if (damage <= 0) return;
+		var direction = combatDamage(victim, source);
+		if (direction == CombatDamage.DEALT) evidence.recordCombatDamage(damage, 0);
+		if (direction == CombatDamage.FROM_MOBS) evidence.recordCombatDamage(0, damage);
+	}
+
 	private static void observeOwnerCombat(MinecraftServer server, ServerPlayer owner) {
 		var monitor = ACTIVE.get(server);
 		if (monitor != null && owner.getUUID().equals(monitor.ownerId)) monitor.playerVitals.observeCombat(owner);
@@ -142,6 +184,7 @@ final class MushroomInvariantMonitor {
 		nextSample = tick + SAMPLE_TICKS;
 		var owner = owner(server);
 		if (owner == null || !owner.isAlive()) {
+			evidence.companionView("unavailable", null, null);
 			playerVitals.clear();
 			evidence.finishSample();
 			return;
@@ -155,6 +198,7 @@ final class MushroomInvariantMonitor {
 				if (dogs.size() == 1) originalId = dogs.getFirst().getUUID();
 			}
 			if (originalId == null) {
+				evidence.companionView("pending", owner, null);
 				evidence.finishSample();
 				return;
 			}
@@ -170,6 +214,11 @@ final class MushroomInvariantMonitor {
 		if (matches > 1 || dog != null && (!ownerId.equals(dog.companionOwnerId()) || !dog.isOwnedBy(owner))) {
 			report(server, "M2-identity", "Original UUID is duplicated or has the wrong owner", dog, owner,
 					Map.of("matches", matches, "expected_matches", 1, "expected_owner", ownerId.toString()));
+		}
+		if (dog != null && matches == 1 && dog.isOwnedBy(owner)) {
+			evidence.companionView("present", owner, dog);
+		} else {
+			evidence.companionView(deathRecorded ? "dead" : "unavailable", owner, null);
 		}
 		if (dog == null) {
 			if (absentSince < 0) absentSince = tick;

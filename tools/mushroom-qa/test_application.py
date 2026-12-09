@@ -107,6 +107,23 @@ class ApplicationTest(unittest.TestCase):
         app.tick(3702)
         self.assertEqual(dispatched.count(expected), 2)
 
+    def test_measure_runs_on_healthy_application_cadence_and_respects_pause(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        (meta / 'measure.py').touch()
+        self.app.tick(100)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(102)
+        self.assertEqual(self.started.count('measure'), 1)
+        self.app.children['measure'].code = 0
+        self.app.tick(104)
+        set_enabled(self.home, False)
+        self.app.tick(402)
+        self.assertEqual(self.started.count('measure'), 1)
+        set_enabled(self.home, True)
+        self.app.tick(404)
+        self.assertEqual(self.started.count('measure'), 2)
+
     def test_launchd_keeps_one_application_running_after_sign_in(self):
         settings = plistlib.loads(application_plist(self.home / 'meta-supervisor'))
         self.assertTrue(settings['RunAtLoad'])

@@ -2613,6 +2613,30 @@ test('a fire interruption stops further mining and walks away from the lava', as
   assert.deepEqual(positions, [[7, 1, 0]]);
 });
 
+test('a preferred mining target goes first without losing the normal attempts', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const aimed = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: aimed.at(-1), block: 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [cell(1, 64, 0, 'iron_ore'), cell(2, 64, 0, 'iron_ore'),
+        cell(3, 64, 0, 'iron_ore'), cell(0, 63, 0, 'iron_ore')] };
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'look': aimed.push(args.at); return {};
+      case 'break_block': return { broken: false };
+      default: assert.fail(name);
+    }
+  };
+  const mine = chooseMiningTarget => mineVisible(action, [50, 64, 0], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron']), new Set(), { chooseMiningTarget });
+  await mine();
+  assert.deepEqual(aimed.splice(0), [[1, 64, 0], [2, 64, 0], [3, 64, 0]]);
+  await mine((_player, targets) => targets[1]);
+  assert.deepEqual(aimed, [[2, 64, 0], [1, 64, 0], [3, 64, 0]]);
+});
+
 test('breaking an ore without picking up its drop does not count as mining progress', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
@@ -2695,6 +2719,35 @@ test('quarry pickup still counts cobblestone that enters inventory before the wa
   };
   assert.equal(await mineVisible(action, [-14, 80, 206], new Set(),
     new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
+});
+
+test('quarry pickup waits for inventory after reaching a freshly mined drop', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [1, 64, 0];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 347, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [1.5, 64, 0.5] };
+  let arrived = false;
+  let pickupChecks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: { pos: stone, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: arrived && ++pickupChecks >= 2 ? [pick, drop.item] : [pick] };
+      case 'look': return {};
+      case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        assert.equal(arrived, false);
+        arrived = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [50, 64, 0], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
+  assert.equal(pickupChecks, 2);
 });
 
 test('the starter quarry removes the observed soil cap over nearby stone', async () => {
@@ -4694,7 +4747,7 @@ test('regrouping routes to feeding range when a nearby lower dog tile is isolate
   const floor = [
     cell(0, 69, 0), cell(0, 69, 1), cell(0, 63, 3),
     ...Array.from({ length: 12 }, (_, x) => cell(x + 1, 69, 0)),
-    ...Array.from({ length: 7 }, (_, z) => cell(12, 68 - Math.min(5, z), z + 1)),
+    ...Array.from({ length: 7 }, (_, z) => cell(12, 67 - Math.min(4, z), z + 1)),
     ...Array.from({ length: 12 }, (_, x) => cell(x, 63, 7)),
   ];
   let owner = [0, 70, 0];
@@ -5422,6 +5475,36 @@ test('regrouping steps down through a tree to solid ground near Mushroom', async
   };
   assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
   assert.deepEqual(walked, [[2, 68, 0]]);
+});
+
+test('the tether descends past the rim before releasing Mushroom on a walkable route', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [3.5, 76, 0.5] };
+  const cells = [cell(0, 78, 0), cell(1, 76, 0), cell(2, 74, 0), cell(3, 75, 0)];
+  let position = [0.5, 79, 0.5];
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 1_000, dimension: 'minecraft:overworld',
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+      case 'get_blocks':
+        return { cells, stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+        return { slots: [] };
+      case 'go_to':
+        walked.push(args.pos);
+        position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true, position };
+      default:
+        assert.fail(name);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
+  assert.equal(reunited.uuid, dog.uuid);
+  assert.deepEqual(walked, [[1, 77, 0], [2, 75, 0]]);
 });
 
 test('foraging can open one supported fence passage and leaves an unsafe bank intact', async () => {
@@ -8876,4 +8959,26 @@ test('a clear surveyed Overworld route walks the diagonal without braking at a g
   assert.deepEqual(route(floor), destination);
   assert.notDeepEqual(route([...floor, cell(2, 64, 3, 'stone')]), destination);
   assert.notDeepEqual(route([...floor, cell(2, 63, 3, 'lava')]), destination);
+});
+
+test('Mushroom on a mineshaft fence post right beside the owner counts as regrouped', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  // He stands on a fence top (y 0.5) 1.3 blocks away; the fence is not walkable footing for the route check.
+  const dog = { uuid: 'original', health: 12, pos: [-1931.5, 0.5, -811.7] };
+  const position = [-1932.5, 1, -810.9];
+  const action = async name => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 1_000, dimension: 'minecraft:overworld',
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+      case 'get_blocks':
+        return { cells: [{ x: -1932, y: -1, z: -812, b: 'minecraft:oak_fence' }], stats: { unloadedChunks: 0 } };
+      default:
+        assert.fail(name);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
+  assert.equal(reunited.uuid, dog.uuid);
 });

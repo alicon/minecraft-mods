@@ -14,9 +14,10 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from fixtures import now, prepare_restore, read_json, sha256, tar_digest, write_json
+from fixtures import now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
-from linux_storage import discard_job_workspace, discard_passed_world, linux_disk_has_room, storage_lock
+from linux_storage import (discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
+                           release_verified, storage_lock, sweep)
 from results import classify, record_native_proof, wall_timeout_seconds
 
 
@@ -52,6 +53,7 @@ def stage_workspace(bench, job, revision):
     target.mkdir(parents=True)
     eula = source / RUN_DIRECTORY / 'eula.txt'
     (target / eula.name).write_bytes(eula.read_bytes())
+    set_qa_brightness(target)
     return work, client
 
 
@@ -89,7 +91,7 @@ def run_job(bench, job_id):
     if display not in ('nvidia', 'xvfb') or (display == 'nvidia' and not os.environ.get('DISPLAY')):
         raise ValueError('The requested Linux display is unavailable')
     with storage_lock(bench):
-        if not linux_disk_has_room(bench):
+        if not linux_disk_has_room(bench) and not reclaim(bench):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
         work, client = stage_workspace(bench, job, revision)
     reports = job / 'reports'
@@ -101,13 +103,21 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_REVISION': revision, 'MUSHROOM_EXPEDITION_REPORT_ROOT': str(reports),
         'MUSHROOM_EXPEDITION_NODE': manifest['node'], 'MUSHROOM_EXPEDITION_POLICY': 'rules',
         'MUSHROOM_EXPEDITION_STAGE': request['stage'], 'MUSHROOM_EXPEDITION_SEED': str(request['seed']),
+        'MUSHROOM_EXPEDITION_SEGMENT': request.get('segment', request['stage']),
         'MUSHROOM_EXPEDITION_TICK_RATE': str(request['tick_rate']), 'MUSHROOM_EXPEDITION_SPAWN_RADIUS': '0',
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
-        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
+    if request.get('owner_live_view') is not True or env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        env['MUSHROOM_EXPEDITION_WATCHER'] = '0'
+    if request['stage'] == 'dojo':
+        options = request.get('environment', {})
+        for name in ('MUSHROOM_DOJO_DRILL', 'MUSHROOM_DOJO_LEVEL', 'MUSHROOM_DOJO_TRIES', 'MUSHROOM_DOJO_SEED'):
+            if name in options:
+                env[name] = options[name]
     if request.get('fixture_sha256'):
         key = fixture_key(request['fixture_sha256'], request['restore_sha256'])
         fixture = bench / 'fixtures' / key
@@ -120,13 +130,34 @@ def run_job(bench, job_id):
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         env['MUSHROOM_EXPEDITION_BRIDGE_PORT'] = str(probe.getsockname()[1])
+        if baritone := manifest.get('baritone'):
+            if sha256(Path(baritone)) != manifest.get('baritone_sha256'):
+                raise ValueError('Linux Baritone artifact differs from the pinned runtime')
+            with socket.socket() as path_probe:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = str(path_probe.getsockname()[1])
+            env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=baritone,
+                       MUSHROOM_EXPEDITION_BARITONE_PORT=path_port,
+                       MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
+                       MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     command = ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', manifest['bridge']]
     if display == 'xvfb':
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]
     started = now()
     timeout = wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=120)
+    projector = work / 'tools/playtest-harness/src/expedition-debug-view.mjs'
+    launcher = work / 'scripts/run-mushroom-java-survival.sh'
     with (job / 'launcher.log').open('x') as log:
-        returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        viewer = None
+        try:
+            if projector.is_file() and projector.name not in launcher.read_text():
+                viewer = subprocess.Popen([manifest['node'], str(projector), '--benchmark-root', str(reports),
+                                           str(timeout)], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        finally:
+            if viewer is not None and viewer.poll() is None:
+                viewer.terminate()
+                viewer.wait(timeout=5)
     native = sorted(reports.glob('expedition-survival.*'))
     if len(native) > 1:
         raise ValueError('Linux benchmark returned multiple native reports')
@@ -151,7 +182,12 @@ def watched_report(job, report):
             or not LIVE_JOB.fullmatch(job.name) or not NATIVE_REPORT.fullmatch(report.name)):
         return None
     request = job / 'request.json'
-    if request.is_symlink() or not request.is_file() or read_json(request).get('owner_live_view') is not True:
+    if request.is_symlink() or not request.is_file():
+        return None
+    options = read_json(request)
+    if options.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        return None
+    if options.get('owner_live_view') is not True and options.get('owner_thought_view') is not True:
         return None
     return report
 
@@ -163,7 +199,7 @@ def owner_view(report):
         try:
             with projection.open('rb') as stream:
                 value = json.loads(stream.read(2049))
-            if isinstance(value, list) and len(value) <= 4 and all(
+            if isinstance(value, list) and len(value) <= 5 and all(
                     isinstance(line, str) and len(line) <= 220 for line in value):
                 lines = value
         except (OSError, ValueError):
@@ -186,7 +222,12 @@ def inspect_job(bench, job_id):
         marker = report / 'status' if report else None
         native = marker.read_text().strip() if marker and marker.is_file() else None
         view = watched_report(job, report) if native == 'ready' else None
-        return {'state': 'running', 'native': native, **({'owner_view': owner_view(view)} if view else {})}
+        if view is None:
+            return {'state': 'running', 'native': native}
+        projection = owner_view(view)
+        request = read_json(job / 'request.json')
+        projection['frame_available'] = projection['frame_available'] and request.get('owner_live_view') is True
+        return {'state': 'running', 'native': native, 'owner_view': projection}
     return {'state': 'staged' if not (job / 'launcher.log').exists() else 'interrupted'}
 
 
@@ -205,7 +246,7 @@ def owner_frame(bench, job_id):
 
 def stage_job(bench, job_id, request):
     with storage_lock(bench):
-        if not linux_disk_has_room(bench):
+        if not linux_disk_has_room(bench) and not reclaim(bench):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
         directory = bench / 'jobs' / job_id
         directory.mkdir(exist_ok=True)
@@ -243,8 +284,11 @@ def runtime_receipt(bench, revision):
     if not manifest.is_file():
         return {}
     data = read_json(manifest)
-    return {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
-            'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    receipt = {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
+               'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    if digest := data.get('baritone_sha256'):
+        receipt.update(baritone_sha256=digest, walk_driver='baritone')
+    return receipt
 
 
 def install_fixture(bench, key, stream):
@@ -253,7 +297,7 @@ def install_fixture(bench, key, stream):
     destination = fixtures / key
     if destination.is_dir():
         return
-    if not linux_disk_has_room(bench):
+    if not linux_disk_has_room(bench) and not sweep(bench):
         raise ValueError('Linux benchmark admission is paused at 85% disk usage')
     with TemporaryDirectory(dir=fixtures, prefix='.incoming-') as incoming:
         temporary = Path(incoming)
@@ -294,6 +338,9 @@ if __name__ == '__main__':
         frame = owner_frame(bench, argv.job)
         if frame:
             sys.stdout.buffer.write(frame)
+    elif argv.operation == 'release' and argv.job and JOB_ID.fullmatch(argv.job):
+        with storage_lock(bench):
+            print(json.dumps(release_verified(bench, argv.job, json.load(sys.stdin))))
     elif argv.operation in ('stage', 'inspect') and argv.job and JOB_ID.fullmatch(argv.job):
         result = (stage_job(bench, argv.job, json.load(sys.stdin)) if argv.operation == 'stage'
                   else inspect_job(bench, argv.job))

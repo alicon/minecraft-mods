@@ -172,6 +172,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
+	public void endReturnOntoCanopy(GameTestHelper helper) {
+		ExpeditionFootingScenarios.endReturnOntoCanopy(helper);
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
 	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
 		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);
@@ -203,6 +208,16 @@ public final class FetchPersistenceGameTests {
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
 	public void expeditionLeaveItTraining(GameTestHelper helper) {
 		LeaveItTrainingScenarios.train(helper, dog -> roundTrip(helper, dog));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 220)
+	public void diveTrainingEarnsAndSavesPaws(GameTestHelper helper) {
+		DiveTrainingScenarios.earnAndSave(helper, dog -> roundTrip(helper, dog));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 220)
+	public void diveTrainingAirPocketAndMastery(GameTestHelper helper) {
+		DiveTrainingScenarios.airPocketAndMastery(helper);
 	}
 
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {

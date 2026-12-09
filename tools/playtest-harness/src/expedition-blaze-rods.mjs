@@ -1,7 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
+import { fireAtTarget } from './expedition-target-reach.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
@@ -20,7 +20,6 @@ const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
 const rods = stock => stock.slots.reduce((sum, item) => sum + (item.id === ROD ? item.count : 0), 0);
 const hasItem = (stock, id) => stock.slots.some(stack => stack.id === id);
-const blazeCenter = ({ pos: [x, y, z] }) => [x, y + 0.85, z];
 
 export function blazePowderCount(stock) {
   return stock.slots.reduce((sum, item) => sum + (item.id === POWDER ? item.count : 0), 0);
@@ -35,61 +34,8 @@ export async function craftBlazePowder(action, craft, wanted) {
   assert.ok(blazePowderCount(await action('get_inventory')) >= wanted, 'Native crafting did not yield the expected blaze powder');
 }
 
-export async function shootBlaze(action, player, blaze) {
-  const target = blazeCenter(blaze);
-  const aim = bowAim(player, target);
-  if (!aim) return false;
-  const nearby = () => action('get_entities', { radius: 28, max: 96 });
-  const neighborhood = await nearby();
-  if (!neighborhood) return false;
-  const origin = [player.position.x, player.position.y, player.position.z];
-  const low = origin.map((value, axis) => Math.floor(Math.min(value, target[axis])) - 4);
-  const high = origin.map((value, axis) => Math.ceil(Math.max(value, target[axis])) + (axis === 1 ? 16 : 4));
-  const size = high.map((value, axis) => value - low[axis] + 1);
-  if (size.some(length => length > 96)) return false;
-  const center = low.map((value, axis) => value + Math.floor(size[axis] / 2));
-  const terrain = await action('get_blocks', { center, size, format: 'json' });
-  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
-  const solid = new Set(terrain.cells.filter(({ b }) => !/:(?:air|cave_air|void_air|fire|soul_fire)$/.test(b))
-    .map(({ x, y, z }) => String([x, y, z])));
-  const surveyed = pos => pos.every((coordinate, axis) => coordinate >= low[axis] && coordinate <= high[axis]);
-  const clearShot = (pose, point, direction, { entities }) => {
-    const bystanders = entities.filter(entity => entity.type === DOG || entity.type === ZOMBIFIED_PIGLIN);
-    return surveyed(point) && !bystanders.some(entity => distance(entity.pos, point) < 2.5)
-      && clearBowArc(pose, point, cell => !surveyed(cell) || solid.has(String(cell)) || bystanders.some(({ pos }) =>
-        Math.abs(cell[0] + 0.5 - pos[0]) <= 1.5 && Math.abs(cell[2] + 0.5 - pos[2]) <= 1.5
-        && Math.abs(cell[1] - pos[1]) <= 2), direction);
-  };
-  if (!clearShot(player, target, aim, neighborhood)) return false;
-  await hold(action, BOW);
-  if (!await action('look', aim)) return false;
-  let drawing = true;
-  let drawError;
-  const draw = action('use_item', { ticks: 24 }).catch(error => { drawError = error; })
-    .finally(() => { drawing = false; });
-  let previous;
-  let release;
-  try {
-    for (let check = 0; check < 9; check++) {
-      await Promise.race([setTimeout(125), draw]);
-      if (!drawing) break;
-      const pose = await action('observe');
-      const left = pose?.agent?.useTicksLeft ?? 0;
-      if (left < 4 || !pose.onGround || pose.dead || pose.onFire || !Number.isFinite(pose.gameTime)) break;
-      const scene = await nearby();
-      const current = scene?.entities.find(entity => entity.uuid === blaze.uuid);
-      if (!current) break;
-      const sample = { tick: pose.gameTime, pos: blazeCenter(current) };
-      if (drawing && previous && left <= 10) {
-        const lead = movingBowAim(pose, previous, sample, left);
-        if (lead && clearShot(pose, lead.target, lead.aim, scene)) await action('look', lead.aim);
-      }
-      previous = sample;
-    }
-  } finally {
-    release = await draw;
-  }
-  if (drawError) throw drawError;
+export async function shootBlaze(action, blaze) {
+  const release = await fireAtTarget(action, { entityId: blaze.id }, BOW, { ticks: 24 });
   if (!release?.completed) return false;
   await setTimeout(450);
   const view = await action('get_entities', { type: BLAZE, radius: 28 });
@@ -163,10 +109,10 @@ export async function observedFortress(action, here) {
     .sort((a, b) => distance(a, here) - distance(b, here))[0];
 }
 
-async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
+export async function scoutNetherFortress(action, uuid, exit, readFortressScent = async () => false) {
   const first = await observedFortress(action, exit.landing);
   if (first && distance(first, exit.landing) < 21) {
-    return { shelter: await findNetherShelter(action, exit), trail: [] };
+    return { shelter: await findNetherShelter(action, exit), trail: [], fortress: first };
   }
 
   const visited = [];
@@ -213,7 +159,7 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
       const ground = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });
       const shelter = ground && nearestCover(ground.cells, here);
       if (shelter && distance(shelter, fortress) >= 7 && distance(shelter, exit.opening) >= 6) {
-        return { shelter, trail: trail.reverse() };
+        return { shelter, trail: trail.reverse(), fortress };
       }
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
@@ -299,7 +245,7 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
     }
     const ranged = hasItem(stock, BOW) && hasItem(stock, ARROW);
     if (!drop && ranged && blaze?.distance >= 6 && blaze.distance <= 16
-        && await shootBlaze(action, player, blaze)) continue;
+        && await shootBlaze(action, blaze)) continue;
     if (!drop && blaze?.distance <= (ranged ? 4 : 7) && Math.abs(blaze.pos[1] - here[1]) <= 2.5) {
       const safeToSwing = async () => {
         const current = await action('observe');

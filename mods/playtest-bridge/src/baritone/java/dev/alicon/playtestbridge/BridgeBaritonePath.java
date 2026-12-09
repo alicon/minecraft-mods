@@ -7,6 +7,10 @@ import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.utils.BlockOptionalMetaLookup;
 import baritone.api.utils.input.Input;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +32,7 @@ import net.minecraft.world.level.block.Block;
 /** A single client-thread lease over Baritone's goal and input overrides in a disposable world. */
 public final class BridgeBaritonePath implements Runnable {
 	private static final int PICKUP_GRACE_TICKS = 12;
+	private static final boolean PATH_FREE_LOOK = "silent".equals(System.getenv("MUSHROOM_EXPEDITION_BARITONE_HEADING_PROBE"));
 	private final Minecraft client = Minecraft.getInstance();
 	private Job active;
 	private SettingsSnapshot settings;
@@ -41,9 +46,32 @@ public final class BridgeBaritonePath implements Runnable {
 
 	@Override
 	public void run() {
+		configureDisplay();
 		ClientTickEvents.END_CLIENT_TICK.register(ignored -> tick());
 		ClientLifecycleEvents.CLIENT_STOPPING.register(ignored -> finish("failed", "client_stopping"));
 		BridgeClientHooks.registerPathProvider(this::dispatch);
+	}
+
+	private static void configureDisplay() {
+		Settings config = BaritoneAPI.getSettings();
+		boolean showOverlay = "1".equals(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG", "1"));
+		config.renderGoal.value = showOverlay;
+		config.renderPath.value = showOverlay;
+		config.renderSelectionBoxes.value = showOverlay;
+		String status = System.getenv("MUSHROOM_EXPEDITION_STATUS");
+		if (status == null) return;
+		var receipt = new JsonObject();
+		receipt.addProperty("renderGoal", config.renderGoal.value);
+		receipt.addProperty("renderPath", config.renderPath.value);
+		receipt.addProperty("renderSelectionBoxes", config.renderSelectionBoxes.value);
+		receipt.addProperty("freeLook", config.freeLook.value);
+		receipt.addProperty("pathFreeLook", PATH_FREE_LOOK);
+		receipt.addProperty("blockFreeLook", config.blockFreeLook.value);
+		try {
+			Files.writeString(Path.of(status).resolveSibling("baritone-settings.json"), receipt.toString() + "\n");
+		} catch (IOException failure) {
+			throw new UncheckedIOException("Could not record the expedition Baritone settings", failure);
+		}
 	}
 
 	private CompletableFuture<JsonObject> dispatch(MinecraftServer server, BridgePathRequest request) {
@@ -61,12 +89,18 @@ public final class BridgeBaritonePath implements Runnable {
 					resultLevel = client.level;
 				}
 				boolean startsJob = switch (request.action()) {
-					case PATH, MINE -> {
+					case PATH, MINE, FOLLOW -> {
 						start(request);
 						yield true;
 					}
 					case CANCEL -> {
 						if (active != null) finish("idle", "cancelled");
+						yield false;
+					}
+					case FOLLOW_STOP -> {
+						if (active != null && active.request().action() == BridgePathRequest.Action.FOLLOW) {
+							finish("idle", "cancelled");
+						}
 						yield false;
 					}
 					case STATUS -> false;
@@ -86,8 +120,12 @@ public final class BridgeBaritonePath implements Runnable {
 		if (client.player.isDeadOrDying()) throw new IllegalStateException("path commands require a living player");
 		IBaritone baritone = BaritoneAPI.getProvider().getPrimaryBaritone();
 		LocalPlayer player = client.player;
-		Work work = request.action() == BridgePathRequest.Action.PATH
-				? pathWork(baritone, player, request.position()) : mineWork(baritone, player, request);
+		Work work = switch (request.action()) {
+			case PATH -> pathWork(baritone, player, request.position());
+			case MINE -> mineWork(baritone, player, request);
+			case FOLLOW -> followWork(baritone, request);
+			default -> throw new IllegalArgumentException("request does not start a path");
+		};
 		active = new Job(baritone, player, request, work);
 		ticks = 0;
 		pickupDeadline = -1;
@@ -110,6 +148,12 @@ public final class BridgeBaritonePath implements Runnable {
 		var process = baritone.getCustomGoalProcess();
 		var goal = new GoalBlock(position);
 		return new Work(() -> process.setGoalAndPath(goal), () -> goal.isInGoal(player.blockPosition()), process::isActive);
+	}
+
+	private Work followWork(IBaritone baritone, BridgePathRequest request) {
+		var process = baritone.getFollowProcess();
+		return new Work(() -> process.follow(entity -> entity.getUUID().equals(request.target())),
+				() -> false, process::isActive);
 	}
 
 	private Work mineWork(IBaritone baritone, LocalPlayer player, BridgePathRequest request) {
@@ -182,6 +226,7 @@ public final class BridgeBaritonePath implements Runnable {
 	private void releaseBaritone(Job job) {
 		if (job == null || settings == null) return;
 		try {
+			if (job.request().action() == BridgePathRequest.Action.FOLLOW) job.baritone().getFollowProcess().cancel();
 			job.baritone().getPathingBehavior().forceCancel();
 		} finally {
 			try {
@@ -199,6 +244,7 @@ public final class BridgeBaritonePath implements Runnable {
 		response.addProperty("state", state);
 		response.addProperty("reason", reason);
 		response.addProperty("ticks", ticks);
+		response.addProperty("freeLook", BaritoneAPI.getSettings().freeLook.value);
 		var input = BaritoneAPI.getProvider().getPrimaryBaritone().getInputOverrideHandler();
 		response.addProperty("inputsHeld", Arrays.stream(Input.values()).anyMatch(input::isInputForcedDown));
 		var position = new JsonObject();
@@ -217,19 +263,26 @@ public final class BridgeBaritonePath implements Runnable {
 	private record Job(IBaritone baritone, LocalPlayer player, BridgePathRequest request, Work work) {}
 
 	private record SettingsSnapshot(boolean allowBreak, List<Block> allowBreakAnyway, boolean allowPlace,
-			boolean allowSprint, boolean chatDebug, boolean smoothLook, int smoothLookTicks, Consumer<Component> logger) {
+			boolean allowSprint, boolean chatDebug, boolean freeLook, boolean smoothLook, int smoothLookTicks,
+			int followRadius, double followOffset, Consumer<Component> logger) {
 		static SettingsSnapshot apply(BridgePathRequest request) {
 			Settings config = BaritoneAPI.getSettings();
 			var prior = new SettingsSnapshot(config.allowBreak.value, config.allowBreakAnyway.value,
-					config.allowPlace.value, config.allowSprint.value, config.chatDebug.value,
-					config.smoothLook.value, config.smoothLookTicks.value, config.logger.value);
+					config.allowPlace.value, config.allowSprint.value, config.chatDebug.value, config.freeLook.value,
+					config.smoothLook.value, config.smoothLookTicks.value, config.followRadius.value,
+						config.followOffsetDistance.value, config.logger.value);
 			config.allowBreak.value = request.allowBreak();
 			config.allowBreakAnyway.value = List.of();
 			config.allowPlace.value = request.allowPlace();
 			config.allowSprint.value = true;
 			config.chatDebug.value = false;
+			config.freeLook.value = PATH_FREE_LOOK;
 			config.smoothLook.value = true;
 			config.smoothLookTicks.value = 6;
+			if (request.action() == BridgePathRequest.Action.FOLLOW) {
+				config.followRadius.value = request.radius();
+				config.followOffsetDistance.value = 0.0;
+			}
 			config.logger.value = message -> PlaytestBridge.LOGGER.info("Expedition pathfinder: {}", message.getString());
 			return prior;
 		}
@@ -241,8 +294,11 @@ public final class BridgeBaritonePath implements Runnable {
 			config.allowPlace.value = allowPlace;
 			config.allowSprint.value = allowSprint;
 			config.chatDebug.value = chatDebug;
+			config.freeLook.value = freeLook;
 			config.smoothLook.value = smoothLook;
 			config.smoothLookTicks.value = smoothLookTicks;
+			config.followRadius.value = followRadius;
+			config.followOffsetDistance.value = followOffset;
 			config.logger.value = logger;
 		}
 	}

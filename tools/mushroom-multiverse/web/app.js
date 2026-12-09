@@ -14,7 +14,7 @@ const views = {
   jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], dojo:["Skill dojo",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
-  scenarios:["Scenarios",""], agents:["Agents",""]
+  scenarios:["Scenarios",""], agents:["Agents",""], rungs:["Expedition rungs",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
@@ -711,6 +711,33 @@ async function render() {
       content.replaceChildren(swimlanes.element);
       return;
     }
+    if (state.view==="rungs"&&!state.q) {
+      const board=el("section", {class:"panel",hidden:true});
+      content.replaceChildren(board);
+      api("qa/rungs").then(snapshot=>{
+        if (request!==state.request||!snapshot.lanes.length) return;
+        const labels={mac:"Mac",linux:"Dad’s Beast · Linux",windows:"Windows"};
+        const rows=snapshot.lanes.map(lane=>el("li",{},el("strong",{},labels[lane.host]),
+          el("ul",{},lane.rungs.map(rung=>{
+            const starts=Number.isInteger(rung.start_count)?` · ${rung.start_count} starts`:"";
+            const status=rung.start_count===0?"Waiting for starts":rung.parked?"Parked":"Active";
+            const record=rung.tries?`${Math.round(rung.rate*100)}% (${rung.wins}/${rung.tries})`:"Untried";
+            const label=`${rung.label} · ${record} · ${status}${starts}`;
+            if (!rung.starts?.length) return el("li",{},label);
+            return el("li",{},el("details",{},el("summary",{},label),el("ul",{},rung.starts.map(start=>{
+              const outcome=start.tries?`${start.wins}/${start.tries} wins`:"Untried";
+              const conditions=[start.kind,start.biome?.replace("minecraft:","").replaceAll("_"," "),start.weather,
+                Number.isInteger(start.time_of_day)?`tick ${start.time_of_day}`:null,
+                start.spare_food?`+${start.spare_food} food`:null,
+                start.unscored?`${start.unscored} unscored`:null].filter(Boolean);
+              return el("li",{},[start.id,outcome,...conditions].join(" · "));
+            }))));
+          }))));
+        board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
+        board.hidden=false;
+      }).catch(()=>{});
+      return;
+    }
     if (state.view==="overview"&&!state.q) {
       content.replaceChildren(...overview().filter(Boolean));
       refreshLaneCards(content.querySelector(".live-lanes"));
@@ -970,7 +997,7 @@ function restoreHash() {
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
   const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
-  Object.assign(state,{view:job?"jobs":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  Object.assign(state,{view:job?"jobs":hash.startsWith("dojo-")?"dojo":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }

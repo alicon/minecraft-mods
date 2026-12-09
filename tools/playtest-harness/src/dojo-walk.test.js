@@ -62,10 +62,11 @@ test('a wall ends the try and scores partial progress', async () => {
 });
 
 test('score ordering: reached beats not reached, faster beats slower', () => {
-  const base = { reached: true, ticks: 100, progress: 1, facingError: 0 };
+  const base = { reached: true, ticks: 55, progress: 1, facingError: 0 };
   assert.ok(walkScore(base) > walkScore({ ...base, ticks: 300 }));
   assert.ok(walkScore({ ...base, ticks: 600, facingError: 90 }) > walkScore({ reached: false, progress: 0.99 }));
   assert.equal(walkScore(base), 100);
+  assert.ok(walkScore(base) > walkScore({ ...base, wastedMotion: 4 }));
 });
 
 test('standing far below the marker is not arrival', async () => {
@@ -84,6 +85,25 @@ test('standing far below the marker is not arrival', async () => {
   assert.equal(outcome.reached, false);
   assert.ok(outcome.score < 40);
   assert.ok(outcome.ticks > 0);
+});
+
+test('carve a step: mine the top block and head room with the right tool, then hop up', async () => {
+  const { carveStep } = await import('./dojo-walk.mjs');
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'get_inventory') return { slots: [{ slot: 2, id: 'minecraft:stone_pickaxe' }, { slot: 4, id: 'minecraft:wooden_shovel' }] };
+    if (name === 'break_block') return { broken: true };
+    return {};
+  };
+  assert.equal(await carveStep(action, { reason: 'blocked by minecraft:stone at 4,65,2' }, 64, 90), true);
+  assert.deepEqual(calls.find(c => c[0] === 'select_slot')[1], { slot: 2 });
+  assert.deepEqual(calls.filter(c => c[0] === 'break_block').map(c => c[1].pos), [[4, 65, 2], [4, 66, 2]]);
+  assert.equal(calls.at(-1)[0], 'move');
+  calls.length = 0;
+  const bare = async (name, args) => { calls.push([name, args]); return name === 'get_inventory' ? { slots: [] } : { broken: true }; };
+  assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:stone at 4,65,2' }, 64, 90), false);
+  assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:dirt at 4,65,2' }, 64, 90), true);
 });
 
 test('the baritone arm hands the whole route to the path bridge and scores the arrival', async () => {

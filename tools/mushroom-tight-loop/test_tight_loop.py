@@ -1,0 +1,78 @@
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+import tight_loop as tl
+
+FAILED_LINE = ('REVIEW OlLJvj reach-portal-room  failed    span  144 trap   42 circ   0 brk 70 watch    0 eyes12>12  fr  87  '
+               '| AssertionError [ERR_ASSERTION]: The stronghold route became unsafe | sheet: /tmp/sheets/OlLJvj.png')
+SLOW_LINE = ('REVIEW fjn1Jw reach-portal-room  finished  span  392 trap    0 circ   0 brk 65 watch    0 eyes12>12  fr 242 '
+             'hollow-arrival;hollow-arrival | no error | sheet: /tmp/sheets/fjn1Jw.png')
+QUICK_LINE = ('REVIEW CzRV31 locate-stronghold  finished  span   15 trap    0 circ   0 brk  0 watch    0 eyes12>11  fr   9  '
+              '| no error | sheet: /tmp/sheets/CzRV31.png')
+
+
+class ReviewTest(unittest.TestCase):
+    def test_reads_the_review_line(self):
+        review = tl.parse_review(FAILED_LINE)
+        self.assertEqual((review['span'], review['trap'], review['circ']), (144, 42, 0))
+        self.assertIn('became unsafe', review['error'])
+        self.assertEqual(review['sheet'], '/tmp/sheets/OlLJvj.png')
+        self.assertEqual(tl.parse_review(SLOW_LINE)['findings'], ['hollow-arrival', 'hollow-arrival'])
+
+    def test_failures_and_slow_passes_get_a_worker_quick_passes_do_not(self):
+        self.assertEqual(tl.worth_a_look('failed', tl.parse_review(FAILED_LINE)), 'failed')
+        self.assertEqual(tl.worth_a_look('finished', tl.parse_review(SLOW_LINE)), 'slow')
+        self.assertIsNone(tl.worth_a_look('finished', tl.parse_review(QUICK_LINE)))
+
+    def test_trial_parts(self):
+        path = Path('/x/bench/runs/99b6c80d/reach-portal-room/seed-1/2026/expedition-survival.fjn1Jw')
+        self.assertEqual(tl.trial_parts(path), ('99b6c80d', 'reach-portal-room', 'fjn1Jw'))
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_one_worker_per_rung_oldest_first(self):
+        queue = [dict(rung='a', queued=100, id='1'), dict(rung='b', queued=101, id='2'), dict(rung='a', queued=102, id='3')]
+        item, rest = tl.pick_next(queue, {'a'}, now=200)
+        self.assertEqual(item['id'], '2')
+        self.assertEqual([other['id'] for other in rest], ['1', '3'])
+
+    def test_stale_entries_are_dropped(self):
+        item, rest = tl.pick_next([dict(rung='a', queued=0, id='old')], set(), now=7 * 3600)
+        self.assertIsNone(item)
+        self.assertEqual(rest, [])
+
+
+class RestartTest(unittest.TestCase):
+    def test_discovery_survives_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = root / 'runs'
+            trial = runs / 'rev/rung/seed/stamp/expedition-survival.sample'
+            trial.mkdir(parents=True)
+            (trial / 'status').write_text('failed')
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+                loop = tl.Loop()
+                with patch.object(loop, 'review', return_value=FAILED_LINE):
+                    loop.scan()
+                self.assertEqual([item['id'] for item in tl.Loop().queue], ['sample'])
+
+
+class StrategyTest(unittest.TestCase):
+    def test_strategy_sets_worker_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'strategy.json'
+            self.assertEqual(tl.read_strategy(path), ('tight-loop-one', 1))
+            path.write_text(json.dumps({'strategy': 'tight-loop-fleet'}))
+            self.assertEqual(tl.read_strategy(path)[0], 'tight-loop-fleet')
+            self.assertGreater(tl.read_strategy(path)[1], 1)
+            path.write_text(json.dumps({'strategy': 'off'}))
+            self.assertEqual(tl.read_strategy(path), ('off', 0))
+            path.write_text('nonsense')
+            self.assertEqual(tl.read_strategy(path), ('tight-loop-one', 1))
+
+
+if __name__ == '__main__':
+    unittest.main()

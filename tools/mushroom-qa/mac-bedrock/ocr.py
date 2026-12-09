@@ -147,7 +147,10 @@ def read_frame(frame):
                 continue
             while True:
                 box = iterator.BoundingBox(RIL.TEXTLINE)
-                label = (iterator.GetUTF8Text(RIL.TEXTLINE) or "").strip()
+                try:
+                    label = (iterator.GetUTF8Text(RIL.TEXTLINE) or "").strip()
+                except RuntimeError:  # tesserocr raises "No text returned" for an empty line
+                    label = ""
                 if box and label:
                     x = (box[0] + box[2]) / (2 * image.width)
                     y = (box[1] + box[3]) / (2 * image.height)

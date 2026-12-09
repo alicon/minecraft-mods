@@ -177,6 +177,30 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         row("QA loop · \(qa?.statusLabel ?? "Checking status")")
         row(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop",
             command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
+        let mute = row("Mute Test Games", command: "mute-toggle")
+        mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
+        let chief = row("Chief of Staff Session", command: "chief-toggle")
+        chief.state = FileManager.default.fileExists(atPath: Self.chiefOff.path) ? .off : .on
+        for field in Self.chiefFields {
+            let parent = row("Chief " + field.lowercased() + " · " + chiefValue(field))
+            parent.isEnabled = true
+            let choices = NSMenu()
+            for value in chiefChoices(field) {
+                let entry = choices.addItem(withTitle: value, action: #selector(selectChief(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = [field, value]
+                entry.state = chiefValue(field) == value ? .on : .off
+            }
+            parent.submenu = choices
+        }
+        row("Strategy")
+        for (name, label) in Self.strategies {
+            row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
+        }
+        row("Avatar control · \(Self.jevSpendLabel())")
+        for (name, label) in Self.avatarPolicies {
+            row("  \(label)", command: "avatar:\(name)").state = Self.avatarPolicy() == name ? .on : .off
+        }
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -196,6 +220,114 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         row("Settings…", command: "settings")
     }
 
+    static let muteFlag = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/mute-games")
+    // The chief-of-staff keeper (launchd) keeps an iTerm Claude session open unless this file exists.
+    static let chiefOff = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/chief-of-staff-off")
+
+    static let chiefFields = ["Harness", "Model", "Effort"]
+    static let chiefFile = chiefOff.deletingLastPathComponent().appendingPathComponent("chief-of-staff/profile.json")
+    private var chiefProfile: [String: String] {
+        guard let data = try? Data(contentsOf: Self.chiefFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+    func chiefValue(_ field: String) -> String {
+        let profile = chiefProfile
+        let harness = profile["Harness"] ?? "Claude"
+        return field == "Harness" ? harness : profile[harness + " " + field] ?? "Default"
+    }
+    func chiefChoices(_ field: String) -> [String] {
+        let codex = chiefValue("Harness") == "Codex"
+        switch field {
+        case "Harness": return ["Claude", "Codex"]
+        case "Model": return ["Default"] + (codex ? ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"] : ["opus", "sonnet"])
+        default: return ["Default", "low", "medium", "high", "xhigh", "max"] + (codex ? ["ultra"] : [])
+        }
+    }
+    @objc private func selectChief(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String] else { return }
+        setChief(pair[0], pair[1])
+    }
+    func setChief(_ field: String, _ value: String) {
+        guard chiefValue(field) != value else { return }
+        var profile = chiefProfile
+        profile[field == "Harness" ? field : chiefValue("Harness") + " " + field] = value
+        do {
+            try FileManager.default.createDirectory(at: Self.chiefFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(profile).write(to: Self.chiefFile, options: .atomic)
+        } catch { problem = error.localizedDescription }
+        objectWillChange.send()
+        render()
+    }
+
+    // The tight loop service (launchd com.alicon.mushroom-tight-loop) reads this every 15 s: how many headless
+    // fix workers look at finished trials at once. More strategies can join this list.
+    static let strategyFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/strategy.json")
+    static let strategies: [(String, String)] = [
+        ("tight-loop-one", "Tight loop · one at a time"),
+        ("tight-loop-fleet", "Tight loop · whole fleet"),
+        ("off", "Watch only"),
+    ]
+
+    static func strategy() -> String {
+        guard let data = try? Data(contentsOf: strategyFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["strategy"] as? String,
+              strategies.contains(where: { $0.0 == name }) else { return "tight-loop-one" }
+        return name
+    }
+
+    func setStrategy(_ name: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: ["strategy": name]) {
+            try? data.write(to: Self.strategyFile, options: .atomic)
+        }
+        objectWillChange.send()
+        render()
+    }
+
+    // Who steers the test player. The deep-dive launcher reads this before every trial. "hybrid" adds the campaign
+    // coach (Codex, ChatGPT plan) and Jev (fast choices on OpenRouter credit, shared ledger jev-spend.json); when the
+    // credit runs out Jev stands down and rules choose.
+    static let avatarFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/avatar-policy.json")
+    static let jevSpendFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA/jev-spend.json")
+    static let avatarPolicies: [(String, String)] = [
+        ("search", "Search · tune the AI mix trial by trial"),
+        ("hybrid", "AI control · until the OpenAI credit runs out"),
+        ("alternate", "Mix · AI and rules take turns"),
+        ("rules", "Rules only"),
+    ]
+
+    static func avatarPolicy() -> String {
+        guard let data = try? Data(contentsOf: avatarFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["policy"] as? String,
+              avatarPolicies.contains(where: { $0.0 == name }) else { return "search" }
+        return name
+    }
+
+    // Today's OpenAI API spend by the watcher's fast brain (brain/spend/<date>.json), the credit AI control uses.
+    static func jevSpendLabel() -> String {
+        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MushroomQA/brain/spend/\(day).json")
+        guard let data = try? Data(contentsOf: file),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let spent = object["usd"] as? Double else { return "no OpenAI credit used today" }
+        return String(format: "$%.2f of OpenAI credit today", spent)
+    }
+
+    func setAvatarPolicy(_ name: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: ["policy": name]) {
+            try? data.write(to: Self.avatarFile, options: .atomic)
+        }
+        objectWillChange.send()
+        render()
+    }
+
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
         run(command)
@@ -209,6 +341,23 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 NSWorkspace.shared.open(url)
             }
         case "settings": showSettings()
+        case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
+        case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
+        case "mute-toggle":
+            // Each test game checks this file about once a second and sets its master volume.
+            if FileManager.default.fileExists(atPath: Self.muteFlag.path) {
+                try? FileManager.default.removeItem(at: Self.muteFlag)
+            } else {
+                FileManager.default.createFile(atPath: Self.muteFlag.path, contents: Data("1".utf8))
+            }
+            render()
+        case "chief-toggle":
+            if FileManager.default.fileExists(atPath: Self.chiefOff.path) {
+                try? FileManager.default.removeItem(at: Self.chiefOff)
+            } else {
+                FileManager.default.createFile(atPath: Self.chiefOff.path, contents: Data("1".utf8))
+            }
+            render()
         default: update(command)
         }
     }
@@ -292,6 +441,35 @@ struct MushroomSettings: View {
                     .disabled(model.working || web?.available != true)
                 }
             }
+            Section("Chief of Staff") {
+                ForEach(MushroomMenu.chiefFields, id: \.self) { field in
+                    Picker(field, selection: Binding(get: { model.chiefValue(field) },
+                                                     set: { model.setChief(field, $0) })) {
+                        ForEach(model.chiefChoices(field), id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Text("Changing a setting relaunches the active chief.").font(.caption)
+            }
+            Section("Strategy") {
+                Picker("How fixes happen", selection: Binding(
+                    get: { MushroomMenu.strategy() },
+                    set: { model.setStrategy($0) }
+                )) {
+                    ForEach(MushroomMenu.strategies, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Text("Tight loop: every finished trial is read like a person would, and a headless Claude fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Avatar control") {
+                Picker("Who steers the test player", selection: Binding(
+                    get: { MushroomMenu.avatarPolicy() },
+                    set: { model.setAvatarPolicy($0) }
+                )) {
+                    ForEach(MushroomMenu.avatarPolicies, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Text("AI control lets the watcher's fast brain (OpenAI API credit) take the wheel, with the slow brain and coach on Codex and Jev's quick choices on OpenRouter. \(MushroomMenu.jevSpendLabel()). When the credit runs out, rules take over on their own.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("QA Loop") {
                 let qa = model.snapshot?.qa
                 LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
@@ -302,7 +480,7 @@ struct MushroomSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 410)
+        .frame(width: 460, height: 660)
     }
 }
 

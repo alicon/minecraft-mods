@@ -72,6 +72,101 @@ The public gate receipt records aggregate scores and the roster digest.
 New promotions require the matching digest and a passing held-out result.
 The standing visible roster and test fixtures keep their existing cadence.
 
+### Difficulty ladder measurements
+
+`ladders.json` defines each rung, its frozen parent and the native witness
+that qualifies a pass. A sealed roster at `bench/ladders/HOST/v1/roster.json`
+contains `version`, `host`, `core_sha256` (from `segments.json`),
+`definitions_sha256` (from `ladders.json`) and a `rungs` object. Each included
+rung has exactly ten ordered starts. Staged starts contain `seed`. Archived
+starts also contain `sha256_of_tar` and `restore_sha256`, with the existing
+fixture layout under `v1/fixtures/RUNG`.
+Set `calibration_revision` to an exact commit SHA when a rung is first measured
+on a fixture build. The memo labels those scores with their calibration source.
+Gate comparisons still look up only the exact revisions being compared.
+
+Run a qualified rung with `bench.py run --host linux --revision SHA
+--ladder-version 1 --segments RUNG`. The exact revision needs the rung’s
+native verifier. The Mac, Linux and Windows lanes use their existing admission
+checks at 20 TPS. HUD and chat are enabled, and the evidence stays out of the
+live feed. The gate and weekly memo read a rung after all ten trials have a
+scorable native receipt. Ladder measurements are supplemental to the frozen
+headline and promotion decision.
+Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
+trial by passing its attempt JSON to `--resume`.
+
+### Prepared promotion route
+
+The prepared route follows the 20 milestones in Multiverse's `quests.py`,
+from the first spawn through the return home. There are 19 scored transitions
+and home is the finish. Each transition has exactly one prepared rung whose
+native score witnesses the next milestone. Bundled transitions also have
+independently scored skill rungs. Those scores cannot stand in for the
+milestone pass. A prepared start can supply the earlier steps in its bundle.
+Freeze each rung from ten distinct, closed, natively reopened saves with
+`bench.py freeze --host HOST --ladder-version 3 RUNG RESTORE.json ...`.
+Add `--sealed` for the private cohort and use fresh seeds. After the bed
+rung, every prepared save carries a bed. The public roster uses the ladder
+schema above. The sealed roster uses the held-out schema under
+`bench/held-out/HOST/prepared-v3` and records the exact `public_roster` identity.
+Both archive rosters pin the restore manifest and world digests.
+Once every rung is frozen, use `bench.py publish-prepared-roster --host HOST
+--ladder-version 3`. Publish the public roster first, then use the same command
+with `--sealed` for the private roster.
+For an older production pin, record the reviewed fixture harness commit with
+`--fixture-revision EXACT_SHA` when publishing the public roster. The prepared
+gate records the fixture patch digest and the exact baseline runtime tree.
+The candidate contains the recorded fixture reference and runs from its own
+exact source.
+
+Use `bench.py gate --host HOST --ladder-version 3` with the exact production
+base and candidate. Both arms play the same save for each comparison. A
+promotion requires a native verifier for every rung on both revisions, the
+complete public comparison, and a passing sealed comparison. An applicable
+subset can be published and compared with the same `--ready-rungs RUNG ...`
+on both publish commands and on `gate`. It uses its own immutable manifests
+without changing the full route roster. Standing
+dispatch resumes natural full expeditions after every prepared rung has
+recorded a native pass. Until that point it dispatches prepared practice.
+Practice weights eligible active rungs by one minus their win rate over the
+last ten scored attempts. An untried rung starts at full weight. A rung parks
+at eight wins out of ten and unparks below six. Parked rungs get one
+maintenance dispatch per nineteen other rung dispatches when possible, or a
+lane heartbeat when there is no active work. A rung can occupy up to one third of the configured
+seats, rounded up. Dispatch chooses a random eligible start and keeps
+simultaneous starts on the same rung on different seeds.
+
+For live practice, use `ladder_version: 3`, `practice_pools: true`,
+`information_value: true`, and a single group with `segments: ["all"]` and an
+exact supported source on each enabled lane. This uses the public practice
+archives as they arrive. Generate them with the native fixture client and
+`MUSHROOM_BENCH_FIXTURE_PRACTICE=1` to vary weather, time and spare food.
+Import the reopened saves with `bench.py freeze --practice --host HOST
+--ladder-version 3 RUNG RESTORE.json ...`. Successful milestone runs can also
+contribute a save for the next rung when its native start checks accept the
+player, companion and world state. Practice growth keeps the frozen visible
+comparison and sealed held-out roster intact.
+
+## Measure completion times
+
+Use `--claim metric:completion-seconds:gather-wood` to compare time to verified
+completion over all matched starts. Failed starts take the rung's tick limit at
+the tested tick rate. Completed starts use their controller elapsed time up to
+that same limit. If a completion lacks its timing markers, the claim has
+insufficient evidence. Pass rates remain the regression guard.
+
+## Dojo controls
+
+For a Dojo result to qualify for transfer, its control runs the shared Survival
+routine on the exact production source with production parameters. Register that
+routine in the existing curriculum. Native confirmation and fixed-arm receipts
+record the routine they used. Drills with experimental local defaults can still
+run practice and annealing while their production control is wired.
+
+Begin a new transfer drill with a saved public trace that reproduces the
+production failure. Use separate starts for candidate selection and the paired
+promotion gate.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation
@@ -129,6 +224,14 @@ Archived scores go to `wtf` as calibration records with frame and prompt
 hashes. Live capture, routing and the 20-good/20-bad calibration are separate
 acceptance checks.
 
+Disposable Mac runs can use `bench.py run --observer-thread THREAD_UUID`.
+Include `--watch` for a public prepared ladder practice run.
+A Mac standing plan accepts the same implementer UUID in
+`mac_observer_thread`. The observer starts when the launcher has a native
+viewport and the controller has opened its safe-stop inbox. It checks the
+current calibration and follows the verified launcher PID. Receipts record
+the opt-in so the promotion gate keeps its original run conditions.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
@@ -170,12 +273,33 @@ after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
 
-Set `reduce_regression_guards` to `true` at the top of a new standing plan
-to schedule qualified guards less frequently. At 20 TPS on Mac, End entry
-runs each frozen start once per three full rotations of the ordinary
-segments. Both reference cohorts passed 10 of 10 trials. The qualification
-applies to the exact S6 definition and platform. Promotion gates still
-measure the full matched roster and label the guard in the verdict table.
+End entry (S6) passed both reference cohorts 10/10. Standing plans with
+information-value scheduling can use S6 for a spot check at most once
+per week per Java lane. Recent tracked gate samples also reset that
+clock. Eligible creative and unsettled trials have priority.
+
+The Java dispatcher ranks each fixture from its scored history. It uses
+the mean of a Beta(1,1) prior updated with pass and fail evidence weighted
+by `exp(-relevant changed lines / 100)`. Priority is `p(1-p)` plus up to
+0.20 for churn and 0.015 for a week of logarithmic staleness, with a 0.13
+floor. Dedicated source paths affect their own stages. Shared or unknown
+runtime paths count across stages. Unscored attempts and other platforms
+contribute no gameplay evidence.
+
+At the floor, repeated passes become weekly spot checks. Repeated failures
+wait for a relevant change or a gate claim. Gates keep related changes and
+all explicit claims in their paired scope, rank stages and public starts by
+weight, and record their omitted stages and pinned fixture order. Weekly
+memo scores summarize the fixture evidence by stage and platform.
+
+Promotion gates include matched S6 trials when the exact candidate
+changes the End-entry fixture, stronghold or eye route, portal handling,
+or related code in shared sources. Changes to the S6 definition and
+claims about End entry or S5 eyes also trigger the guard. The gate
+receipt records its decision. Automatic post-promotion baselines refresh
+the active stages and mark S6 as a guard in the scoreboard. Explicit full
+baselines and diagnostic commands retain access to the original S6 starts.
+Use `gate --full-suite` for a declared all-stage transfer comparison.
 
 ## Freeze archived starts
 

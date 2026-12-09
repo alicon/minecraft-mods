@@ -144,12 +144,16 @@ try {
     $env:MUSHROOM_EXPEDITION_TICK_RATE = [string]$request.tick_rate
     $env:MUSHROOM_EXPEDITION_CHAT_DEBUG = '1'
     $env:MUSHROOM_EXPEDITION_LANE = 'Windows'
-    $env:MUSHROOM_EXPEDITION_HUD_DEBUG = '0'
+    $env:MUSHROOM_EXPEDITION_SEGMENT = $request.segment
+    $env:MUSHROOM_EXPEDITION_HUD_DEBUG = '1'
     $env:MUSHROOM_EXPEDITION_LIVE_VIEW = '1'
     $env:MUSHROOM_EXPEDITION_RECOVERY_INBOX = Join-Path $Job 'recovery-inbox'
     foreach ($entry in $request.environment.PSObject.Properties) {
         [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
     }
+    $init = Join-Path $cache 'init.d'
+    New-Item -ItemType Directory -Path $init -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Job 'qa-brightness.init.gradle') -Destination $init -Force
     $launcher = Join-Path $source $launcherPath
     $nativeArgs = @{
         WorkingDirectory=$source; NoNewWindow=$true; PassThru=$true;
@@ -161,9 +165,11 @@ try {
     $client = Start-Process powershell.exe @nativeArgs
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
-    if ($env:MUSHROOM_EXPEDITION_LIVE_VIEW -ne '0' -and
-        !(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
-        $projector = Join-Path $Job 'expedition-debug-view.mjs'
+    if (!(Select-String -LiteralPath $launcher -SimpleMatch 'tools/playtest-harness/src/expedition-debug-view.mjs' -Quiet)) {
+        $projector = Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'
+        if (!(Test-Path -LiteralPath $projector -PathType Leaf)) {
+            $projector = Join-Path $Job 'expedition-debug-view.mjs'
+        }
         $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
         try {
             $debugView = Start-Process $runtime.nodeExe -ArgumentList ('"{0}"' -f $projector), `

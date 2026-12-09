@@ -25,9 +25,11 @@ import net.minecraft.world.level.storage.LevelResource;
 final class MushroomViolationReport {
 	private static final Gson JSON = new Gson();
 	private final Path report;
+	private final boolean companionViewEnabled = !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG"));
 	private final Map<String, String> snapshots = new HashMap<>();
 	private final Set<String> observed = new HashSet<>();
 	private Set<String> previousSample = Set.of();
+	private String lastCompanionView;
 
 	MushroomViolationReport(Path report) {
 		this.report = report;
@@ -36,6 +38,31 @@ final class MushroomViolationReport {
 	void finishSample() {
 		previousSample = Set.copyOf(observed);
 		observed.clear();
+	}
+
+	void companionView(String status, ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (!companionViewEnabled) return;
+		var view = new JsonObject();
+		view.addProperty("status", status);
+		if (dog != null) {
+			boolean sameDimension = dog.level().dimension().equals(owner.level().dimension());
+			view.addProperty("health", dog.getHealth());
+			view.addProperty("sameDimension", sameDimension);
+			if (sameDimension) view.addProperty("distance", Math.round(dog.distanceTo(owner)));
+			view.addProperty("sitting", dog.isOrderedToSit());
+			view.addProperty("recentlyHurt", dog.hurtTime > 0);
+		}
+		String payload = view + "\n";
+		if (payload.equals(lastCompanionView)) return;
+		Path pending = report.resolve(".companion-view.pending");
+		try {
+			Files.writeString(pending, payload);
+			Files.move(pending, report.resolve("companion-view.json"), StandardCopyOption.ATOMIC_MOVE,
+					StandardCopyOption.REPLACE_EXISTING);
+			lastCompanionView = payload;
+		} catch (IOException failure) {
+			System.err.printf("Mushroom companion view failed: %s%n", failure.getMessage());
+		}
 	}
 
 	void record(MinecraftServer server, String id, String detail, UUID original, MushroomYorkieEntity dog,
@@ -84,6 +111,13 @@ final class MushroomViolationReport {
 		event.addProperty("source", source.getMsgId());
 		event.addProperty("cause", source.getLocalizedDeathMessage(dog).getString());
 		return append("mushroom-deaths.jsonl", event);
+	}
+
+	void recordCombatDamage(float dealt, float fromMobs) {
+		var event = new JsonObject();
+		event.addProperty("damage_dealt", dealt);
+		event.addProperty("damage_taken_from_mobs", fromMobs);
+		append("combat-damage.jsonl", event);
 	}
 
 	private boolean append(String file, JsonObject event) {
