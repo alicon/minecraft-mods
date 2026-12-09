@@ -96,6 +96,10 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     await setTimeout(650);
     aimed = await aimAtAttacker(action, attacker.id);
   }
+  if (aimed?.crosshair?.type === 'block') {
+    await approachOnDryFooting(action, dog.pos);
+    return true;
+  }
   const target = aimed?.crosshair?.id;
   // In a narrow passage a second hostile can block the swing at the dog's attacker.
   const blocker = threats.find(entity => entity.id === target && entity.distance <= 3
@@ -153,7 +157,10 @@ async function approach(action, attacker, dogPosition) {
   // Native walking can report horizontal arrival on a different floor.
   const wrongFloor = direct?.arrived && Math.abs(direct.position?.[1] - attacker.pos[1]) > 2;
   const blocked = /^(?:blocked by |timed out |stuck |drop of more than )/.test(direct?.reason ?? '');
-  if (!wrongFloor && !blocked) return;
+  if (wrongFloor || blocked) await approachOnDryFooting(action, dogPosition);
+}
+
+async function approachOnDryFooting(action, dogPosition) {
   let player;
   for (let sample = 0; sample < 6; sample++) {
     player = await action('observe');

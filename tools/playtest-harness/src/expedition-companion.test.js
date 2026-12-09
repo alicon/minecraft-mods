@@ -147,6 +147,36 @@ test('companion defense clears the grass in the strike sightline before resuming
   assert.deepEqual(strikes, [zombie.id]);
 });
 
+test('an attacker in melee range behind stone makes the defender move before aiming again', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const attacker = { ...spider, type: 'minecraft:silverfish', pos: [3.5, 64, 0.5], distance: 3.1 };
+  const owner = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const sidePassage = [{ x: 0, y: 63, z: 0, b: 'minecraft:stone' },
+    ...Array.from({ length: 4 }, (_, x) => ({ x, y: 63, z: 1, b: 'minecraft:stone' }))];
+  const wall = [64, 65].map(y => ({ x: 1, y, z: 0, b: 'minecraft:stone' }));
+  const moves = [];
+  const strikes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog, attacker] };
+      case 'get_inventory': return { slots: [] };
+      case 'look': return {};
+      case 'stop': return {};
+      case 'observe': return { ...owner, crosshair: moves.length ? { type: 'entity', id: attacker.id }
+        : { type: 'block', block: 'minecraft:stone', pos: [1, 65, 0] } };
+      case 'get_blocks': return { cells: [...sidePassage, ...wall] };
+      case 'go_to': moves.push(args.pos); return { arrived: true };
+      case 'attack_entity': strikes.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+  assert.deepEqual(moves, [[0, 64, 1]]);
+  assert.deepEqual(strikes, []);
+  assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+  assert.deepEqual(strikes, [attacker.id]);
+});
+
 test('reaching a spider attacking the dog converts the same interrupt into a sword strike', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const distantDog = { ...dog, pos: [6, 64, -1], distance: 6.1 };
