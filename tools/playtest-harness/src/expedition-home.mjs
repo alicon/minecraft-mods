@@ -503,8 +503,10 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // Step down toward a target below our feet, including a companion on a different floor.
     if ((masonry && rise <= -2 && across(center) >= 3) || (rise < 0 && (alignedStair || refusedDrop))) levels.push(-1);
     // Lined up over a room with no stair footing: a player drops onto surveyed support (up to 3 blocks, no fall damage).
-    if (refusedDrop || (masonry && alignedStair && rise <= -2)) levels.push(-2);
-    if (masonry && alignedStair && rise <= -3) levels.push(-3);
+    if (masonry) {
+      if (refusedDrop || (alignedStair && rise <= -2)) levels.push(-2);
+      if (alignedStair && rise <= -3) levels.push(-3);
+    }
     // A player keeps lava and fire at arm's length, but water only matters where it can flow into what they open or
     // stand on, through a face rather than across a corner (qfP8YL: a deepslate tunnel stood 2.5 minutes because water
     // diagonally above the next cut ruled out every way forward).
