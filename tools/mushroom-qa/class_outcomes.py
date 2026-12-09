@@ -243,9 +243,10 @@ def advance(github, home, path, case, author, now):
                 break
             selected.setdefault(row['seed'], row)
         trials = collection['trials'] = list(selected.values())
-        case['request']['trials'].extend(row['trial'] for row in trials)
         case['available_live_opportunities'] = len(trials)
         if len(trials) < SAMPLE:
+            case['request']['trials'].extend(row['trial'] for row in trials)
+            collection['after'] = outcomes(home, request, trials, collection.get('after', ()))
             return
         batch = {'id': identity, **collections.pop(identity)}
         batches.append(batch)
