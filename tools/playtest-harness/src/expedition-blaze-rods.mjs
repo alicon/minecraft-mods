@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
-import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -296,17 +296,17 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
 }
 
-async function parkCompanion(action, uuid, opening, shelter) {
+export async function parkCompanion(action, uuid, opening, shelter) {
   await returnToShelter(action, shelter, 0, uuid);
   const mat = await markExpeditionCamp(action);
-  for (let attempt = 0; attempt < 24; attempt++) {
+  for (let attempt = 0; attempt < 60; attempt++) {
     const nearby = await action('get_entities', { type: DOG, radius: 12 });
     const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-    if (dog?.distance <= 3 && distance(dog.pos, opening) >= 4) {
+    if (dog?.distance <= COMPANION_USE_RANGE && distance(dog.pos, opening) >= 4) {
       if (dog.sitting && !dog.sleeping) return { mat, dog };
       if (!dog.sleeping) await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
     }
-    await setTimeout(250);
+    await setTimeout(100);
   }
   throw await companionPrerequisiteError(uuid, 'Mushroom did not reach dry ground away from the Nether portal',
     ['M1-exists', 'M4-dimension', 'M5-stuck']);

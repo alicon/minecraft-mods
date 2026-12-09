@@ -19,6 +19,50 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
+test('the Nether camp uses the brief moment Mushroom is within interaction reach', async () => {
+  const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
+  const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
+  const dog = { id: 63, uuid: original, health: 12, distance: 3.51, pos: [-1.25, 68, 20.73], sleeping: false };
+  let marked = false;
+  let placed;
+  let sampled = false;
+  let aiming = false;
+  let sitting = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether',
+      health: 20, position: { x: -2.49, y: 68, z: 17.46 }, crosshair: aiming ? { id: dog.id } : {} };
+    if (name === 'get_inventory') return { selectedSlot: 2, slots: placed ? [] : [mat] };
+    if (name === 'select_slot') return { mainHand: mat };
+    if (name === 'get_blocks') return { cells: [{ x: -2, y: 67, z: 16, b: 'minecraft:nether_bricks' }] };
+    if (name === 'place_block') {
+      placed = args.pos;
+      return { placed: true, blockAtPos: mat.id };
+    }
+    if (name === 'interact_block') {
+      marked = true;
+      return { success: true };
+    }
+    if (name === 'get_entities') {
+      const missed = args.radius === 12 && sampled && !sitting;
+      if (args.radius === 12) sampled = true;
+      return { entities: [{ ...dog, sitting, distance: missed ? 4.81 : dog.distance }] };
+    }
+    if (name === 'look') {
+      aiming = true;
+      return {};
+    }
+    if (name === 'interact_entity') {
+      assert.ok(marked);
+      assert.equal(args.entityId, dog.id);
+      sitting = true;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  assert.deepEqual(await parkCompanion(action, original, [-2, 68, 12], [-3, 68, 17]),
+    { mat: [-2, 68, 16], dog: { ...dog, sitting: true } });
+});
+
 test('fortress scouting reports a deliberate wait for the original companion', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const continued = new Error('rechecking the approach');
