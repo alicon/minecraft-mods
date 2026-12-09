@@ -1,0 +1,186 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+from urllib.error import HTTPError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/mushroom-qa'))
+from class_outcomes import API, advance, cohort, frame_proofs, publish_result, step, verified_pin
+from visual_review import measurement_claim, opportunity
+
+BASE = 'a' * 40
+LIVE = 'b' * 40
+FIX = 'c' * 40
+FRAME = '95-deep-0001.png'
+SLUG = 'example-class'
+
+
+class GitHub:
+    def __init__(self):
+        self.issue = None
+        self.comments = []
+        self.commits = 0
+        self.fix = None
+        self.compare = 'ahead'
+        self.writes = []
+
+    def call(self, route, body=None, method=None):
+        if route == '/user':
+            return {'login': 'example'}
+        route = route.split('?')[0].removeprefix(API + '/')
+        if route == 'issues' and body is None:
+            return [self.issue] if self.issue else []
+        if route == 'issues':
+            self.issue = dict(body, number=42, state='open')
+            return self.issue
+        if route.startswith('git/ref/'):
+            raise HTTPError(route, 404, 'Missing ref', {}, None)
+        if route in ('git/blobs', 'git/trees', 'git/refs'):
+            return {'sha': 'd' * 40}
+        if route == 'git/commits':
+            self.commits += 1
+            return {'sha': 'e' * 40}
+        if route == 'issues/42/timeline':
+            return [{'event': 'cross-referenced', 'source': {'issue': {
+                'repository_url': 'https://api.github.com' + API, 'pull_request': {}, 'number': 43}}}] if self.fix else []
+        if route == 'pulls/43':
+            return self.fix
+        if route == f'compare/{FIX}...{LIVE}':
+            return {'status': self.compare}
+        if route == 'issues/42/comments':
+            if body:
+                self.comments.append(dict(body, user={'login': 'example'}))
+            return self.comments
+        if route == 'issues/42':
+            if body:
+                self.issue.update(body)
+                self.writes.append(body['state'])
+            return self.issue
+        raise AssertionError(route)
+
+
+class OutcomesTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.runs = self.home / 'bench/runs'
+        self.path = self.home / 'meta-supervisor/visual-classes' / (SLUG + '.json')
+        self.github = GitHub()
+        self.factory = Mock(return_value=self.github)
+
+    def save(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    def trial(self, rev, number, at, *, status='passed', stage='prepared-stronghold', rung='reach-portal-room'):
+        trial = self.runs / rev / rung / f'seed-{number}-ace' / 'stamp' / f'expedition-survival.run{number}'
+        (trial / 'progress-screenshots').mkdir(parents=True)
+        (trial / 'progress-screenshots' / FRAME).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+        for name, value in [('status', status), ('start', ''), ('source-build.txt', f'Revision {rev}\n'),
+                            ('campaign-launch', f'mode=restore\nstage={stage}\nwalk_driver=baritone\n')]:
+            path = trial / name
+            path.write_text(value)
+            time = at - 5 if name == 'start' else at
+            os.utime(path, (time, time))
+        return trial
+
+    def incident(self, trials):
+        history = []
+        for trial in trials:
+            path = trial / 'visual-review.json'
+            self.save(path, {'class': SLUG, 'rule': 'Example rule', 'player_would': 'Example action',
+                             'confidence': 1, 'evidence_frames': [FRAME]})
+            history.append({'report': str(path.relative_to(self.home)), 'run': trial.name,
+                            'at': (trial / 'status').stat().st_mtime})
+        return {'scenario': SLUG, 'scope': 'visual', 'history': history}
+
+    def review(self, trial, index, result):
+        claim = measurement_claim({'id': SLUG}, trial)
+        folder = self.home / 'tight-loop/workers' / claim
+        self.save(folder / 'receipt.json', {'result': f'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-{index}'})
+        self.save(folder / 'measurement.json', {'class': SLUG, 'outcome': result,
+                                                 'evidence_frames': [FRAME] if result != 'unclear' else []})
+
+    def pin(self):
+        self.github.fix = {'number': 43, 'merged_at': '1970-01-01T00:05:00Z', 'merge_commit_sha': FIX,
+                           'base': {'ref': 'main'}, 'body': f'Refs #42\n\n<!-- mushroom-visual-fix:{SLUG} -->'}
+        live = {'enabled': True, 'exact_revision': LIVE}
+        self.save(self.home / 'releases/production-mac-java.json',
+                  {'revision': LIVE, 'at': '1970-01-01T00:06:40Z', 'pin': live,
+                   'native': {'verified': True, 'run': 'smoke-123'}})
+        self.save(self.home / 'dads-beast/pool-config.json', {'fleet_campaign_rollout': {'mac': live}})
+
+    def check(self, now, item=None):
+        step(self.home, {'incident': item} if item else {}, now, github_factory=self.factory)
+        return json.loads(self.path.read_text())
+
+    def test_files_three_public_proofs_once_and_recovers_after_local_acknowledgment_loss(self):
+        trials = [self.trial(BASE, n, 100 + n) for n in range(4)]
+        (trials[0] / '.mushroom-private-benchmark').touch()
+        item = self.incident(trials)
+        self.assertEqual(len(frame_proofs(self.home, item)), 3)
+        self.assertEqual(self.check(200, item)['issue'], 42)
+        body = self.github.issue['body']
+        self.assertEqual(body.count('https://raw.githubusercontent.com/'), 3)
+        self.assertNotIn('run0', body)
+        self.assertIn('3 distinct public trial occurrences', body)
+        self.path.unlink()
+        self.assertEqual(self.check(201, item)['issue'], 42)
+        self.assertEqual(self.github.commits, 1)
+
+    def test_live_evidence_closes_then_reopens_same_issue(self):
+        before = [self.trial(BASE, n, 100 + n) for n in range(3)]
+        self.check(200, self.incident(before))
+        for i, trial in enumerate(before):
+            self.review(trial, i, 'absent' if i == 0 else 'present')
+        self.pin()
+        after = [self.trial(LIVE, n, 450 + n) for n in range(3, 6)]
+        self.trial(LIVE, 6, 450, stage='other')
+        self.trial(LIVE, 7, 390)
+        self.trial(LIVE, 8, 450, status='blocked')
+        self.review(after[0], 3, 'absent')
+        case = self.check(500)
+        self.assertEqual(case['status'], 'waiting for explicit frame reviews')
+        self.assertEqual(case['verified_pin']['revision'], LIVE)
+        self.assertEqual(len(case['batches'][0]['after']), 1)
+        self.assertEqual(self.github.writes, [])
+        for i, trial in enumerate(after):
+            self.review(trial, i + 3, 'absent')
+        self.assertEqual(self.check(800)['status'], 'measured; issue closed')
+        later = [self.trial(LIVE, n, 900 + n) for n in range(9, 12)]
+        for i, trial in enumerate(later):
+            self.review(trial, i + 9, 'present')
+        self.assertEqual(self.check(88_000)['status'], 'measured; issue open')
+        self.assertEqual(self.github.writes, ['closed', 'open'])
+        self.assertIn('**2/3**', self.github.comments[0]['body'])
+        self.assertIn('**0/3**', self.github.comments[0]['body'])
+        self.assertIn('**3/3**', self.github.comments[1]['body'])
+
+    def test_unverified_pin_and_inconclusive_evidence_do_not_change_issue(self):
+        before = [self.trial(BASE, n, 100 + n) for n in range(3)]
+        case = self.check(200, self.incident(before))
+        self.pin()
+        self.github.compare = 'diverged'
+        self.assertIsNone(verified_pin(self.github, self.home, self.github.fix))
+        for missing in ('unclear', 'absent'):
+            rows = [{'run': n, 'outcome': missing, 'url': 'proof'} for n in range(3)]
+            self.assertIsNone(publish_result(self.github, case, {'before': rows, 'after': rows}, 'example'))
+        self.assertEqual(self.github.writes, [])
+
+    def test_comparable_cohort_excludes_wrong_source_and_linked_metadata(self):
+        good = self.trial(BASE, 1, 100)
+        wrong = self.trial(BASE, 2, 101)
+        (wrong / 'source-build.txt').write_text(f'Revision {LIVE}\n')
+        linked = self.trial(BASE, 3, 102)
+        (linked / 'status').unlink()
+        (linked / 'status').symlink_to(good / 'status')
+        anchor = opportunity(self.runs, good)
+        self.assertEqual(cohort(self.home, anchor, BASE), [anchor])
+
+
+if __name__ == '__main__':
+    unittest.main()

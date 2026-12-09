@@ -1,4 +1,5 @@
 """Public native trial judgments shared by the tight-loop writer and incident reader."""
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -89,3 +90,70 @@ def recent_classes(home):
     except (KeyError, TypeError, OSError, ValueError):
         return []
     return sorted(classes)[:64]
+
+
+SHA = r'[0-9a-f]{40}'
+TARGET_FIELDS = {
+    'class': FIELDS['class'],
+    'outcome': {'enum': ['present', 'absent', 'unclear']},
+    'evidence_frames': {**FIELDS['evidence_frames'], 'minItems': 0},
+}
+MEASUREMENT_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['disposition', 'measurement'],
+    'properties': {'disposition': {'type': 'string'}, 'measurement': {
+        'type': 'object', 'additionalProperties': False, 'required': list(TARGET_FIELDS),
+        'properties': TARGET_FIELDS,
+    }},
+}
+
+
+def opportunity(runs, trial):
+    """Bind a native opportunity to exact clean source, stage, and launch conditions."""
+    try:
+        if not public_trial(runs, trial):
+            return None
+        revision, rung, seed, _, _ = trial.relative_to(runs).parts
+        if not re.fullmatch(SHA, revision) or not re.fullmatch(SLUG, rung):
+            return None
+        seed_key = re.fullmatch(r'seed-(-?[0-9]+)-[0-9a-f]+', seed)
+        if not seed_key:
+            return None
+        for filename in ('source-build.txt', 'status', 'campaign-launch', 'start'):
+            if (trial / filename).is_symlink():
+                return None
+        build = (trial / 'source-build.txt').read_text().splitlines()
+        if not build or build[0] != f'Revision {revision}' or any('dirty' in line.lower() for line in build):
+            return None
+        status = trial / 'status'
+        if status.read_text().strip() not in {'finished', 'passed', 'failed'}:
+            return None
+        launch = dict(line.split('=', 1) for line in (trial / 'campaign-launch').read_text().splitlines() if '=' in line)
+        context = {key: launch.get(key, '') for key in ('mode', 'stage', 'walk_driver', 'drill')}
+        if context['mode'] not in {'fresh', 'restore'} or not context['stage'] or not context['walk_driver']:
+            return None
+        return {'trial': str(trial), 'revision': revision, 'rung': rung, 'seed': seed_key[1], 'context': context,
+                'started': (trial / 'start').stat().st_mtime, 'at': status.stat().st_mtime}
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def measurement_claim(request, trial):
+    return hashlib.sha256(f'{request["id"]}|{trial}'.encode()).hexdigest()[:24]
+
+
+def validate_measurement(review, trial, slug):
+    if (not isinstance(review, dict) or review.keys() != TARGET_FIELDS.keys() or review.get('class') != slug
+            or review.get('outcome') not in ('present', 'absent', 'unclear')):
+        raise ValueError('Invalid targeted judgment')
+    if review['outcome'] == 'unclear' and review['evidence_frames'] == []:
+        return review
+    validate({'class': slug, 'evidence_frames': review['evidence_frames'], 'rule': 'targeted review',
+              'player_would': 'targeted review', 'confidence': 1}, trial)
+    for frame in review['evidence_frames']:
+        try:
+            with (trial / 'progress-screenshots' / frame).open('rb') as source:
+                if source.read(8) != b'\x89PNG\r\n\x1a\n':
+                    raise ValueError('Expected a native PNG')
+        except OSError as error:
+            raise ValueError('Native frame is unavailable') from error
+    return review
