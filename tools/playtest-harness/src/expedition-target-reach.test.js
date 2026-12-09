@@ -40,7 +40,7 @@ test('reachability is available to skills with the same entity and projectile ar
 });
 
 test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', async () => {
-  const { fireAtTarget } = await import('./expedition-target-reach.mjs');
+  const { bridgeActionObservation, fireAtTarget } = await import('./expedition-target-reach.mjs');
   const { surveyedCrystalShot } = await import('./expedition-end-crystals.mjs');
   // QhUtzo: standing at 16,61,32 with the crystal on the -41.5,104,-0.5 spike; every can_reach was "unknown tool".
   const player = { inWorld: true, onGround: true, health: 20, position: { x: 16.5, y: 61, z: 32.4 } };
@@ -48,7 +48,7 @@ test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', 
   const calls = [];
   const action = async (name, args) => {
     calls.push([name, args]);
-    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'can_reach') return bridgeActionObservation(name, { isError: true }, { error: 'unknown tool: can_reach' });
     if (name === 'get_inventory') return { mainHand: { id: 'minecraft:bow' }, slots: [{ id: 'minecraft:bow', slot: 0 }] };
     if (name === 'select_slot') return { mainHand: { id: 'minecraft:bow' } };
     if (name === 'observe') return player;
@@ -58,9 +58,11 @@ test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', 
   };
   const shot = await surveyedCrystalShot(action, player, crystal, [1], new Set());
   assert.ok(shot, 'an unknown reach tool must not veto the shot');
-  const fired = await fireAtTarget(action, { x: shot.target[0], y: shot.target[1], z: shot.target[2] }, 'minecraft:bow');
+  const fired = await fireAtTarget(action, { entityId: 84 }, 'minecraft:bow', { fallbackPoint: shot.target });
   assert.equal(fired.completed, true);
   const look = calls.find(([name]) => name === 'look')[1];
   assert.ok(Number.isFinite(look.pitch) && look.pitch < 0, 'aims up at the spike');
   assert.deepEqual(calls.find(([name]) => name === 'use_item')[1], { ticks: 24 });
+  assert.equal(calls.filter(([name]) => name === 'can_reach').length, 1);
+  assert.equal(bridgeActionObservation('can_reach', { isError: true }, { error: 'rate limit exceeded' }), null);
 });

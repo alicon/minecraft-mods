@@ -46,7 +46,7 @@ import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress 
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
-import { feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
+import { bridgeActionObservation, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -713,7 +713,7 @@ async function sendPlayerAction(name, args = {}) {
         + (threat ? ` Nearby: ${threat.type.split(':').at(-1).replaceAll('_', ' ')} at ${Math.round(threat.distance)} blocks.` : ''), 20_000);
     }
   }
-  return result.isError ? null : observation;
+  return bridgeActionObservation(name, result, observation);
 }
 
 async function walk(pos, stopDistance, { allowAlternate = false } = {}) {

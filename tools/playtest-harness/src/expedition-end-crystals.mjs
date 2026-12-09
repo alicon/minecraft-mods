@@ -98,7 +98,12 @@ export async function enterEndermanRefuge(action, player) {
 async function fireAtCrystal(action, shot, radius, startingHealth) {
   if (Number.isFinite(startingHealth) && await dragonBreathThreat(action)) return undefined;
   const target = shot.target ? targetPoint(shot.target) : { entityId: shot.crystal.id };
-  const fired = await fireAtTarget(action, target, BOW, { allowStep: false, highArc: shot.allowHighArc ?? shot.highArc });
+  const [x, y, z] = shot.crystal.pos;
+  const fired = await fireAtTarget(action, target, BOW, {
+    allowStep: false,
+    highArc: shot.allowHighArc ?? shot.highArc,
+    fallbackPoint: [x, y + 1, z],
+  });
   if (!fired?.completed) return null;
   const interrupted = Number.isFinite(startingHealth) && fired.health <= startingHealth - 3;
   for (let check = 0; check < (shot.highArc ? 34 : 16); check++) {
