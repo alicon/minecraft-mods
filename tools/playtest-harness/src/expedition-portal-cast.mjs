@@ -89,8 +89,14 @@ export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
 }
 
 async function useBucket(action, item, pos) {
+  if (item === LAVA_BUCKET) {
+    const hit = await castingAimHit(action, pos);
+    assert.ok(hit?.pos && sameCell(hit.pos, pos) && hit.face === 'up',
+      `Could not aim the lava at the casting cell above ${pos}`);
+  } else {
+    await action('look', { at: pos });
+  }
   await hold(action, item);
-  await action('look', { at: pos });
   await action('use_item');
 }
 
@@ -137,7 +143,16 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   assert.ok(await hasItem(action, LAVA_BUCKET), 'Could not scoop a reachable lava source');
 
   await toTarget();
-  assert.equal(await observeBlock(action, well), 'minecraft:water', 'The casting water was lost');
+  const castingWater = await observeBlock(action, well);
+  if (castingWater === 'minecraft:ice') {
+    // Water left behind during a one-bucket lava trip can freeze in cold weather.
+    assert.ok((await breakVisible(action, well, undefined, { requirePickaxe: true }))?.broken,
+      'Could not clear ice from the casting well');
+    await waitForBlock(action, well, 'minecraft:water');
+    if (!openGate) await waitForBlock(action, target, 'minecraft:water');
+  } else {
+    assert.equal(castingWater, 'minecraft:water', 'The casting water was lost');
+  }
   if (!openGate) assert.equal(await observeBlock(action, target), 'minecraft:water', 'The target is no longer wet');
   await useBucket(action, LAVA_BUCKET, support(target));
   assert.ok(await hasItem(action, EMPTY_BUCKET), 'The lava bucket did not empty into the mold');
@@ -202,7 +217,7 @@ async function clearCastingGroundCover(action, pos, cover) {
   await waitForBlock(action, pos, 'minecraft:air');
 }
 
-async function castingBreakTarget(action, target) {
+async function castingAimHit(action, target) {
   const inspect = async () => {
     await action('look', { at: target });
     await setTimeout(80);
@@ -210,13 +225,13 @@ async function castingBreakTarget(action, target) {
   };
   const hit = await inspect();
   if (hit?.pos && CASTING_GROUND_COVER.test(hit.block)
-      && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - target[axis])) <= 2
+      && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - target[axis])) <= 3
       && await observeBlock(action, hit.pos) === hit.block) {
     // Weather can add a thin layer to a form that was clear when we built it.
     await clearCastingGroundCover(action, hit.pos, hit.block);
-    return (await inspect())?.pos;
+    return inspect();
   }
-  return hit?.pos;
+  return hit;
 }
 
 async function clearCastingFormBlock(action, form, pos) {
@@ -224,7 +239,7 @@ async function clearCastingFormBlock(action, form, pos) {
   const item = form.get(String(pos));
   assert.ok(item, 'Only temporary casting form blocks may be removed');
   assert.ok(matchesFormBlock(item, await observeBlock(action, pos)), `Casting form changed at ${pos}`);
-  const hit = await castingBreakTarget(action, pos);
+  const hit = (await castingAimHit(action, pos))?.pos;
   assert.ok(hit && sameCell(hit, pos), `Could not clear the mold at ${pos}`);
   if (!SOIL.test(item)) {
     const stock = await action('get_inventory');
@@ -281,7 +296,7 @@ export async function openCastPortalForm(action, site, form) {
     await walkToCastingTile(action, at(column, 0, 2));
     for (const target of openingColumns[column]) {
       while (removable.has(String(target))) {
-        const hit = await castingBreakTarget(action, target);
+        const hit = (await castingAimHit(action, target))?.pos;
         assert.ok(hit && removable.has(String(hit)), `The mold at ${target} is outside the verified break line`);
         // Either end of the column can be occluded from ground level. Remove
         // the actual blocker only when it is part of the recorded opening mold.
