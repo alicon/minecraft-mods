@@ -391,6 +391,23 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise
 
 
+def stage_archive(archive, packaged, snapshots, revision):
+    digest = hashlib.sha256(packaged).hexdigest()
+    snapshot = snapshots / f'{revision}-{digest}.zip'
+    if sys.platform == 'darwin' and snapshot.is_file() and not snapshot.is_symlink():
+        # An APFS clone remains independently writable and survives cache eviction.
+        with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+            clone = Path(directory) / archive.name
+            copied = subprocess.run(['/bin/cp', '-c', str(snapshot), str(clone)], capture_output=True)
+            if copied.returncode == 0 and sha(clone) == digest:
+                clone.chmod(0o600)
+                with clone.open('rb') as stream:
+                    os.fsync(stream.fileno())
+                clone.replace(archive)
+                return
+    atomic(archive, packaged)
+
+
 def stage_candidate(candidate, work, qa_home, production):
     revision = candidate['revision']
     base = production.get('revision')
@@ -405,7 +422,7 @@ def stage_candidate(candidate, work, qa_home, production):
         shutil.rmtree(source)
     source.mkdir()
     archive = work / f'expedition-{revision[:8]}.zip'
-    atomic(archive, packaged)
+    stage_archive(archive, packaged, qa_home / 'bench/snapshots', revision)
     with zipfile.ZipFile(archive) as zipped:
         zipped.extractall(source)
     candidate['based_on'] = base
