@@ -55,7 +55,7 @@ test('the dry bank mold clears low leaf litter when the center ray hits a form b
     error => error === finished);
 });
 
-test('a snow layer on the form can be cleared before breaking the recorded mold', async () => {
+test('the mold stays untouched until a reported snow break actually clears the cell', async () => {
   const { openCastPortalForm } = await import('./expedition-portal-cast.mjs');
   const site = { origin: [0, 64, 0], front: [0, 1] };
   const target = [0, 64, 1];
@@ -68,6 +68,7 @@ test('a snow layer on the form can be cleared before breaking the recorded mold'
     { id: 'minecraft:stone_shovel', slot: 1, count: 1, maxDamage: 131, damage: 0 }];
   const reachedMold = new Error('reached the verified mold block');
   let selected = 0;
+  let snowBreaks = 0;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return player;
@@ -96,12 +97,13 @@ test('a snow layer on the form can be cleared before breaking the recorded mold'
           throw reachedMold;
         }
         assert.deepEqual(args.pos, snow);
-        assert.equal(blocks.delete(String(snow)), true);
+        if (++snowBreaks === 2) assert.equal(blocks.delete(String(snow)), true);
         return { broken: true };
       default: assert.fail(name);
     }
   };
   await assert.rejects(openCastPortalForm(action, site, form), error => error === reachedMold);
+  assert.equal(snowBreaks, 2);
 });
 
 test('casting stops if the original companion leaves the dry stay', async () => {
