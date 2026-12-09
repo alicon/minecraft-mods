@@ -121,6 +121,11 @@ def shipped(home, host, configured):
                 smoke=native.get('smoke', 'native release canary'), changes=f'{PROJECT}/compare/{previous}...{rev}')
 
 
+def comparison_directory(home, base, candidate, stages):
+    key = sha256(f"{base}:{candidate}:{','.join(sorted(stages))}".encode()).hexdigest()
+    return home / 'releases' / 'java-comparisons' / key
+
+
 def latest_comparison(home):
     queue = home / 'releases'
     latest = None
@@ -140,8 +145,7 @@ def latest_comparison(home):
         results = post.get('results', {})
         if not results or not all(matches(SLUG, stage) for stage in results):
             continue
-        key = sha256(f"{base}:{candidate}:{','.join(sorted(results))}".encode()).hexdigest()
-        directory = queue / 'java-comparisons' / key
+        directory = comparison_directory(home, base, candidate, results)
         if post.get('comparison') != str(directory):
             continue
         plan = aggregate(home, directory / 'plan.json')
@@ -160,6 +164,45 @@ def latest_comparison(home):
             latest_at = completed
             latest = dict(host='linux', base=base, candidate=candidate, stages=stages, at=post['at'])
     return latest or {'state': 'awaiting completed matched comparison'}
+
+
+def ship_comparison_progress(home, pins):
+    progress = {}
+    for host, pin in pins.items():
+        base, candidate = pin.get('previous'), pin.get('revision')
+        if host not in ('mac', 'linux') or not matches(SHA, base) or not matches(SHA, candidate):
+            continue
+        target = f'{host}-java'
+        work = home / 'releases' / f'{target}-{candidate}'
+        release = aggregate(home, work / 'release.json')
+        if (release.get('based_on') != base or release.get('revision') != candidate
+                or release.get('id') != work.name or release.get('target') != target or release.get('status') != 'live'):
+            continue
+        qualification = aggregate(home, work / 'qualification.json')
+        stages = qualification.get('stages')
+        if (qualification.get('revision') != candidate or qualification.get('target') != target
+                or qualification.get('forwarded_gate') or not isinstance(stages, list) or not stages):
+            continue
+        if not all(matches(SLUG, stage) for stage in stages) or len(set(stages)) != len(stages):
+            continue
+        directory = comparison_directory(home, base, candidate, stages)
+        plan = aggregate(home, directory / 'plan.json')
+        planned = (plan.get('base') == base and plan.get('candidate') == candidate and plan.get('host') == 'linux'
+                   and plan.get('stages') == stages and plan.get('needed_per_stage') == 8)
+        results = aggregate(home, directory / 'summary.json') if planned else {}
+        pairs = {stage: 0 for stage in stages}
+        for stage in stages:
+            row = results.get(stage)
+            count = row.get('pairs') if isinstance(row, dict) else None
+            if type(count) is int and 0 <= count <= 8:
+                pairs[stage] = count
+        post = aggregate(home, work / 'post-release.json')
+        if planned and post.get('comparison') == str(directory) and post.get('results') == results:
+            if all(pairs[stage] == 8 and results[stage].get('complete') is True for stage in stages):
+                continue  # The completed comparison has its own digest entry.
+        progress[host] = dict(state='started' if planned else 'queued', host='linux', base=base, candidate=candidate,
+                              pairs=pairs, needed_per_stage=8)
+    return progress
 
 
 def candidate_queue(home):
@@ -204,8 +247,9 @@ def reconcile(home):
         gate = declared_round(home, aggregate(home, meta / 'declared-round.json'))
         pins = read_json(home / 'dads-beast/pool-config.json').get('fleet_campaign_rollout', {})
         worst, drift = visual_findings(home, aggregate)
+        released = {h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')}
         result = dict(declared_gate=gate, candidate_queue=candidate_queue(home),
-                      shipped={h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')},
+                      shipped=released, ship_comparison_progress=ship_comparison_progress(home, released),
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'

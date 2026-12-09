@@ -155,6 +155,18 @@ class OwnerMeasureTest(unittest.TestCase):
         self.assertEqual(measure.latest_comparison(self.home)['stages'][self.stage]['candidate_passes'], 6)
         measure.write_json(comparison / 'plan.json', dict(plan, candidate=base))
         self.assertNotIn('stages', measure.latest_comparison(self.home))
+        measure.write_json(comparison / 'plan.json', plan)
+        pin = {'linux': {'revision': self.candidate, 'previous': base}}
+        measure.write_json(work / 'qualification.json', dict(revision=self.candidate, target='linux-java',
+                                                             stages=[self.stage]))
+        self.assertEqual(measure.ship_comparison_progress(self.home, pin), {})
+        (work / 'post-release.json').unlink()
+        measure.write_json(comparison / 'summary.json', {self.stage: dict(complete=False, pairs=3)})
+        progress = measure.ship_comparison_progress(self.home, pin)['linux']
+        self.assertEqual((progress['state'], progress['pairs'][self.stage]), ('started', 3))
+        measure.write_json(comparison / 'plan.json', dict(plan, candidate=base))
+        progress = measure.ship_comparison_progress(self.home, pin)['linux']
+        self.assertEqual((progress['state'], progress['pairs'][self.stage]), ('queued', 0))
 
     def test_public_pass_needs_matching_review_frames_and_published_worker_receipt(self):
         trial = self.home / 'bench/runs' / self.candidate / self.stage / 'seed-42-a/when/expedition-survival.test'
