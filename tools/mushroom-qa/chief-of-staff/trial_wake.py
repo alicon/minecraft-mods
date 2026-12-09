@@ -46,6 +46,9 @@ def tick():
     if not pending and time.time() - state["last_wake"] < 1500:
         return
     prompt = ["Chief-of-staff wake. Continue the standing charter."]
+    digest = QA / "meta-supervisor/owner-digest.json"
+    if digest.is_file():
+        prompt.append(f"Read the current ship, measurement and public frame evidence in {digest}.")
     for path in pending[:8]:
         receipt = json.loads(path.read_text())
         report = Path(receipt["report"]).resolve()
