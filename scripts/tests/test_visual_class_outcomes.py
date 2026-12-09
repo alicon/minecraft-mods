@@ -81,7 +81,8 @@ class OutcomesTest(unittest.TestCase):
         (trial / 'progress-screenshots').mkdir(parents=True)
         (trial / 'progress-screenshots' / FRAME).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
         for name, value in [('status', status), ('start', ''), ('source-build.txt', f'Revision {rev}\n'),
-                            ('campaign-launch', f'mode=restore\nstage={stage}\nwalk_driver=baritone\n')]:
+                            ('campaign-launch', f'mode=restore\nstage={stage}\nwalk_driver=baritone\n'),
+                            ('playtest.log', f'Started the Survival controller. Stage {stage}, policy rules.\n')]:
             path = trial / name
             path.write_text(value)
             time = at - 5 if name == 'start' else at
@@ -181,6 +182,9 @@ class OutcomesTest(unittest.TestCase):
         linked = self.trial(BASE, 3, 102)
         (linked / 'status').unlink()
         (linked / 'status').symlink_to(good / 'status')
+        different_policy = self.trial(BASE, 4, 103)
+        (different_policy / 'playtest.log').write_text(
+            'Started the Survival controller. Stage prepared-stronghold, policy fleet-hybrid.')
         anchor = opportunity(self.runs, good)
         self.assertEqual(cohort(self.home, anchor, BASE), [anchor])
 

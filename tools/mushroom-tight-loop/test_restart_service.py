@@ -53,6 +53,7 @@ class RestartService(unittest.TestCase):
                 (state / 'seen.txt').write_text(str(trial) + '\n')
                 (trial / 'source-build.txt').write_text(f'Revision {revision}\n')
                 (trial / 'campaign-launch').write_text('mode=fresh\nstage=wood\nwalk_driver=baritone\n')
+                (trial / 'playtest.log').write_text('Started the Survival controller. Stage wood, policy rules.\n')
                 (trial / 'start').touch()
                 request = qa / 'meta-supervisor/visual-classes/dark-tunnel.json'
                 request.parent.mkdir(parents=True)

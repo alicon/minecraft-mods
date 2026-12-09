@@ -118,7 +118,7 @@ def opportunity(runs, trial):
         seed_key = re.fullmatch(r'seed-(-?[0-9]+)-[0-9a-f]+', seed)
         if not seed_key:
             return None
-        for filename in ('source-build.txt', 'status', 'campaign-launch', 'start'):
+        for filename in ('source-build.txt', 'status', 'campaign-launch', 'playtest.log', 'start'):
             if (trial / filename).is_symlink():
                 return None
         build = (trial / 'source-build.txt').read_text().splitlines()
@@ -129,8 +129,13 @@ def opportunity(runs, trial):
             return None
         launch = dict(line.split('=', 1) for line in (trial / 'campaign-launch').read_text().splitlines() if '=' in line)
         context = {key: launch.get(key, '') for key in ('mode', 'stage', 'walk_driver', 'drill')}
-        if context['mode'] not in {'fresh', 'restore'} or not context['stage'] or not context['walk_driver']:
+        with (trial / 'playtest.log').open(errors='replace') as log:
+            started = re.search(r'Started the Survival controller\. Stage ([\w-]+), policy ([\w-]+)\.',
+                                log.read(16_384))
+        if (context['mode'] not in {'fresh', 'restore'} or not context['walk_driver']
+                or not started or started[1] != context['stage']):
             return None
+        context['policy'] = started[2]
         return {'trial': str(trial), 'revision': revision, 'rung': rung, 'seed': seed_key[1], 'context': context,
                 'started': (trial / 'start').stat().st_mtime, 'at': status.stat().st_mtime}
     except (OSError, ValueError, RuntimeError):
