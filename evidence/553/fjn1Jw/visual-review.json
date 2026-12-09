@@ -1,0 +1,1 @@
+{"class": "hollow-arrival", "evidence_frames": ["95-deep-0080.png", "95-deep-0110.png", "95-deep-0241.png"], "player_would": "Walk down the open stone-brick corridor visible in frame 0080 and check where it leads.", "rule": "When revisiting a waypoint makes no progress toward the goal, try an unexplored exit.", "confidence": 0.96}

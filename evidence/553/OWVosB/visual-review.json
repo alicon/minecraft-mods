@@ -1,0 +1,1 @@
+{"class": "hollow-arrival", "evidence_frames": ["95-deep-0156.png", "95-deep-0160.png", "95-deep-0174.png"], "player_would": "Follow the torch-lit tunnel back to the last junction and try another passage.", "rule": "When revisiting a waypoint makes no progress, change routes.", "confidence": 0.97}

@@ -1,0 +1,1 @@
+{"class": "hollow-arrival", "evidence_frames": ["95-deep-0038.png", "95-deep-0042.png", "95-deep-0044.png"], "player_would": "Climb the stone steps and explore the passage through the gap in the iron bars.", "rule": "When revisiting a junction yields no progress, take an unexplored exit.", "confidence": 0.93}
