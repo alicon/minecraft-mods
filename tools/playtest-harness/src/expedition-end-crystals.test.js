@@ -200,6 +200,34 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('a fighter stranded on the dry lip of a pool can escape dragon breath through water', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, inWater: false, onGround: true, dimension: 'minecraft:the_end',
+    position: { x: 10.39, y: 62, z: -0.18 } };
+  const clouds = [{ pos: [9.72, 63.18, 1.06], radius: 3 }];
+  const cells = [];
+  for (let x = 9; x <= 11; x++) {
+    for (let z = -2; z <= 0; z++) {
+      cells.push({ x, y: 60, z, b: 'minecraft:end_stone' },
+        { x, y: 61, z, b: z === 0 && x <= 10 ? 'minecraft:end_stone' : 'minecraft:water' });
+    }
+  }
+  const movement = [];
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return { interruptOnDamage: args?.interruptOnDamage ?? true };
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      movement.push(args);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
+  assert.equal(movement.length, 1);
+  assert.ok(movement[0].forward && movement[0].jump);
+});
+
 test('a dragon breath retreat considers the larger cloud beyond the first one', async () => {
   const { dragonBreathThreat, retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, position: { x: 62.35, y: 59, z: 22.21 } };
@@ -213,6 +241,7 @@ test('a dragon breath retreat considers the larger cloud beyond the first one', 
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities: [nearby, larger] };
     if (name === 'set_reflexes') return {};
+    if (name === 'observe') return player;
     if (name === 'get_blocks') return { cells };
     if (name === 'go_to') {
       waypoint = args.pos;

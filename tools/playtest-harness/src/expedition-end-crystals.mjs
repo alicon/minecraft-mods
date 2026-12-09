@@ -52,8 +52,12 @@ export async function retreatFromDragonThreat(action, player, danger) {
   if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
   try {
     if (player.inWater) return await swimAwayFromHazards(evade, player, danger);
-    return await stepOut(evade, player, [], away, 'surface', new Set(), undefined,
-      danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
+    if (await stepOut(evade, player, [], away, 'surface', new Set(), undefined,
+      danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true })) return true;
+    // A dry retreat can stop on the edge of water even when stepping into it would escape.
+    const current = await evade('observe');
+    if (!current?.inWorld || current.dead) return false;
+    return await swimAwayFromHazards(evade, current, danger);
   } finally {
     if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: true });
   }
@@ -87,9 +91,14 @@ async function swimAwayFromHazards(action, player, danger) {
   const [x, y, z] = here;
   const current = [player.position.x, player.position.y, player.position.z];
   const exits = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
-    .filter(([tx, tz]) => [y, y + 1].some(height => passable(at(tx, height, tz))
-      && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
-      && (hasDrySupport(at(tx, height - 1, tz)) || isWaterColumnBlock(at(tx, height - 1, tz)))))
+    .filter(([tx, tz]) => [y, y + 1].some(height => {
+      const footing = at(tx, height - 1, tz);
+      const feetBlock = at(tx, height, tz);
+      const throughWater = isWaterColumnBlock(feetBlock) || isWaterColumnBlock(footing);
+      return (player.inWater || throughWater) && passable(feetBlock)
+        && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
+        && (hasDrySupport(footing) || isWaterColumnBlock(footing));
+    }))
     .map(([x, z]) => ({ x: x + 0.5, z: z + 0.5, clearance: clearance(x + 0.5, z + 0.5) }))
     .filter(exit => saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
     .sort((a, b) => b.clearance - a.clearance);
