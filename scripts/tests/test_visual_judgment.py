@@ -8,6 +8,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parents[2] / 'tools'
 sys.path.insert(0, str(TOOLS / 'mushroom-qa'))
 from incidents import update_incidents
+from visual_review import public_trial, recent_classes
 
 NOW = 200000
 FRAME = '95-deep-0001.png'
@@ -51,6 +52,10 @@ class VisualIncidents(unittest.TestCase):
         self.assertEqual(incident['attempts'], 3)
         self.assertEqual(incident['latest']['rule'], REVIEW['rule'])
         self.assertEqual(incident['latest']['evidence_frames'], [FRAME])
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir(exist_ok=True)
+        (meta / 'incidents.json').write_text(json.dumps(state))
+        self.assertEqual(recent_classes(self.home), ['dark-tunnel'])
 
     def test_private_missing_and_invalid_evidence_do_not_count(self):
         self.trial('ok', NOW)
@@ -62,3 +67,26 @@ class VisualIncidents(unittest.TestCase):
         state = self.update()
         self.assertFalse(state['incidents'])
         self.assertEqual(sum(x['attempts'] for x in state['candidates'].values()), 1)
+
+    def test_private_parent_and_linked_frames_are_excluded(self):
+        public = self.trial('public', NOW)
+        linked = public / 'progress-screenshots' / FRAME
+        linked.unlink()
+        private = self.home / 'bench/held-out/private.png'
+        private.parent.mkdir()
+        private.touch()
+        linked.symlink_to(private)
+        self.assertFalse(self.update()['candidates'])
+        (public.parent / '.mushroom-private-benchmark').touch()
+        self.assertFalse(public_trial(self.home / 'bench/runs', public))
+        self.assertFalse(public_trial(self.home / 'bench/runs', private.parent))
+
+    def test_expired_first_trial_drops_from_persisted_candidate(self):
+        self.trial('old', NOW - 86400)
+        self.trial('recent', NOW - 200)
+        state = self.update()
+        self.trial('later', NOW + 1)
+        state = update_incidents(self.home, state, {}, NOW + 1, java={})
+        self.assertFalse(state['incidents'])
+        candidate, = state['candidates'].values()
+        self.assertEqual(candidate['attempts'], 2)

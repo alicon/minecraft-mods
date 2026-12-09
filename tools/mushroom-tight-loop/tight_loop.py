@@ -32,7 +32,7 @@ STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
 # launchd runs Python in isolated mode. Use the installed sibling or its source location.
 sys.path.insert(0, str(HERE if (HERE / 'visual_review.py').is_file() else HERE.parent / 'mushroom-qa'))
-from visual_review import ANSWER_SCHEMA, public_trial, validate
+from visual_review import ANSWER_SCHEMA, public_trial, recent_classes, validate
 
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
 WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
@@ -379,7 +379,9 @@ def worker(job, folder, lock_fd):
                        "a short kebab-case behavior class, and the concrete player action. Cite native frame "
                        "basenames from progress-screenshots (95-deep-NNNN.png). Inspect the cited frames. "
                        "Use the stage goal, postmortem findings and first error as context. Use null when "
-                       "the frames do not establish a behavior worth changing. Keep all fields public.")
+                       "the frames do not establish a behavior worth changing. Keep all fields public. "
+                       "Reuse a matching existing class or postmortem finding kind when the evidence fits. "
+                       f"Existing visual classes: {recent_classes(QA)}.")
         env = dict(os.environ, PATH=f"{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
         # --image accepts multiple arguments. End its list before selecting stdin.
         subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,

@@ -28,7 +28,7 @@ def public_trial(runs, trial):
     if trial.resolve() != runs.resolve() / relative:
         return False
     parts = relative.parts
-    if len(parts) != 5 or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]+', trial.name):
+    if 'held-out' in parts or len(parts) != 5 or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]+', trial.name):
         return False
     return not any((directory / flag).exists() for directory in (trial, *list(trial.parents)[:5]) for flag in MARKERS)
 
@@ -77,3 +77,15 @@ def visual_review_events(home, now):
         yield dict(review, key='visual|' + trial.name, platform='Mac · Java', run=trial.name,
                    at=at, scenario=review['class'], status='failed', scope='visual', kind='Visual behavior',
                    transition=review['class'], reason=review['player_would'], report=str(path.relative_to(home)))
+
+
+def recent_classes(home):
+    """Keep independent reviews of the same behavior groupable under a stable class."""
+    try:
+        agenda = json.loads((home / 'meta-supervisor/incidents.json').read_text())
+        items = [*agenda.get('candidates', {}).values(), *agenda.get('incidents', {}).values()]
+        classes = {item['scenario'] for item in items if item.get('scope') == 'visual'
+                   and re.fullmatch(SLUG, item['scenario'])}
+    except (KeyError, TypeError, OSError, ValueError):
+        return []
+    return sorted(classes)[:64]
