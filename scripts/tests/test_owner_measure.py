@@ -19,7 +19,12 @@ class OwnerMeasureTest(unittest.TestCase):
         self.home = Path(tmp.name).resolve()
         self.meta = self.home / 'meta-supervisor'
         self.meta.mkdir()
-        self.spec = json.loads((QA / 'declared-round.json').read_text())
+        self.spec = dict(host='linux', base='1' * 40, candidate='2' * 40,
+                         stage='reach-portal-room', pairs=30, issue=301,
+                         public_roster='3' * 64, held_out_commitment='4' * 64,
+                         gate_home='feature-evidence/round/gate-home',
+                         declaration='https://github.com/alicon/minecraft-mods/issues/301#issuecomment-1')
+        measure.write_json(self.meta / 'declared-round.json', self.spec)
         self.stage = self.spec['stage']
         self.candidate = self.spec['candidate']
         self.path = self.home / self.spec['gate_home'] / 'bench/gates' / (self.candidate + '.json')
@@ -31,6 +36,14 @@ class OwnerMeasureTest(unittest.TestCase):
 
     def publish(self):
         self.path.write_text(json.dumps(dict(version=2, candidate=self.candidate, hosts=dict(linux=self.row))))
+
+    def test_measure_reads_the_current_runtime_declaration_on_each_tick(self):
+        path = self.meta / 'declared-round.json'
+        self.assertEqual(measure.reconcile(self.home)['declared_gate']['candidate'], self.candidate)
+        measure.write_json(path, dict(self.spec, candidate='5' * 40))
+        self.assertEqual(measure.reconcile(self.home)['declared_gate']['candidate'], '5' * 40)
+        path.unlink()
+        self.assertIsNone(measure.reconcile(self.home)['declared_gate'])
 
     def read(self):
         self.publish()
@@ -87,12 +100,12 @@ class OwnerMeasureTest(unittest.TestCase):
         self.publish()
         with patch.object(measure, 'write_json', wraps=measure.write_json) as writer:
             with ThreadPoolExecutor(4) as pool:
-                results = list(pool.map(lambda _: measure.reconcile(self.home, self.spec), range(8)))
+                results = list(pool.map(lambda _: measure.reconcile(self.home), range(8)))
             self.assertEqual(writer.call_count, 1)
         persisted = json.loads((self.meta / 'owner-digest.json').read_text())
         self.assertTrue(all(x == persisted for x in results))
         self.assertEqual(persisted['shipped']['linux']['state'], 'awaiting verified pin')
-        self.assertEqual(measure.reconcile(self.home, self.spec), persisted)
+        self.assertEqual(measure.reconcile(self.home), persisted)
 
     def test_standing_candidate_uses_only_the_recorded_generation(self):
         (self.home / 'knowledge').mkdir()
