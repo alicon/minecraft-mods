@@ -113,7 +113,7 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
   const start = { x: Math.floor(location.x) + 0.5, y: Math.floor(location.y), z: Math.floor(location.z) + 0.5 };
   const isRefuge = point => isRetreatRefuge(dimension, clouds, attacker, point);
   const safeHere = isRefuge(start);
-  if (!camp && safeHere) return [];
+  if (!camp && safeHere) return isRefuge(location) ? [] : [start];
 
   const queue = [{ step: start, parent: undefined }];
   const seen = new Set([`${start.x},${start.z}`]);
