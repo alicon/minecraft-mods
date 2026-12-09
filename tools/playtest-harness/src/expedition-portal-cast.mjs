@@ -185,11 +185,14 @@ export async function walkToCastingTile(action, tile) {
   // Confirm footing without the usual settlement nudge at a drop.
   const inspect = name => name === 'observe' ? safeCastingPlayer(action) : undefined;
   if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
-  if (result?.reason === 'interrupted: regrouped with Mushroom') {
-    // The player stopped to catch up with Mushroom and can now resume the dry step.
-    await safeCastingPlayer(action);
-    result = await walk();
-    if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+  const pausedForMushroom = result?.reason === 'interrupted: regrouped with Mushroom';
+  if (pausedForMushroom || result?.arrived) {
+    const current = await safeCastingPlayer(action);
+    // A handoff after arrival can move the player before the dry footing check.
+    if (pausedForMushroom || !sameCell(feet(current), tile)) {
+      result = await walk();
+      if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+    }
   }
   const blocked = result?.reason?.match(/blocked by (minecraft:\w+_leaves) at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
   if (blocked) {
