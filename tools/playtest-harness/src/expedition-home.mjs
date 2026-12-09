@@ -3046,14 +3046,16 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false } = {}) {
+export async function breakVisible(action, pos, aim = { at: pos }, {
+  allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false, expectedBlock,
+} = {}) {
   let hit = await aimAtBlock(action, aim);
   if (clearNearbyLeaves && hit?.pos && String(hit.pos) !== String(pos) && /_leaves$/.test(hit.block)
       && Math.hypot(...hit.pos.map((coordinate, axis) => coordinate - pos[axis])) <= 2
       && (await action('break_block', { pos: hit.pos, maxTicks: 30 }))?.broken) {
     hit = await aimAtBlock(action, aim);
   }
-  if (hit?.pos?.join(',') !== pos.join(',')) return null;
+  if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
     return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
   }

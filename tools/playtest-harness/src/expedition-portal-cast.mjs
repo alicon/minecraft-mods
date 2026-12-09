@@ -227,20 +227,23 @@ export async function walkToCastingTile(action, tile) {
 }
 
 async function clearCastingGroundCover(action, pos, cover) {
-  let removed = await breakVisible(action, pos);
-  // Thin cover can occupy just one corner. Check rays within the original
-  // cell and stop if the observed vegetation changes or a break is attempted.
-  for (const [xOffset, zOffset] of [[0.5, 0.5], [0.77, 0.77], [0.23, 0.23], [0.23, 0.77], [0.77, 0.23]]) {
-    if (removed || await observeBlock(action, pos) !== cover) break;
+  // A reported break can leave cover in place, and thin cover can occupy
+  // just one corner. Verify the same block before each attempt on the cell.
+  for (const offset of [null, [0.5, 0.5], [0.77, 0.77], [0.23, 0.23], [0.23, 0.77], [0.77, 0.23]]) {
+    const observed = await observeBlock(action, pos);
+    if (observed === 'minecraft:air') return;
+    if (observed !== cover) break;
     const { position } = await safeCastingPlayer(action);
-    const dx = pos[0] + xOffset - position.x;
-    const dz = pos[2] + zOffset - position.z;
-    const dy = pos[1] + 0.14 - position.y - 1.62;
-    removed = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
-      pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
+    let aim;
+    if (offset) {
+      const dx = pos[0] + offset[0] - position.x;
+      const dz = pos[2] + offset[1] - position.z;
+      const dy = pos[1] + 0.14 - position.y - 1.62;
+      aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
+    }
+    if ((await breakVisible(action, pos, aim, { expectedBlock: cover }))?.broken) await setTimeout(130);
   }
-  assert.ok(removed?.broken, `Could not clear ground cover at ${pos}`);
-  await waitForBlock(action, pos, 'minecraft:air');
+  assert.equal(await observeBlock(action, pos), 'minecraft:air', `Could not clear ground cover at ${pos}`);
 }
 
 async function castingAimHit(action, target) {
