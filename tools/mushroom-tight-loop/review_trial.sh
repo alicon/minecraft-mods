@@ -8,6 +8,11 @@ frames=()
 if [[ ! -L "$d/progress-screenshots" ]]; then
   frames=("$d"/progress-screenshots/95-deep-*.png(N.))
 fi
+# The native client can finish between recorder frames.
+if [[ ! -L "$d/screenshots" ]]; then
+  native=("$d"/screenshots/[0-9]*_expedition-survival-*.png(N.))
+  (( ${#native} )) && frames+=("${native[-1]}")
+fi
 n=${#frames}; sheet=""
 if (( n > 0 )); then
   picks=(); for k in {0..11}; do i=$(( 1 + k * (n - 1) / 11 )); picks+=("${frames[$i]}"); done
