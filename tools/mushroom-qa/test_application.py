@@ -6,6 +6,7 @@ import unittest
 from application import Application, set_enabled
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, apply_command
 from install import application_plist
+from measure import reconcile
 from supervisor import write_json
 
 
@@ -32,6 +33,21 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(command[-2:], ['--qa-home', str(self.home)])
         self.assertEqual(options['cwd'], self.home / 'meta-supervisor')
         return Child(len(self.started))
+
+    def test_measure_reads_the_current_runtime_declaration_on_each_tick(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        self.assertIsNone(reconcile(self.home)['declared_gate'])
+        declaration = dict(host='linux', base='1' * 40, candidate='2' * 40,
+                           stage='reach-portal-room', pairs=30, issue=301,
+                           public_roster='3' * 64, held_out_commitment='4' * 64,
+                           gate_home='feature-evidence/round/gate-home',
+                           declaration='https://github.com/alicon/minecraft-mods/issues/301#issuecomment-1')
+        path = meta / 'declared-round.json'
+        write_json(path, declaration)
+        self.assertEqual(reconcile(self.home)['declared_gate']['candidate'], '2' * 40)
+        write_json(path, dict(declaration, candidate='5' * 40))
+        self.assertEqual(reconcile(self.home)['declared_gate']['candidate'], '5' * 40)
 
     def test_application_starts_the_agent_after_the_coordinator_and_never_overlaps_it(self):
         self.app.tick(100)
