@@ -20,6 +20,7 @@ REQUEST = 'watcher-wheel.json'
 GRANT = 'watcher-wheel-granted.json'
 BRIDGE = 'bridge.json'
 GRANT_WAIT = 45  # the controller yields between actions; a long walk can take a while to finish
+NUDGE_TICKS = 6  # keep raw steps within the two blocks of footing checked by drop_refusal
 
 DRIVE_PROMPT = """You are the player in a live Minecraft survival game, and you have the controls right now. The
 scripted autopilot (muscle memory) is paused while you drive. Mushroom is the player's Yorkie companion. A kid
@@ -38,7 +39,7 @@ see: don't repeat it, go another way or break through. Narrate with say (short f
 
 Walking is muscle memory, not something to think about. To travel anywhere, pick the destination and call go_to on it
 once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
-and ledges. Use move only for a small nudge, like a hop or a step back. Spend your thinking on where to go and what to
+and ledges. Use move on its own for a small nudge of at most six ticks, like a hop or a step back. Spend your thinking on where to go and what to
 do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
 and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
 use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
@@ -288,12 +289,17 @@ SOFT = ('air', 'water', 'lava', 'fire', 'vine', 'grass', 'snow', 'torch', 'flowe
 
 def drop_refusal(args, here, yaw, cells):
     """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
-    if not isinstance(args, dict) or here is None or yaw is None or cells is None:
+    if not isinstance(args, dict):
         return None
+    ticks = args.get('ticks', NUDGE_TICKS)
+    if type(ticks) is not int or not 1 <= ticks <= NUDGE_TICKS:
+        return f'Refused: move is limited to {NUDGE_TICKS} ticks. Use go_to for longer movement.'
     ahead = (1 if args.get('forward') else 0) - (1 if args.get('back') else 0)
     aside = (1 if args.get('right') else 0) - (1 if args.get('left') else 0)
     if not ahead and not aside:
         return None
+    if here is None or yaw is None or cells is None:
+        return 'Refused: footing is unverified. Observe and try again, or hand_back.'
     turn = math.radians(yaw)
     dx = -math.sin(turn) * ahead - math.cos(turn) * aside
     dz = math.cos(turn) * ahead - math.sin(turn) * aside
@@ -545,17 +551,20 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     steps = args.get('steps') if name == 'batch' and isinstance(args.get('steps'), list) else None
                     throws = [name] if steps is None else [step.get('tool') for step in steps]
                     refusal = None
-                    moves = [args] if name == 'move' else [step.get('args') for step in steps or [] if step.get('tool') == 'move']
-                    if moves:
+                    if name == 'move':
+                        args.setdefault('ticks', NUDGE_TICKS)
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
                         here = where(seen)
+                        cells = None
                         if here:
                             spot = [math.floor(here[0]), math.floor(here[1]) - 3, math.floor(here[2])]
                             area = (bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
                                 'center': spot, 'size': [5, 7, 5], 'format': 'json'}}) or {}).get('structuredContent') or {}
-                            yaw = seen.get('yaw') if isinstance(seen, dict) else None
-                            for move in moves:
-                                refusal = refusal or drop_refusal(move, here, yaw, area.get('cells'))
+                            cells = area.get('cells')
+                        yaw = seen.get('yaw') if isinstance(seen, dict) else None
+                        refusal = drop_refusal(args, here, yaw, cells)
+                    elif steps is not None and 'move' in throws:
+                        refusal = 'Refused: call move on its own so its footing can be checked just before it runs.'
                     if any(tool in ('use_item', 'throw') for tool in throws):
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
                         held = seen.get('mainHand') if isinstance(seen, dict) else None
