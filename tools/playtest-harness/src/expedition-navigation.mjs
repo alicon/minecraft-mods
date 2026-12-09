@@ -533,7 +533,7 @@ export function saferHazardStep(hazards, from, to) {
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, stayOutsideHazards = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const fix = strongholdFrontier?.surfaceFix;
@@ -614,9 +614,16 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
-  const safeHazardStep = stayOutsideHazards
-    ? (_from, to) => hazards.every(hazard => hazardClearance(hazard, hazardPoint(to)) >= 0)
-    : (from, to) => saferHazardStep(hazards, hazardPoint(from), hazardPoint(to));
+  const clearOfHazards = position => hazards.every(hazard => hazardClearance(hazard, hazardPoint(position)) >= 0);
+  const safeHazardStep = (from, to) => {
+    if (stayOutsideHazards) return clearOfHazards(to);
+    if (escapeHazards) {
+      // Inside overlapping clouds, a wall can force a brief detour. Never enter a new cloud or return to one just left.
+      return hazards.every(hazard => hazardClearance(hazard, hazardPoint(to)) >= 0
+        || hazardClearance(hazard, hazardPoint(from)) < 0);
+    }
+    return saferHazardStep(hazards, hazardPoint(from), hazardPoint(to));
+  };
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
@@ -679,6 +686,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty < y && !gap(block(tx, y + 1, tz)))
             || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
         const route = [...path, step];
+        if (escapeHazards && clearOfHazards(step)) {
+          best = route;
+          break search;
+        }
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
@@ -714,7 +725,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           }
           continue;
         }
-        if (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange) continue;
+        if (escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         if (acceptEndpoint && !acceptEndpoint(step)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {

@@ -257,6 +257,43 @@ test('a dragon breath retreat considers the larger cloud beyond the first one', 
     'the escape must keep clear of the larger cloud');
 });
 
+test('a fighter between two breath clouds takes the dry exit around an obsidian tower', async () => {
+  const { retreatFromDragonThreat, withinDragonBreath } = await import('./expedition-end-crystals.mjs');
+  const { hazardClearance } = await import('./expedition-navigation.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_end',
+    position: { x: 37.5, y: 62, z: -0.5 } };
+  const clouds = [{ pos: [35.06, 62, 4.62], radius: 5.48 }, { pos: [32.55, 62, -4.89], radius: 6.73 }];
+  const cells = [];
+  for (let x = 26; x <= 48; x++) {
+    for (let z = -12; z <= 10; z++) {
+      cells.push({ x, y: 61, z, b: 'minecraft:end_stone' });
+      if (x >= 38 && x <= 43 && z >= -1 && z <= 2) {
+        for (let y = 62; y <= 66; y++) cells.push({ x, y, z, b: 'minecraft:obsidian' });
+      }
+    }
+  }
+  const clearance = position => Math.min(...clouds.map(cloud => hazardClearance(cloud, Object.values(position))));
+  const initialClearance = clearance(player.position);
+  const waypoints = [];
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      waypoints.push(player.position);
+      return { arrived: true, position: Object.values(player.position) };
+    }
+    assert.fail(name);
+  };
+  for (let step = 0; step < 8 && clouds.some(cloud => withinDragonBreath(cloud, Object.values(player.position))); step++) {
+    assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
+  }
+  assert.ok(clearance(waypoints[0]) < initialClearance, 'the tower forces the first step nearer one cloud');
+  assert.ok(clearance(player.position) >= 0, 'the route leaves both clouds');
+});
+
 test('an Enderman hit interrupts crystal work until the player is protected by water', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 3, count: 1 };

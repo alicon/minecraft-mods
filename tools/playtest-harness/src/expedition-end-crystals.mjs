@@ -43,6 +43,8 @@ export async function retreatFromDragonThreat(action, player, danger) {
   // Clear the immediate threat before a companion regroup can stop movement.
   const evade = action.evade ?? action;
   const here = feet(player);
+  const position = [player.position.x, player.position.y, player.position.z];
+  const escapeHazards = danger.some(hazard => Number.isFinite(hazard.radius) && withinDragonBreath(hazard, position));
   const [x, , z] = danger[0].pos;
   const away = [here[0] + 8 * Math.sign(player.position.x - x), here[1],
     here[2] + 8 * Math.sign(player.position.z - z)];
@@ -53,7 +55,7 @@ export async function retreatFromDragonThreat(action, player, danger) {
   try {
     if (player.inWater) return await swimAwayFromHazards(evade, player, danger);
     if (await stepOut(evade, player, [], away, 'surface', new Set(), undefined,
-      danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true })) return true;
+      danger, 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true, escapeHazards })) return true;
     // A dry retreat can stop on the edge of water even when stepping into it would escape.
     const current = await evade('observe');
     if (!current?.inWorld || current.dead) return false;
