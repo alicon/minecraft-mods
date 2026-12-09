@@ -2889,13 +2889,13 @@ export async function prepareShelteredCamp(action, craft, camp, options) {
   return withPlayerShelterGoal(() => prepareCampWithCover(action, craft, camp, options));
 }
 
-async function prepareCampWithCover(action, craft, camp, { reportScouting } = {}) {
+async function prepareCampWithCover(action, craft, camp, { reportScouting, chooseCampSupplies, chooseMiningTarget } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
       || player.threats?.some(threat => threat.distance <= 8)) return;
   const stock = await action('get_inventory');
   const needFood = dogMealCount(stock) < 2;
-  const forageFirst = needFood && player.food <= 10;
+  const normalForageFirst = needFood && player.food <= 10;
   const canMakeStoneKit = (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
     && (camp.table || count(stock, 'minecraft:crafting_table'));
   if (!needFood && !canMakeStoneKit) return;
@@ -2907,9 +2907,14 @@ async function prepareCampWithCover(action, craft, camp, { reportScouting } = {}
     if (canMakeStoneKit) {
       camp.table ??= await placeCampWorkbench(action, camp, false);
     }
+    const forageFirst = chooseCampSupplies && needFood && canMakeStoneKit && camp.table && player.food > 6
+      ? await chooseCampSupplies(player, { mealPortions: dogMealCount(stock) }, normalForageFirst ? 'forage' : 'mine') === 'forage'
+      : normalForageFirst;
     if (forageFirst) await forageBesideShelter(action, craft, camp);
     if (canMakeStoneKit && camp.table) {
-      await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
+      await earnStoneKit(action, craft, camp, {
+        beforeNight: true, surfaceOnly: true, returnPoint: entrance, chooseMiningTarget,
+      });
     }
     if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
   } finally {
@@ -3258,7 +3263,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, hit, pro
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, guardExposures = false } = {}) {
+  { uncoverShallowStone = false, guardExposures = false, chooseMiningTarget } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -3284,7 +3289,13 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));
-  for (const { pos, block } of targets.slice(0, 12)) {
+  const attempts = targets.slice(0, 12);
+  if (chooseMiningTarget && attempts.length > 1) {
+    const preferred = await chooseMiningTarget(player, attempts.slice(0, 3));
+    const index = attempts.indexOf(preferred);
+    if (index > 0) attempts.unshift(...attempts.splice(index, 1));
+  }
+  for (const { pos, block } of attempts) {
     const [x, y, z] = pos;
     const supportAbove = `${x},${y + 1},${z}`;
     const hit = await aimAtBlock(action, { at: pos });
@@ -4277,7 +4288,7 @@ async function widenSwimmerBank(action, player, dog) {
 }
 
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
-    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false, confirmWalkable = false } = {}) {
+    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false, confirmWalkable = false, chooseEscape } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -4607,7 +4618,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         if (view && !view.stats?.unloadedChunks) {
           if (climbing) {
             reached = dryWaypoint(view.cells, here, [], undefined, 'uphill', new Set(), undefined, [next])
-              && await climbQuarry(action, next, undefined, entrance[1]);
+              && await climbQuarry(action, next, chooseEscape, entrance[1]);
           } else if (quarryLandingIsClear(view.cells, next)) {
             // A distant alert can interrupt the very move that would bring the player back to Mushroom.
             const safeRescueStep = action.reachCompanionStair && player.health >= 16
@@ -5005,7 +5016,7 @@ export function usablePortalPickaxe(inventory) {
 }
 
 export async function earnStoneKit(action, craft, { table, bed },
-    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
+    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting } = {}) {
   const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
@@ -5051,7 +5062,7 @@ export async function earnStoneKit(action, craft, { table, bed },
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
-    if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true })) {
+    if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true, chooseMiningTarget })) {
       missedStone = 0;
       continue;
     }
@@ -5476,7 +5487,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     if (usable) {
       const before = mined.size;
-      const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround);
+      const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround,
+        { chooseMiningTarget: policy.chooseMiningTarget });
       if (collected) lastProgress = attempt + 1;
       if (collected || (stairs.length && mined.size > before)) {
         // A broken ore block can open a route to its drop on the next scan.

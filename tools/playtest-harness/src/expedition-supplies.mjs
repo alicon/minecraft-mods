@@ -2238,7 +2238,7 @@ async function playExpedition(start, stage, continued, takeover) {
       const retreat = await readNoticeTime('camp-retreat-notice');
       const reachRetreatedDog = retreat > lastCheckedRetreat && Date.now() - retreat <= 90_000;
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
-        { quarryTrail: reunionStairs, reachRetreatedDog });
+        { quarryTrail: reunionStairs, reachRetreatedDog, chooseEscape: policy.chooseEscape });
       if (reachRetreatedDog && together.distance <= 1.8) lastCheckedRetreat = retreat;
       lastCompanionPosition = together.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
@@ -2634,7 +2634,10 @@ async function playExpedition(start, stage, continued, takeover) {
             await craft('minecraft:crafting_table', 1);
             table = await placeBeside(action, 'minecraft:crafting_table');
           }
-          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, { forIron: true });
+          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, {
+            forIron: true, chooseWork: policy.chooseWork, chooseEscape: policy.chooseEscape,
+            chooseMiningTarget: policy.chooseMiningTarget,
+          });
           await narrate('Result', 'Replaced the missing quarry equipment with Survival materials.');
         }
       }
