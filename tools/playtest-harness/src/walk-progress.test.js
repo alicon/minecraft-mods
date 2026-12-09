@@ -274,6 +274,25 @@ test('a surveyed stronghold opening stays verified on grounded half-block footin
   assert.deepEqual(strongholdFeet(player()), landing);
 });
 
+test('stronghold recovery can walk back up an existing cobblestone staircase', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const landing = [-1, 21, 0];
+  let position = { x: 0.85, y: 19.5, z: 0.5 };
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+    if (name === 'get_blocks') return { cells: [
+      { x: 0, y: 19, z: 0, b: 'minecraft:cobblestone_stairs' },
+      { x: -1, y: 20, z: 0, b: 'minecraft:cobblestone_stairs' },
+    ] };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    position = { x: -0.5, y: 20.5, z: 0.5 };
+    return { arrived: true, position: [-0.5, 20.5, 0.5] };
+  };
+  assert.equal(await recoverWalkRoute(action, [[19, 21, -7]], [], new Set(), 'stronghold'), true);
+});
+
 test('stronghold recovery gains one supported step when the room is directly above', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
