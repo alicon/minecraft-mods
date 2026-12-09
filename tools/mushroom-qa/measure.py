@@ -61,9 +61,11 @@ def declared_round(home, spec):
             or row.get('tick_rate') != 20 or row.get('scope') != [stage] or row.get('prepared_cohort_size') != pairs
             or row.get('prepared_ladder', {}).get('sha256') != spec['public_roster']):
         return output
+    if row.get('reason') == 'Benchmark evaluation in progress':
+        output['state'] = 'in progress'
+        return output
     if not epoch(row.get('completed_at')):
-        output['state'] = ('in progress' if row.get('reason') == 'Benchmark evaluation in progress'
-                           else 'awaiting completed evidence')
+        output['state'] = 'awaiting completed evidence'
         return output
     visible = counts(row, stage, pairs)
     blind = row.get('held_out', {})
@@ -118,8 +120,9 @@ def shipped(home, host, configured):
 
 def latest_comparison(home):
     queue = home / 'releases'
-    receipts = sorted(queue.glob('*-java-*/post-release.json'), key=lambda p: p.stat().st_mtime, reverse=True)
-    for path in receipts:
+    latest = None
+    latest_at = 0
+    for path in queue.glob('*-java-*/post-release.json'):
         if not matches(r'(linux|mac)-java-' + SHA, path.parent.name):
             continue
         release = aggregate(home, path.with_name('release.json'))
@@ -128,6 +131,9 @@ def latest_comparison(home):
                 or release.get('id') != path.parent.name or path.parent.name != f'{release.get("target")}-{candidate}'):
             continue
         post = aggregate(home, path)
+        completed = epoch(post.get('at'))
+        if completed <= latest_at:
+            continue
         results = post.get('results', {})
         if not results or not all(matches(SLUG, stage) for stage in results):
             continue
@@ -148,8 +154,9 @@ def latest_comparison(home):
                 break
             stages[stage] = dict(pairs=n, base_passes=old, candidate_passes=new)
         else:
-            return dict(host='linux', base=base, candidate=candidate, stages=stages, at=post.get('at'))
-    return {'state': 'awaiting completed matched comparison'}
+            latest_at = completed
+            latest = dict(host='linux', base=base, candidate=candidate, stages=stages, at=post['at'])
+    return latest or {'state': 'awaiting completed matched comparison'}
 
 
 def candidate_queue(home):
@@ -158,6 +165,7 @@ def candidate_queue(home):
     try:
         with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
             with db:
+                db.execute('BEGIN')
                 rows = db.execute("""SELECT issue, lane, base, candidate, state FROM candidate_bet
                     WHERE state IN ('building','gating','passed') ORDER BY updated_at DESC LIMIT 4""").fetchall()
                 last = db.execute("""SELECT g.candidate, g.base, g.host, g.receipt_sha256, b.issue
@@ -193,7 +201,8 @@ def reconcile(home, spec):
         gate = declared_round(home, spec)
         pins = read_json(home / 'dads-beast/pool-config.json').get('fleet_campaign_rollout', {})
         worst, drift = visual_findings(home, aggregate)
-        result = dict(declared_gate=gate, candidate_queue=candidate_queue(home), shipped={h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')},
+        result = dict(declared_gate=gate, candidate_queue=candidate_queue(home),
+                      shipped={h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')},
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'

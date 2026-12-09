@@ -78,6 +78,8 @@ class OwnerMeasureTest(unittest.TestCase):
                              ('measured_scope', []), ('claims', {})]:
             with self.subTest(field=field), patch.dict(self.row, {field: value}):
                 self.assertNotIn('verdict', self.read())
+        with patch.dict(self.row, reason='Benchmark evaluation in progress'):
+            self.assertNotIn('verdict', self.read())
         self.row['segments'][self.stage]['candidate_counts']['trials'] = 29
         self.assertNotIn('verdict', self.read())
 
@@ -126,7 +128,8 @@ class OwnerMeasureTest(unittest.TestCase):
         comparison = work.parent / 'java-comparisons' / key
         comparison.mkdir(parents=True)
         results = {self.stage: dict(complete=True, pairs=8, base_wins=5, candidate_wins=6)}
-        measure.write_json(work / 'post-release.json', dict(comparison=str(comparison), results=results))
+        measure.write_json(work / 'post-release.json', dict(comparison=str(comparison), results=results,
+                                                            at='2026-12-09T02:00:00Z'))
         measure.write_json(comparison / 'summary.json', results)
         plan = dict(host='linux', base=base, candidate=self.candidate, stages=[self.stage], needed_per_stage=8)
         measure.write_json(comparison / 'plan.json', plan)
@@ -166,6 +169,8 @@ class OwnerMeasureTest(unittest.TestCase):
         self.assertEqual((worst['behavior'], mismatch['review']), (slug, link))
         (trial / '.mushroom-private-benchmark').touch()
         self.assertIsNone(measure.visual_findings(self.home, measure.aggregate)[1])
+        (self.meta / 'incidents.json').unlink()
+        self.assertEqual(measure.visual_findings(self.home, measure.aggregate)[0]['behavior'], slug)
 
     def test_measured_class_remains_visible_after_closure(self):
         cases = self.meta / 'visual-classes'

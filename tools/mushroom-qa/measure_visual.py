@@ -42,13 +42,15 @@ def latest_visual_outcome(meta):
 def visual_findings(home, aggregate):
     meta = home / 'meta-supervisor'
     incidents = read_json(meta / 'incidents.json').get('incidents', {}).values()
+    by_class = {item.get('scenario'): item for item in incidents if item.get('scope') == 'visual'}
     ranked = []
     mismatches = []
-    for item in incidents:
-        slug = item.get('scenario')
-        if item.get('scope') != 'visual' or not re.fullmatch(SLUG, slug or ''):
+    for path in (meta / 'visual-classes').glob('*.json'):
+        slug = path.stem
+        if not re.fullmatch(SLUG, slug):
             continue
-        case = aggregate(home, meta / 'visual-classes' / (slug + '.json'))
+        item = by_class.get(slug, {})
+        case = aggregate(home, path)
         issue = case.get('issue')
         if type(issue) is not int or issue <= 0 or case.get('slug') != slug:
             continue
@@ -60,7 +62,7 @@ def visual_findings(home, aggregate):
         batches = [b for b in case.get('batches', []) if b.get('disposition') in ('open', 'closed')]
         if not batches or batches[-1]['disposition'] != 'closed':
             occurrences = {e.get('run') for e in item.get('history', []) if e.get('class') == slug}
-            ranked.append((len(occurrences), max((e['at'] for e in history.values()), default=0), slug,
+            ranked.append((len(occurrences | filed), max((e['at'] for e in history.values()), default=0), slug,
                            dict(behavior=slug, evidence=link, filed_public_trials=len(filed), measurement=case.get('status'))))
         for name, event in history.items():
             trial = (home / event['report']).parent
