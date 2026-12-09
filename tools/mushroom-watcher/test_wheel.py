@@ -113,16 +113,16 @@ class WheelTests(unittest.TestCase):
             ask.assert_not_called()
             self.assertFalse((report / wheel.REQUEST).exists())
 
-    def test_a_takeover_leaves_an_enderman_refuge_to_rules_at_full_health(self):
+    def test_a_takeover_leaves_end_water_to_rules_even_after_endermen_move_back(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel') as ask:
             report = Path(folder)
             (report / wheel.BRIDGE).touch()
             bridge.return_value.call.return_value = {'structuredContent': {
-                'inWorld': True, 'dimension': 'minecraft:the_end', 'health': 20, 'inWater': True, 'air': 300,
-                'threats': [{'type': 'minecraft:enderman', 'distance': 1.8}],
+                'inWorld': True, 'dimension': 'minecraft:the_end', 'health': 19.28, 'inWater': True, 'air': 300,
+                'threats': [{'type': 'minecraft:enderman', 'distance': 8.5}],
             }}
             reason = wheel.drive(report, 'key', 'm', 'leave the water to shoot a crystal', lambda: None, print)
-            self.assertEqual('Rules kept control: player recovering from Endermen', reason)
+            self.assertEqual('Rules kept control: player in End water', reason)
             ask.assert_not_called()
 
     def test_a_takeover_leaves_portal_transit_with_rules(self):
