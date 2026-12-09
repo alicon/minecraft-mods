@@ -4,10 +4,13 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 
 import java_autopilot
 import release
+from bench_mix import waiting
+from worker import queue_gate_trials
 
 
 def git(repo, *argv):
@@ -149,11 +152,53 @@ class FollowLinuxScorerTest(unittest.TestCase):
                              {'revision': revision, 'sha256': release.sha(target)})
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class FixtureAdmissionTest(unittest.TestCase):
+    def test_live_fixture_builder_requests_the_next_mac_seat(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            pool = home / 'dads-beast'
+            pool.mkdir()
+            with (pool / 'bench-mac-0.lock').open('a') as occupied:
+                java_autopilot.fcntl.flock(occupied, java_autopilot.fcntl.LOCK_EX)
+
+                def release_current_trial(seconds):
+                    self.assertTrue(waiting(pool, 'mac', 'exam'))
+                    java_autopilot.fcntl.flock(occupied, java_autopilot.fcntl.LOCK_UN)
+
+                with patch.object(java_autopilot, 'sleep', side_effect=release_current_trial), \
+                        patch.object(java_autopilot, 'mac_trial_disk_has_room', return_value=True):
+                    with java_autopilot.fixture_seat(home, priority=True) as seat:
+                        self.assertIsNotNone(seat)
+                        self.assertTrue(waiting(pool, 'mac', 'exam'))
+            self.assertFalse(waiting(pool, 'mac', 'exam'))
+
+    def test_serial_runner_drains_for_waiting_exam_and_resumes_afterwards(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            pool = home / 'dads-beast'
+            deep = home / 'feature-evidence/deep-dive-mode-191'
+            deep.mkdir(parents=True)
+            script = deep / 'run.py'
+            script.touch()
+            (deep / 'pid').write_text('321')
+            release.save(release.pool_config(home), {'mac_target_active': 0, 'linux_benchmark': {'reserve_gib': 1024}})
+            release.save(deep / 'queue.json', {'revision': 'current'})
+            release.save(home / 'releases/production-mac-java.json', {'revision': 'current'})
+            with patch.object(java_autopilot.subprocess, 'run') as ps, \
+                    patch.object(java_autopilot.os, 'kill') as drain, \
+                    patch.object(java_autopilot.subprocess, 'Popen') as start:
+                with queue_gate_trials(pool, 'mac', 0, Event()):
+                    ps.return_value.stdout = str(script)
+                    java_autopilot.sync_serial_mac(home)
+                    drain.assert_called_once_with(321, java_autopilot.signal.SIGTERM)
+                    ps.return_value.stdout = ''
+                    java_autopilot.sync_serial_mac(home)
+                    start.assert_not_called()
+                start.return_value.pid = 456
+                java_autopilot.sync_serial_mac(home)
+                start.assert_called_once()
+                self.assertEqual((deep / 'pid').read_text(), '456\n')
+
     def test_background_builder_yields_without_consuming_seeds(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
@@ -171,3 +216,7 @@ class FixtureAdmissionTest(unittest.TestCase):
                 self.assertEqual(java_autopilot.fresh_cases(stage, work, home, 'abc', 4), [])
                 snapshot.assert_not_called()
             self.assertFalse((work / 'fixtures' / stage['id'] / 'builder-seeds.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
