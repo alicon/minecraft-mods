@@ -1,5 +1,8 @@
+import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import cortisol
 import wheel
@@ -37,6 +40,14 @@ class CortisolTest(unittest.TestCase):
                          'observation': {'error': 'game-thread call failed'}} for second in range(5)]
                 _, reasons, _ = cortisol.level(rows, self.now(5))
                 self.assertEqual('5 failed actions' in reasons, action == 'go_to')
+
+    def test_repetition_requires_player_inputs(self):
+        notices = [{'at': at(second), 'action': 'following_scent'} for second in range(6)]
+        commands = [{'at': at(second), 'action': 'go_to', 'args': {'pos': [4, 64, 0]}} for second in range(6)]
+        _, notice_reasons, _ = cortisol.level(notices, self.now(6))
+        _, command_reasons, _ = cortisol.level(commands, self.now(6))
+        self.assertNotIn('repeating the same move', notice_reasons)
+        self.assertIn('repeating the same move', command_reasons)
 
     def test_getting_nowhere_calls_the_slow_brain_when_safe(self):
         rows = [observe(second) for second in range(0, 180, 3)]  # three minutes standing around
@@ -83,6 +94,17 @@ class WaitingTest(unittest.TestCase):
     def test_an_old_wait_has_expired(self):
         old = {'at': at(10), 'action': 'idle_work', 'activity': 'smelting'}
         self.assertEqual(cortisol.waiting([old], self.now(120)), '')
+
+    def test_a_wait_started_while_the_watcher_thinks_is_visible_before_it_drives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / 'actions.jsonl'
+            trace.write_text(json.dumps(observe(10)) + '\n')
+            self.assertFalse(cortisol.calm_wait_in_trace(trace, self.now(10)))
+            with trace.open('a') as events:
+                events.write(json.dumps({'at': at(13), 'action': 'stationary_activity',
+                                         'activity': 'companion', 'ok': True}) + '\n')
+            self.assertTrue(cortisol.calm_wait_in_trace(trace, self.now(15)))
+            self.assertFalse(cortisol.calm_wait_in_trace(trace, self.now(35)))
 
 
 class AmygdalaTest(unittest.TestCase):

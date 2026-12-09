@@ -115,6 +115,12 @@ def waiting(rows, now):
     return ''
 
 
+def calm_wait_in_trace(path, now):
+    """Check the current trace before acting on a reply computed from earlier frames."""
+    rows = tail_rows(path)
+    return bool(waiting(rows, now)) and level(rows, now)[0] < 0.5
+
+
 def health_loss(rows, now, seconds):
     """Hit points lost over the last `seconds`, from every row that reports the player's health."""
     seen = []
@@ -174,8 +180,9 @@ def level(rows, now):
     if bumps:
         signals['target line blocked'] = min(0.5, 0.2 * len(bumps))
 
-    repeats = Counter((r.get('action'), json.dumps(r.get('args'), sort_keys=True)) for r in recent
-                      if r.get('action') not in ROUTINE)
+    # Controller notices have no bridge arguments, even when they repeat.
+    repeats = Counter((r.get('action'), json.dumps(r['args'], sort_keys=True)) for r in recent
+                      if isinstance(r.get('args'), dict) and r.get('action') not in ROUTINE)
     if not busy and repeats and max(repeats.values()) >= 5:
         signals['repeating the same move'] = 0.5
 

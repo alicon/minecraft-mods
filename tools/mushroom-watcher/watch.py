@@ -350,7 +350,8 @@ def main():
             deep['thread'].start()
         plan, deep['plan'] = deep['plan'], None
         if plan and mode != 'danger':
-            skill_requested = skills.apply(plan)
+            patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
+            skill_requested = not patient and skills.apply(plan)
             plan['at'] = wheel.now()
             wheel.append(report / 'avatar-plan.jsonl', plan)
             wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
@@ -358,7 +359,7 @@ def main():
             speak(plan.get('line'), frozenset({'deep'}))
             intent = plan.get('intent')
             raw_fallback = plan.get('take_wheel') is True or not skills.available
-            if (raw_fallback and not skill_requested and not skills.active() and rested() and avatar_may_drive(knobs)
+            if (raw_fallback and not patient and not skill_requested and not skills.active() and rested() and avatar_may_drive(knobs)
                     and isinstance(intent, str) and intent.strip()):
                 intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
@@ -399,7 +400,7 @@ def main():
                 print(f'watcher error: {error}', file=sys.stderr, flush=True)
                 time.sleep(2)
                 continue
-            patient = waits and stress < 0.5  # let a calm, deliberate wait finish
+            patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
             skill_requested = mode != 'danger' and not patient and skills.apply(verdict)
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
