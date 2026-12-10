@@ -95,12 +95,16 @@ def ship_rejoin(home, archive, revision):
             """, rejoin.CASE, root, revision, stdin=bundle, timeout=90)
 
 
-def install_rejoin(archive):
+def install_rejoin(archive, *, with_portal=False):
     qa = Path.home() / "Library/Application Support/MushroomQA"
     home = qa / "background-bedrock"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     if not (home / "config.json").is_file():
         raise ValueError("Install the existing background Bedrock rotation first")
+    if with_portal:
+        config = read_json(home / "config.json")
+        rejoin.pinned_companion_addon(home, config.get("bundle_sha256"),
+                                     (config.get("linux_gameplay") or {}).get("addon_sha256"))
     ship_rejoin(home, archive, revision)
     with (home / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -110,7 +114,7 @@ def install_rejoin(archive):
             stage.write_bytes(subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=REPO))
             stage.replace(home / name)
         config = read_json(home / "config.json")
-        write_json(home / "config.json", dict(config, rejoin_revision=revision))
+        write_json(home / "config.json", dict(config, rejoin_revision=revision, rejoin_portal=with_portal))
     print(home)
 
 
@@ -156,6 +160,7 @@ def install(addon, *, linux_gameplay=False):
         else:
             ship(home, digest, archive)
             config.pop("linux_gameplay", None)
+            config.pop("rejoin_portal", None)
         for name in RUNNER_FILES:
             stage = home / (name + ".next")
             shutil.copyfile(HERE / name, stage)
@@ -187,13 +192,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("addon", type=Path, nargs="?")
     parser.add_argument("--rejoin-archive", type=Path, help="Install the headless case using the pinned Linux BDS zip")
+    parser.add_argument("--with-portal", action="store_true", help="Add the disposable companion portal case to rejoin QA")
     parser.add_argument("--linux-gameplay", action="store_true", help="Use a Linux QA seat for the companion circuit")
     args = parser.parse_args()
     if bool(args.addon) == bool(args.rejoin_archive):
         parser.error("provide the add-on or --rejoin-archive")
+    if args.with_portal and not args.rejoin_archive:
+        parser.error("--with-portal requires --rejoin-archive")
     if args.rejoin_archive:
         if args.linux_gameplay:
             parser.error("--linux-gameplay requires the add-on argument")
-        install_rejoin(args.rejoin_archive.resolve(strict=True))
+        install_rejoin(args.rejoin_archive.resolve(strict=True), with_portal=args.with_portal)
     else:
         install(args.addon.resolve(strict=True), linux_gameplay=args.linux_gameplay)

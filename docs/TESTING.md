@@ -124,6 +124,18 @@ following dog. A guest’s interaction preserves the ride, feeding consumes
 one treat, and the owner’s dismount puts the same dog on dry ground
 with his original sit or follow order.
 
+The sitting portal fixture uses a disposable Survival save on the retail client.
+Use an empty hand at `TEST PORTAL SIT`, walk into the portal at `TEST PORTAL WALK`,
+then save and reopen after `TEST PORTAL STAY`. `TEST PORTAL SAVED` confirms that
+the owner is in the Nether and the original Yorkie is the sole owned dog, still
+sitting in the Overworld with full health. This passed on Minecraft for Windows
+1.26.6501.0 via Blockintosh, using keyboard input and the local Worlds menu.
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-client-sitting-portal build/playtest-reports/Mushroom-Sitting-Portal-QA.mcworld
+```
+
 The Dragon fixture watches for a native fireball and its breath cloud, then
 tests the original dog walking out on prepared footing. A separate fresh world
 stages the final hit by reducing the Dragon's health and clearing its crystals.
