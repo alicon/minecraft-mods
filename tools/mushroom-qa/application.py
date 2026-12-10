@@ -99,6 +99,9 @@ class Application:
                 return self.spawn(command, **options, stdout=log, stderr=subprocess.STDOUT)
         if phase == 'watcher_lessons':
             options['env'] = {**os.environ, 'MUSHROOM_QA_HOME': str(self.home)}
+            limit = read_json(self.meta / 'config.json').get('watcher_lessons_daily_usd')
+            if type(limit) in (int, float) and limit >= 0:
+                options['env']['MUSHROOM_WATCH_DAILY_USD'] = str(limit)
         return self.spawn([sys.executable, '-B', str(script), *arguments], **options)
 
     def tick(self, now):
