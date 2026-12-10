@@ -43,6 +43,7 @@ test('the scent follower opens a nearby wall cued by the original Mushroom', asy
   let crosshair;
   let noticedDog = 'someone-elses-dog';
   let now = 10_000;
+  let player = owner(0);
   const broken = [];
   const follow = createScentFollower({
     now: () => now,
@@ -50,10 +51,10 @@ test('the scent follower opens a nearby wall cued by the original Mushroom', asy
       digWall: true, dog: noticedDog, digSpot: wall }),
     action: async (name, args) => {
       switch (name) {
-        case 'get_entities': return { entities: [{ ...dog(2), distance: 2 }] };
+        case 'get_entities': return { entities: [{ ...dog(2), distance: Math.abs(2 - player.position.x) }] };
         case 'get_blocks': return { cells: [{ x: 3, y: 64, z: 0, b: block }], stats: { unloadedChunks: 0 } };
         case 'look': crosshair = { pos: args.at, block }; return { crosshair };
-        case 'observe': return owner(0, { crosshair });
+        case 'observe': return { ...player, crosshair };
         case 'get_inventory': return { selectedSlot: 0, mainHand: pickaxe, slots: [pickaxe] };
         case 'select_slot': return { mainHand: pickaxe };
         case 'break_block':
@@ -62,6 +63,10 @@ test('the scent follower opens a nearby wall cued by the original Mushroom', asy
           return { broken: true };
         default: assert.fail(`Unexpected action ${name}`);
       }
+    },
+    followMoving: async () => {
+      player = owner(0);
+      return { player, progressBlocks: 7, reason: 'caught up', fallback: false };
     },
     advance: async () => assert.fail('The player is already beside Mushroom'),
     report: () => {},
@@ -72,6 +77,10 @@ test('the scent follower opens a nearby wall cued by the original Mushroom', asy
   noticedDog = 'original';
   await follow(owner(0), 'original');
   assert.deepEqual(broken, [wall]);
+  now += 1_500;
+  player = owner(-7);
+  await follow(player, 'original');
+  assert.deepEqual(broken, [wall, wall], 'A distant cue should be retried immediately after catching up');
 });
 
 test('skip stale leads, unsafe travel, and dogs that are sitting', async () => {
