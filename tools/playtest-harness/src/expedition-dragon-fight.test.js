@@ -664,6 +664,46 @@ test('a blocked perch approach lets the player stage on a safe flank', async () 
   assert.deepEqual(perchApproach(staged, head, fountain, clouds), { target: null, waiting: true });
 });
 
+test('reclaiming End water aims at the reachable source after the current drifts the player downstream', async () => {
+  const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const empty = { id: 'minecraft:bucket', slot: 1 };
+  const source = [36, 60, -6];
+  const distant = [35, 60, -5];
+  let player = { inWorld: true, inWater: true, position: { x: 38.64, y: 59, z: -9.59 } };
+  let selectedSlot = 0;
+  let slots = [sword, empty];
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { mainHand: slots.find(stack => stack.slot === selectedSlot) };
+      case 'scan_blocks':
+        assert.equal(args.waterSourcesOnly, true);
+        return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source, distant] }] };
+      case 'move':
+        assert.equal(args.forward, true);
+        assert.ok(args.yaw > 0 && args.yaw < 45, 'swim back upstream');
+        player = { ...player, position: { x: 38.05, y: 60, z: -8.3 } };
+        return { completed: true };
+      case 'look':
+        aim = args;
+        return {};
+      case 'use_item':
+        if (aim.pitch === 90) return { success: false, result: 'Fail' };
+        assert.deepEqual(aim.at, source);
+        slots = [sword, { id: 'minecraft:water_bucket', slot: 1 }];
+        return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await refillEndBucket(action, { selectedSlot, slots }), true);
+  assert.equal(selectedSlot, sword.slot);
+});
+
 test('a water landing scoops its spent bucket back up even when a reserve bucket remains', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };

@@ -243,7 +243,14 @@ export async function refillEndBucket(action, inventory, water, { fillAdditional
   if (!inventory.slots.some(stack => stack.id === BUCKET)) return false;
   await hold(action, BUCKET);
   await action('look', water ? { at: water } : { pitch: 90 });
-  await action('use_item');
+  const scooped = await action('use_item');
+  if (!water && scooped?.success === false) {
+    const source = await reachNearbyEndWater(action);
+    if (source) {
+      await action('look', { at: source, fastAim: true });
+      await action('use_item');
+    }
+  }
   const after = await action('get_inventory');
   if (after.slots.filter(stack => stack.id === WATER_BUCKET).length <= previousFull) return false;
   const selected = after.selectedSlot;
@@ -251,6 +258,27 @@ export async function refillEndBucket(action, inventory, water, { fillAdditional
   await action('select_slot', { slot: workSlot });
   await keepLandingBucketOnHotbar(action, await action('get_inventory'));
   return true;
+}
+
+async function reachNearbyEndWater(action) {
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.inWater) return;
+  const scan = await action('scan_blocks', { blocks: ['water'], radius: 5, max: 32, waterSourcesOnly: true });
+  if (!scan?.waterSourcesOnly) return;
+  const sources = scan.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
+  const reachable = sources.find(source => endWaterInReach(source, player));
+  if (reachable || !sources.length) return reachable;
+
+  // The current can carry us a few blocks away while we wait in a refuge.
+  const { x, y, z } = player.position;
+  const [sx, sy, sz] = sources[0];
+  if (Math.hypot(sx + 0.5 - x, sy + 0.5 - y - 1.62, sz + 0.5 - z) > 5.2) return;
+  const yaw = Math.atan2(x - sx - 0.5, sz + 0.5 - z) * 180 / Math.PI;
+  await action('look', { yaw, pitch: 0, fastAim: true });
+  await action('move', { yaw, forward: true, jump: true, ticks: 8 });
+  const closer = await action('observe');
+  return closer?.inWorld && !closer.dead && closer.inWater && endWaterInReach(sources[0], closer)
+    ? sources[0] : undefined;
 }
 
 export function planEndWaterWell(area, start, fountain) {
