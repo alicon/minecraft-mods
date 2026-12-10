@@ -395,6 +395,18 @@ public final class FetchPersistenceGameTests {
 		FireEscapeScenarios.extinguishesInNearbyWaterWhenBurning(helper);
 	}
 
+	/** An open passage around a dividing wall leads Mushroom without triggering a dig cue. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
+	public void scentLeadsThroughOpenCorridorWithoutDigCue(GameTestHelper helper) {
+		StructureScentDigCueScenarios.leadsThroughOpenCorridorWithoutDigCue(helper);
+	}
+
+	/** A sealed corridor triggers Mushroom's wall dig cue and resumes leading once mined. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
+	public void scentCuesSealedWallAndResumesAfterMining(GameTestHelper helper) {
+		StructureScentDigCueScenarios.cuesSealedWallAndResumesAfterMining(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);

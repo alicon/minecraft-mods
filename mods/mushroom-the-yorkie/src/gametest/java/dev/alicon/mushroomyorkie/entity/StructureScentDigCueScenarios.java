@@ -1,0 +1,89 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.Vec3;
+
+final class StructureScentDigCueScenarios {
+	private StructureScentDigCueScenarios() {
+	}
+
+	static void leadsThroughOpenCorridorWithoutDigCue(GameTestHelper helper) {
+		buildCorridor(helper, false);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(3.5, 1, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 4, 1, 3);
+		dog.claimFor(owner);
+		BlockPos portalGoal = helper.absolutePos(new BlockPos(11, 1, 3));
+		BoundingBox room = new BoundingBox(portalGoal.getX() - 1, portalGoal.getY(), portalGoal.getZ() - 1,
+				portalGoal.getX() + 1, portalGoal.getY() + 2, portalGoal.getZ() + 1);
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.STRONGHOLD_PORTAL_ROOM, portalGoal, room));
+
+		helper.startSequence()
+				.thenWaitUntil(() -> {
+					helper.assertTrue(dog.structureScent.digSpot() == null,
+							"Mushroom cued through a wall even though an open corridor existed: " + dog.structureScent.digSpot());
+					helper.assertTrue(dog.blockPosition().distSqr(portalGoal) <= 9,
+							"Mushroom did not lead through the open corridor around the partition: pos=" + dog.position());
+				})
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void cuesSealedWallAndResumesAfterMining(GameTestHelper helper) {
+		buildCorridor(helper, true);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 1, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 5, 1, 3);
+		dog.claimFor(owner);
+		BlockPos portalGoal = helper.absolutePos(new BlockPos(11, 1, 3));
+		BoundingBox room = new BoundingBox(portalGoal.getX() - 1, portalGoal.getY(), portalGoal.getZ() - 1,
+				portalGoal.getX() + 1, portalGoal.getY() + 2, portalGoal.getZ() + 1);
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.STRONGHOLD_PORTAL_ROOM, portalGoal, room));
+		int expectedWallX = helper.absolutePos(new BlockPos(7, 1, 3)).getX();
+
+		helper.startSequence()
+				.thenWaitUntil(() -> {
+					BlockPos cued = dog.structureScent.digSpot();
+					helper.assertTrue(cued != null && "dig_cue".equals(dog.structureScent.state())
+									&& cued.getX() == expectedWallX,
+							"Mushroom did not cue the sealing wall: state=" + dog.structureScent.state() + ", digSpot=" + cued);
+				})
+				.thenExecute(() -> {
+					BlockPos cued = dog.structureScent.digSpot();
+					level.setBlockAndUpdate(cued, Blocks.AIR.defaultBlockState());
+					level.setBlockAndUpdate(cued.above(), Blocks.AIR.defaultBlockState());
+					owner.setPos(helper.absoluteVec(new Vec3(6.5, 1, 3.5)));
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.structureScent.digSpot() == null
+								&& dog.blockPosition().getX() > expectedWallX,
+						"Mushroom did not resume leading through the mined wall: pos=" + dog.position()
+								+ ", state=" + dog.structureScent.state()))
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	private static void buildCorridor(GameTestHelper helper, boolean sealed) {
+		for (int x = 1; x <= 13; x++) {
+			for (int z = 1; z <= 7; z++) {
+				helper.setBlock(x, 0, z, Blocks.STONE_BRICKS);
+				for (int y = 1; y <= 3; y++) {
+					boolean perimeter = x == 1 || x == 13 || z == 1 || z == 7;
+					boolean partition = x == 7 && (sealed || z <= 4);
+					helper.setBlock(x, y, z, perimeter || partition ? Blocks.STONE_BRICKS : Blocks.AIR);
+				}
+				helper.setBlock(x, 4, z, Blocks.STONE_BRICKS);
+			}
+		}
+	}
+}
