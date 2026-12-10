@@ -2076,9 +2076,8 @@ async function prepareCamp(action, craft, table, bed) {
     if (player.timeOfDay >= CAMP_WORK_END || player.timeOfDay < 0 || player.health < 12) break;
     const inventory = await action('get_inventory');
     const pickaxe = inventory.slots.find(stack => stack.id === PICKAXE);
-    if (player.food < 18 && count(inventory, MUTTON) > 1) {
-      await hold(action, MUTTON);
-      await action('use_item', { ticks: 36 });
+    // 65t5M3: look away from camp fixtures to eat and continue only after a verified bite.
+    if (player.food < 18 && count(inventory, MUTTON) > 1 && await eatExpeditionMeal(action, player, MUTTON)) {
       continue;
     }
     if (!madeFurnace && count(inventory, 'minecraft:cobblestone') >= 8
