@@ -282,6 +282,31 @@ test('a spider following a lightly wounded Mushroom interrupts work before the n
   }
 });
 
+test('defense interrupts the Eye route when a hostile is still pursuing wounded Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, position: { x: -283.5, y: 65, z: -143.6 } };
+  const original = { ...dog, pos: [-292.08, 63, -153.6], distance: 13.33, health: 9.699999, recentlyHurt: false };
+  const drowned = { ...spider, id: 5478, type: 'minecraft:drowned', pos: [-287.62, 63, -157.38],
+    distance: 14.52, health: 10.335999 };
+  for (const [companion, pursuer, interrupts] of [
+    [original, drowned, true],
+    [{ ...original, health: 12 }, drowned, false],
+    [original, { ...drowned, pos: [-287.62, 60, -157.38] }, false],
+  ]) {
+    const calls = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, pursuer] };
+      calls.push([name, args]);
+      return {};
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), interrupts);
+    assert.deepEqual(calls, interrupts ? [
+      ['stop', { closeScreen: false }],
+      ['go_to', { entityId: drowned.id, stopDistance: 2.3, maxTicks: 24 }],
+    ] : []);
+  }
+});
+
 test('defense closes distance while a zombie is still far from the player but beside the injured dog', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const injuredDog = { ...dog, pos: [12, 64, 0], distance: 12, health: 7 };
