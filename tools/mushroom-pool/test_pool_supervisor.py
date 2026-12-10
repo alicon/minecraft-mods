@@ -62,6 +62,24 @@ class PoolSupervisorTest(unittest.TestCase):
         admitted.start()
         self.addCleanup(admitted.stop)
 
+    def test_supervisor_retries_the_pool_lock_during_a_worker_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / "pool-supervisor.lock"
+            with lock.open("a") as admission:
+                pool.fcntl.flock(admission, pool.fcntl.LOCK_EX)
+                def finish_admission(_seconds):
+                    pool.fcntl.flock(admission, pool.fcntl.LOCK_UN)
+
+                with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=lock), \
+                        patch.object(pool.time, "sleep", side_effect=finish_admission) as wait, \
+                        patch.object(pool, "load_config", return_value={"enabled": False}) as load, \
+                        redirect_stdout(io.StringIO()):
+                    pool.main()
+
+                wait.assert_called_once()
+                load.assert_called_once()
+
     def test_mac_replay_budget_preserves_a_frontier_slot(self):
         self.assertEqual(pool.mac_promotion_tiers(3, 0, 1, 1), ("frontier",))
         self.assertEqual(pool.mac_promotion_tiers(3, 1, 1, 1), ())

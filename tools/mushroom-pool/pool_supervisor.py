@@ -2126,14 +2126,27 @@ def observe_host(inspect, cfg):
         return {"inspection_error": type(error).__name__}
 
 
+def acquire_pool_lock(lock, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("The pool supervisor lock stayed busy") from error
+            time.sleep(min(0.5, remaining))
+
+
 def main():
     os.umask(0o077)
     BEAST_DIR.mkdir(parents=True, exist_ok=True)
     with LOCK_PATH.open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Pool supervisor already running; skipping tick.")
+            acquire_pool_lock(lock, timeout=15)
+        except TimeoutError:
+            print("Pool lock stayed busy for 15 seconds; skipping tick.")
             return
 
         cfg = load_config()
