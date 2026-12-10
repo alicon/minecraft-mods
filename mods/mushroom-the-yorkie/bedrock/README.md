@@ -31,7 +31,7 @@ Use **right-click** on Windows, the touch layout's **Interact/Use** action on iP
 6. Set a dog bed or doghouse on solid ground. A following Mushroom seeks a clear, dry spot at night and prefers the doghouse. Keep the entrance open so he can reach the mattress.
 7. Craft a Yorkie Ball with white wool, lime dye, and string, or use yellow dye for a Yorkie Chew Toy. Use either toy to throw it. You can also use Minecraft's Drop Item action to toss a bone. Play while Mushroom is following on safe terrain.
 
-In Creative, take off while Mushroom is following and nearby. He trails behind you and can do a barrel roll or loop-the-loop when there is room. He comes down upright when you leave flight. He stays put when sitting or asleep and can follow again after waking. Fetch resumes on the ground.
+In Creative, take off while Mushroom is following and nearby. He trails behind you and can do a barrel roll or loop-the-loop when there is room. Drop a toy within reach in open air and he can chase it. If you land while he is chasing or carrying the toy, he can return it before settling on the ground. He stays put when sitting or asleep and can follow again after waking.
 
 When Mushroom is following beside you at a clear dock, he can join you in the free seat of a vanilla boat. Step onto a nearby dry bank and he can follow you out. If you told him to sit, give him the follow cue before leaving him behind.
 
@@ -79,7 +79,7 @@ Players can also adopt Mushroom by sleeping through a full night in an Overworld
 
 ## Edition differences
 
-Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, minecart and wet dismount behavior, and portal recovery still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131)
+Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground and airborne fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Structure scenting, minecart and wet dismount behavior, and portal recovery still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131)
 
 ## Preview the model on the Mac
 
@@ -134,7 +134,7 @@ beside the test oak on first join. Use a retail build that can open worlds saved
 by the server used for the export. Save during the perch and reopen to observe
 the same squirrel. The action bar marks the climb, perch, descent and landing.
 
-Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick, the sit order, sleep, and flight follow at dawn. Use a rendered Bedrock client to verify the full rotations.
+Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick, the sit order, sleep, and flight follow at dawn. It also uses native Drop Item and checks that the original toy comes back when the owner lands during pursuit or after pickup. Use a rendered Bedrock client to verify the full rotations.
 
 [Importing Add-Ons](https://learn.microsoft.com/en-us/minecraft/creator/documents/gettingstarted?view=minecraft-bedrock-stable) · [Activating Add-Ons on a Realm](https://help.minecraft.net/hc/en-us/articles/24120525083533-How-to-activate-Minecraft-Add-On)
 
