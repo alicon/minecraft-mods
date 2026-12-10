@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
 import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { hold } from './expedition-home.mjs';
+import { hold, settleOnDryStep } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
@@ -167,11 +167,12 @@ export async function shelterAtEndArrival(action, uuid, report) {
         inPlace: true, confirmSitChange: true,
       }))) {
         for (const waypoint of route) {
-          await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
+          const moved = await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
+          const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
+          assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
+            `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
           const view = await action('observe');
-          const { x, y, z } = view.position;
-          assert.ok(view.dimension === END && view.onGround && view.health >= 12 && !view.inWater && !view.onFire
-            && String(tile([x, y, z])) === String(waypoint), `Could not reach the lower End camp step at ${waypoint}`);
+          assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
         }
         const destination = route.at(-1);
         let followed;
