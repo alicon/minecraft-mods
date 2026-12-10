@@ -146,3 +146,86 @@ test('the Eye confirming Mushroom’s scent is used to finish the stronghold app
   assert.ok(Math.hypot(result.x - -1520, result.z - -880) < 3);
   assert.ok(Math.hypot(position.x - -1520, position.z - -880) <= 12);
 });
+
+test('watchThrownEye checks for flying Eye or stack drop before retrying an interrupted throw (#481)', async () => {
+  const { watchThrownEye } = await import('./expedition-eye-route.mjs');
+  let useCalls = 0;
+  let eyeSamples = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:ender_eye', count: useCalls > 0 ? 11 : 12 }] };
+      case 'select_slot':
+        return { selectedSlot: 0, mainHand: { id: 'minecraft:ender_eye' } };
+      case 'look':
+        return { looked: true };
+      case 'use_item':
+        useCalls++;
+        return null; // Interrupted right after throwing
+      case 'get_entities':
+        if (args.type === 'minecraft:eye_of_ender') {
+          eyeSamples++;
+          if (eyeSamples === 1) return { entities: [] };
+          const dx = eyeSamples <= 2 ? 1 : 6;
+          return { entities: [{ uuid: 'eye-1', pos: [dx, 66, 0] }] };
+        }
+        return { entities: [] };
+      case 'observe':
+        return { inWorld: true, dead: false, inWater: false, health: 20, position: { x: 0, y: 64, z: 0 }, threats: [] };
+      default:
+        return {};
+    }
+  };
+  const result = await watchThrownEye(action);
+  assert.equal(useCalls, 1, 'Should not throw a second Eye after interrupted use_item already launched one');
+  assert.equal(result.eye, 'eye-1');
+});
+
+test('watchThrownEye recovers a nearby dropped Eye of Ender when safe (#481)', async () => {
+  const { watchThrownEye } = await import('./expedition-eye-route.mjs');
+  let eyeSamples = 0;
+  const picked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:ender_eye', count: 12 }] };
+      case 'select_slot':
+        return { selectedSlot: 0, mainHand: { id: 'minecraft:ender_eye' } };
+      case 'look':
+        return { looked: true };
+      case 'use_item':
+        return { used: true };
+      case 'get_entities':
+        if (args.type === 'minecraft:eye_of_ender') {
+          eyeSamples++;
+          if (eyeSamples === 1) return { entities: [] };
+          return { entities: [{ uuid: 'eye-2', pos: [eyeSamples === 2 ? 1 : 7, 66, 0] }] };
+        }
+        if (args.type === 'minecraft:item') {
+          return { entities: [{ id: 77, item: { id: 'minecraft:ender_eye' }, pos: [8, 64, 0] }] };
+        }
+        return { entities: [] };
+      case 'observe':
+        return { inWorld: true, dead: false, inWater: false, health: 20, position: { x: 0, y: 64, z: 0 }, threats: [] };
+      case 'go_to':
+        picked.push(args.entityId);
+        return { arrived: true };
+      default:
+        return {};
+    }
+  };
+  await watchThrownEye(action);
+  assert.deepEqual(picked, [77]);
+});
+
+test('bestBearingFix keeps earlier bearings and selects the best-conditioned intersection (#481)', async () => {
+  const { bestBearingFix } = await import('./expedition-eye-route.mjs');
+  const bearings = [
+    { origin: { x: 0, z: 0 }, bearing: { x: 1, z: 0 } },
+    { origin: { x: 20, z: 1 }, bearing: { x: 0.999, z: -0.045 } }, // nearly parallel
+    { origin: { x: 100, z: 100 }, bearing: { x: 0, z: -1 } }, // perpendicular at (100, 0)
+  ];
+  const fix = bestBearingFix(bearings, { x: 100, z: 100 });
+  assert.ok(fix);
+  assert.ok(Math.abs(fix.x - 100) < 1 && Math.abs(fix.z - 0) < 1, `Expected (100, 0), got ${JSON.stringify(fix)}`);
+});

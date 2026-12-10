@@ -413,6 +413,26 @@ class EyeThrowSpacingTest(unittest.TestCase):
         self.assertIsNone(wheel.eye_throw_refusal('use_item', eye, (30, 64, 0), (0, 64, 0)))
         self.assertIsNone(wheel.eye_throw_refusal('use_item', {'id': 'minecraft:bow'}, (1, 64, 0), (0, 64, 0)))
 
+    def test_eye_throw_respects_portal_reserve_and_active_fix(self):
+        low = {'id': 'minecraft:ender_eye', 'count': 12}
+        plenty = {'id': 'minecraft:ender_eye', 'count': 15}
+        self.assertIn('reserve', wheel.eye_throw_refusal('use_item', low, (100, 64, 0), None, reserve=12))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', plenty, (100, 64, 0), None, reserve=12))
+        fix = {'x': 200, 'z': 0}
+        self.assertIn('already cross', wheel.eye_throw_refusal('use_item', plenty, (0, 64, 0), None, active_fix=fix))
+        self.assertIsNone(wheel.eye_throw_refusal('use_item', plenty, (175, 64, 0), None, active_fix=fix))
+
+    def test_route_eye_state_reads_rules_origin_and_fix(self):
+        with TemporaryDirectory() as folder:
+            actions = Path(folder) / 'actions.jsonl'
+            actions.write_text('\n'.join([
+                json.dumps({'action': 'eye_route', 'kind': 'bearing', 'value': {'origin': {'x': 10, 'y': 64, 'z': 20}}}),
+                json.dumps({'action': 'eye_route', 'kind': 'fix', 'value': {'x': 150, 'z': -40}}),
+            ]) + '\n')
+            origin, fix = wheel.route_eye_state(actions)
+            self.assertEqual(origin, (10, 64, 20))
+            self.assertEqual(fix, {'x': 150, 'z': -40})
+
 
 class DropGuardTest(unittest.TestCase):
     def floor(self, *extra):
