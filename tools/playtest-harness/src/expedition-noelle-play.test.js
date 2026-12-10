@@ -7,6 +7,10 @@ const UUID = '11111111-2222-3333-4444-555555555555';
 function world({ follows = true, leavesStay = false } = {}) {
   const state = { player: [0, 64, 0], dog: [2, 64, 0], sitting: false, walks: [] };
   const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z] = state.player;
+      return { inWorld: true, onGround: true, position: { x: x + 0.5, y, z: z + 0.5 } };
+    }
     if (name === 'go_to') {
       state.walks.push(args.pos);
       state.player = args.pos;
@@ -84,6 +88,8 @@ test('a fresh mineshaft scent cannot take the player away from planned pats', as
   const { playLikeNoelle } = await load();
   const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   const { action, state, helpers } = world();
+  state.player = [16, 78, -48];
+  state.dog = [18, 78, -48];
   // v1qUI1 began here and chased a lead away before Mushroom accepted a single pat.
   const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 1037,
     position: { x: 16.5, y: 78, z: -47.5 } };
@@ -157,10 +163,12 @@ test('a companion who stops closing the gap is regrouped before retrying the sam
   const stationary = [12.8, 71, -13.93];
   const traces = [
     [[stationary, 8.78], [stationary, 8.61], [stationary, 8.61]],
-    [[[12.39, 67.13, -20.09], 15.25], [[12.39, 67, -20.09], 15.28], [[12.39, 67.07, -20.09], 15.27]],
+    [[[12.39, 71, -20.09], 14.1], [[12.39, 71, -20.09], 14.1], [[12.39, 71, -20.09], 14.1]],
   ];
   for (const trace of traces) {
     const { action, state, helpers } = world();
+    state.player = home;
+    state.dog = [2, home[1], 0];
     const visits = [];
     const regroups = [];
     let samples = 0;
@@ -170,6 +178,9 @@ test('a companion who stops closing the gap is regrouped before retrying the sam
       return { uuid: UUID, distance: 1.61 };
     };
     const skill = async (name, args) => {
+      if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+        return { entities: [{ uuid: 'cupcake', name: 'Cupcake', pos: [-4.5, home[1], -3.5] }] };
+      }
       if (name === 'go_to' && String(args.pos) === String(destination)) visits.push(args.pos);
       if (name === 'get_entities' && visits.length === 1) {
         const [pos, distance] = trace[Math.min(samples++, trace.length - 1)];
@@ -250,6 +261,33 @@ test('a blocked next play spot uses a surveyed dry route with Mushroom', async (
   assert.ok(state.walks.every(([x, y, z]) => x >= 0 && x <= 6 && y === 64 && Math.abs(z) <= 2));
   assert.ok(Math.hypot(state.player[0], state.player[2]) >= 3);
   assert.ok(Math.hypot(...state.dog.map((v, i) => v - state.player[i])) <= 8);
+});
+
+test('Noelle surveys steps back up before walking toward the higher play spot', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  state.player = [457, 86, 30];
+  state.dog = [457.68, 86, 30.62];
+  const home = [448, 88, 48];
+  helpers.rand = () => 0.7;
+  const footing = [[457, 85, 30], [458, 86, 30], [458, 86, 31],
+    ...[32, 33, 34, 35, 36].map(z => [458, 87, z])];
+  const moves = [];
+  const skill = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: state.player[0] + 0.5, y: state.player[1], z: state.player[2] + 0.5 } };
+    if (name === 'get_blocks') return { cells: footing.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' })),
+      stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      assert.ok(footing.some(([x, y, z]) => String(args.pos) === String([x, y + 1, z])),
+        'A blind walk would try the uphill destination instead of its surveyed stairs');
+      moves.push(args.pos);
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(skill, UUID, home, 'feed-spam', helpers), true);
+  assert.deepEqual(moves.slice(0, 3), [[458, 87, 30], [458, 87, 31], [458, 88, 32]]);
+  assert.equal(state.player[1], 88);
 });
 
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {

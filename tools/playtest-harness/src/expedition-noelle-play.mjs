@@ -46,10 +46,13 @@ async function walk(action, pos, stopDistance = 1) {
   return result?.arrived === true;
 }
 
-// After a blocked play destination, pick another spot on the dry ground we can reach together.
+// Survey a change of level before moving. A blocked same-level spot also needs a reachable alternative.
 async function reachPlayDestination(action, uuid, destination) {
-  if (await walk(action, destination)) return true;
-  const player = await action('observe');
+  let player = await action('observe');
+  if (player?.position && Math.abs(destination[1] - Math.floor(player.position.y)) <= 1) {
+    if (await walk(action, destination)) return true;
+    player = await action('observe');
+  }
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire) return false;
   const dog = await findMushroom(action, uuid, 12);
   if (!dog) return false;
@@ -203,7 +206,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       }
     }
     if (reached === 0) throw new Error('Reached no waypoint around Cupcake during the sheep chase');
-    await walk(action, home);
+    await reachPlayDestination(action, uuid, home);
     log(`Reached ${reached} of ${legs.length} chase waypoints around Cupcake with Mushroom`);
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
