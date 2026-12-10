@@ -75,7 +75,7 @@ def evidence_seed(value):
     return str(value) if re.fullmatch(r"-?\d+", str(value)) else None
 
 
-def report_events(home, now):
+def report_events(home, now, *, bedrock=None):
     yield from visual_review_events(home, now)
     yield from stall_events(home, now)
     standalone = (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build')
@@ -83,7 +83,7 @@ def report_events(home, now):
     yield from feeding_events(home, now, standalone)
     yield from feeding_events(home, now, monitored)
     yield from feeding_events(home, now, windows_monitor_reports(home), 'Windows · Java')
-    yield from adapter_events(home, now)
+    yield from adapter_events(home, now, reports=bedrock)
     yield from terminal_java_events(home, now)
     yield from campaign_coach_events(home, now)
     yield from survival_takeover_events(home, now)
@@ -248,7 +248,7 @@ def feeding_events(home, now, reports, platform='Mac · Java'):
                'report': str(report.resolve().relative_to(home.resolve())), 'steps': []}
 
 
-def adapter_events(home, now):
+def finished_bedrock_reports(home, now):
     for platform, (directory, prefix, filename) in RUNNERS.items():
         for path in (home / directory).glob(f'{prefix}*/{filename}'):
             try:
@@ -264,43 +264,52 @@ def adapter_events(home, now):
             run = path.parent.name
             if report.get('run', run) != run:
                 continue
-            scenario = str(report.get('scenario') or 'Native test')[:180]
-            steps = [step for step in (report.get('steps') or []) if isinstance(step, dict)]
-            trace = [{'step': str(step.get('name', ''))[:100],
-                      'screen': str(step.get('screen') or '')[:350],
-                      'image': Path(str(step.get('image') or '')).name} for step in steps]
-            reason = str(report.get('reason') or status)[:550]
-            cleanup = str(report.get('save_and_quit_error') or '')[:350]
-            seen_steps = {step['step'] for step in trace}
-            # Switch recovery proof includes play, followed by return out of the tested world.
-            proof = platform != 'Switch · Bedrock' or switch_recovery_proof(report, seen_steps)
-            seed = evidence_seed(report.get('variation_seed', report.get('seed')))
-            check = report.get('companion_case') or report.get('case') or report.get('qa_check')
-            event = {'platform': platform, 'scenario': scenario, 'run': run, 'at': int(at), 'status': status,
-                     'seed': seed, 'check': check,
-                     'reason': reason, 'report': str(path.relative_to(home)), 'steps': trace[-10:],
-                     'proof': status == 'passed' and proof}
-            if status == 'passed':
-                if proof:
-                    yield dict(event, key=f'{platform}|{run}|passed')
-                continue
-            if platform == 'Switch · Bedrock' and 'worlds-after-save' in seen_steps and not cleanup:
-                yield dict(event, key=f'{platform}|{run}|saved', proof=True, proof_scope='cleanup',
-                           reason='Verified Save & Quit back to Worlds')
-            rig = report.get('failure_scope') == 'rig'
-            guard = report.get('retry_guard') or {}
-            witness = guard.get('witness') if guard.get('attempts', 0) >= 2 else None
-            primary = reason.split(' Save & Quit verification also failed.')[0]
-            assertion = status == 'failed' and not rig and (platform.startswith('Switch')
-                or (platform == 'Windows · Bedrock server' and check and ' failed during ' in primary))
-            yield dict(event, key=f'{platform}|{run}|{"retry-guard" if witness else "primary"}',
-                       transition=f'no progress after {witness}' if witness else signature(primary),
-                       scope='rig' if rig else 'scenario', deadline=bool(witness), retry_guard=guard or None,
-                       operator_step=operator_step(primary),
-                       kind='Product assertion' if assertion else 'Harness transition')
-            if cleanup:
-                yield dict(event, key=f'{platform}|{run}|cleanup', reason=cleanup,
-                           transition='save and return to worlds', scope='cleanup', kind='Harness transition')
+            yield platform, path, report, at
+
+
+def adapter_events(home, now, *, reports=None):
+    packets = finished_bedrock_reports(home, now) if reports is None else reports
+    for platform, path, report, at in packets:
+        run = path.parent.name
+        status = report['status']
+        scenario = str(report.get('scenario') or 'Native test')[:180]
+        steps = [step for step in (report.get('steps') or []) if isinstance(step, dict)]
+        trace = [{'step': str(step.get('name', ''))[:100],
+                  'screen': str(step.get('screen') or '')[:350],
+                  'image': Path(str(step.get('image') or '')).name} for step in steps]
+        reason = str(report.get('reason') or status)[:550]
+        cleanup = str(report.get('save_and_quit_error') or '')[:350]
+        seen_steps = {step['step'] for step in trace}
+        # Switch recovery proof includes play, followed by return out of the tested world.
+        proof = platform != 'Switch · Bedrock' or switch_recovery_proof(report, seen_steps)
+        seed = evidence_seed(report.get('variation_seed', report.get('seed')))
+        check = report.get('companion_case') or report.get('case') or report.get('qa_check')
+        event = {'platform': platform, 'scenario': scenario, 'run': run, 'at': int(at), 'status': status,
+                 **({'revision': report['revision']} if 'revision' in report else {}),
+                 'seed': seed, 'check': check,
+                 'reason': reason, 'report': str(path.relative_to(home)), 'steps': trace[-10:],
+                 'proof': status == 'passed' and proof}
+        if status == 'passed':
+            if proof:
+                yield dict(event, key=f'{platform}|{run}|passed')
+            continue
+        if platform == 'Switch · Bedrock' and 'worlds-after-save' in seen_steps and not cleanup:
+            yield dict(event, key=f'{platform}|{run}|saved', proof=True, proof_scope='cleanup',
+                       reason='Verified Save & Quit back to Worlds')
+        rig = report.get('failure_scope') == 'rig'
+        guard = report.get('retry_guard') or {}
+        witness = guard.get('witness') if guard.get('attempts', 0) >= 2 else None
+        primary = reason.split(' Save & Quit verification also failed.')[0]
+        assertion = status == 'failed' and not rig and (platform.startswith('Switch')
+            or (platform == 'Windows · Bedrock server' and check and ' failed during ' in primary))
+        yield dict(event, key=f'{platform}|{run}|{"retry-guard" if witness else "primary"}',
+                   transition=f'no progress after {witness}' if witness else signature(primary),
+                   scope='rig' if rig else 'scenario', deadline=bool(witness), retry_guard=guard or None,
+                   operator_step=operator_step(primary),
+                   kind='Product assertion' if assertion else 'Harness transition')
+        if cleanup:
+            yield dict(event, key=f'{platform}|{run}|cleanup', reason=cleanup,
+                       transition='save and return to worlds', scope='cleanup', kind='Harness transition')
 
 
 def java_activity(home, now):
@@ -318,7 +327,7 @@ def java_activity(home, now):
         return {}
 
 
-def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
+def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedrock=None):
     def belongs_to_runner(item):
         event = item['latest']
         runner = RUNNERS.get(event['platform'])
@@ -329,7 +338,7 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     seen = {key: at for key, at in saved.get('seen', {}).items()
             if at >= now - (VISUAL_WINDOW if key.startswith('visual|') else LOOKBACK)}
     progress = saved.get('progress', {})
-    events = list(report_events(home, now) if reports is None else reports)
+    events = list(report_events(home, now, bedrock=bedrock) if reports is None else reports)
     live = java_activity(home, now) if java is None else java
     guarded_receipts = {event['key'] for event in events if event.get('retry_guard')}
     for label, lane in lanes.items():
@@ -386,8 +395,6 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     active = {f'{label}|{lane["run"]}' for label, lane in running.items()} | live.keys()
     for label in (*RUNNERS, 'Mac · Java', 'Windows · Java'):
         lane = lanes.get(label, {})
-        if lane.get('retry_guard'):
-            continue
         if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle', 'capacity_limited'}:
             continue
         key = f'{label}|no-native-play'
@@ -402,19 +409,22 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
             progress[key] = max(progress.get(key, 0), passed)
         since = progress.setdefault(key, now)
         manual = operator_step(lane.get('reason') or '')
+        if lane.get('retry_guard'):
+            continue
         if java_play or native_play:
             events.append({'key': f'{key}|verified|{int(now)}', 'platform': label, 'at': now,
                            'run': lane.get('run') or (lane.get('gameplay') or {}).get('run', 'Java native activity'),
                            'scenario': 'Verified native play', 'proof': True, 'lane_proof': True,
                            'status': 'passed', 'reason': 'Native action observed'})
-        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and not any(
+        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and (label in RUNNERS or not any(
             item['platform'] == label and item['state'] != 'resolved' and item['scope'] != 'lane'
             for item in incidents.values()
-        ):
+        )):
             events.append({'key': f'{key}|{since}', 'platform': label, 'at': now,
                            'run': lane.get('run') or label, 'scenario': 'Verified native play',
                            'status': 'blocked', 'scope': 'lane', 'kind': 'Gameplay coverage',
-                           'reason': lane['reason'] if manual else 'The enabled lane has gone ten minutes without verified play.',
+                           'reason': (lane.get('reason') if manual or label in RUNNERS else '')
+                                     or 'The enabled lane has gone ten minutes without verified play.',
                            'operator_step': manual,
                            'transition': 'verified native play', 'deadline': True})
     progress = {key: value for key, value in progress.items() if key in active}

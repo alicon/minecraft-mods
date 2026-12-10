@@ -166,6 +166,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena")
+	public void expeditionLeavesHiddenHostileToOwner(GameTestHelper helper) {
+		ExpeditionCampScenarios.leavesHiddenHostileToOwner(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {
@@ -282,6 +287,11 @@ public final class FetchPersistenceGameTests {
 		FireEscapeScenarios.extinguishesInNearbyWaterWhenBurning(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 200)
+	public void escapesFireOnDryLedgeAfterBlast(GameTestHelper helper) {
+		FireEscapeScenarios.escapesFireOnDryLedgeAfterBlast(helper);
+	}
+
 	/** An open passage around a dividing wall leads Mushroom without triggering a dig cue. */
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 240)
 	public void scentLeadsThroughOpenCorridorWithoutDigCue(GameTestHelper helper) {
@@ -292,6 +302,11 @@ public final class FetchPersistenceGameTests {
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 240)
 	public void scentCuesSealedWallAndResumesAfterMining(GameTestHelper helper) {
 		StructureScentDigCueScenarios.cuesSealedWallAndResumesAfterMining(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
+	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}
 
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {

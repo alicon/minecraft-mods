@@ -19,11 +19,11 @@ final class MushroomFireEscapeGoal extends Goal {
 	private static final int MAX_PATHS = 16;
 	private static final int REPLAN_TICKS = 8;
 	private static final int MIN_SAFE_HOLD_TICKS = 24;
-	private static final double CLOSE_TRIGGER_DISTANCE = 1.6D;
+	private static final double FIRE_MARGIN = 1.6D;
 	private static final double TRIGGER_DISTANCE = 3.8D;
 	private static final double SAFE_CLEARANCE = 5.0D;
 	private static final double OWNER_SAFE_CLEARANCE = 4.1D;
-	private static final double FIRE_MARGIN_SQR = 1.6D * 1.6D;
+	private static final double FIRE_MARGIN_SQR = FIRE_MARGIN * FIRE_MARGIN;
 	private static final double ESCAPE_SPEED = 1.45D;
 	private static final double EXTINGUISH_SPEED = 1.6D;
 
@@ -51,7 +51,7 @@ final class MushroomFireEscapeGoal extends Goal {
 			return false;
 		}
 		double distance = nearestHorizontalDistance(this.dog.position(), fires);
-		if (distance <= CLOSE_TRIGGER_DISTANCE) {
+		if (distance <= FIRE_MARGIN) {
 			return true;
 		}
 		return distance <= TRIGGER_DISTANCE
@@ -124,6 +124,12 @@ final class MushroomFireEscapeGoal extends Goal {
 		this.dog.getNavigation().stop();
 		if (burning && this.tryReachWater(level, hazards)) {
 			this.headingToWater = true;
+			return;
+		}
+		// expedition-survival.QeSXaX: without reachable water, smother flames once clear on dry footing.
+		if (burning && currentClearance >= FIRE_MARGIN && this.dog.onGround()
+				&& MushroomExpeditionFooting.standable(level, this.dog, this.dog.blockPosition())) {
+			this.dog.clearFire();
 			return;
 		}
 		this.tryReachOpenGround(level, hazards, currentClearance);

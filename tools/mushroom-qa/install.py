@@ -70,7 +70,7 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     if inspect_job(INCIDENT_LABEL):
         raise RuntimeError('The current incident agent is still finishing its work.')
-    for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'visual_review.py', 'incidents.py', 'supervisor.py',
+    for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'visual_review.py', 'incidents.py', 'supervisor.py', 'bedrock_results.py',
                  'class_outcomes.py', 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py', 'windows_feeding.py',
                  'measure.py', 'measure_visual.py', 'application.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py', 'steward.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
@@ -83,6 +83,10 @@ def main():
     for name in ('control.py', 'mission.py', 'approvals.py', 'qa_team.py', 'scenarios.json'):
         install_file(home / name, (multiverse / name).read_bytes())
     repo = Path(__file__).resolve().parents[2]
+    for name in ('results.py', 'idle_score.py'):
+        install_file(home / name, (repo / 'tools/mushroom-bench' / name).read_bytes())
+    for name in ('triage.py', 'sleep.py'):
+        install_file(home / name, (repo / 'tools/mushroom-watcher' / name).read_bytes())
     switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
     install_file(home / switch.name, switch.read_bytes())
     install_file(home / 'native-java-launcher.sh', (repo / 'scripts/run-mushroom-java-survival.sh').read_bytes())

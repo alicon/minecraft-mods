@@ -26,6 +26,11 @@ from retail_host import WINDOWS_BOOT_ON_DEMAND, WINDOWS_QA_LEASE_WAIT, windows_b
 from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
+try:
+    from bedrock_source import verified_revision
+except ImportError:
+    verified_revision = None
+
 SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion,
              "retail-pair": verify_retail_pair}
 REGRESSION_PRIORITY_DELAY = 300
@@ -204,6 +209,8 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
+    if verified_revision and (revision := verified_revision(Path(__file__).resolve().parent, 'lane_supervisor.py')):
+        report['revision'] = revision
     if dispatch:
         report["dispatch"] = dispatch
         report["scenario_id"] = scenario["id"]
@@ -236,6 +243,8 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
             with issue_timeout(scenario.get("timeout_seconds", 180)) as restart_once:
                 runner.args.restart_lan_attempt_deadline = restart_once
                 report["reason"] = SCENARIOS[scenario["kind"]](runner, check_pause)
+                if scenario["kind"] == "retail-pair":
+                    report["retail_host_verified"] = retail_receipts(directory, report)
                 report["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
         if isinstance(error, OperatorHold):

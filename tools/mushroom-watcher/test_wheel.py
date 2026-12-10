@@ -295,6 +295,38 @@ class WheelTests(unittest.TestCase):
 
 
 class BrainstemTests(unittest.TestCase):
+    def test_wounded_player_with_archers_nearby_keeps_deterministic_recovery(self):
+        # 4vnd3X: the native reflex sought cover at 10.67 HP with a skeleton nearby.
+        player = {'inWorld': True, 'dimension': 'minecraft:overworld', 'health': 10.67,
+                  'threats': [{'id': 193, 'type': 'minecraft:skeleton', 'distance': 7.6}]}
+        self.assertEqual(wheel.drive_boundary(player), 'wounded player near an archer')
+        self.assertIsNone(wheel.drive_boundary({**player, 'health': 12}))
+        self.assertIsNone(wheel.drive_boundary({**player, 'threats': [{'type': 'minecraft:skeleton', 'distance': 19}]}))
+
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
+            report = Path(folder)
+            bridge = connection.return_value
+            bridge.call.side_effect = [
+                {'structuredContent': {'nativeAmygdalaReflex': True}},
+                {'structuredContent': player},
+                {'structuredContent': {'entities': []}},
+            ]
+            finished = threading.Event()
+            reasons = []
+
+            def hand_back(reason):
+                reasons.append(reason)
+                finished.set()
+
+            timer = threading.Timer(0.8, finished.set)
+            try:
+                timer.start()
+                wheel.brainstem(report, finished, report / 'actions.jsonl', hand_back)
+            finally:
+                timer.cancel()
+            self.assertEqual(reasons, ['wounded player near an archer'])
+            self.assertFalse((report / 'actions.jsonl').exists())
+
     def test_avatar_returns_control_when_an_enderman_pursues_a_wounded_player(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection:
             report = Path(folder)

@@ -466,6 +466,44 @@ test('an emergency swim looks outside the local view for reachable dry ground', 
   assert.equal(largeViews, 4);
 });
 
+test('a wool scout can finish a swim when surface bobs take extra observations', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  // d1TnIe surfaced near z=206 and stopped at z=233 with the bank at z=237.
+  const bank = 237;
+  const terrain = Array.from({ length: bank - 206 }, (_, i) => cell(-503, 62, 206 + i, 'water'))
+    .concat(cell(-503, 62, bank, 'stone'), cell(-503, 62, bank + 1, 'stone'));
+  let z = 206.0795;
+  let y = 61.1568;
+  let bobbing = false;
+  let strokes = 0;
+  const observe = () => ({
+    inWorld: true, health: 13, air: 300, inWater: z < bank && !bobbing, onGround: z >= bank && !bobbing,
+    position: { x: -502.5, y: bobbing ? 63.10 : y, z },
+  });
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const player = observe();
+      bobbing = false;
+      return player;
+    }
+    if (name === 'get_blocks') {
+      return { cells: terrain.filter(({ x, z }) => Math.abs(x - args.center[0]) <= args.size[0] / 2
+        && Math.abs(z - args.center[2]) <= args.size[2] / 2) };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.jump, true);
+    if (args.forward) {
+      assert.equal(Math.abs(args.yaw), 0);
+      strokes++;
+      z = Math.min(bank + 0.5, z + 1.2);
+      bobbing = true;
+    }
+    y = z < bank ? 62.56 : 63;
+  };
+  assert.equal(await swimToDryGround(action, observe()), true);
+  assert.equal(strokes, 26);
+});
+
 test('standing on a boat over water does not count as reaching a dry bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const at = (x, y, inWater) => ({ inWorld: true, health: 16, air: 300, onGround: !inWater, inWater,
@@ -5600,6 +5638,45 @@ test('a skeleton hit during a short retreat forces a new observation before scou
     assert.fail(name);
   };
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+});
+
+test('a close hostile retreat gets its escape step before the companion tether', async () => {
+  const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const zombie = { id: 695, type: 'minecraft:zombie', hostile: true, distance: 3.3,
+    pos: [-1458.09, 63, -577.21] };
+  const dog = { uuid: 'original', health: 12, sitting: false, sleeping: false, distance: 17.29,
+    pos: [-1470.56, 64, -584.45] };
+  const player = { inWorld: true, onGround: true, health: 17, gameTime: 1973, dimension: 'minecraft:overworld',
+    position: { x: -1456.50, y: 63, z: -574.36 }, threats: [zombie] };
+  const floor = Array.from({ length: 17 }, (_, x) =>
+    Array.from({ length: 17 }, (_, z) => cell(-1465 + x, 62, -583 + z, 'sand'))).flat();
+  const moved = [];
+  const direct = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' ? [dog] : [zombie] };
+      case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 } };
+      case 'observe': return player;
+      case 'set_reflexes': case 'look': case 'stop': return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        moved.push(args.pos);
+        return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const tether = createCompanionTether(direct, async () => assert.fail('Regrouping interrupted a retreat'), () => {});
+  const action = async (name, args) => {
+    if (name === 'go_to') await tether.beforeTravel(player, dog.uuid, args.pos);
+    return direct(name, args);
+  };
+  action.evade = direct;
+
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.equal(moved.length, 1);
+  const [x, , z] = moved[0];
+  assert.ok(Math.hypot(x + 0.5 - zombie.pos[0], z + 0.5 - zombie.pos[2]) > zombie.distance);
 });
 
 test('a wounded player keeps the retreat active through a pillager hit and restores the interrupt', async () => {
