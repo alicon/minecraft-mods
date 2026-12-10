@@ -1153,23 +1153,30 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
 }
 
-export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
+export async function chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops) {
+  // 20T3fI: Once the trunk is yielding wood, finish the harvest and collect the drops before handing over.
+  const reason = 'finishing the productive timber harvest';
+  let progressing = false;
+  const harvest = (...args) => progressing ? withControllerWheel(reason, () => action(...args)) : action(...args);
   for (const pos of logs) {
-    let mined = await action('break_block', { pos, maxTicks: 100 });
+    let mined = await harvest('break_block', { pos, maxTicks: 100 });
     if (mined?.status === 'blocked' && mined.blockedAt) {
-      const player = await action('observe');
+      const player = await harvest('observe');
       const blocker = mined.blockedAt;
       // Clear foliage in the mining ray without cutting away the player's footing.
       if (player?.inWorld && player.onGround && !player.dead && player.health >= 8
           && blocker[1] >= Math.floor(player.position.y)) {
-        const survey = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
+        const survey = await harvest('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
         if (/_leaves$/.test(survey?.cells?.[0]?.b)
-            && (await action('break_block', { pos: blocker, maxTicks: 30 }))?.broken) {
-          mined = await action('break_block', { pos, maxTicks: 100 });
+            && (await harvest('break_block', { pos: blocker, maxTicks: 30 }))?.broken) {
+          mined = await harvest('break_block', { pos, maxTicks: 100 });
         }
       }
     }
-    if (mined?.broken) continue;
+    if (mined?.broken) {
+      progressing = true;
+      continue;
+    }
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
       if (player?.inWorld && !player.dead) {
@@ -1178,6 +1185,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
     }
     return false;
   }
+  if (progressing && collectDrops) await withControllerWheel(reason, collectDrops);
   return true;
 }
 

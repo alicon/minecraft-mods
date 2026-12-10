@@ -46,6 +46,43 @@ test('a silent watcher loses the wheel', async t => {
   assert.equal(await yieldIfAsked(), false);
 });
 
+test('20T3fI: finish the verified timber harvest and collect its drops before yielding', async t => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const pending = join(report, requestName);
+  let clock = Date.parse('2026-12-10T22:14:26.964Z');
+  const rows = [];
+  const yieldIfAsked = watcherWheel(report, { now: () => clock, log: row => rows.push(row),
+    wait: async () => { await rm(pending); } });
+  const logs = [68, 69, 70].map(y => [-52, y, -55]);
+  let broken = 0;
+  const action = async (name, args) => {
+    await yieldIfAsked();
+    if (name === 'get_entities') return { entities: [] };
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, logs[broken]);
+    const ticks = [62, 67, 71][broken++];
+    if (broken === logs.length) {
+      clock = Date.parse('2026-12-10T22:14:37.360Z');
+      await writeFile(pending, JSON.stringify({ id: 'stale-timber', at: new Date(clock).toISOString(),
+        intent: 'Punch the nearby tree to collect wood' }));
+    }
+    return { broken: true, ticks };
+  };
+  let collected = false;
+  const collectDrops = async () => {
+    await action('get_entities', { type: 'item', radius: 6 });
+    collected = true;
+  };
+  const harvest = await chopStarterTrunk(action, logs, [], new Set(), collectDrops);
+  assert.equal(harvest, true);
+  assert.ok(collected);
+  assert.deepEqual(rows.map(row => row.state), ['declined']);
+  await writeFile(pending, JSON.stringify({ id: 'fresh', at: new Date(clock).toISOString() }));
+  assert.equal(await yieldIfAsked(), true);
+});
+
 test('continuous heartbeats cannot extend the raw wheel time limit', async t => {
   const { watcherWheel } = await import('./expedition-wheel.mjs');
   const report = await fixture(t);
