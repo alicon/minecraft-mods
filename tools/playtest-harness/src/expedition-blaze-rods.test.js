@@ -107,6 +107,65 @@ test('fortress scouting reports a deliberate wait for the original companion', a
   assert.deepEqual(waits, [['companion', 618]]);
 });
 
+test('a stay click that slides toward the portal is corrected at the marked camp', async () => {
+  const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
+  const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
+  const guide = { id: 'mushroom_yorkie:field_guide', count: 1, slot: 3 };
+  const opening = [5, 80, -5];
+  const shelter = [2, 80, 1];
+  const matPos = [3, 80, 0];
+  const dog = { id: 24, uuid: original, health: 12, sleeping: false, sitting: false, pos: [2.49, 80, -0.45] };
+  let owner = [2.49, 80, 1.50];
+  let slot = 2;
+  let aim = false;
+  let placed = false;
+  let clicks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether', health: 20,
+          position: { x: owner[0], y: owner[1], z: owner[2] }, crosshair: aim ? { id: dog.id } : {} };
+      case 'get_inventory':
+        return { selectedSlot: slot, mainHand: slot === 3 ? guide : undefined, slots: placed ? [guide] : [mat, guide] };
+      case 'select_slot':
+        slot = args.slot;
+        return { mainHand: slot === 3 ? guide : placed ? undefined : mat };
+      case 'get_blocks':
+        return { cells: [[3, 0], [2, 1], [2, 0], [2, -1], [2, -2], [2, -3]]
+          .map(([x, z]) => ({ x, y: 79, z, b: 'minecraft:cobblestone' })) };
+      case 'place_block':
+        placed = true;
+        return { placed, blockAtPos: mat.id };
+      case 'interact_block':
+        assert.deepEqual(args.pos, matPos);
+        return { success: true };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((axis, i) => axis - owner[i])) }] };
+      case 'look':
+        aim = true;
+        return {};
+      case 'go_to':
+        owner = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        clicks++;
+        if (slot === guide.slot) dog.pos = [3.5, 80, 0.5];
+        else {
+          dog.sitting = !dog.sitting;
+          if (clicks === 1) dog.pos = [2.28, 80, -2.94];
+        }
+        return { success: true };
+      default:
+        assert.fail(name);
+    }
+  };
+  const parked = await parkCompanion(action, original, opening, shelter);
+  assert.equal(parked.dog.uuid, original);
+  assert.equal(parked.dog.sitting, true);
+  assert.deepEqual(parked.dog.pos, [3.5, 80, 0.5]);
+});
+
 for (const status of ['blocked', 'ok', 'closed-during-draw']) {
   test(`the blaze shot uses the native target guard: ${status}`, async () => {
     const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
