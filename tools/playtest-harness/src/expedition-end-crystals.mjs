@@ -14,7 +14,8 @@ const END = 'minecraft:the_end';
 const DRAGON = 'minecraft:ender_dragon';
 const ENDERMAN = 'minecraft:enderman';
 const WATER_BUCKET = 'minecraft:water_bucket';
-const SWORDS = ['netherite', 'diamond', 'iron', 'stone'].map(tier => `minecraft:${tier}_sword`);
+const END_MELEE_TOOLS = ['sword', 'axe', 'pickaxe'].flatMap(tool =>
+  ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'].map(tier => `minecraft:${tier}_${tool}`));
 const END_RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread']
   .map(item => `minecraft:${item}`);
 const SPIKE_COUNT = 10;
@@ -392,11 +393,14 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     }
     if (player.gameTime < refugeUntil && !sheltered) {
       const pursuer = player.threats?.find(threat => threat.id === endermanAttacker && threat.distance < 3.5);
-      if (pursuer && (player.attackStrength ?? 1) >= 0.95) {
+      if (pursuer) {
         const stock = await action('get_inventory');
-        const weapon = SWORDS.find(id => stock?.slots?.some(stack => stack.id === id));
-        if (weapon && player.mainHand?.id !== weapon) await hold(action, weapon);
-        if (await visible(action, pursuer.id)) await action('attack_entity', { entityId: pursuer.id });
+        const weapon = END_MELEE_TOOLS.find(id => stock?.slots?.some(stack => stack.id === id));
+        if (weapon && player.mainHand?.id !== weapon) {
+          await hold(action, weapon);
+        } else if ((player.attackStrength ?? 1) >= 0.95 && await visible(action, pursuer.id)) {
+          await action('attack_entity', { entityId: pursuer.id });
+        }
         await setTimeout(250);
         continue;
       }
