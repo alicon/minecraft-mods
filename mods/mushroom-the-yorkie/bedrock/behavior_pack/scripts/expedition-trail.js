@@ -63,6 +63,12 @@ function guideOntoCauseway(dog, route, velocity) {
   return true;
 }
 
+function warnTrail(dog, handler) {
+  dog.triggerEvent(storage("home_trail"));
+  dog.dimension.playSound("mob.wolf.bark", dog.location, { volume: 0.75, pitch: 1.35 });
+  handler.onScreenDisplay.setActionBar({ translate: "mushroom.camp.trail_unsafe" });
+}
+
 function updateTrail(dog) {
   const home = dog.getProperty(HOME);
   const holding = home === "trail";
@@ -83,9 +89,19 @@ function updateTrail(dog) {
     return;
   }
   const velocity = dog.getVelocity();
+  const { x, y, z } = dog.location;
+  // The dog's hitbox can still be grounded after its center crosses a wet edge.
+  // Use that footing before checking the next step, even if movement has slowed.
+  const recovery = dryTrailRecovery(dog.dimension, dog.location, handler.location);
+  if (recovery && !handler.isInWater && hasDrySupport(handler.dimension, handler.location)) {
+    dog.applyImpulse({ x: (recovery.x - x) * 0.22 - velocity.x, y: 0,
+      z: (recovery.z - z) * 0.22 - velocity.z });
+    warnings.delete(dog.id);
+    if (!holding) warnTrail(dog, handler);
+    return;
+  }
   const direction = walkingToward(dog, handler, holding, velocity);
   const former = warnings.get(dog.id);
-  const { x, y, z } = dog.location;
   const sameHandler = former?.handler === handler.id && distanceSquared(handler.location, former.at) <= 4;
   if (former?.route) {
     if (sameHandler && !lead?.isLeashed && !handler.isInWater && hasDrySupport(handler.dimension, handler.location)
@@ -120,15 +136,6 @@ function updateTrail(dog) {
     warnings.delete(dog.id);
     return;
   }
-  // A dog can remain grounded with its center over water and part of its
-  // hitbox on the deck. Guide it inward before resuming normal follow.
-  const recovery = handlerOnDryGround && dryTrailRecovery(dog.dimension, dog.location, handler.location);
-  if (recovery) {
-    dog.applyImpulse({ x: (recovery.x - x) * 0.22 - velocity.x, y: 0,
-      z: (recovery.z - z) * 0.22 - velocity.z });
-    warnings.delete(dog.id);
-    return;
-  }
   if (!lead?.isLeashed && !handler.isInWater) {
     const route = dryCausewayEntrance(dog.dimension, dog.location, handler.location, direction);
     if (guideOntoCauseway(dog, route, velocity)) {
@@ -139,11 +146,7 @@ function updateTrail(dog) {
   }
   dog.applyImpulse({ x: -velocity.x, y: 0, z: -velocity.z });
   warnings.set(dog.id, checking);
-  if (!holding) {
-    dog.triggerEvent(storage("home_trail"));
-    dog.dimension.playSound("mob.wolf.bark", dog.location, { volume: 0.75, pitch: 1.35 });
-    handler.onScreenDisplay.setActionBar({ translate: "mushroom.camp.trail_unsafe" });
-  }
+  if (!holding) warnTrail(dog, handler);
 }
 
 export function startExpeditionTrail() {
