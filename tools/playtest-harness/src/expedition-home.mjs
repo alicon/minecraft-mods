@@ -2590,6 +2590,31 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
+export async function feedFieldCompanion(action, { uuid, pos }) {
+  const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
+  try {
+    if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
+    if (!dogMealCount(await action('get_inventory'))) {
+      const regroup = async player => {
+        const nearby = await action('get_entities', { type: DOG, radius: 24 });
+        const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+        if (dog) pos = dog.pos;
+        if (dog?.distance <= 8 && Math.abs(pos[1] - player.position.y) <= 3) return false;
+        await regroupExpeditionCompanion(action, uuid, pos);
+        return true;
+      };
+      if (!await forageExpeditionMeal(action, { companionUuid: uuid, regroup })) return { outcome: 'meal-unavailable' };
+    }
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !await feedAdoptedDog(action, uuid, feet(player), 12)) {
+      return { outcome: 'feeding-unconfirmed' };
+    }
+    return { outcome: 'fed', from: feet(player) };
+  } finally {
+    if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
+  }
+}
+
 export async function packCampChestMeals(action, camp) {
   if (!camp?.door) return false;
   const player = await action('observe');

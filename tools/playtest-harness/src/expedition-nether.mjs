@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
-  feedAdoptedDog, forageExpeditionMeal,
+  feedFieldCompanion, forageExpeditionMeal,
   isBedtime, joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
   waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
@@ -148,33 +148,6 @@ export function collectPortalLoot(action, pos) {
     }
     return true;
   });
-}
-
-async function feedPortalCompanion(action, { uuid, pos }) {
-  const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
-  try {
-    if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
-    if (!dogMealCount(await action('get_inventory'))) {
-      const regroup = async player => {
-        const nearby = await action('get_entities', { type: DOG, radius: 24 });
-        const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-        if (dog) pos = dog.pos;
-        if (dog?.distance <= 8 && Math.abs(pos[1] - player.position.y) <= 3) return false;
-        await regroupExpeditionCompanion(action, uuid, pos);
-        return true;
-      };
-      if (!await forageExpeditionMeal(action, { companionUuid: uuid, regroup })) return 'meal-unavailable';
-    }
-    const player = await action('observe');
-    if (!player?.inWorld || player.dead || !await feedAdoptedDog(action, uuid, feet(player), 12)) {
-      return 'feeding-unconfirmed';
-    }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_fed_companion',
-      dog: uuid, from: feet(player) }));
-    return 'fed';
-  } finally {
-    if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
-  }
 }
 
 export function detectCompanionScentLead(player, dog, visited = []) {
@@ -556,8 +529,10 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
         scentDestination = detectCompanionScentLead(player, dog, visited);
       }
       if (dog.health <= 8) {
-        const care = await feedPortalCompanion(action, dog);
+        const { outcome: care, from } = await feedFieldCompanion(action, dog);
         if (care === 'fed') {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_fed_companion',
+            dog: dog.uuid, from }));
           careSteps.clear();
           continue;
         }

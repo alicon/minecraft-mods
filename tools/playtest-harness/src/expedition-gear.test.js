@@ -237,6 +237,71 @@ test('gear scavenging releases a saved stay order before leaving with the origin
   assert.equal(uses, 1);
 });
 
+test('an injured Mushroom gets the nearby meal before the gear search resumes', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', id: 61,
+    health: 6, pos: [308.79, 64, -156.59], distance: 3.73, sitting: false, sleeping: false };
+  const meal = 'minecraft:rotten_flesh';
+  const drop = { id: 1294, type: 'minecraft:item', pos: [304.13, 64, -161.07],
+    distance: 2.82, item: { id: meal, count: 2 } };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+    health: 20, food: 16, gameTime: 47524, timeOfDay: 21984, threats: [],
+    position: { x: 306.56, y: 64, z: -159.48 } };
+  const resumed = new Error('Resumed the gear search after feeding Mushroom');
+  let portions = 0;
+  let pickedUp = false;
+  let autoEat = true;
+  let mainHand;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand, slots: [
+        { id: 'minecraft:white_wool', count: 1, slot: 2 },
+        ...(portions ? [{ id: meal, count: portions, slot: 1 }] : []),
+      ] };
+      case 'observe': return { ...player, crosshair };
+      case 'set_reflexes':
+        autoEat = args?.autoEat ?? autoEat;
+        return { autoEat };
+      case 'get_entities':
+        if (args.type === dog.type) return { entities: [dog] };
+        if (args.radius !== 32) return { entities: [] };
+        if (!pickedUp) return { entities: [drop, dog] };
+        assert.equal(dog.health, 10);
+        assert.equal(autoEat, true);
+        throw resumed;
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        assert.equal(autoEat, false);
+        pickedUp = true;
+        portions = drop.item.count;
+        player.position = { x: drop.pos[0], y: drop.pos[1], z: drop.pos[2] };
+        dog.distance = 6.46;
+        return { arrived: true, position: drop.pos };
+      case 'select_slot':
+        assert.equal(args.slot, 1);
+        assert.equal(autoEat, false);
+        mainHand = { id: meal };
+        dog.pos = [305.15, 64, -159.8];
+        dog.distance = 1.63; // He comes closer when the player holds the meal.
+        return { mainHand };
+      case 'look': crosshair = { id: args.entityId }; return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.equal(crosshair.id, dog.id);
+        assert.equal(mainHand.id, meal);
+        portions--;
+        dog.health += 2;
+        return { success: true };
+      case 'get_blocks': assert.fail('Walked for gear while Mushroom was injured and a meal was within reach');
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Incomplete gear kit'), dog.uuid),
+    error => error === resumed);
+  assert.equal(portions, 0);
+});
+
 test('newly collected leather renews a nearly exhausted gear search', async () => {
   const { prepareCompanionGear } = await import('./expedition-gear.mjs');
   const dog = { uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie', health: 12, pos: [1.5, 70, 0.5], distance: 1 };
