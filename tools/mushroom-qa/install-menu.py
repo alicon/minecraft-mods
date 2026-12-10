@@ -23,6 +23,29 @@ def call(*command, capture_output=False):
     return subprocess.run(command, capture_output=capture_output, timeout=90, check=not capture_output)
 
 
+def bundle_menu_backend(resources):
+    roots = (SOURCE, SOURCE.parent / "mushroom-multiverse", SOURCE.parent / "mushroom-bench")
+    pending, bundled = ["menu.py"], set()
+    while pending:
+        name = pending.pop()
+        if name in bundled:
+            continue
+        module = next((root / name for root in roots if (root / name).is_file()), None)
+        if module is None:
+            continue
+        bundled.add(name)
+        shutil.copyfile(module, resources / name)
+        for line in module.read_text().splitlines():
+            words = line.split()
+            if len(words) >= 2 and words[0] in ("import", "from"):
+                pending.extend(f"{part.strip(',')}.py" for part in words[1:2] + (words[2:] if words[0] == "import" else []))
+
+    # Load the packaged backend without relying on the developer's PYTHONPATH.
+    probe = call("/usr/bin/python3", "-E", "-B", str(resources / "menu.py"), "--help", capture_output=True)
+    if probe.returncode:
+        raise RuntimeError(probe.stderr.decode(errors="replace").strip())
+
+
 def build_app(directory):
     bundle = directory / (APP + ".app")
     contents = bundle / "Contents"
@@ -33,19 +56,7 @@ def build_app(directory):
 
     icon = SOURCE.parents[1] / "mods/mushroom-the-yorkie/src/main/resources/assets/mushroom_yorkie/icon.png"
     shutil.copyfile(icon, resources / "Mushroom.png")
-    # Bundle the entry modules and every local module they import, so a new import never breaks the menu.
-    pending, bundled = ["menu.py", "supervisor.py", "assisted_watchdog.py", "incidents.py", "java_feeding.py"], set()
-    while pending:
-        name = pending.pop()
-        if name in bundled or not (SOURCE / name).is_file():
-            continue
-        bundled.add(name)
-        shutil.copyfile(SOURCE / name, resources / name)
-        for line in (SOURCE / name).read_text().splitlines():
-            words = line.split()
-            if len(words) >= 2 and words[0] in ("import", "from"):
-                pending.extend(f"{module.strip(',')}.py" for module in words[1:2] + (words[2:] if words[0] == "import" else []))
-    shutil.copyfile(SOURCE.parent / "mushroom-multiverse/control.py", resources / "control.py")
+    bundle_menu_backend(resources)
 
     with tempfile.TemporaryDirectory() as temporary:
         scratch = Path(temporary)
