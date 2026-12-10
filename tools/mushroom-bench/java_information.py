@@ -135,7 +135,8 @@ def needs_rig_review(db, key):
     return recent == [(None,), (None,)]
 
 
-def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False, evidence=None):
+def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False, evidence=None,
+                 prefer_creative=None):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
     spot_check = None
@@ -155,7 +156,8 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
             heartbeat_only = getattr(trial, 'heartbeat_only', False) or inputs['scenario'] == END_ENTRY
             if (not value.faded and not score['settled'] and (not heartbeat_only or value.churn)
                     and (not new_inputs_only or not score['n'])):
-                rank = value.weight, -score['n'] if explore else 0
+                in_preferred_lane = prefer_creative is None or bool(trial.creative) == prefer_creative
+                rank = in_preferred_lane, value.weight, -score['n'] if explore else 0
                 if novel is None or rank > novel[0]:
                     novel = rank, (trial, position, inputs, 'routine')
             if not due or score['known_failure'] or value.consistent == 'fail':
