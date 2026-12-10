@@ -83,6 +83,7 @@ class BackgroundBedrockTest(unittest.TestCase):
         feed = report["gameplay_evidence"]["cases"]["survival-feed"]
         self.assertEqual((feed["rounds"], feed["healed_rounds"]), (2, 1))
         self.assertIn("Health increased in 1 of 2 rounds and one treat was consumed each time", report["reason"])
+        self.assertIn("The dog started at full health in 1 of 2 rounds.", report["reason"])
         self.assertIn("Round 1 showed health 14 to 17, treats 2 to 1", report["reason"])
         self.assertIn("the treat count stayed unchanged each time", report["reason"])
 
