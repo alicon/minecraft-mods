@@ -6124,6 +6124,38 @@ test('a skeleton hit during a short retreat forces a new observation before scou
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
 });
 
+test('6nmOeJ: a wounded scout takes cover when a visible archer pins the retreat', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
+  const here = [-40, 90, 121];
+  const skeleton = { id: 684, type: 'minecraft:skeleton', distance: 9.5, hostile: true,
+    lineOfSight: true, pos: [-35.94, 89, 112.68] };
+  const player = { inWorld: true, onGround: true, health: 9, position: { x: -39.5, y: 90, z: 121.5 },
+    dimension: 'minecraft:overworld', threats: [skeleton] };
+  const terrain = [];
+  for (let x = -44; x <= -36; x++) {
+    for (let y = 86; y < 90; y++) {
+      for (let z = 117; z <= 125; z++) terrain.push(cell(x, y, z, 'snow_block'));
+    }
+  }
+  const rejected = new Set(terrain.filter(({ y }) => y === 89).map(({ x, z }) => dryStepKey(here, [x, 90, z])));
+  const digging = new Error('Started digging solid cover');
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'observe') return player;
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:spruce_planks', count: 4, slot: 1 }] };
+    if (name === 'look') {
+      assert.deepEqual(args.at, [-40, 89, 121]);
+      throw digging;
+    }
+    assert.fail(`Unexpected action before taking cover: ${name}`);
+  };
+
+  await assert.rejects(retreatFromNearbyMob(action, player, [], rejected), error => error === digging);
+});
+
 test('a close hostile retreat gets its escape step before the companion tether', async () => {
   const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
