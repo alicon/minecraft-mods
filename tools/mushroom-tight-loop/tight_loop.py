@@ -419,7 +419,8 @@ class Loop:
                 continue
             latest = trials[-1]
             revision, _, ident = trial_parts(Path(latest))
-            claim = claim_id('plateau:' + latest)
+            # 'deep:' keys a write-mode run; the first round ran under REVIEW_ONLY on 2026-12-09.
+            claim = claim_id('plateau-deep:' + latest)
             if claim not in self.jobs:
                 self.put(dict(claim=claim, state='pending', trial=latest, id=ident, rung=rung, revision=revision,
                               why='plateau', plateau=trials, review_line=f'plateau: last {len(trials)} trials failed',
