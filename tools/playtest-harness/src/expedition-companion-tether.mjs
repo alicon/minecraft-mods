@@ -124,7 +124,7 @@ export function createCompanionTether(action, regroup, report, {
   }
 
   async function pausePath(player, uuid) {
-    pausedPath = await separation(player, uuid);
+    pausedPath = player?.onGround ? await separation(player, uuid) : undefined;
     return Boolean(pausedPath);
   }
 
@@ -134,10 +134,13 @@ export function createCompanionTether(action, regroup, report, {
       ? pausedPath : await separation(player, uuid, destination);
     pausedPath = undefined;
     if (!decision) return;
+    // OV9DJ9: finish crossing to solid ground before stopping to regroup.
+    const stance = await action('observe');
+    if (!stance?.onGround || !calm(stance) || stance.dimension !== player.dimension) return;
     const { dog } = decision;
     if (decision.rejectDeparture) {
       context.lastRegroup.rejectedDeparture = true;
-      const { x, y, z } = player.position;
+      const { x, y, z } = stance.position;
       report('companion_tether', { state: 'rejected_departure', dog: uuid, gap: dog.distance, destination,
         projectedGap: distanceTo(destination, dog) });
       return { arrived: false, reason: 'interrupted: waypoint would leave Mushroom behind', position: [x, y, z] };
@@ -145,11 +148,11 @@ export function createCompanionTether(action, regroup, report, {
 
     recovering = true;
     try {
-      await catchUp(player, dog, context.trail);
+      await catchUp(stance, dog, context.trail);
       const current = await action('observe');
-      if (current?.position && current.dimension === player.dimension) {
+      if (current?.position && current.dimension === stance.dimension) {
         const { x, y, z } = current.position;
-        const from = player.position;
+        const from = stance.position;
         // A movement command planned before backtracking belongs to the old stance.
         if (String(standingTile([x, y, z])) !== String(standingTile([from.x, from.y, from.z]))) {
           return { arrived: false, reason: 'interrupted: regrouped with Mushroom', position: [x, y, z] };
