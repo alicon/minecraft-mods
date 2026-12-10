@@ -15,12 +15,17 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fixtures import read_json, write_json
-from results import normalize_category, violation_events
+from results import normalize_category, read_log, violation_events
 
 
 LABEL = 'mushroom-bug'
 DEFAULT_LOCK = Path.home() / 'Library/Application Support/MushroomQA/mushroom-violation-filing.lock'
 RECEIPTS = DEFAULT_LOCK.with_suffix('.json')
+SWEEP_STATE = DEFAULT_LOCK.with_name('mushroom-violation-sweep.json')
+RUNS = DEFAULT_LOCK.parent / 'bench/runs'
+GH_BINARY = Path.home() / 'Documents/Codex/2026-11-24/yo/work/github-cli/gh_2.105.0_macOS_arm64/bin/gh'
+# Keep recurring issues readable and under GitHub's body limit; later sightings only count as unchanged.
+EVIDENCE_CAP = 20
 
 
 class Github:
@@ -88,7 +93,7 @@ def observations(report, fixture, revision):
     for event in violation_events(report):
         invariant = event['id']
         snapshot = event.get('snapshot')
-        if not re.fullmatch(r'M[1-7]-[a-z]+', invariant) or not isinstance(snapshot, str):
+        if not re.fullmatch(r'M[1-9][0-9]*-[a-z-]+', invariant) or not isinstance(snapshot, str):
             continue
         resolved = (report / snapshot).resolve()
         if (not resolved.is_relative_to(report / 'violation-snapshots')
@@ -110,6 +115,40 @@ def observations(report, fixture, revision):
                 f'- Report `{report}`\n'
                 f'- Closed snapshot `{resolved}`\n'
                 f'- Observation `{event["detail"]}`\n'
+                f'- Tick `{event.get("tick", "unknown")}`'
+            ),
+        }
+
+    yield from death_observations(report, fixture, revision, seen)
+
+
+def death_observations(report, fixture, revision, seen=None):
+    """Mushroom deaths (mushroom-deaths.jsonl) file as invariant M0-death; no save snapshot is needed."""
+    seen = set() if seen is None else seen
+    for line in read_log(report, 'mushroom-deaths.jsonl').splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        cause = event.get('cause') if isinstance(event, dict) else None
+        if not isinstance(cause, str) or not cause.strip():
+            continue
+        detail = normalize_category(re.sub(r'^Mushroom\s+', '', cause.strip()))
+        identity = hashlib.sha256(f'M0-death\n{detail}'.encode()).hexdigest()
+        if identity in seen:
+            continue
+        seen.add(identity)
+        fingerprint = hashlib.sha256(f'{identity}\n{revision}\n{fixture}\n{report}'.encode()).hexdigest()
+        yield {
+            'marker': f'<!-- mushroom-invariant:{identity} -->',
+            'evidence_marker': f'<!-- mushroom-evidence:{fingerprint} -->',
+            'title': f'Mushroom M0-death · {detail}'[:240],
+            'evidence': (
+                f'- Revision `{revision}`\n'
+                f'- Fixture `{fixture}`\n'
+                f'- Report `{report}`\n'
+                f'- Cause `{cause}` ({event.get("source", "unknown")})\n'
+                f'- Position `{event.get("dimension", "?")} {event.get("dog_pos", "?")}`\n'
                 f'- Tick `{event.get("tick", "unknown")}`'
             ),
         }
@@ -157,7 +196,8 @@ def reconcile(github, items, receipt_path):
             write_json(receipt_path, filing_state)
             existing.append(receipt)
             receipts.append(('created', receipt['number']))
-        elif item['evidence_marker'] not in (issue.get('body') or ''):
+        elif (item['evidence_marker'] not in (issue.get('body') or '')
+              and (issue.get('body') or '').count('<!-- mushroom-evidence:') < EVIDENCE_CAP):
             old = issue.get('body') or ''
             if item['marker'] not in old:
                 old += '\n\n' + item['marker']
@@ -172,7 +212,57 @@ def reconcile(github, items, receipt_path):
     return receipts
 
 
+def github_token():
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if token:
+        return token
+    import subprocess
+    gh = os.environ.get('MUSHROOM_GH') or (str(GH_BINARY) if GH_BINARY.is_file() else 'gh')
+    try:
+        return subprocess.run([gh, 'auth', 'token'], capture_output=True, text=True, check=True,
+                              timeout=20).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def finished_trials(runs, since, now=None):
+    """Trial folders runs/<revision>/<fixture>/<seed>/<stamp>/<trial> that stopped changing, oldest first."""
+    now = time.time() if now is None else now
+    found = []
+    for trial in runs.glob('*/*/*/*/*'):
+        revision = trial.relative_to(runs).parts[0]
+        if not trial.is_dir() or not re.fullmatch(r'[0-9a-f]{40}', revision):
+            continue
+        logs = [trial / name for name in ('mushroom-violations.jsonl', 'mushroom-deaths.jsonl') if (trial / name).is_file()]
+        if not logs:
+            continue
+        changed = max(path.stat().st_mtime for path in logs)
+        if since <= changed and ((trial / 'postmortem.json').is_file() or now - changed > 1800):
+            found.append((changed, trial))
+    return [trial for _, trial in sorted(found)]
+
+
+def sweep(runs, since, github, state_path=SWEEP_STATE, receipt_path=RECEIPTS):
+    """File every finished trial once. State lists trials already filed, so reruns are cheap."""
+    state = read_json(state_path) if state_path.exists() else {'done': []}
+    done = set(state['done'])
+    results = []
+    for trial in finished_trials(runs, since):
+        key = str(trial.relative_to(runs))
+        if key in done:
+            continue
+        revision, fixture = trial.relative_to(runs).parts[:2]
+        items = list(observations(trial, fixture, revision))
+        results += reconcile(github, items, receipt_path)
+        done.add(key)
+        state['done'] = sorted(done)
+        write_json(state_path, state)
+    return results
+
+
 def main():
+    if '--sweep' in sys.argv[1:]:
+        return sweep_main()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('report', type=Path)
     parser.add_argument('--fixture', required=True)
@@ -189,7 +279,7 @@ def main():
         if not args.apply:
             print(json.dumps(items, indent=2))
             return 0
-        token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+        token = github_token()
         if not token:
             raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to file issues')
         with filing_lock(DEFAULT_LOCK):
@@ -197,6 +287,29 @@ def main():
                 print(f'{action} #{number}')
     except (OSError, ValueError) as error:
         print(f'Mushroom filing: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+def sweep_main():
+    parser = argparse.ArgumentParser(description='File violations and deaths from every finished bench trial.')
+    parser.add_argument('--sweep', action='store_true', required=True)
+    parser.add_argument('--runs', type=Path, default=RUNS)
+    parser.add_argument('--since', default='2026-12-04', help='ISO date; older trials are ignored')
+    parser.add_argument('--repo', default='alicon/minecraft-mods')
+    args = parser.parse_args()
+    try:
+        from datetime import datetime
+        since = datetime.fromisoformat(args.since).timestamp()
+        token = github_token()
+        if not token:
+            raise ValueError('No GitHub token (GH_TOKEN, GITHUB_TOKEN or gh auth token)')
+        with filing_lock(DEFAULT_LOCK):
+            for action, number in sweep(args.runs, since, Github(args.repo, token)):
+                if action != 'unchanged':
+                    print(f'{action} #{number}')
+    except (OSError, ValueError, TimeoutError) as error:
+        print(f'Mushroom filing sweep: {error}', file=sys.stderr)
         return 1
     return 0
 
