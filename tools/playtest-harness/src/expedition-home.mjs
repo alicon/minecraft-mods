@@ -3189,9 +3189,19 @@ async function useNativeBed(action, bed) {
   return (await action('observe'))?.screen === 'InBedChatScreen';
 }
 
-export async function adoptAtNight(action, { bed, door, entrance }, craft,
+export async function adoptAtNight(action, camp, craft,
     { fallen, priorDog, confirmReplacement } = {}) {
-  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, bed);
+  const { door, entrance } = camp;
+  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed);
+  // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
+  const carriedBed = (await action('get_inventory'))?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
+  if (carriedBed) {
+    const site = await action('get_blocks', { center: camp.bed, size: [1, 1, 1], format: 'json' });
+    if (site?.cells && !site.stats?.unloadedChunks && !site.cells.some(cell => /^minecraft:\w+_bed$/.test(cell.b))) {
+      camp.bed = await placeBeside(action, carriedBed.id);
+    }
+  }
+  const { bed } = camp;
   await action('look', { pitch: 4 });
 
   const idleJobs = new Set();
