@@ -14,6 +14,38 @@ from worker import admit_workers
 
 
 class WorkMixTest(unittest.TestCase):
+    def test_waiting_mac_release_gets_next_seat_ahead_of_background_trials(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            pool = home / 'dads-beast'
+            pool.mkdir()
+            bridge = home / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            gate = {'bridge_sha256': sha256(bridge)}
+            write_json(pool / 'pool-config.json', {'bench_slots': {'mac': 8}, 'mac_target_active': 2,
+                                                 'bench_work_mix': TRAINING_FIRST})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'mac': 8},
+                                                 'mac': {'active_count': 1, 'bench_active_count': 1}})
+
+            def admit_release(*args, **kwargs):
+                with self.assertRaisesRegex(TimeoutError, 'Mac release smoke'):
+                    (_, unexpected), = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)
+                    unexpected.close()
+                return admit_workers(*args, **kwargs)
+
+            with patch('bet_selection.snapshot', return_value=(home / 'source.zip', 'digest')), \
+                 patch('bet_selection.unpack'), \
+                 patch('bet_selection.launch_trial', return_value={'outcome': 'pass', 'report': str(home / 'finished')}), \
+                 patch('bet_selection.admit_workers', side_effect=admit_release), \
+                 patch('worker.make_room_for_mac_trial', return_value=True), \
+                 patch('worker.mac_trial_disk_has_room', return_value=True), \
+                 patch('worker.mac_available_memory_gib', return_value=(64, 0)):
+                self.assertEqual(exact_java_canary(home, home / 'run', 'mac', 'candidate', gate, {},
+                                                   case=('public-start',), release_smoke=True), home / 'finished')
+                (_, lease), = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)
+                lease.close()
+
     def test_release_smoke_keeps_its_seats_from_being_loaned_while_waiting(self):
         with TemporaryDirectory() as folder:
             qa = Path(folder)
