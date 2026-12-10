@@ -53,7 +53,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const seats = boat.getComponent("minecraft:rideable");
     const state = () => JSON.stringify({
       dog: dog.location, sit: dog.getProperty(SIT), wet: dog.isInWater, owner: owner.location,
-      boat: boat.location, yaw: boat.getRotation().y, seats: seats.getSeats().map((seat) => seat.position),
+      boat: boat.location, yaw: boat.getRotation().y, seatCount: seats.seatCount,
+      seats: seats.getSeats().map(seat => ({ position: seat.position, min: seat.minRiderCount, max: seat.maxRiderCount })),
       riderTypes: seats.getRiders().map((rider) => rider.typeId),
     });
     await use(guest, boat);
@@ -90,7 +91,9 @@ world.afterEvents.worldLoad.subscribe(async () => {
     console.warn("MUSHROOM_BOAT_SIT_GUEST_AND_OVERHANG_RESPECTED");
 
     dimension.fillBlocks(obstruction, "minecraft:air");
-    dog.teleport(at(10.85, 241, 9.5));
+    // Start on the dry bank within three blocks of the hull. The far seat
+    // extends beyond that radius because its offset is measured from the boat.
+    dog.teleport(at(10.9, 241, boat.location.z - 1));
     dog.clearVelocity();
     await waitFor(() => riding(dog, boat), () => "Mushroom did not join the owner's clear boat " + state());
     await system.waitTicks(12);
