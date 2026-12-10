@@ -1,10 +1,12 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
 import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
+import { askReach, needsClearance } from './expedition-target-reach.mjs';
 
 const END = 'minecraft:the_end';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -75,16 +77,39 @@ export async function shelterAtEndArrival(action, uuid, report) {
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
-  const buildCover = async positions => {
+  const buildCover = async (positions, entrance) => {
     if (!positions.length) return;
     await hold(action, COBBLE);
+    let scaffoldPick;
     for (const pos of positions) {
       let placed;
       for (let retry = 0; retry < 3 && placed !== COBBLE; retry++) {
-        placed = (await action('place_block', { pos }))?.blockAtPos;
+        const result = await action('place_block', { pos });
+        placed = result?.blockAtPos;
+        // When the wall hides its own top face, work from a temporary step
+        // on the dry outside footing where the bridge can reach it (DUObbb).
+        if (retry === 0 && entrance && !scaffoldPick && needsClearance(result)) {
+          const top = offset(entrance, 0, 1, 0);
+          const reach = await askReach(action, { pos, operation: 'place', suggest: true });
+          if (reach?.pillar && String(reach.reposition) === String(top)) {
+            const player = await action('observe');
+            const pickaxe = (await action('get_inventory')).slots.find(item => item.id.endsWith('_pickaxe'))?.id;
+            if (pickaxe && player.onGround && !player.inWater && !player.onFire && player.health >= 12
+                && String(tile([player.position.x, player.position.y, player.position.z])) === String(entrance)) {
+              const raised = await pillarUp(action, player, top[1], view => view.health < 12);
+              assert.ok(raised.onGround && Math.floor(raised.position.y) === top[1], 'Could not step up to build the End roof');
+              scaffoldPick = pickaxe;
+              continue;
+            }
+          }
+        }
         if (placed !== COBBLE) await setTimeout(150);
       }
       assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
+    }
+    if (scaffoldPick) {
+      const restored = await dismantleCrystalPillar(action, await action('observe'), entrance, COBBLE, scaffoldPick);
+      assert.ok(restored, 'Could not clear the temporary End camp step');
     }
   };
   for (let attempt = 0; attempt < 18; attempt++) {
@@ -121,7 +146,7 @@ export async function shelterAtEndArrival(action, uuid, report) {
       }
     };
     await reachEntrance();
-    await buildCover(plan.placements);
+    await buildCover(plan.placements, plan.entrance);
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
     await buildCover(plan.threshold);
