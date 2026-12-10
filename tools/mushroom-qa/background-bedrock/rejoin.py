@@ -1,11 +1,14 @@
 """Run the scheduled headless BDS check on the existing Linux QA worker."""
 
+import hashlib
+from io import BytesIO
 import json
 import math
 import re
 import shlex
 import subprocess
 import sys
+from zipfile import BadZipFile, ZipFile
 
 CASE = "bedrock-rejoin"
 TITLE = "Headless player join and rejoin"
@@ -24,15 +27,23 @@ trap 'rm -rf -- "$evidence"' EXIT
 printf 'Bedrock QA worker: %s\n' "$(hostname)" >&2
 printf '%s  %s\n' "$2" "$3" | sha256sum --check --status
 mode="$4"
+addon_sha="$5"
 set -- "$3" --artifacts-dir "$evidence"
 if [ "$mode" = avatar ]; then
     set -- "$@" --avatar-walk
+elif [ "$mode" = portal ]; then
+    addon="$evidence/mushroom.mcaddon"
+    cat > "$addon"
+    printf '%s  %s\n' "$addon_sha" "$addon" | sha256sum --check --status
+    set -- "$@" --companion-travel-addon "$addon"
 fi
 status=0
 env -u MUSHROOM_BEDROCK_SERVER_PREFIX BEDROCK_VISIT_BIN="$PWD/bedrock-visit" \
     timeout --kill-after=15s 410s python3 -u scripts/smoke-bedrock-headless.py "$@" >&2 || status=$?
 if [ "$mode" = avatar ]; then
     set -- "$evidence/avatar-report.json"
+elif [ "$mode" = portal ]; then
+    set -- "$evidence/portal-owner-rejoin.json"
 else
     set -- "$evidence"/bedrock-rejoin-*/report.json
 fi
@@ -64,18 +75,63 @@ def verified_avatar_walk(value):
         return False
 
 
-def run(home, revision, directory, *, avatar_walk=False):
+def verified_portal_rejoin(visits):
+    if not isinstance(visits, list) or len(visits) != 2:
+        return False
+    identities = []
+    for visit in visits:
+        try:
+            client, server = visit["client"], visit["server"]
+            owner, dog = server["ownerId"], server["dogId"]
+            distance = server["distance"]
+            if (client["route"] != "loopback NetherNet" or not isinstance(owner, str) or not owner
+                    or not isinstance(dog, str) or not dog or owner == dog
+                    or server["ownerDimension"] != "minecraft:nether"
+                    or server["dogDimension"] != "minecraft:nether" or server["sitting"] is not False
+                    or server["health"] != 20 or type(distance) not in (int, float) or not 0 <= distance <= 3):
+                return False
+        except (KeyError, TypeError):
+            return False
+        identities.append((owner, dog))
+    return identities[0] == identities[1]
+
+
+def pinned_companion_addon(home, bundle, addon_digest):
+    if any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+           for value in (bundle, addon_digest)):
+        raise ValueError("Expected pinned Bedrock gameplay bundle and add-on digests")
+    contents = (home / f"bundle-{bundle}.zip").read_bytes()
+    if hashlib.sha256(contents).hexdigest() != bundle:
+        raise ValueError("The installed Bedrock gameplay bundle does not match its pin")
+    try:
+        with ZipFile(BytesIO(contents)) as archive:
+            addon = archive.read("mushroom.mcaddon")
+    except (BadZipFile, KeyError) as error:
+        raise ValueError("The installed Bedrock gameplay bundle has no usable add-on") from error
+    if hashlib.sha256(addon).hexdigest() != addon_digest:
+        raise ValueError("The installed Bedrock add-on does not match its pin")
+    return addon
+
+
+def run(home, revision, directory, *, avatar_walk=False, companion_bundle=None):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Expected an exact Bedrock rejoin source revision")
     worker = linux_worker(home)
     root = worker.root / CASE
-    mode = "avatar" if avatar_walk else "rejoin"
-    arguments = ("bash", "-c", RUN, CASE, root / revision, ARCHIVE_SHA256, root / ARCHIVE, mode)
-    prefix = "avatar-" if avatar_walk else ""
+    if avatar_walk and companion_bundle is not None:
+        raise ValueError("Choose one Bedrock smoke mode")
+    mode, prefix, addon, addon_digest = "rejoin", "", None, ""
+    if avatar_walk:
+        mode, prefix = "avatar", "avatar-"
+    if companion_bundle is not None:
+        mode, prefix = "portal", "portal-"
+        addon = pinned_companion_addon(home, *companion_bundle)
+        addon_digest = companion_bundle[1]
+    arguments = ("bash", "-c", RUN, CASE, root / revision, ARCHIVE_SHA256, root / ARCHIVE, mode, addon_digest)
     staged = directory / f".{prefix}report"
     with (directory / f"{prefix}server.log").open("wb") as log, staged.open("wb") as report:
         result = subprocess.run([*worker.ssh, shlex.join(map(str, arguments))],
-                                stdout=report, stderr=log, timeout=440, check=False)
+                                input=addon, stdout=report, stderr=log, timeout=440, check=False)
     if staged.stat().st_size:
         # Parse before publishing so the scheduler cannot attest to a truncated transfer.
         value = json.loads(staged.read_text())
@@ -85,6 +141,8 @@ def run(home, revision, directory, *, avatar_walk=False):
         value = {}
     if avatar_walk:
         return result.returncode == 0 and verified_avatar_walk(value)
+    if companion_bundle is not None:
+        return result.returncode == 0 and verified_portal_rejoin(value)
     target = value.get("target", {})
     return (result.returncode == 0 and value.get("ok") is True and value.get("complete") is True
             and value.get("scenario") == CASE and value.get("platform") == "linux"
