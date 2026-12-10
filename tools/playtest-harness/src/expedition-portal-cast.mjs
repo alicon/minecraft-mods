@@ -413,7 +413,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   const safePlayer = () => safeCastingPlayer(action);
   const walk = tile => walkToCastingTile(action, tile);
 
-  async function place(pos) {
+  async function attemptPlacement(pos) {
     await safePlayer();
     const present = await observeBlock(action, pos);
     if (CASTING_GROUND_COVER.test(present)) {
@@ -426,7 +426,16 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       ?? stock.slots.find(stack => FORM_MATERIAL.test(stack.id));
     assert.ok(item, 'The construction blocks ran out while forming the casting mold');
     if (stock.mainHand?.id !== item.id) await hold(action, item.id);
-    const result = await action('place_block', { pos });
+    return { item, result: await action('place_block', { pos }) };
+  }
+
+  async function place(pos, stance) {
+    let { item, result } = await attemptPlacement(pos);
+    if (result?.reason === 'out_of_range' && !sameCell(feet(await safePlayer()), stance)) {
+      // The watcher can hand back after the walk and before the placement.
+      await walk(stance);
+      ({ item, result } = await attemptPlacement(pos));
+    }
     assert.equal(result?.blockAtPos, item.id, `Could not form a solid mold block at ${pos}: ${result?.reason ?? ''}`);
     form.set(String(pos), item.id);
     placed++;
@@ -497,8 +506,9 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     // the sockets and leave the front clear until their floors are in place.
     if (!resumedLayer) {
       for (let column = -2; column <= 3; column++) {
-        await walk(at(Math.max(-1, Math.min(2, column)), layer, 1));
-        for (const row of [-2, -1, 0]) await place(at(column, layer, row));
+        const stance = at(Math.max(-1, Math.min(2, column)), layer, 1);
+        await walk(stance);
+        for (const row of [-2, -1, 0]) await place(at(column, layer, row), stance);
       }
       for (let column = -6 + layer; column <= 2; column++) {
         const current = at(column, layer, 1);
@@ -512,7 +522,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
           continue;
         }
         await walk(current);
-        await place(current);
+        await place(current, current);
         if (!await settleOnDryStep(action, landing, setTimeout, true, 14)) {
           // A watcher can hand back away from the scaffold just after placement.
           assert.equal(await observeBlock(action, current), form.get(String(current)),
@@ -572,7 +582,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         },
       });
       await waitForBlock(action, well, 'minecraft:air');
-      await place(well);
+      await place(well, stance);
       await verifyCampStay();
       await report('portal_pool_cast_block', { target, layer, column });
     }

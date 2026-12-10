@@ -151,6 +151,42 @@ test('the mold uses the existing dry scaffold block placed during a watcher hand
   await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
 });
 
+test('a watcher handoff out of reach returns to the wall stance before placing', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const stance = [-1, 64, 1];
+  const target = [-2, 64, -2];
+  const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: -0.5, y: 64, z: 1.5 } };
+  const stone = { id: 'minecraft:cobblestone', count: 64 };
+  const continued = new Error('placed from the verified stance');
+  let calls = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [stone], mainHand: stone };
+      case 'get_blocks':
+        assert.deepEqual(args.center, target);
+        return { cells: [] };
+      case 'go_to':
+        assert.deepEqual(args.pos, stance);
+        player.position = { x: -0.5, y: 64, z: 1.5 };
+        return { arrived: true };
+      case 'place_block':
+        assert.deepEqual(args.pos, target);
+        if (++calls === 1) {
+          player.position = { x: 12.5, y: 64, z: 1.5 };
+          return { reason: 'out_of_range' };
+        }
+        assert.deepEqual(player.position, { x: -0.5, y: 64, z: 1.5 });
+        throw continued;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
+  assert.equal(calls, 2);
+});
+
 test('the mold stays untouched until a reported snow break actually clears the cell', async () => {
   const { openCastPortalForm } = await import('./expedition-portal-cast.mjs');
   const site = { origin: [0, 64, 0], front: [0, 1] };
