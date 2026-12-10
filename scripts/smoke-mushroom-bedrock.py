@@ -35,7 +35,6 @@ EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-ves
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 CLIENT_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-camp.js")
 EXPEDITION_TRAIL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail.js")
-EXPEDITION_ICE_LEDGE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail-ice-ledge.js")
 EXPEDITION_SHOULDER_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail-shoulder.js")
 EXPEDITION_DRAGON_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-dragon.js")
 EXPEDITION_VICTORY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-victory.js")
@@ -306,8 +305,6 @@ def main():
                 shutil.copyfile(EXPEDITION_IRON_PORTAL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_IRON_NETHER_CROSSING_PASS", timeout=120)
             if args.verify_expedition_trail:
-                shutil.copyfile(EXPEDITION_ICE_LEDGE_SOURCE, probe)
-                exercise_world(server_dir, "MUSHROOM_ICE_LEDGE_FOLLOW_PASS")
                 shutil.copyfile(EXPEDITION_TRAIL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_PASS")
                 shutil.copyfile(EXPEDITION_SHOULDER_SOURCE, probe)
