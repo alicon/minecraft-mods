@@ -3299,13 +3299,21 @@ export async function adoptAtNight(action, camp, craft,
   const idleJobs = new Set();
   const bedApproach = [];
   const rejectedBedSteps = new Set();
-  for (let attempt = 0; attempt < 180; attempt++) {
+  let attemptsRemaining = 180;
+  let wakeBy;
+  // s9LukS: Once sleep starts, give it its own bounded wait through waking.
+  const sleepTimeoutMs = 90_000;
+  while (attemptsRemaining > 0 || wakeBy !== undefined) {
     const player = await action('observe');
-    if (!player || player.screen === 'InBedChatScreen') {
-      // The integrated client can briefly stall while the world advances to morning.
+    const sleeping = player?.screen === 'InBedChatScreen';
+    if (sleeping) wakeBy ??= performance.now() + sleepTimeoutMs;
+    if (!player || sleeping) {
+      if (wakeBy === undefined) attemptsRemaining--;
+      else if (performance.now() >= wakeBy) break;
       await setTimeout(500);
       continue;
     }
+    wakeBy = undefined;
     assert.ok(player.inWorld && !player.dead && player.health > 4, 'Lost a safe position beside the bed');
     const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const expected = priorDog ?? fallen;
@@ -3318,6 +3326,8 @@ export async function adoptAtNight(action, camp, craft,
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;
     }
+    if (attemptsRemaining === 0) break;
+    attemptsRemaining--;
     const bedtime = isBedtime(player);
     const safeWait = !bedtime && safeCompanionWait(player);
     if (!player.screen && (bedtime || safeWait)) {
@@ -3328,6 +3338,7 @@ export async function adoptAtNight(action, camp, craft,
         bedApproach.push(feet(player));
         if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
       } else if (bedtime && await useNativeBed(action, bed)) {
+        wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
         continue;
       } else if (safeWait && nearBed) {

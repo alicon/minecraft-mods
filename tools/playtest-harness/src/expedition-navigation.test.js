@@ -2837,6 +2837,49 @@ test('a desert shelter turns harvested hay into bread at its nearby workbench', 
   assert.equal(open, false);
 });
 
+test('s9LukS: an accepted bed gets time to finish sleeping after a long dusk wait', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-12, 70, -82];
+  const standing = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    position: { x: -9.615, y: 70, z: -80.517 } };
+  const sleepTicks = [12604, 12610, 12618, 12626, 12631, 12638, 12642, 12646, 12649, 12652, 12657,
+    12659, 12663, 12668, 12672, 12675, 12677, 12680, 12681, 12682, 12684];
+  let bedUses = 0;
+  let standingSamples = 0;
+  let sleepSamples = 0;
+  let woke = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': {
+        if (!bedUses) {
+          const tick = ++standingSamples === 159 ? 12590 : 6668;
+          return { ...standing, gameTime: tick, timeOfDay: tick };
+        }
+        const tick = sleepTicks[sleepSamples++];
+        if (tick !== undefined) {
+          return { ...standing, position: { x: -11.5, y: 70.5625, z: -82.5 },
+            gameTime: tick, timeOfDay: tick, screen: 'InBedChatScreen' };
+        }
+        woke = true;
+        return { ...standing, gameTime: 12702, timeOfDay: 0 };
+      }
+      case 'get_entities':
+        assert.ok(!bedUses || woke, 'Wait for the sleep screen to close before looking for Mushroom');
+        return { entities: woke ? [{ uuid: 'mushroom', health: 20 }] : [] };
+      case 'get_inventory': return { slots: [] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        assert.equal(++bedUses, 1);
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async () => true;
+
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older', priorDog: 'mushroom' }), 'mushroom');
+});
+
 test('a stocked camp stays beside the bed instead of starting another timber trip before adoption', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-268, 66, -148];
