@@ -119,6 +119,26 @@ his owner gives a normal sit order. It checks that he drops the sit order in
 water, ejects him into the pool using the engine's rider API, and waits for
 the same dog to reach his owner on the dry bank at full health.
 
+The travel suite also checks the minecart dismount for a sitting and a
+following dog. A guest’s interaction preserves the ride, feeding consumes
+one treat, and the owner’s dismount puts the same dog on dry ground
+with his original sit or follow order.
+
+The retail minecart fixture starts with a following Mushroom in a vanilla cart.
+Use an empty hand on the cart at `TEST CART FOLLOW`. The fixture checks the
+original dog on dry ground. Use an empty hand on Mushroom at `TEST SET STAY`,
+then use the cart again at `TEST CART EXIT`. `TEST CART PASS` confirms both
+dismounts and checks ownership, full health, and the original order at each exit.
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-client-minecart build/playtest-reports/Mushroom-Cart-Orders.mcworld
+```
+
+In Blockintosh, close Minecraft and import into the disposable QA profile
+before relaunching it. Replacing a world directory while the client was
+running retained the previous pack's script modules in the retail replay.
+
 The sitting portal fixture uses a disposable Survival save on the retail client.
 Use an empty hand at `TEST PORTAL SIT`, walk into the portal at `TEST PORTAL WALK`,
 then save and reopen after `TEST PORTAL STAY`. `TEST PORTAL SAVED` confirms that

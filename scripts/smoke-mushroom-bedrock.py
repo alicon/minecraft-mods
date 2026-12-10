@@ -32,6 +32,7 @@ EXPEDITION_BANK_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-ban
 EXPEDITION_IRON_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-iron-portal.js")
 CLIENT_IRON_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-iron-portal.js")
 CLIENT_SITTING_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-sitting-portal.js")
+CLIENT_MINECART_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-minecart.js")
 EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-vest.js")
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 CLIENT_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-camp.js")
@@ -48,6 +49,7 @@ WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.
 SQUIRREL_CLIENT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-squirrel.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
 BOAT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-boat-probe.js")
+MINECART_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-minecart-probe.js")
 AUTOPLAY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-autoplay.js")
 DAYCARE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-daycare.js")
 PARITY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-parity.js")
@@ -168,6 +170,8 @@ def main():
                         help="write a local retail-client .mcworld starting with earned iron kit before the portal crossing")
     parser.add_argument("--export-client-sitting-portal", type=Path,
                         help="write a local retail-client .mcworld for sitting through a portal crossing and reopen")
+    parser.add_argument("--export-client-minecart", type=Path,
+                        help="write a local retail-client .mcworld for owner minecart dismount in Follow and Stay")
     parser.add_argument("--verify-expedition-trail", action="store_true", help="check narrow crossings and unsupported trails")
     parser.add_argument("--verify-expedition-dragon", action="store_true", help="check escape from a vanilla dragon's breath")
     parser.add_argument("--verify-expedition-victory", action="store_true",
@@ -216,6 +220,9 @@ def main():
         (args.export_client_sitting_portal, "--export-client-sitting-portal", "Mushroom Sitting Portal QA",
          "d7c44b86-23bf-49f5-9c22-5b5a05d9e994", "0600fdd6-a75a-40ae-b910-4e91a49e7dff",
          CLIENT_SITTING_PORTAL_SOURCE, "MUSHROOM_CLIENT_SITTING_PORTAL_READY", False),
+        (args.export_client_minecart, "--export-client-minecart", "Mushroom Cart Orders",
+         "ae76fb88-0abf-4d87-a939-07d89047bdbc", "8beda070-441d-4238-9f44-219ef6ad8d92",
+         CLIENT_MINECART_SOURCE, "MUSHROOM_CLIENT_MINECART_WORLD_READY", False),
         (args.export_expedition_client_lead, "--export-expedition-client-lead", "Mushroom Lead Handoff QA",
          "5fb1e147-df0b-4c5a-b6fe-d08c24e9ebd8", "cbe13d71-4c82-45cf-9812-7253b8ddccd3",
          EXPEDITION_LEAD_SOURCE, "MUSHROOM_LEAD_CLIENT_WORLD_READY", True),
@@ -336,6 +343,9 @@ def main():
             if args.verify_boat or args.verify_expedition_travel:
                 shutil.copyfile(BOAT_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_BOAT_PASS")
+            if args.verify_expedition_travel:
+                with install_probe_in_behavior_pack(server_dir, probe, MINECART_PROBE_SOURCE):
+                    exercise_world(server_dir, "MUSHROOM_MINECART_PASS")
             if args.play_seconds:
                 shutil.copyfile(AUTOPLAY_SOURCE, probe.with_name(AUTOPLAY_SOURCE.name))
                 if args.play_case == "daycare":

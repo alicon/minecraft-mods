@@ -23,6 +23,7 @@ mushroom.fetch.returned=Mushroom brought the toy back!
 mushroom.fetch.inventory_full=Mushroom is waiting for room in your inventory.
 mushroom.fetch.found=Mushroom picked up the toy!
 mushroom.fetch.unreachable=Mushroom couldn't reach that toy.
+mushroom.minecart.exited=Mushroom hopped out of the minecart.
 action.interact.mushroom_feed=Feed Mushroom
 entity.mushroom_yorkie:squirrel.name=Squirrel
 item.spawn_egg.entity.mushroom_yorkie:squirrel.name=Squirrel Spawn Egg

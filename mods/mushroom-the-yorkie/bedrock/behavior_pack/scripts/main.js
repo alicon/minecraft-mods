@@ -12,6 +12,7 @@ import { startWoodlandPlay } from "./woodland-play.js";
 import { installFoodHealing } from "./player-food.js";
 import { installToyEvents } from "./fetch-items.js";
 import { startCreativeFlight } from "./creative-flight.js";
+import { installMinecartExit } from "./minecart-exit.js";
 import { installOwnershipEvents, watchNightRest } from "./ownership.js";
 
 installOwnershipEvents();
@@ -21,6 +22,7 @@ installExpeditionVest();
 installFieldGuide();
 installToyEvents();
 installFoodHealing();
+installMinecartExit();
 world.afterEvents.worldLoad.subscribe(startCreativeFlight);
 world.afterEvents.worldLoad.subscribe(startBoatFollow);
 world.afterEvents.worldLoad.subscribe(startExpeditionTrail);
