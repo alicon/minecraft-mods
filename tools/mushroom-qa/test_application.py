@@ -2,10 +2,11 @@ from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from application import Application, set_enabled
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, apply_command
-from install import application_plist
+from install import application_plist, install_job
 from supervisor import write_json
 
 
@@ -106,6 +107,39 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(dispatched.count(expected), 1)
         app.tick(3702)
         self.assertEqual(dispatched.count(expected), 2)
+
+    def test_strategy_research_runs_under_the_coordinator_without_overlap(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        (meta / 'strategy_research.py').touch()
+        self.app.tick(100)
+        self.assertNotIn('strategy_research', self.started)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(102)
+        self.assertEqual(self.started.count('strategy_research'), 1)
+        self.app.tick(146)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(148)
+        self.assertEqual(self.started.count('strategy_research'), 1)
+        self.app.children['strategy_research'].code = 0
+        self.app.tick(149)
+        self.assertEqual(self.started.count('strategy_research'), 2)
+
+    def test_installer_preserves_the_retired_strategy_launch_agent(self):
+        agents = self.home / 'LaunchAgents'
+        agents.mkdir()
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        label = 'com.alicon.mushroom-strategy-research'
+        legacy = agents / (label + '.plist')
+        legacy.write_text('previous strategy configuration')
+        with (patch('install.inspect_job', side_effect=lambda name: False if name == label else None),
+              patch('install.subprocess.run') as ctl):
+            install_job(agents, meta)
+        self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertTrue(ctl.call_args_list[0].args[0][-1].endswith('/' + label))
+        self.assertFalse(legacy.exists())
+        self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
     def test_measure_runs_on_healthy_application_cadence_and_respects_pause(self):
         meta = self.home / 'meta-supervisor'

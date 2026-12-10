@@ -12,7 +12,10 @@ from application import LABEL
 from supervisor import QA_HOME, inspect_job, write_json
 from incident_candidates import stage_sources
 
-INCIDENT_LABEL = 'com.alicon.mushroom-qa-incidents'
+LEGACY_JOBS = {
+    'com.alicon.mushroom-qa-incidents': 'standalone-incidents.plist',
+    'com.alicon.mushroom-strategy-research': 'standalone-strategy-research.plist',
+}
 
 
 def install_file(path, content):
@@ -34,45 +37,55 @@ def application_plist(home):
 def install_job(agents, home):
     domain = f'gui/{os.getuid()}'
     plist = agents / f'{LABEL}.plist'
-    old_jobs = [(label, agents / f'{label}.plist', inspect_job(label)) for label in (LABEL, INCIDENT_LABEL)]
-    if old_jobs[1][2]:
-        raise RuntimeError('The current incident agent is still finishing its work.')
+    old_jobs = [(label, agents / f'{label}.plist', inspect_job(label)) for label in (LABEL, *LEGACY_JOBS)]
+    for label, _, running in old_jobs[1:]:
+        if running:
+            raise RuntimeError(f'{label} is still finishing its work.')
     installed = application_plist(home)
-    if plist.is_file() and plist.read_bytes() == installed and old_jobs[1][2] is None:
+    app_source = Path(__file__).with_name('application.py').read_bytes()
+    app_path = home / 'application.py'
+    app_matches = app_path.is_file() and app_path.read_bytes() == app_source
+    legacy_loaded = any(previous is not None for _, _, previous in old_jobs[1:])
+    if app_matches and plist.is_file() and plist.read_bytes() == installed and not legacy_loaded:
         if old_jobs[0][2] is None:
             subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
-        return
-    prior = {path: path.read_bytes() for _, path, _ in old_jobs if path.is_file()}
-    unloaded = []
-    try:
-        for label, path, previous in reversed(old_jobs):
-            if previous is not None:
-                subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{label}'], timeout=15, check=True)
-                unloaded.append((label, path))
-        install_file(plist, installed)
-        subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
-    except (OSError, subprocess.SubprocessError):
-        for path, content in prior.items():
-            install_file(path, content)
-        if plist not in prior:
-            plist.unlink(missing_ok=True)
-        for label, path in unloaded:
-            if path.is_file():
-                subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(path)], timeout=15, check=True)
-        raise
-    legacy = agents / f'{INCIDENT_LABEL}.plist'
-    if legacy.is_file():
-        os.replace(legacy, home / 'standalone-incidents.plist')
+    else:
+        paths = [app_path, *(path for _, path, _ in old_jobs)]
+        prior = {path: path.read_bytes() for path in paths if path.is_file()}
+        unloaded = []
+        try:
+            for label, path, previous in reversed(old_jobs):
+                if previous is not None:
+                    subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{label}'], timeout=15, check=True)
+                    unloaded.append((label, path))
+            install_file(app_path, app_source)
+            install_file(plist, installed)
+            subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
+        except (OSError, subprocess.SubprocessError):
+            for path, content in prior.items():
+                install_file(path, content)
+            for path in (app_path, plist):
+                if path not in prior:
+                    path.unlink(missing_ok=True)
+            for _, path in unloaded:
+                if path.is_file():
+                    subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(path)], timeout=15, check=True)
+            raise
+    for label, backup in LEGACY_JOBS.items():
+        legacy = agents / f'{label}.plist'
+        if legacy.is_file():
+            os.replace(legacy, home / backup)
 
 
 def main():
     home = QA_HOME / 'meta-supervisor'
     home.mkdir(parents=True, exist_ok=True)
-    if inspect_job(INCIDENT_LABEL):
-        raise RuntimeError('The current incident agent is still finishing its work.')
+    for label in LEGACY_JOBS:
+        if inspect_job(label):
+            raise RuntimeError(f'{label} is still finishing its work.')
     for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'visual_review.py', 'incidents.py', 'supervisor.py', 'bedrock_results.py',
                  'class_outcomes.py', 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py', 'windows_feeding.py',
-                 'measure.py', 'measure_visual.py', 'application.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py', 'steward.py'):
+                 'measure.py', 'measure_visual.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py', 'strategy_research.py', 'steward.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
     with tempfile.TemporaryDirectory(dir=home) as directory:
         executable = Path(directory) / 'quit-background-java'

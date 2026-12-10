@@ -27,6 +27,7 @@ PHASES = {
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
+    'strategy_research': 'strategy_research.py',
     'convergence': 'converge.py',
     'steward': 'steward.py',
     'measure': 'measure.py',
@@ -34,7 +35,7 @@ PHASES = {
 }
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
-                   'bedrock_coverage': 300}
+                   'bedrock_coverage': 300, 'strategy_research': 45}
 
 
 def boot_session():
