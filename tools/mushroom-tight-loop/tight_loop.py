@@ -82,7 +82,7 @@ def trial_parts(trial: Path):
 def parse_review(line: str):
     """Numbers out of review_trial.sh's line: span, trap and circ seconds, the findings and the error."""
     out = {}
-    for key in ('span', 'trap', 'circ'):
+    for key in ('span', 'trap', 'circ', 'dead', 'far'):
         found = re.search(rf'\b{key}\s+(\d+)', line)
         out[key] = int(found.group(1)) if found else 0
     findings = re.search(r'fr\s+\d+\s+([^|]*)\|', line)
@@ -98,6 +98,11 @@ def worth_a_look(status: str, review: dict):
     """Why a trial deserves a worker, or None. Failures always; passes only when plainly slow or stuck."""
     if status in FAILED:
         return 'failed'
+    # #880: a run where Mushroom died is a failure even if the stage passed; so is leaving him behind for minutes.
+    if review.get('dead', 0) > 0:
+        return 'mushroom-died'
+    if review.get('far', 0) >= 180:
+        return 'left-behind'
     if review.get('span', 0) >= SLOW_SPAN_S:
         return 'slow'
     if review.get('trap', 0) >= 90 or review.get('circ', 0) >= 90:

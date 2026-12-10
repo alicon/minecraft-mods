@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -220,6 +220,15 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
   return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, wheel, context, lines };
 }
 
+// #880: Mushroom's wellbeing over time (health, distance from the player, hurt), one line per change.
+// sweep.py scores it, so a run that leaves him hurt or behind is visible even when the stage passes.
+export function wellbeingRow(mushroom, player, now) {
+  if (!mushroom || !Number.isFinite(mushroom.health)) return null;
+  return { at: new Date(now).toISOString(), health: mushroom.health,
+    distance: Number.isFinite(mushroom.distance) ? mushroom.distance : null,
+    hurt: Boolean(mushroom.recentlyHurt), playerHealth: Number.isFinite(player?.health) ? player.health : null };
+}
+
 async function publish(report, deadline = Infinity) {
   let current = {};
   let last = '';
@@ -242,6 +251,8 @@ async function publish(report, deadline = Infinity) {
   const pendingContext = join(report, `thought-view-${process.pid}.tmp`);
   let logsAt = 0;
   let streams = [[], [], []];
+  let lastWellbeing = '';
+  let wellbeingAt = 0;
   try {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
@@ -265,6 +276,15 @@ async function publish(report, deadline = Infinity) {
         ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
       const voice = selectNarration(records(watched).at(-1), records(spoken).at(-1), now);
       current = project(...streams, current, run, dojo, voice, now, companion, stress);
+      const wellbeing = wellbeingRow(current.mushroom, current.player, now);
+      if (wellbeing) {
+        const key = `${wellbeing.health}|${Math.round(wellbeing.distance ?? -1)}|${wellbeing.hurt}`;
+        if (key !== lastWellbeing || now - wellbeingAt >= 30_000) {
+          await appendFile(join(report, 'mushroom-wellbeing.jsonl'), JSON.stringify(wellbeing) + '\n', { mode: 0o600 });
+          lastWellbeing = key;
+          wellbeingAt = now;
+        }
+      }
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });
