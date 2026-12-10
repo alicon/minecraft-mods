@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
+from zipfile import ZipFile
 
 import gameplay
 from install import REPO, stage_gameplay_tools
@@ -191,6 +193,57 @@ class BackgroundBedrockTest(unittest.TestCase):
                     self.assertEqual((rotation["next"], rotation["rejoin_next_at"]), (99, 100 + interval))
                     tick(home)
                     self.assertEqual(worker.call_args_list, expected_calls)
+
+    def test_due_portal_probe_uses_the_pinned_gameplay_bundle_and_same_cadence(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            revision, bundle, addon = "a" * 40, "b" * 64, "c" * 64
+            write_json(home / "config.json", {"rejoin_revision": revision, "rejoin_portal": True,
+                                               "bundle_sha256": bundle,
+                                               "linux_gameplay": {"addon_sha256": addon}})
+            write_json(home / "rotation.json", {"next": 99, "rejoin_next_at": 0})
+            with patch("runner.time.time", return_value=100), patch("rejoin.run", return_value=True) as worker:
+                tick(home)
+            report = read_json(home / "status.json")
+            directory = home / "evidence" / report["run"]
+            self.assertEqual(worker.call_args_list, [
+                call(home, revision, directory), call(home, revision, directory, avatar_walk=True),
+                call(home, revision, directory, companion_bundle=(bundle, addon)),
+            ])
+            self.assertTrue(report["portal_rejoin_passed"])
+            self.assertEqual(report["portal_addon_sha256"], addon)
+            self.assertEqual(read_json(home / "rotation.json")["rejoin_next_at"], 100 + rejoin.CADENCE)
+
+    def test_portal_uses_only_the_exact_installed_addon(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            staging = home / "bundle.zip"
+            addon = b"pinned Bedrock addon bytes"
+            addon_digest = sha256(addon).hexdigest()
+            with ZipFile(staging, "w") as bundle:
+                bundle.writestr("mushroom.mcaddon", addon)
+            digest = sha256(staging.read_bytes()).hexdigest()
+            bundle = staging.rename(home / f"bundle-{digest}.zip")
+            self.assertEqual(rejoin.pinned_companion_addon(home, digest, addon_digest), addon)
+            with self.assertRaisesRegex(ValueError, "add-on does not match"):
+                rejoin.pinned_companion_addon(home, digest, "0" * 64)
+            bundle.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "bundle does not match"):
+                rejoin.pinned_companion_addon(home, digest, addon_digest)
+
+    def test_portal_receipt_preserves_the_same_player_and_dog_on_both_visits(self):
+        client = {"route": "loopback NetherNet"}
+        server = {"ownerId": "owner", "dogId": "dog", "ownerDimension": "minecraft:nether",
+                  "dogDimension": "minecraft:nether", "sitting": False, "distance": 1.8, "health": 20}
+        visits = [{"client": client, "server": server}, {"client": client, "server": dict(server)}]
+        self.assertTrue(rejoin.verified_portal_rejoin(visits))
+        for key, value in (("dogId", "replacement"), ("ownerId", "visitor"),
+                           ("dogDimension", "minecraft:overworld"), ("sitting", True),
+                           ("distance", float("nan")), ("health", 17)):
+            with self.subTest(key=key):
+                self.assertFalse(rejoin.verified_portal_rejoin(
+                    [visits[0], {"client": client, "server": dict(server, **{key: value})}]))
+        self.assertFalse(rejoin.verified_portal_rejoin([visits[0]]))
 
     def test_avatar_walk_requires_server_movement_on_a_disposable_target(self):
         start = dict(x=.5, y=-60, z=.5)

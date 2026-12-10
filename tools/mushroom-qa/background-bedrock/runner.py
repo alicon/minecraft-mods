@@ -244,7 +244,7 @@ def pending_scenario(home, bundle):
     return None, {}
 
 
-def tick_rejoin(home, revision, rotation_path, rotation, now, publish):
+def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, companion_bundle=None):
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
@@ -256,21 +256,27 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish):
     rotation["rejoin_next_at"] = now + rejoin.RETRY
     write_json(rotation_path, rotation)
     publish("running", "Checking two visits and a separate avatar walk on disposable Bedrock servers.", **details)
-    joined = walked = False
+    joined = walked = portal = False
     try:
         joined = rejoin.run(home, revision, directory)
         if joined:
             walked = rejoin.run(home, revision, directory, avatar_walk=True)
             reason = ("Both visits loaded terrain and the server recorded PicklesBot walking."
                       if walked else "Both visits passed. The avatar walk lacked server movement evidence.")
+            if walked and companion_bundle is not None:
+                portal = rejoin.run(home, revision, directory, companion_bundle=companion_bundle)
+                reason = ("Both visits, avatar movement and the same dog after a Nether portal and server restart passed."
+                          if portal else "Both visits and the avatar walk passed. The portal rejoin lacked verified evidence.")
         else:
             reason = "The rejoin smoke lacked complete client and server evidence."
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         reason = f"The headless Bedrock worker could not finish ({type(error).__name__})."
-    passed = joined and walked
+    passed = joined and walked and (companion_bundle is None or portal)
     if passed:
         rotation["rejoin_next_at"] = now + rejoin.CADENCE
         write_json(rotation_path, rotation)
+    if companion_bundle is not None:
+        details.update(portal_rejoin_passed=portal, portal_addon_sha256=companion_bundle[1])
     result = publish("passed" if passed else "blocked", reason,
                      next_at=datetime.fromtimestamp(rotation["rejoin_next_at"], timezone.utc).isoformat(),
                      rejoin_passed=joined, avatar_walk_passed=walked, **details)
@@ -300,7 +306,10 @@ def tick(home):
     revision = config.get("rejoin_revision")
     # The steward holds repetitive gameplay. The low-frequency rejoin probe has its own budget.
     if revision and now >= rotation.get("rejoin_next_at", 0):
-        tick_rejoin(home, revision, rotation_path, rotation, now, publish)
+        companion_bundle = None
+        if config.get("rejoin_portal") is True:
+            companion_bundle = (config.get("bundle_sha256"), (config.get("linux_gameplay") or {}).get("addon_sha256"))
+        tick_rejoin(home, revision, rotation_path, rotation, now, publish, companion_bundle=companion_bundle)
         return
     if held_by_steward:
         publish("paused", "The steward paused the background Bedrock gameplay cases.")
