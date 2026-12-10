@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -17,8 +18,12 @@ from xml.etree import ElementTree
 
 from runner import FOLDER, read_json, stage_world, write_json
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bedrock_source import HELPER, MANIFEST, git_bytes, write_manifest
+
 LABEL = "com.alicon.mushroom-mac-bedrock"
 APP = "Mushroom Mac QA"
+RUNNER_FILES = ('runner.py', 'ocr.py', 'retail_scenarios.py')
 
 
 def run(*args):
@@ -98,6 +103,28 @@ def install_input(source, home, zig):
     stamp.write_text(digest)
 
 
+def install_runner(source, home):
+    for name in RUNNER_FILES:
+        shutil.copyfile(source / name, home / name)
+    repo = source.parents[2]
+    helper = source.parent / 'bedrock_source.py'
+    shutil.copyfile(helper, home / helper.name)
+    (home / MANIFEST).unlink(missing_ok=True)
+    try:
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True, timeout=10).strip()
+        relative = source.relative_to(repo)
+        for name in (*RUNNER_FILES, 'Window.swift', 'input.c'):
+            if (source / name).read_bytes() != git_bytes(repo, revision, relative / name):
+                return
+        if helper.read_bytes() != git_bytes(repo, revision, HELPER):
+            return
+    except (OSError, subprocess.SubprocessError):
+        return
+    files = {name: hashlib.sha256((home / name).read_bytes()).hexdigest()
+             for name in (*RUNNER_FILES, helper.name)}
+    write_manifest(home, revision, files)
+
+
 def install():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worlds", required=True, type=Path, help="Minecraft Worlds directory for the intended Blockintosh profile")
@@ -135,8 +162,7 @@ def install():
     install_input(source / "input.c", home, args.zig)
     install_ocr(home)
     install_app(source / "Window.swift", home)
-    for name in ("runner.py", "ocr.py", "retail_scenarios.py"):
-        shutil.copyfile(source / name, home / name)
+    install_runner(source, home)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")
     plist.write_bytes(plistlib.dumps({

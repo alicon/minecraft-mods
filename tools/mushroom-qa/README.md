@@ -47,6 +47,15 @@ WSL account needs the pinned official BDS 1.26.66.1 archive in
 `~/.cache/mushroomqa/bedrock-server-1.26.66.1.zip`. Rendered menus and
 retail-client behavior are covered by the device-specific runners.
 
+The QA coordinator records terminal Bedrock receipts with verified Git source
+under `MushroomQA/bench/results/<revision>/bedrock-*.json`. The shared rows keep
+the native lane, client, input, join route, and available fixture and package
+digests. Native receipts remain the evidence of record. The Mac installer
+attests its source when it matches the checked-out commit. After staging a
+Switch release, attest the installed files with
+`python3 tools/mushroom-qa/bedrock_source.py --switch-source /path/to/switch-supervisor/source --revision <commit>`.
+Historical receipts without a source revision remain available to triage.
+
 `providers.py research` accepts a prompt on stdin and prefers Codex. `providers.py hourly` prefers Antigravity Carbon. The `guidance` and `implementation` profiles prefer Codex Astra at high effort and Codex Sol at low effort, respectively. Profiles can fall back during quota, timeout, and response failures. These command-line profiles return advice. Routine launch, retry, pause, and ownership decisions stay in code.
 
 Configure another provider under `providers` with an `argv` array. The adapter reads the prompt from stdin and returns its answer on stdout. Set `prompt_argument` to true for a CLI that takes the prompt as its last argument. Add its name to the ordered list for its role in `profiles`. The existing hourly reviewer can call `advise(meta_directory, 'hourly', prompt, required_headings)` and keep deterministic triage available if model calls fail.

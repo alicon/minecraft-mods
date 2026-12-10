@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -14,6 +16,58 @@ STAMP = datetime.fromtimestamp(NOW, timezone.utc).isoformat()
 
 
 class SupervisorTest(unittest.TestCase):
+    def test_terminal_bedrock_receipts_use_the_shared_bench_and_keep_native_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            revision = 'a' * 40
+            sources = {
+                'switch-evidence/supervised-switch/lane-result.json': {
+                    'run': 'supervised-switch', 'scenario_id': 'stay', 'status': 'passed',
+                    'finished_utc': STAMP, 'platform': 'Nintendo Switch', 'variation_seed': 42,
+                    'route': 'disposable Bedrock Dedicated Server over LAN', 'addon_sha256': 'b' * 64,
+                    'retail_host_verified': True, 'host_input': 'Native Windows keyboard and mouse',
+                },
+                'mac-bedrock/evidence/mac-bedrock-mac/mac-bedrock-result.json': {
+                    'run': 'mac-bedrock-mac', 'scenario': 'Retail movement', 'status': 'blocked',
+                    'observed_at': STAMP, 'reason': 'No game window was available', 'failure_scope': 'rig',
+                },
+                'background-bedrock/evidence/bedrock-server-bds/result.json': {
+                    'run': 'bedrock-server-bds', 'case': 'mixed', 'status': 'failed',
+                    'observed_at': STAMP, 'reason': 'Expected Mushroom to stay at step 32',
+                    'platform': 'Windows · Bedrock server', 'worker': 'dads-beast-linux',
+                    'execution_platform': 'linux', 'bundle_sha256': 'c' * 64,
+                },
+            }
+            for relative, report in sources.items():
+                path = home / relative
+                path.parent.mkdir(parents=True)
+                supervisor.write_json(path, {**report, 'revision': revision})
+                os.utime(path, (NOW, NOW))
+            with patch.object(sys, 'argv', ['supervisor.py', '--qa-home', str(home)]), \
+                 patch.object(supervisor.time, 'time', return_value=NOW), \
+                 patch.object(supervisor, 'reconcile', return_value={'lanes': {}}), \
+                 patch.object(supervisor, 'watchdog', return_value=[]), patch.object(supervisor, 'process_commands'):
+                supervisor.main()
+                paths = sorted((home / 'bench/results' / revision).glob('bedrock-*.json'))
+                self.assertEqual(len(paths), 4)
+                before = [path.stat().st_mtime_ns for path in paths]
+                supervisor.main()
+                self.assertEqual([path.stat().st_mtime_ns for path in paths], before)
+            packets = {packet['platform']: packet for packet in map(supervisor.read_json, paths)}
+            self.assertEqual(set(packets), {'switch', 'mac-bedrock', 'linux-bedrock', 'windows-bedrock'})
+            self.assertTrue(all(packet['scope'] == 'bedrock' and packet['revision'] == revision
+                                for packet in packets.values()))
+            switch = packets['switch']['segments']['stay']
+            self.assertEqual((switch['pass'], switch['runs'][0]['seed'], switch['runs'][0]['addon_sha256']),
+                             (1, 42, 'b' * 64))
+            windows = packets['windows-bedrock']['segments']['stay']
+            self.assertEqual((windows['pass'], windows['runs'][0]['input']), (1, 'Native Windows keyboard and mouse'))
+            mac = packets['mac-bedrock']['segments']['Retail movement']
+            self.assertEqual((mac['fail-harness'], mac['pass_rate']), (1, None))
+            bds = packets['linux-bedrock']['segments']['mixed']
+            self.assertEqual(bds['failure_categories'], {'Expected Mushroom to stay at step N': 1})
+            self.assertEqual(bds['runs'][0]['bundle_sha256'], 'c' * 64)
+
     def test_frontier_age_survives_the_supervisor_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'pool.log'

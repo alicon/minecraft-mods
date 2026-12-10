@@ -20,6 +20,11 @@ import zipfile
 
 from retail_scenarios import Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail, pending_assignment
 
+try:
+    from bedrock_source import verified_revision
+except ImportError:
+    verified_revision = None
+
 TITLE = "Mushroom Mac QA"
 FOLDER = "MushroomMacQAAutomation"
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
@@ -193,6 +198,7 @@ class Session:
     def __init__(self, home, config):
         self.home = home
         self.config = config
+        self.revision = verified_revision(Path(__file__).resolve().parent, 'runner.py') if verified_revision else None
         self.bin = str(home / "Mushroom Mac QA.app/Contents/MacOS/MushroomMacQA")
         self.world = Path(config["worlds"]) / FOLDER
         self.profile = Path(config["profile_directory"])
@@ -643,6 +649,8 @@ def tick(home):
                   fixture_sha256=assignment.sha256 if assignment else session.config["fixture_sha256"],
                   input="Window-targeted Win32 keyboard messages while the Mac game is in the background",
                   route="local Worlds", **(assignment.metadata if assignment else {}), **detail)
+    if session.revision:
+        result['revision'] = session.revision
     write_json(session.out / "mac-bedrock-result.json", result)
     write_json(rotation, dict(failures=failures, retry_at=retry, result=result, preflight=preflight,
                               retry_guard=retry_guard, failed_checkpoints=failed_checkpoints))

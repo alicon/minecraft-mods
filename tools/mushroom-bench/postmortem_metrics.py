@@ -97,7 +97,7 @@ def bench_receipts(qa, since):
             if receipt.is_symlink() or receipt.stat().st_mtime < since:
                 continue
             result = read_json(receipt)
-            if not result.get('finished_at') or result.get('scope') in ('held-out', 'resource-start'):
+            if not result.get('finished_at') or result.get('scope') in ('held-out', 'resource-start', 'bedrock'):
                 continue
             for segment, section in result['segments'].items():
                 for trial in section['runs']:

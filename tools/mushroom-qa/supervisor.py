@@ -13,7 +13,8 @@ import tempfile
 import time
 
 from assisted_watchdog import watchdog
-from incidents import incident_summary, update_incidents
+from bedrock_results import bench_receipts
+from incidents import finished_bedrock_reports, incident_summary, update_incidents
 
 try:
     from control import APPLICATION_PAUSE, process_commands
@@ -260,6 +261,16 @@ def reconcile(base, previous, config, now, *, act):
             }}
 
 
+def publish_bedrock_results(home, reports):
+    for lane, path, source, at in reports:
+        for receipt in bench_receipts(lane, path, source, at):
+            root = home / 'bench/results' / receipt['revision']
+            result = root / f"bedrock-{receipt['platform']}-{receipt['run_id']}.json"
+            if not result.exists():
+                root.mkdir(parents=True, exist_ok=True)
+                write_json(result, receipt)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
@@ -288,7 +299,12 @@ def main():
         incidents_file = state_home / 'incidents.json'
         incidents = read_json(incidents_file)
         if act:
-            incidents = update_incidents(args.qa_home, incidents, result['lanes'], now)
+            bedrock = list(finished_bedrock_reports(args.qa_home, now))
+            try:
+                publish_bedrock_results(args.qa_home, bedrock)
+            except OSError as error:
+                result['bedrock_results_error'] = str(error)
+            incidents = update_incidents(args.qa_home, incidents, result['lanes'], now, bedrock=bedrock)
             write_json(incidents_file, incidents)
         if incidents:
             result['incidents'] = incident_summary(incidents, state_home / 'incident-receipts')

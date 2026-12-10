@@ -63,6 +63,11 @@ class FleetStatusTests(unittest.TestCase):
             write(self.home / f'switch-evidence/run-{i}/lane-result.json', {'status': 'blocked', 'reason': 'HDMI'})
         self.assertEqual(self.states()[1]['Switch'], 'warn')
 
+    def test_current_bedrock_evidence_does_not_refresh_the_java_bench(self):
+        write(self.home / 'dads-beast/pool-state.json', {'linux': {'disk_admission': True}})
+        write(self.home / 'bench/results/revision/bedrock-switch-recent.json', {'scope': 'bedrock'})
+        self.assertEqual(self.states()[1]['java'], 'warn')
+
 
 if __name__ == '__main__':
     unittest.main()
