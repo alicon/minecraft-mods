@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import java_autopilot
 import release
@@ -39,13 +39,14 @@ class ComparisonRuntimeTest(unittest.TestCase):
 
     def test_restarts_a_missing_arm_and_keeps_the_previous_local_record(self):
         with TemporaryDirectory() as directory, \
-                patch.object(java_autopilot, 'launch_budget', return_value=True), \
+                patch.object(java_autopilot, 'admit_workers') as admit, \
                 patch.object(java_autopilot, 'collect_linux_trial',
                              side_effect=AssertionError('The worker cannot collect a missing trial')) as collect, \
                 patch.object(java_autopilot, 'launch_linux_trial') as launch:
             home = Path(directory)
             pool = home / 'dads-beast'
             pool.mkdir()
+            admit.return_value = [(2, MagicMock())]
             work = home / 'comparison'
             root = work / 'iron-fixture-base'
             record = {'job': 'missing-job', 'request': {'revision': 'base'}}
@@ -63,16 +64,18 @@ class ComparisonRuntimeTest(unittest.TestCase):
                 home, work, root.name, segment, case, 'base', settings, worker), result)
 
             collect.assert_not_called()
+            admit.assert_called_once_with(pool, 1, 0, 'linux', defer_to_gate=True,
+                                          work_type='exam', gate_priority=True)
             launch.assert_called_once()
             self.assertEqual(launch.call_args.args[:9],
-                             (pool, 'source', 'bridge', 'base', root, segment, case, 10, 20))
+                             (pool, 'source', 'bridge', 'base', root, segment, case, 2, 20))
             self.assertEqual(release.load(root.with_suffix('.json')), result)
             archived, = (work / 'recovery').glob('*/iron-fixture-base/linux-job.json')
             self.assertEqual(release.load(archived), record)
 
     def test_resumes_an_existing_remote_arm(self):
         with TemporaryDirectory() as directory, \
-                patch.object(java_autopilot, 'launch_budget', return_value=True), \
+                patch.object(java_autopilot, 'admit_workers') as admit, \
                 patch.object(java_autopilot, 'collect_linux_trial', return_value={'outcome': 'pass'}) as collect, \
                 patch.object(java_autopilot, 'launch_linux_trial') as launch:
             home = Path(directory)
@@ -80,7 +83,7 @@ class ComparisonRuntimeTest(unittest.TestCase):
             work = home / 'comparison'
             root = work / 'iron-fixture-base'
             request = {'revision': 'base'}
-            release.save(root / 'linux-job.json', {'job': 'running-job', 'request': request})
+            release.save(root / 'linux-job.json', {'job': 'running-job', 'slot': 3, 'request': request})
             worker = Mock()
             worker.worker.side_effect = lambda name, *args: {
                 'runtime': {'archive_sha256': 'source'}, 'capacity': {}, 'inspect': {'state': 'running'},
@@ -90,6 +93,8 @@ class ComparisonRuntimeTest(unittest.TestCase):
                 home, work, root.name, {}, ('fixture', 5, None), 'base', {}, worker), {'outcome': 'pass'})
 
             launch.assert_not_called()
+            admit.assert_not_called()
+            self.assertTrue((home / 'dads-beast' / 'bench-linux-3.lock').exists())
             self.assertEqual(collect.call_args.args[:4], (worker, 'running-job', request, root))
             self.assertFalse((work / 'recovery').exists())
 
