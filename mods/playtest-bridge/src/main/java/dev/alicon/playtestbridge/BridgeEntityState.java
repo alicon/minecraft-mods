@@ -205,6 +205,7 @@ final class BridgeEntityState {
 		putNeeds(custom, entity);
 		putDomestic(custom, entity);
 		putRelief(custom, entity);
+		putScent(custom, entity);
 		return custom;
 	}
 
@@ -222,6 +223,30 @@ final class BridgeEntityState {
 		putLongMethod(state, relief, "lastReliefDay");
 		if (state.size() > 0) {
 			custom.add("relief", state);
+		}
+	}
+
+	private static void putScent(JsonObject custom, Entity entity) {
+		Object scent = fieldValue(entity, "structureScent");
+		if (scent == null) {
+			return;
+		}
+		JsonObject state = new JsonObject();
+		putBooleanMethod(state, scent, "isActive");
+		Object phase = invokeNoArg(scent, "state");
+		if (phase instanceof String text) {
+			state.addProperty("state", text);
+		}
+		Object target = invokeNoArg(scent, "target");
+		if (target instanceof String text) {
+			state.addProperty("target", text);
+		}
+		Object digSpot = invokeNoArg(scent, "digSpot");
+		if (digSpot instanceof BlockPos pos) {
+			state.add("digSpot", blockPosition(pos));
+		}
+		if (state.size() > 0) {
+			custom.add("scent", state);
 		}
 	}
 

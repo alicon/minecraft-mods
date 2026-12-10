@@ -52,7 +52,7 @@ final class ExpeditionScentNotice {
 					.findFirst().orElse(null);
 			case "arrived" -> this.tracking = null;
 			case "lost", "rejoining" -> { }
-			case "follow", "waiting", "recovered" -> { }
+			case "follow", "waiting", "recovered", "dig_wall" -> { }
 			default -> { return; }
 		}
 		try {
@@ -67,6 +67,13 @@ final class ExpeditionScentNotice {
 						+ (this.tracking == null ? "" : this.tracking));
 			} else {
 				Files.deleteIfExists(follow);
+			}
+			Path digWall = this.status.resolveSibling("scent-dig-wall-notice");
+			if (event.equals("dig_wall")) {
+				Files.writeString(digWall, System.currentTimeMillis() + "\n"
+						+ (this.tracking == null ? "" : this.tracking));
+			} else {
+				Files.deleteIfExists(digWall);
 			}
 			boolean interrupted = event.equals("lost") || event.equals("rejoining");
 			if (previous != null && NOTICE_FILES.containsKey(previous)

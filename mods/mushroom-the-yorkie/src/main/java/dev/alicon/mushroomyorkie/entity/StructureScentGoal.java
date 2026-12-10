@@ -20,6 +20,9 @@ final class StructureScentGoal extends Goal {
 	private final StructureScentTrailConfidence trailConfidence;
 	private MushroomStructureScentConfig config;
 	private StructureScent scent;
+	private StructureScent forcedScent;
+	private StructureScentDigCue.DigSpot digSpot;
+	private int digCueTicks;
 	private long nextSearchGameTime;
 	private long nextRoomSearchGameTime;
 	private BlockPos completedPortalRoom;
@@ -37,6 +40,11 @@ final class StructureScentGoal extends Goal {
 		this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
 	}
 
+	void trackForTest(StructureScent scent) {
+		this.forcedScent = scent;
+		this.completedPortalRoom = null;
+	}
+
 	@Override
 	public boolean canUse() {
 		if (!(this.yorkie.level() instanceof ServerLevel level)) {
@@ -44,6 +52,13 @@ final class StructureScentGoal extends Goal {
 		}
 
 		this.config = MushroomTheYorkie.structureScentConfig();
+		if (this.forcedScent != null) {
+			this.scent = this.forcedScent;
+			this.forcedScent = null;
+			return this.yorkie.getOwner() instanceof Player owner
+					&& StructureScentEligibility.canSniff(level, this.yorkie, this.config)
+					&& !this.hasArrived(level, owner);
+		}
 		if (!(this.yorkie.getOwner() instanceof Player owner)
 				|| !StructureScentEligibility.canSniff(level, this.yorkie, this.config)
 				|| this.yorkie.distanceToSqr(owner) > SEARCH_OWNER_DISTANCE_SQR) return false;
@@ -83,8 +98,11 @@ final class StructureScentGoal extends Goal {
 		this.circleBackTicks = 0;
 		this.celebrateTicks = 0;
 		this.failedRoomPaths = 0;
+		this.digSpot = null;
+		this.digCueTicks = 0;
 		this.trailConfidence.reset();
 		this.completed = false;
+		this.yorkie.structureScent.update("leading", this.scent, null);
 		this.message("message.mushroom_yorkie.scent_start", true);
 		this.debugState("start", "message.mushroom_yorkie.scent_debug_start", true);
 		MushroomYorkieSounds.bark(this.yorkie);
@@ -93,6 +111,9 @@ final class StructureScentGoal extends Goal {
 	@Override
 	public void stop() {
 		this.yorkie.getNavigation().stop();
+		this.yorkie.structureScent.clear();
+		this.digSpot = null;
+		this.digCueTicks = 0;
 		this.scent = null;
 		this.completed = false;
 	}
@@ -105,6 +126,7 @@ final class StructureScentGoal extends Goal {
 		}
 
 		if (this.celebrateTicks > 0) {
+			this.yorkie.structureScent.update("celebrating", this.scent, null);
 			this.debugState("celebrating", "message.mushroom_yorkie.scent_debug_celebrating", false);
 			this.celebrateTicks = StructureScentCelebration.tick(level, this.yorkie, this.celebrateTicks);
 			if (this.celebrateTicks <= 0) {
@@ -115,10 +137,32 @@ final class StructureScentGoal extends Goal {
 
 		if (this.hasArrived(level, owner)) {
 			if (this.scent.target().isPortalRoom()) this.completedPortalRoom = this.scent.pos();
+			this.digSpot = null;
+			this.yorkie.structureScent.update("celebrating", this.scent, null);
 			this.message("message.mushroom_yorkie.scent_arrived", true);
 			this.yorkie.getNavigation().stop();
 			this.celebrateTicks = CELEBRATE_TICKS;
 			return;
+		}
+
+		if (this.digSpot != null) {
+			if (StructureScentDigCue.isCleared(level, this.digSpot.wallPos())) {
+				this.digSpot = null;
+				this.digCueTicks = 0;
+				this.failedRoomPaths = 0;
+				this.movement.reset();
+				this.yorkie.structureScent.update("leading", this.scent, null);
+			} else if (this.yorkie.distanceToSqr(owner) > SEARCH_OWNER_DISTANCE_SQR) {
+				this.digSpot = null;
+				this.digCueTicks = 0;
+				this.yorkie.structureScent.update("rejoining", this.scent, null);
+			} else {
+				this.yorkie.structureScent.update("dig_cue", this.scent, this.digSpot.wallPos());
+				this.debugState("dig_wall", "message.mushroom_yorkie.scent_debug_dig_wall", false);
+				this.message("message.mushroom_yorkie.scent_dig_wall", false);
+				this.digCueTicks = StructureScentDigCue.tick(level, this.yorkie, this.digSpot, this.digCueTicks);
+				return;
+			}
 		}
 
 		if (this.tickTrailConfidence(level, owner)) {
@@ -159,6 +203,7 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
+		this.yorkie.structureScent.update("leading", this.scent, null);
 		this.debugState("leading", "message.mushroom_yorkie.scent_debug_leading", false);
 		this.leadOwner(level, owner);
 	}
@@ -202,6 +247,17 @@ final class StructureScentGoal extends Goal {
 		var path = this.movement.leadOwner(level, owner, this.scent, this.config);
 		if (path == StructureScentMovement.LeadPath.STARTED) this.failedRoomPaths = 0;
 		if (path == StructureScentMovement.LeadPath.BLOCKED) {
+			StructureScentDigCue.DigSpot sealed = StructureScentDigCue.findDigSpot(level, this.yorkie, this.scent);
+			if (sealed != null) {
+				this.digSpot = sealed;
+				this.digCueTicks = 0;
+				this.failedRoomPaths = 0;
+				this.yorkie.structureScent.update("dig_cue", this.scent, sealed.wallPos());
+				this.debugState("dig_wall", "message.mushroom_yorkie.scent_debug_dig_wall", true);
+				this.message("message.mushroom_yorkie.scent_dig_wall", true);
+				this.digCueTicks = StructureScentDigCue.tick(level, this.yorkie, sealed, this.digCueTicks);
+				return;
+			}
 			if (this.config.canLoseTrail()) this.trailConfidence.addBlockedTicks(10);
 			if (this.scent.target().isPortalRoom() && ++this.failedRoomPaths >= ROOM_PATH_FAILURE_LIMIT) {
 				this.message("message.mushroom_yorkie.scent_lost", true);

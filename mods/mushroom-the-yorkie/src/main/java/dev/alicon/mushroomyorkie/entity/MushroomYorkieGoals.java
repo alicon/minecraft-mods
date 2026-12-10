@@ -28,7 +28,8 @@ final class MushroomYorkieGoals {
 		yorkie.addYorkieGoal(4, new IndoorPottyWarningGoal(yorkie));
 		yorkie.addYorkieGoal(5, new DomesticCareGoal(yorkie));
 		yorkie.addYorkieGoal(6, new FetchBallGoal(yorkie));
-		yorkie.addYorkieGoal(7, new StructureScentGoal(yorkie));
+		yorkie.structureScentGoal = new StructureScentGoal(yorkie);
+		yorkie.addYorkieGoal(7, yorkie.structureScentGoal);
 		yorkie.addYorkieGoal(8, new BarkAtPeacefulMobsGoal(yorkie));
 		yorkie.addYorkieGoal(9, new HesitantHostileMobGoal(yorkie));
 		yorkie.addYorkieGoal(10, new MushroomTrainingWaitGoal(yorkie));

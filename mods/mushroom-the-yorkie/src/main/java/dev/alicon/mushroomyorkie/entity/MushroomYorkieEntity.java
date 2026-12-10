@@ -67,6 +67,8 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	final MushroomDiveTraining diveTraining = new MushroomDiveTraining();
 	final MushroomDiveSwim diveSwim = new MushroomDiveSwim();
 	final MushroomCampState expeditionCamp = new MushroomCampState();
+	final StructureScentState structureScent = new StructureScentState();
+	StructureScentGoal structureScentGoal;
 	net.minecraft.core.GlobalPos lastWarnedTrailStep;
 	MushroomTrailFollowingGoal trailFollowingGoal;
 	final MushroomCreativeFlightRecovery creativeRecoveryFlight = new MushroomCreativeFlightRecovery();
