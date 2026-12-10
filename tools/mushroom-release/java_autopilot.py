@@ -399,18 +399,30 @@ def reconcile(home, mode):
                 for target in ('mac-java', 'linux-java')}
 
     live_revisions = live_pins()
-    qualified_jobs.sort(key=lambda job: live_revisions.get(job[0]['target']) != job[0]['revision'])
+    pending = [(candidate, work, evidence, comparison_work(home, candidate, evidence))
+               for candidate, work, evidence in qualified_jobs
+               if not (work / 'post-release.json').exists() and not evidence.get('forwarded_gate')]
+
+    def comparison_order(job):
+        candidate, _, _, check = job
+        try:
+            progress = release.load(check / 'summary.json', {})
+        except (OSError, ValueError):
+            progress = {}  # Let compare record the error against this release.
+        scored = sum(stage['pairs'] for stage in progress.values())
+        return -scored, live_revisions.get(candidate['target']) != candidate['revision']
+
+    # Finish cohorts with scored evidence before opening new ones. A new pin
+    # can still go live while its predecessors' comparisons are running.
+    pending.sort(key=comparison_order)
     compared = {}
     failed = {}
-    for candidate, work, evidence in qualified_jobs:
+    for candidate, work, evidence, check in pending:
         if live_pins() != live_revisions:
             # The current pair is already durable. Rebuild priority from the
             # new live pins on the next tick before admitting more backfill.
             return
         receipt = work / 'post-release.json'
-        if receipt.exists() or evidence.get('forwarded_gate'):
-            continue
-        check = comparison_work(home, candidate, evidence)
         check.mkdir(parents=True, exist_ok=True)
         try:
             if check in failed:
