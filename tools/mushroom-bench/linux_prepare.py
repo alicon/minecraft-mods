@@ -1,7 +1,7 @@
 """Build a reusable native Linux benchmark runtime from an exact pool archive."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from fixtures import read_json, sha256, unpack, write_json
-from linux_storage import RETENTION_TARGET_PERCENT, sweep, volume_has_room
+from linux_storage import RETENTION_TARGET_PERCENT, reuse_mapped_jars, sweep, volume_has_room
 
 
 @contextmanager
@@ -50,18 +50,19 @@ def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, nod
         expected.update(baritone=str(baritone), baritone_sha256=baritone_digest)
         extra = [f'-Pyorkie_expedition_baritone_jar={baritone}', '-Pyorkie_expedition_baritone_bridge_port=42971']
     final = directory / 'runtime.json'
+    pending = directory / 'runtime.pending.json'
     with (directory / 'build.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if final.is_file():
             existing = read_json(final)
             if all(existing.get(key) == value for key, value in expected.items()):
+                pending.unlink(missing_ok=True)
                 return final
             raise ValueError('A different input set already owns this Linux runtime revision')
         subprocess.run([str(node), '-e', 'if (typeof Map.groupBy !== "function") process.exit(1)'], check=True)
         source = directory / 'source'
         source.mkdir(exist_ok=True)
         unpack(archive, archive_digest, source, revision)
-        pending = directory / 'runtime.pending.json'
         pending.unlink(missing_ok=True)
         env = {**os.environ, 'GRADLE_USER_HOME': str(bench/'gradle'),
                'MUSHROOM_LINUX_RUNTIME_MANIFEST': str(pending)}
@@ -76,6 +77,8 @@ def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, nod
             raise ValueError('The exported Linux runtime has a missing dependency')
         write_json(final, {**spec, **expected})
         pending.unlink()
+        with suppress(OSError):
+            reuse_mapped_jars(bench, directory, spec['classpath'])
     return final
 
 

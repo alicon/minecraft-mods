@@ -55,6 +55,39 @@ class ReleaseVerifiedTests(unittest.TestCase):
 
 
 class PruneRuntimeTests(unittest.TestCase):
+    def test_completed_runtimes_share_only_identical_read_only_mapped_jars(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder).resolve()
+
+            def mapped_jar(revision, payload, *, pending=False, writable=False):
+                runtime = bench / 'runtime' / (revision * 40)
+                jar = runtime / linux_storage.MAPPED_JARS / 'net/minecraft/game.jar'
+                jar.parent.mkdir(parents=True)
+                jar.write_bytes(payload)
+                if not writable:
+                    jar.chmod(0o444)
+                write_json(runtime / 'runtime.json', {'classpath': [str(jar)]})
+                if pending:
+                    write_json(runtime / 'runtime.pending.json', {})
+                return runtime, jar
+
+            _, first = mapped_jar('a', b'mapped')
+            _, writing = mapped_jar('b', b'mapped', writable=True)
+            _, incomplete = mapped_jar('c', b'mapped', pending=True)
+            new, second = mapped_jar('d', b'mapped', pending=True, writable=True)
+            changed, different = mapped_jar('e', b'edited', pending=True, writable=True)
+            linux_storage.reuse_mapped_jars(bench, new, [str(second)])
+            linux_storage.reuse_mapped_jars(bench, changed, [str(different)])
+
+            self.assertTrue(first.samefile(second))
+            self.assertFalse(writing.samefile(second))
+            self.assertFalse(incomplete.samefile(second))
+            self.assertFalse(different.samefile(second))
+            self.assertEqual(different.read_bytes(), b'edited')
+            self.assertEqual(second.stat().st_mode & 0o222, 0)
+            first.unlink()
+            self.assertEqual(second.read_bytes(), b'mapped')
+
     def test_keeps_runtimes_in_use_or_recently_prepared(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
@@ -95,16 +128,16 @@ class PruneRuntimeTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
             now_ts = time.time()
-            # Five runtimes inside the 12h window:
-            # - r0 (5h old, scored): should be evicted first under >70% pressure
+            # Six runtimes inside the 12h window, with disk usage below 70%:
+            # - r0 (5h old, scored): should be evicted first under pressure
             # - r1 (4h old, unscored active job): MUST stay protected
-            # - r2 (3h old, scored): should be evicted under >70% pressure
+            # - r2 (90m old, scored): should be evicted under pressure
             # - r3 (3h old, in-progress build): MUST stay protected
             # - r4 (1h old, newest warm) & r5 (0.5h old, newest warm): MUST stay protected (keep_newest=2)
             specs = [
                 ('0' * 40, 5 * 3600, True, False),
                 ('1' * 40, 4 * 3600, False, False),
-                ('2' * 40, 3 * 3600, True, False),
+                ('2' * 40, 90 * 60, True, False),
                 ('3' * 40, 3 * 3600, None, True),
                 ('4' * 40, 3600, True, False),
                 ('5' * 40, 1800, True, False),
@@ -124,7 +157,7 @@ class PruneRuntimeTests(unittest.TestCase):
                     if scored:
                         write_json(job / 'scored.json', {'job': job.name, 'finished_at': '2026-12-09T00:00:00Z'})
                         os.utime(job / 'scored.json', (now_ts - age, now_ts - age))
-            above_target = SimpleNamespace(f_blocks=100, f_bfree=20, f_bavail=20)
+            above_target = SimpleNamespace(f_blocks=100, f_bfree=31, f_bavail=31)
             with patch('mac_disk.os.statvfs', return_value=above_target):
                 self.assertTrue(linux_storage.sweep(bench))
             self.assertEqual(
