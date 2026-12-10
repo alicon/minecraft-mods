@@ -152,6 +152,27 @@ while time.monotonic() < deadline:
         self.assertEqual([call.kwargs.get('priority', False) for call in compare.call_args_list],
                          [True, True, False, False])
 
+    def test_scored_cohorts_resume_before_opening_comparisons_for_new_pins(self):
+        queue = self.home / 'releases'
+        stage = self.stage['id']
+        evidence = {'stages': [stage]}
+        for index, (revision, pairs) in enumerate([('earlier', 2), ('nearly-done', 7), ('live', 0)]):
+            candidate = {'id': revision, 'target': 'linux-java', 'status': 'live',
+                         'submitted_at': str(index), 'based_on': 'base', 'revision': revision}
+            release.save(queue / revision / 'release.json', candidate)
+            release.save(queue / revision / 'qualification.json', evidence)
+            if pairs:
+                check = java_autopilot.comparison_work(self.home, candidate, evidence)
+                release.save(check / 'summary.json', {stage: {'pairs': pairs, 'complete': False}})
+        release.save(queue / 'production-linux-java.json', {'revision': 'live'})
+
+        with patch.object(java_autopilot, 'compare', return_value={}) as compare:
+            java_autopilot.reconcile(self.home, 'compare')
+
+        self.assertEqual([call.args[2]['id'] for call in compare.call_args_list],
+                         ['nearly-done', 'earlier', 'live'])
+        self.assertEqual([call.kwargs['priority'] for call in compare.call_args_list], [False, False, True])
+
     def test_a_live_cutover_interrupts_backfill_after_its_current_pair(self):
         queue = self.home / 'releases'
         linux_pin = queue / 'production-linux-java.json'
