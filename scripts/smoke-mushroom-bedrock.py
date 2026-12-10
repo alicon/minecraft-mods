@@ -306,12 +306,12 @@ def main():
                 shutil.copyfile(EXPEDITION_IRON_PORTAL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_IRON_NETHER_CROSSING_PASS", timeout=120)
             if args.verify_expedition_trail:
-                shutil.copyfile(EXPEDITION_EASTBOUND_EDGE_SOURCE, probe)
-                exercise_world(server_dir, "MUSHROOM_EASTBOUND_WATER_EDGE_PASS")
                 shutil.copyfile(EXPEDITION_TRAIL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_PASS")
                 shutil.copyfile(EXPEDITION_SHOULDER_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_SHOULDER_PASS")
+                shutil.copyfile(EXPEDITION_EASTBOUND_EDGE_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_EASTBOUND_WATER_EDGE_PASS")
             if args.verify_expedition_dragon:
                 shutil.copyfile(EXPEDITION_DRAGON_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT", timeout=135)
