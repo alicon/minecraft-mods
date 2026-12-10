@@ -20,7 +20,7 @@ LANE = QA / 'noelle-lane'
 HERE = Path(__file__).resolve().parent
 SEGMENTS = ['S0-adopt', 'S1-stone', 'S6-end-entry']
 CHECK_S = 60
-CREATIVE_SHARE = 65
+CREATIVE_SHARE = 75
 # The ship loop promotes every merge, often minutes apart. Switching pins drains the lane, so stay on a pin at least
 # this long; otherwise the lane restarts before any trial finishes.
 MIN_PIN_S = 2 * 3600
