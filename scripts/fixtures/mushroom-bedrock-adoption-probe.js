@@ -60,10 +60,10 @@ async function orderSit(owner, pet, sit) {
   await waitFor(() => pet.getProperty(ORDERED_SIT) === sit, "The Yorkie should respond to his owner's sit or follow order", 40);
 }
 
-async function separatePets(dimension, lost, ordered, first, second) {
-  const from = { x: 91, y: 230, z: 1 };
-  const to = { x: 104, y: 235, z: 15 };
-  await world.tickingAreaManager.createTickingArea("mushroom_lost", { dimension, from, to });
+async function separatePets(dimension, lost, ordered, first, second, x = 91, area = "mushroom_lost") {
+  const from = { x, y: 230, z: 1 };
+  const to = { x: x + 13, y: 235, z: 15 };
+  await world.tickingAreaManager.createTickingArea(area, { dimension, from, to });
   dimension.fillBlocks(new BlockVolume(from, { ...to, y: from.y }), "minecraft:stone");
   // The bed platforms keep one-block landing space for wake-up recovery and
   // remove the wider floor used by the normal follow-owner teleport.
@@ -72,13 +72,14 @@ async function separatePets(dimension, lost, ordered, first, second) {
   }
   first.teleport({ x: 7.5, y: 231.65, z: 4.5 });
   second.teleport({ x: 7.5, y: 231.65, z: 10.5 });
-  lost.teleport({ x: 96.5, y: 231, z: 6.5 });
-  ordered.teleport({ x: 100.5, y: 231, z: 10.5 });
+  lost.teleport({ x: x + 5.5, y: 231, z: 6.5 });
+  ordered.teleport({ x: x + 9.5, y: 231, z: 10.5 });
   await system.waitTicks(10);
-  if (lost.location.x < 91 || ordered.location.x < 91 || lost.getProperty(ORDERED_SIT) !== false
+  if (lost.location.x < x || ordered.location.x < x || lost.getProperty(ORDERED_SIT) !== false
     || ordered.getProperty(ORDERED_SIT) !== true) {
     throw new Error("The pets did not stay at the distant platform with their original orders");
   }
+  return { dimension, from, to };
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -115,7 +116,26 @@ world.afterEvents.worldLoad.subscribe(async () => {
     console.warn("MUSHROOM_ADOPTION_RECOVERY");
     const previousId = lost.id;
     const seatedId = ordered.id;
-    lost.kill();
+    const far = await separatePets(dimension, lost, ordered, first, second, 1024, "mushroom_lost_far");
+    world.tickingAreaManager.removeTickingArea("mushroom_lost");
+    await system.waitTicks(45);
+    world.tickingAreaManager.removeTickingArea("mushroom_lost_far");
+    const original = () => world.getEntity(previousId);
+    const seated = () => world.getEntity(seatedId);
+    await waitFor(() => !original()?.isValid && !seated()?.isValid,
+      "The distant chunk should unload both original pets before sleep", 500);
+    console.warn("MUSHROOM_ADOPTION_ORIGINALS_UNLOADED");
+    world.setAbsoluteTime((world.getDay() + 1) * 24000 + 13500);
+    await sleepNight(first, firstBed, second, secondBed, () => !original()?.isValid);
+    await waitFor(() => original()?.isValid && original().location.x < 12 && petsOf(dimension, first).length === 1,
+      "The same following Yorkie should return from an unloaded chunk after sleep", 180);
+    await world.tickingAreaManager.createTickingArea("mushroom_lost_witness", far);
+    await waitFor(() => seated()?.isValid, "The original seated pet should still load in the distant chunk", 100);
+    if (seated().location.x < 1024 || !seated().getProperty(ORDERED_SIT) || petsOf(dimension, second).length !== 1) {
+      throw new Error("Unloaded recovery moved the seated pet or created a duplicate");
+    }
+    console.warn("MUSHROOM_ADOPTION_UNLOADED_RECOVERY");
+    original().kill();
     await waitFor(() => petsOf(dimension, first).length === 0, "The dead Yorkie must disappear before sleep", 100);
     world.setAbsoluteTime((world.getDay() + 1) * 24000 + 13500);
     await sleepNight(first, firstBed, second, secondBed);

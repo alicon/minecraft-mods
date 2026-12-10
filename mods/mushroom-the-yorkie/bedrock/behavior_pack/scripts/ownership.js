@@ -4,6 +4,7 @@ import { updateStayWalk } from "./stay-walk.js";
 import { WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const PET_ID = storage("owned_yorkie_id");
+const PET_CHUNK = storage("owned_yorkie_chunk");
 const DEAD_PREFIX = storage("dead_yorkie_");
 const OWNER_PREFIX = storage("owner_of_yorkie_");
 const LAST_CONTACT = storage("last_owner_contact");
@@ -26,6 +27,7 @@ const pending = new Map();
 const waking = new Set();
 const spawning = new Set();
 const spawnOwnerByPet = new Map();
+let nextRecallArea = 0;
 
 function loadedPetOf(owner) {
   for (const key of DIMENSIONS) {
@@ -52,6 +54,14 @@ export function recordedPetOf(owner) {
   return typeof id === "string" ? world.getEntity(id) : undefined;
 }
 
+function rememberPetChunk(owner, pet) {
+  const { x, z } = pet.location;
+  const chunk = `${pet.dimension.id}|${Math.floor(x / 16)}|${Math.floor(z / 16)}`;
+  if (owner.getDynamicProperty(PET_CHUNK) !== chunk) {
+    owner.setDynamicProperty(PET_CHUNK, chunk);
+  }
+}
+
 function rememberOwner(owner, pet) {
   const previous = owner.getDynamicProperty(PET_ID);
   if (typeof previous === "string" && world.getDynamicProperty(DEAD_PREFIX + previous) === true) {
@@ -60,6 +70,7 @@ function rememberOwner(owner, pet) {
   owner.setDynamicProperty(PET_ID, pet.id);
   world.setDynamicProperty(OWNER_PREFIX + pet.id, owner.id);
   owner.setDynamicProperty(LAST_CONTACT, world.getAbsoluteTime());
+  rememberPetChunk(owner, pet);
 }
 
 function landingNear(owner) {
@@ -77,27 +88,66 @@ function landingNear(owner) {
   return undefined;
 }
 
+function recoverAfterRest(owner, pet) {
+  if (!owner.isValid || owner.dimension.id !== "minecraft:overworld" || !pet?.isValid
+    || pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
+    || pet.getProperty(storage("ordered_sit")) || pet.getProperty(WALKING_AFTER_STAY)
+    || pet.getComponent("minecraft:leashable")?.isLeashed) return;
+
+  const spot = landingNear(owner);
+  if (spot && pet.tryTeleport(spot, { dimension: owner.dimension, checkForBlocks: true,
+    forceProvidedPositionOnDimensionChange: true })) {
+    pet.triggerEvent(storage("home_idle"));
+    rememberPetChunk(owner, pet);
+    owner.setDynamicProperty(LAST_CONTACT, world.getAbsoluteTime());
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.owner.recovered" });
+  }
+}
+
+async function recallUnloadedPet(owner, id) {
+  const chunk = owner.getDynamicProperty(PET_CHUNK);
+  if (typeof chunk !== "string") return;
+  const [dimensionId, chunkX, chunkZ] = chunk.split("|");
+  const name = DIMENSIONS.find(key => `minecraft:${key}` === dimensionId);
+  const x = Number(chunkX) * 16;
+  const z = Number(chunkZ) * 16;
+  if (!name || !Number.isSafeInteger(x) || !Number.isSafeInteger(z)) return;
+
+  // The dog can move into an adjacent chunk before an unload is observed.
+  const area = { dimension: world.getDimension(name),
+    from: { x: x - 16, y: 64, z: z - 16 }, to: { x: x + 31, y: 64, z: z + 31 } };
+  if (!world.tickingAreaManager.hasCapacity(area)) return;
+  const key = `mushroom_owner_recall_${nextRecallArea++}`;
+  await world.tickingAreaManager.createTickingArea(key, area);
+  try {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (!owner.isValid || owner.getDynamicProperty(PET_ID) !== id) return;
+      const pet = world.getEntity(id);
+      if (pet?.isValid) {
+        recoverAfterRest(owner, pet);
+        return;
+      }
+      await system.waitTicks(2);
+    }
+  } finally {
+    world.tickingAreaManager.removeTickingArea(key);
+  }
+}
+
 async function afterNightRest(owner) {
   const id = ownedPetId(owner);
-  const spot = landingNear(owner);
-  if (!spot) {
-    return;
-  }
   if (id) {
-    const pet = world.getEntity(id);
     const lastContact = owner.getDynamicProperty(LAST_CONTACT);
-    if (pet?.isValid && !pet.getProperty(storage("ordered_sit")) && !pet.getProperty(WALKING_AFTER_STAY)
-      && !pet.getComponent("minecraft:leashable")?.isLeashed && typeof lastContact === "number"
-      && world.getAbsoluteTime() - lastContact >= TICKS_PER_DAY
-      && pet.tryTeleport(spot, { dimension: owner.dimension, checkForBlocks: true })) {
-      pet.triggerEvent(storage("home_idle"));
-      owner.setDynamicProperty(LAST_CONTACT, world.getAbsoluteTime());
-      owner.onScreenDisplay.setActionBar({ translate: "mushroom.owner.recovered" });
+    if (typeof lastContact === "number" && world.getAbsoluteTime() - lastContact >= TICKS_PER_DAY) {
+      const pet = world.getEntity(id);
+      if (pet?.isValid) recoverAfterRest(owner, pet);
+      else await recallUnloadedPet(owner, id);
     }
     return;
   }
 
-  if (await spawnOwnedPet(owner, spot)) {
+  const spot = landingNear(owner);
+  if (spot && await spawnOwnedPet(owner, spot)) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.owner.woke" });
   }
 }
@@ -215,12 +265,15 @@ export function watchNightRest() {
       const petId = owner.getDynamicProperty(PET_ID);
       const pet = typeof petId === "string" ? world.getEntity(petId) : undefined;
       const last = owner.getDynamicProperty(LAST_CONTACT);
-      if (pet?.isValid && pet.dimension.id === owner.dimension.id) {
-        const distance = distanceSquared(pet.location, owner.location);
-        if ((typeof last !== "number" || now - last >= 100) && distance <= CONTACT_RADIUS_SQUARED) {
-          owner.setDynamicProperty(LAST_CONTACT, now);
+      if (pet?.isValid) {
+        rememberPetChunk(owner, pet);
+        if (pet.dimension.id === owner.dimension.id) {
+          const distance = distanceSquared(pet.location, owner.location);
+          if ((typeof last !== "number" || now - last >= 100) && distance <= CONTACT_RADIUS_SQUARED) {
+            owner.setDynamicProperty(LAST_CONTACT, now);
+          }
+          updateStayWalk(pet, owner, distance, checkStayWalk);
         }
-        updateStayWalk(pet, owner, distance, checkStayWalk);
       }
       if (owner.dimension.id !== "minecraft:overworld") {
         continue;
@@ -286,6 +339,7 @@ export function installOwnershipEvents() {
     const owner = world.getAllPlayers().find((player) => player.id === ownerId);
     if (owner?.getDynamicProperty(PET_ID) === pet.id) {
       owner.setDynamicProperty(PET_ID, undefined);
+      owner.setDynamicProperty(PET_CHUNK, undefined);
     } else if (!owner) {
       // The owner may be offline. A death record distinguishes a lost pet from an unloaded pet.
       world.setDynamicProperty(DEAD_PREFIX + pet.id, true);
