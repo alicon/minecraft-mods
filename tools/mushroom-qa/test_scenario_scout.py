@@ -21,7 +21,11 @@ class CreativeScenarioTests(unittest.TestCase):
             home = Path(directory)
             (home / 'meta-supervisor').mkdir()
             results = []
-            expected = mac_creative_cases()
+            cases = mac_creative_cases()
+            noelle = [case for case in cases if case.startswith('noelle-')]
+            # Noelle first: even cycles play a noelle-* case, odd cycles rotate the whole catalog.
+            pick = lambda cycle: noelle[cycle // 2 % len(noelle)] if cycle % 2 == 0 else cases[cycle // 2 % len(cases)]
+            expected = [pick(cycle) for cycle in range(2 * len(cases))]
             for cycle in range(len(expected)):
                 start = cycle * CREATIVE_CYCLE_SECONDS
                 selected = tick(home, start, creative_only=True)
@@ -33,7 +37,8 @@ class CreativeScenarioTests(unittest.TestCase):
             self.assertEqual({row['id'] for row in scenario_browser(home, {'cases': []})['proposals']},
                              {row['proposal'] for row in results})
             wrapped = tick(home, len(expected) * CREATIVE_CYCLE_SECONDS, creative_only=True)
-            self.assertEqual(wrapped['scenario'], expected[0])
+            self.assertEqual(wrapped['scenario'], pick(len(expected)))
+            self.assertTrue(set(cases) <= {row['scenario'] for row in results}, 'every case still gets a turn')
             research.assert_not_called()
 
     def test_paused_application_defers_creative_cycle(self):
@@ -50,7 +55,9 @@ class CreativeScenarioTests(unittest.TestCase):
             home = Path(directory)
             (home / 'meta-supervisor').mkdir()
             cases = mac_creative_cases()
-            hard_starts = [tick(home, cases.index(case) * CREATIVE_CYCLE_SECONDS, creative_only=True)
+            # Odd cycles rotate the full catalog, so pick the odd cycle that lands on each case.
+            odd = lambda index: 2 * index + 1
+            hard_starts = [tick(home, odd(cases.index(case)) * CREATIVE_CYCLE_SECONDS, creative_only=True)
                            for case in ('creative-desert-escape', 'creative-island-escape')]
             self.assertEqual({item['adapter'] for item in hard_starts}, {'java:resource-start'})
             self.assertEqual({item['variation'] for item in hard_starts}, {'desert', 'island'})
