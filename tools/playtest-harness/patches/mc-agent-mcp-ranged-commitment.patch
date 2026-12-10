@@ -44,7 +44,7 @@ index b690dba..a6e9f06 100644
 +			if (reactUnderPressure(mc, p, hostiles)) return;
 +			if (settings.autoDefend && allowed("attack_entity", ToolCategory.INTERACTION)) defend(mc, p, hostiles);
 @@ -231,0 +244 @@ public final class Reflexes {
-+			if (e instanceof RangedAttackMob) t.addProperty("lineOfSight", p.hasLineOfSight(e));
++			t.addProperty("lineOfSight", p.hasLineOfSight(e));
 @@ -406,8 +419,6 @@ public final class Reflexes {
 -	/**
 -	 * Archers out-range melee and win a standing fight; the vanilla answer is to close in.
