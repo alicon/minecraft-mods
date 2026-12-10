@@ -32,6 +32,7 @@ AT = re.compile(r'"at":\s*"([^"]+)"')
 IDLE_SECONDS = 20  # report long idle findings for triage
 IDLE_WORK_SECONDS = 4  # measure the threshold used by the live idle-work controller
 IDLE_RADIUS = 1.0  # blocks; hopping in place still counts as standing around
+CLOCK_WAITS = frozenset({'before-bed', 'daylight', 'shelter'})
 CYCLE_MAX_PERIOD = 6
 CYCLE_MIN_REPEATS = 3
 ARRIVAL_REPEATS = 3
@@ -42,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 3
+VERSION = 4
 
 
 def instant(value):
@@ -140,18 +141,41 @@ def productive_idle_action(row):
     return any(observed.get(key) is True for key in ('success', 'broken', 'placed', 'completed'))
 
 
+def advancing_clock_wait_rows(rows):
+    """Exempt the measured interval between two declarations of the same clock wait."""
+    waiting = set()
+    previous = None
+    for index, row in enumerate(rows):
+        if row['action'] != 'stationary_activity':
+            continue
+        activity, tick = row.get('activity'), row.get('gameTime')
+        if (not isinstance(activity, str) or activity not in CLOCK_WAITS
+                or type(tick) is not int or row.get('ok') is not True):
+            previous = None
+            continue
+        if previous:
+            last_index, last_activity, last_tick = previous
+            if (activity == last_activity and tick > last_tick
+                    and 0 <= row['t'] - rows[last_index]['t'] <= IDLE_SECONDS):
+                waiting.update(range(last_index, index + 1))
+        previous = index, activity, tick
+    return waiting
+
+
 def idle_stretches(rows, threshold=IDLE_SECONDS, productive=False):
     found = []
+    clock_waiting = advancing_clock_wait_rows(rows)
     anchor = None  # first row of the current stretch, with its position
     origin = None
     last = None
-    for row in rows:
+    for index, row in enumerate(rows):
         position = position_of(row)
         observation = observation_of(row)
         player = observation.get('player')
         actor = player if isinstance(player, dict) else observation
         sleeping = actor.get('sleeping') is True or actor.get('screen') == 'InBedChatScreen'
-        active = sleeping or (productive_idle_action(row) if productive else row['action'] in ACTIVE)
+        active = (sleeping or index in clock_waiting
+                  or (productive_idle_action(row) if productive else row['action'] in ACTIVE))
         moved = position is not None and origin is not None and math.dist(position, origin) > IDLE_RADIUS
         if active or moved:
             if anchor and last and last['t'] - anchor['t'] >= threshold:
