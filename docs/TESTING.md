@@ -1746,7 +1746,16 @@ If Modrinth was not already running, the launcher re-opens the deep link after a
 Set `PLAYTEST_SCREENSHOT_DELAY_SECONDS=0` to skip the default post-smoke screenshot delay.
 Set `BRIDGE_REPORT_FILE=build/playtest-reports/<name>.json` to save the full bridge scenario result for later debugging instead of relying only on terminal output.
 
-For repeated Mac runs in a disposable Modrinth instance, set its **Launch hooks → Wrapper** to the quoted absolute path of `scripts/modrinth-test-console.sh`. Modrinth passes the Java executable and launch arguments to the wrapper. The game writes stdout and stderr to a private, unique file under the instance's `logs/qa-console/` directory, so startup can continue if the launcher stops reading its live console. Use this hook on a test instance that already supports custom wrappers.
+For repeated Mac runs in a disposable Modrinth instance, install the console wrapper from the repository root:
+
+```sh
+console_dir="$HOME/Library/Application Support/MushroomQA/modrinth"
+mkdir -p "$console_dir"
+install -m 700 scripts/modrinth-test-console.sh "$console_dir/launcher-console.sh"
+printf '"%s/launcher-console.sh"\n' "$console_dir"
+```
+
+Paste the printed, quoted path into the instance's **Launch hooks → Wrapper** field. Keeping the wrapper under Application Support lets the launcher read it when macOS blocks access to a repository under Documents. Modrinth passes the Java executable and launch arguments to the wrapper. After launch, check for a new private output file under the instance's `logs/qa-console/` directory.
 
 ## State-combination testing
 
