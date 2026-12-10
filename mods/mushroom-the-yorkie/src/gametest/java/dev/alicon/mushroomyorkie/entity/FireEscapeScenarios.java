@@ -1,0 +1,124 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+final class FireEscapeScenarios {
+	private FireEscapeScenarios() {
+	}
+
+	static void escapesFireFrontAndRegroups(GameTestHelper helper) {
+		buildClearing(helper);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		BlockPos center = new BlockPos(10, 1, 10);
+		BlockPos lookout = center.north(2);
+		BlockPos assembly = center.offset(-6, 0, -2);
+		BlockPos firePos = center.west(2);
+		helper.setBlock(firePos.below(), Blocks.NETHERRACK);
+		helper.setBlock(firePos, Blocks.FIRE);
+		owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(lookout)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, center.getX(), center.getY(), center.getZ());
+		dog.claimFor(owner);
+		float startHealth = dog.getHealth();
+		BlockPos absFire = helper.absolutePos(firePos);
+
+		helper.startSequence()
+				.thenWaitUntil(() -> {
+					helper.assertTrue(dog.isAlive() && !dog.isOnFire() && dog.getHealth() == startHealth,
+							"Mushroom was harmed by the fire front: health=" + dog.getHealth());
+					helper.assertTrue(horizontalDistance(dog.position(), absFire) >= 4.3D,
+							"Mushroom stayed too close to the fire front: pos=" + dog.position() + ", fire=" + absFire);
+				})
+				.thenExecuteAfter(15, () -> {
+					helper.assertTrue(horizontalDistance(dog.position(), absFire) >= 4.3D && !dog.isOnFire(),
+							"Mushroom walked back into the fire while owner stayed at lookout");
+					owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(assembly)));
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) <= 3.5D && !dog.isOnFire(),
+						"Mushroom did not resume following after fire danger passed: dog=" + dog.position()
+								+ ", owner=" + owner.position()))
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void escapesFireRingWithoutContact(GameTestHelper helper) {
+		buildClearing(helper);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		BlockPos center = new BlockPos(10, 1, 10);
+		BlockPos lookout = center.north(2);
+		List<BlockPos> fires = List.of(center.offset(1, 0, -2), center.east(2), center.offset(-1, 0, 1));
+		for (BlockPos fire : fires) {
+			helper.setBlock(fire.below(), Blocks.NETHERRACK);
+			helper.setBlock(fire, Blocks.FIRE);
+		}
+		owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(lookout)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, center.getX(), center.getY(), center.getZ());
+		dog.claimFor(owner);
+		float startHealth = dog.getHealth();
+		List<BlockPos> absFires = fires.stream().map(helper::absolutePos).toList();
+
+		helper.startSequence()
+				.thenWaitUntil(() -> {
+					helper.assertTrue(dog.isAlive() && !dog.isOnFire() && dog.getHealth() == startHealth,
+							"Mushroom took fire contact in the fire ring: health=" + dog.getHealth());
+					double nearest = absFires.stream()
+							.mapToDouble(fire -> horizontalDistance(dog.position(), fire)).min().orElse(0.0D);
+					helper.assertTrue(nearest >= 4.3D,
+							"Mushroom stayed inside the fire ring: pos=" + dog.position() + ", nearest=" + nearest);
+				})
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void extinguishesInNearbyWaterWhenBurning(GameTestHelper helper) {
+		buildClearing(helper);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		BlockPos center = new BlockPos(10, 1, 10);
+		for (int x = 5; x <= 7; x++) {
+			for (int z = 9; z <= 11; z++) {
+				helper.setBlock(x, 0, z, Blocks.WATER);
+			}
+		}
+		owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(center.east(3))));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, center.getX(), center.getY(), center.getZ());
+		dog.claimFor(owner);
+		dog.igniteForSeconds(8.0F);
+
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && !dog.isOnFire() && dog.isInWater(),
+						"Burning Mushroom did not enter nearby water to extinguish: pos=" + dog.position()
+								+ ", burning=" + dog.isOnFire() + ", inWater=" + dog.isInWater()))
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	private static void buildClearing(GameTestHelper helper) {
+		for (int x = 1; x <= 19; x++) {
+			for (int z = 1; z <= 19; z++) {
+				helper.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+				for (int y = 1; y <= 4; y++) {
+					helper.setBlock(x, y, z, Blocks.AIR);
+				}
+			}
+		}
+	}
+
+	private static double horizontalDistance(Vec3 pos, BlockPos block) {
+		return Math.hypot(block.getX() + 0.5D - pos.x, block.getZ() + 0.5D - pos.z);
+	}
+}

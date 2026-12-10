@@ -377,6 +377,24 @@ public final class FetchPersistenceGameTests {
 		ChaseReturnGroundScenarios.returnsGraduallyWithoutJump(helper, false);
 	}
 
+	/** Mushroom escapes an advancing fire front without contact and regroups when the owner moves clear. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
+	public void escapesFireFrontAndRegroups(GameTestHelper helper) {
+		FireEscapeScenarios.escapesFireFrontAndRegroups(helper);
+	}
+
+	/** Mushroom finds the open exit out of a three-sided fire ring without fire contact. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
+	public void escapesFireRingWithoutContact(GameTestHelper helper) {
+		FireEscapeScenarios.escapesFireRingWithoutContact(helper);
+	}
+
+	/** A burning Mushroom seeks nearby water to extinguish himself. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 200)
+	public void extinguishesInNearbyWaterWhenBurning(GameTestHelper helper) {
+		FireEscapeScenarios.extinguishesInNearbyWaterWhenBurning(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);
