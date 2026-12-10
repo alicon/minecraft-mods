@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import gameplay
 from install import REPO, stage_gameplay_tools
@@ -153,26 +153,41 @@ class BackgroundBedrockTest(unittest.TestCase):
             headless.assert_not_called()
             self.assertEqual(read_json(home / "status.json")["status"], "paused")
 
-    def test_due_rejoin_runs_under_steward_hold_and_keeps_its_cadence(self):
-        for passed, interval in ((True, rejoin.CADENCE), (False, rejoin.RETRY)):
-            with self.subTest(passed=passed), TemporaryDirectory() as folder:
+    def test_due_rejoin_and_avatar_walk_share_the_existing_cadence(self):
+        for joined, walked in ((True, True), (True, False), (False, False)):
+            with self.subTest(joined=joined, walked=walked), TemporaryDirectory() as folder:
                 home = Path(folder)
                 revision = "a" * 40
                 write_json(home / "config.json", {"rejoin_revision": revision})
                 write_json(home / "rotation.json", {"next": 99, "retry_at": 200, "reason": "old cooldown"})
                 (home / "paused").write_text("mushroom-qa-steward\npaused")
-                with patch("runner.time.time", return_value=100), patch("rejoin.run", return_value=passed) as worker:
+                with patch("runner.time.time", return_value=100), patch("rejoin.run", side_effect=[joined, walked]) as worker:
                     tick(home)
                     report = read_json(home / "status.json")
                     directory = home / "evidence" / report["run"]
-                    worker.assert_called_once_with(home, revision, directory)
+                    expected_calls = [call(home, revision, directory)]
+                    if joined:
+                        expected_calls.append(call(home, revision, directory, avatar_walk=True))
+                    self.assertEqual(worker.call_args_list, expected_calls)
+                    self.assertEqual((report["rejoin_passed"], report["avatar_walk_passed"]), (joined, walked))
+                    passed = joined and walked
                     self.assertEqual((report["status"], report["case"], report["trigger"]),
                                      ("passed" if passed else "blocked", rejoin.CASE, "rotation"))
                     self.assertEqual(read_json(directory / "result.json"), report)
                     rotation = read_json(home / "rotation.json")
+                    interval = rejoin.CADENCE if passed else rejoin.RETRY
                     self.assertEqual((rotation["next"], rotation["rejoin_next_at"]), (99, 100 + interval))
                     tick(home)
-                    worker.assert_called_once()
+                    self.assertEqual(worker.call_args_list, expected_calls)
+
+    def test_avatar_walk_requires_server_movement_on_a_disposable_target(self):
+        start = dict(x=.5, y=-60, z=.5)
+        server = dict(player="PicklesBot", start=start, end=dict(start, z=2.7))
+        report = dict(client={"route": "loopback NetherNet"}, server=server)
+        self.assertTrue(rejoin.verified_avatar_walk(report))
+        self.assertFalse(rejoin.verified_avatar_walk(dict(report, server=dict(server, end=start))))
+        self.assertFalse(rejoin.verified_avatar_walk(dict(report, server=dict(server, end=dict(start, z=float("nan"))))))
+        self.assertFalse(rejoin.verified_avatar_walk(dict(report, client={"route": "test Realm"})))
 
     def test_server_preflight_preserves_the_failing_assertion(self):
         with TemporaryDirectory() as folder:

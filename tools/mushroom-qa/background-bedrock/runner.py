@@ -249,20 +249,25 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish):
     # Claim the slot before contacting the worker. A crash leaves a bounded retry.
     rotation["rejoin_next_at"] = now + rejoin.RETRY
     write_json(rotation_path, rotation)
-    publish("running", "Checking two visits to a fresh disposable Bedrock server.", **details)
+    publish("running", "Checking two visits and a separate avatar walk on disposable Bedrock servers.", **details)
+    joined = walked = False
     try:
-        passed = rejoin.run(home, revision, directory)
-        reason = ("Both visits loaded terrain and the server confirmed both spawns and disconnects."
-                  if passed else "The rejoin smoke lacked complete client and server evidence.")
+        joined = rejoin.run(home, revision, directory)
+        if joined:
+            walked = rejoin.run(home, revision, directory, avatar_walk=True)
+            reason = ("Both visits loaded terrain and the server recorded PicklesBot walking."
+                      if walked else "Both visits passed. The avatar walk lacked server movement evidence.")
+        else:
+            reason = "The rejoin smoke lacked complete client and server evidence."
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        passed = False
-        reason = f"The rejoin worker could not finish ({type(error).__name__})."
+        reason = f"The headless Bedrock worker could not finish ({type(error).__name__})."
+    passed = joined and walked
     if passed:
         rotation["rejoin_next_at"] = now + rejoin.CADENCE
         write_json(rotation_path, rotation)
     result = publish("passed" if passed else "blocked", reason,
                      next_at=datetime.fromtimestamp(rotation["rejoin_next_at"], timezone.utc).isoformat(),
-                     **details)
+                     rejoin_passed=joined, avatar_walk_passed=walked, **details)
     write_json(directory / "result.json", result)
 
 
