@@ -23,6 +23,7 @@ import tempfile
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -38,9 +39,12 @@ def root_of(trial):
 STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
 # launchd runs Python in isolated mode. Use the installed sibling or its source location.
-sys.path.insert(0, str(HERE if (HERE / 'visual_review.py').is_file() else HERE.parent / 'mushroom-qa'))
+sys.path.insert(0, str(HERE))
+if not (HERE / 'visual_review.py').is_file():
+    sys.path.insert(0, str(HERE.parent / 'mushroom-qa'))
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
+from replay_receipts import completed_time, discover_replays
 
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
 WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
@@ -142,11 +146,28 @@ def read_strategy(path=STRATEGY_FILE):
 def plateaus(rows, run=PLATEAU_RUN):
     """{rung: [last `run` failed trial paths]} for every rung whose last `run` reviewed trials all failed."""
     history = {}
+    replays = {}
     for row in rows:
-        if row.get('event') == 'trial' and row.get('rung'):
+        if not row.get('rung'):
+            continue
+        if row.get('event') == 'trial':
             history.setdefault(row['rung'], []).append(row)
-    return {rung: [row['trial'] for row in trials[-run:]] for rung, trials in history.items()
-            if len(trials) >= run and all(row.get('status') in FAILED for row in trials[-run:])}
+        elif row.get('event') == 'native-replay-pass':
+            replays.setdefault(row['rung'], []).append(row)
+    current = {}
+    for rung, trials in history.items():
+        if all(completed_time(row) for row in trials):
+            trials = sorted(trials, key=completed_time)
+        tail = trials[-run:]
+        if len(tail) < run or any(row.get('status') not in FAILED for row in tail):
+            continue
+        failures = {row['trial']: completed_time(row) for row in tail}
+        cutoff = min(failures.values())
+        if any(0 < failures.get(row.get('original_trial'), 0) < completed_time(row)
+               and cutoff < completed_time(row) for row in replays.get(rung, ())):
+            continue
+        current[rung] = [row['trial'] for row in tail]
+    return current
 
 
 DEEP = """
@@ -323,7 +344,9 @@ class Loop:
                 self.mark(trial)
                 continue
             try:
-                status = (trial / 'status').read_text().strip()
+                status_file = trial / 'status'
+                status = status_file.read_text().strip()
+                completed_at = datetime.fromtimestamp(status_file.stat().st_mtime, timezone.utc).isoformat()
                 age = now - trial.stat().st_mtime
             except OSError:
                 continue
@@ -343,7 +366,7 @@ class Loop:
                     self.put(dict(claim=claim_id(key), state='pending', trial=key, id=ident, rung=rung,
                                   revision=revision, why=why, review_line=line, sheet=review['sheet'], queued=now))
                 self.log(event='trial', trial=key, id=ident, rung=rung, revision=revision, status=status,
-                         why=why, reason=why or 'quick pass', review=line)
+                         why=why, reason=why or 'quick pass', review=line, completed_at=completed_at)
             self.mark(trial)
 
     def scan_measurements(self, now):
@@ -424,11 +447,17 @@ class Loop:
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+        for replay in discover_replays(QA, RUNS, rows, FAILED):
+            self.log(**replay)
+            rows.append(replay)
         current = plateaus(rows)
         path = STATE / 'plateaus.json'
         known = json.loads(path.read_text()) if path.exists() else {}
         for rung in set(known) - set(current):
             self.log(event='plateau-lifted', rung=rung)
+        for job in self.queue:
+            if job.get('plateau') and job['rung'] not in current:
+                self.put(job, state='superseded', reason='The failure streak ended before dispatch')
         for rung, trials in current.items():
             if rung in known:
                 continue
