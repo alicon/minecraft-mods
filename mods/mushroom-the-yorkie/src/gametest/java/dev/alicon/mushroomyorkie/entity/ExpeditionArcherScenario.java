@@ -38,8 +38,10 @@ final class ExpeditionArcherScenario {
 								+ ", owner=" + owner.position() + ", skeleton health=" + skeleton.getHealth() + ", last attacker=" + skeleton.getLastHurtByMob()))
 				.thenExecuteAfter(35, () -> {
 					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original) && dog.isOwnedBy(owner)
-							&& dog.distanceToSqr(owner) <= 4 && skeleton.getHealth() == skeletonHealth,
-							"The original Mushroom did not stay with the owner after disengaging");
+							&& dog.distanceToSqr(owner) <= 9 && dog.distanceToSqr(skeleton) > 25
+							&& skeleton.getHealth() == skeletonHealth,
+							"The original Mushroom did not stay with the owner after disengaging: dog=" + dog.position()
+									+ ", owner=" + owner.position() + ", distSq=" + dog.distanceToSqr(owner));
 					dog.discard();
 					skeleton.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);

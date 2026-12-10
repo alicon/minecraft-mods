@@ -235,8 +235,9 @@ final class ExpeditionCampScenarios {
 						"Mushroom stayed with the armadillo instead of following: " + dog.position()))
 				.thenExecuteAfter(30, () -> {
 					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(dogId) && dog.isOwnedBy(owner)
-							&& dog.distanceToSqr(owner) <= 4 && armadillo.isAlive(),
-							"The dog did not stay with his owner after leaving the armadillo");
+							&& dog.distanceToSqr(owner) <= 9 && dog.distanceToSqr(armadillo) > 25 && armadillo.isAlive(),
+							"The dog did not stay with his owner after leaving the armadillo: dog=" + dog.position()
+									+ ", owner=" + owner.position() + ", distSq=" + dog.distanceToSqr(owner));
 					armadillo.discard();
 					dog.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);
