@@ -47,6 +47,7 @@ WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.
 SQUIRREL_CLIENT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-squirrel.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
 BOAT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-boat-probe.js")
+MINECART_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-minecart-probe.js")
 AUTOPLAY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-autoplay.js")
 DAYCARE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-daycare.js")
 PARITY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-parity.js")
@@ -329,6 +330,9 @@ def main():
             if args.verify_boat or args.verify_expedition_travel:
                 shutil.copyfile(BOAT_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_BOAT_PASS")
+            if args.verify_expedition_travel:
+                shutil.copyfile(MINECART_PROBE_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_MINECART_PASS")
             if args.play_seconds:
                 shutil.copyfile(AUTOPLAY_SOURCE, probe.with_name(AUTOPLAY_SOURCE.name))
                 if args.play_case == "daycare":

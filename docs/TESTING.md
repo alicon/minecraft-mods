@@ -119,6 +119,11 @@ his owner gives a normal sit order. It checks that he drops the sit order in
 water, ejects him into the pool using the engine's rider API, and waits for
 the same dog to reach his owner on the dry bank at full health.
 
+The travel suite also checks the owner’s empty-hand minecart exit for a
+sitting and a following dog. A guest’s interaction preserves the ride,
+feeding consumes one treat, and the owner’s command gets the same dog out
+with his original sit or follow order.
+
 The Dragon fixture watches for a native fireball and its breath cloud, then
 tests the original dog walking out on prepared footing. A separate fresh world
 stages the final hit by reducing the Dragon's health and clearing its crystals.

@@ -35,6 +35,8 @@ In Creative, take off while Mushroom is following and nearby. He trails behind y
 
 When Mushroom is following beside you at a clear dock, he can join you in the free seat of a vanilla boat. Step onto a nearby dry bank and he can follow you out. If you told him to sit, give him the follow cue before leaving him behind.
 
+If Mushroom is riding in a minecart, interact with him empty-handed to help him out. He keeps his sit or follow order.
+
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
 ## The Field Guide and squirrels
@@ -78,7 +80,7 @@ Players can also adopt Mushroom by sleeping through a full night in an Overworld
 
 ## Edition differences
 
-Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, minecart and wet dismount behavior, portal recovery, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
+Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, minecart boarding, portal recovery, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
 
 ## Preview the model on the Mac
 
