@@ -299,6 +299,56 @@ class WheelTests(unittest.TestCase):
                           if item.args[1].get('name') in ('go_to', 'batch')]
             self.assertEqual(dispatched, [{'name': 'go_to', 'arguments': near}])
 
+    def test_avatar_hands_back_after_repeated_blocked_quarry_nudges(self):
+        # OyhlaV: turns and sideways steps left the player against the same quarry wall.
+        origin = [-357.30, 63.0, 145.70]
+        bumped = [-357.56, 63.0, 145.70]
+        directions = ['back', 'right', 'back', 'right', 'back']
+        for progress in (False, True):
+            with self.subTest(progress=progress), TemporaryDirectory() as folder, \
+                    patch('wheel.Bridge') as connection, patch('wheel.ask_for_wheel') as ask, \
+                    patch('wheel.brainstem'), patch('wheel.chat') as chat:
+                report = Path(folder)
+                for name in (wheel.BRIDGE, wheel.REQUEST, wheel.GRANT):
+                    (report / name).touch()
+                ask.return_value = lambda: None
+                position = origin
+                landed = [-357.30, 64.0, 145.70]
+                nudges = iter([bumped, origin, landed, [-357.56, 64.0, 145.70], landed] if progress
+                              else [bumped, origin, bumped, origin, bumped])
+
+                def call(method, params, **kwargs):
+                    nonlocal position
+                    if method == 'tools/list':
+                        return {'tools': []}
+                    if params['name'] == 'observe':
+                        return {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld',
+                                                       'position': position, 'yaw': -146.31}}
+                    if params['name'] == 'move':
+                        position = next(nudges)
+                        return {'structuredContent': {'player': {'position': position}}}
+                    cells = [{'x': x, 'y': int(position[1]) - 1, 'z': z, 'b': 'minecraft:stone'}
+                             for x in range(-360, -353) for z in range(142, 149)]
+                    return {'structuredContent': {'cells': cells}}
+
+                connection.return_value.call.side_effect = call
+                moves = [('move', {direction: True, 'ticks': 6}) for direction in directions]
+                moves.insert(1, ('look', {'pitch': -30}))
+                chat.side_effect = [
+                    {'role': 'assistant', 'tool_calls': [
+                        {'id': str(i), 'function': {'name': name, 'arguments': json.dumps(args)}}
+                        for i, (name, args) in enumerate(moves)
+                    ]},
+                    {'role': 'assistant', 'tool_calls': []},
+                ]
+                result = wheel.drive(report, 'key', 'm', 'reach the birch log', lambda: None, print)
+                expected = 'nothing more to do' if progress else 'repeated nudges hit terrain'
+                self.assertEqual(expected, result)
+                actions = wheel.tail(report / 'actions.jsonl', 20)
+                self.assertEqual(sum(row['action'] == 'move' for row in actions), 5 if progress else 3)
+                self.assertEqual(actions[-1]['action'], 'watcher_hand_back')
+                self.assertFalse((report / wheel.REQUEST).exists())
+
     def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
         healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
         cases = (

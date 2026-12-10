@@ -652,7 +652,8 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     reason = 'stopped'
     try:
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
-        last_seen = where(player)
+        blocked_nudges = 0
+        blocked_origin = None
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent, walk_blocks=LOCAL_WALK_BLOCKS)
         if plan:
@@ -708,6 +709,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     steps = args.get('steps') if name == 'batch' and isinstance(args.get('steps'), list) else None
                     throws = [name] if steps is None else [step.get('tool') for step in steps]
                     refusal = None
+                    here = None
                     if name == 'move':
                         args.setdefault('ticks', NUDGE_TICKS)
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
@@ -762,11 +764,20 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                                 done, reason = True, boundary
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
-                    felt = efference(args, last_seen, where(result)) if name == 'move' else None
+                    landing = where(result) if name == 'move' and ok else None
+                    felt = efference(args, here, landing)
+                    if landing and here:
+                        if (math.dist(here, landing) >= 0.3
+                                or blocked_origin and math.dist(blocked_origin, landing) >= 0.6):
+                            blocked_nudges, blocked_origin = 0, None
+                        elif felt:
+                            blocked_origin = blocked_origin or here
+                            blocked_nudges += 1
+                            if blocked_nudges >= 3:
+                                done, reason = True, 'repeated nudges hit terrain'
                     if isinstance(result, dict) and result.get('status') == 'blocked' and result.get('blockedAt'):
                         blocker = ','.join(map(str, result['blockedAt']))
                         felt = f'target line hit terrain at {blocker}'
-                    last_seen = where(result) or last_seen
                     if felt and isinstance(result, dict):
                         result = {**result, 'felt': felt}
                     append(actions, {'at': now(), 'action': name, 'args': args, 'observation': result, 'ok': ok,
