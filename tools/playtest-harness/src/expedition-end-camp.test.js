@@ -57,7 +57,17 @@ test('an End camp on the landing terrace keeps ground-level runoff outside the d
   }), 'Mushroom can step over a low lip when recalled');
 });
 
-async function buildCamp(startsSeated, hasRoof = true) {
+test('the End camp leaves its closest threshold open until the far side is built', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = Array.from({ length: 49 }, (_, i) =>
+    ({ x: 56 + i % 7, y: 60, z: 3 + Math.floor(i / 7), b: 'minecraft:end_stone' }));
+  const plan = planEndCamp(cells, [59.45, 61, 6.44], [58, 61, 6]);
+  const distances = plan.threshold.map(pos => Math.hypot(...pos.map((axis, i) => axis - plan.entrance[i])));
+  assert.ok(distances.length > 1);
+  assert.deepEqual(distances, [...distances].sort((a, b) => b - a));
+});
+
+async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
   const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
@@ -74,6 +84,8 @@ async function buildCamp(startsSeated, hasRoof = true) {
   const placements = [];
   let scaffold;
   let removedScaffold = false;
+  let firstHighBlock = false;
+  let lowerAngleNeeded = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, position,
@@ -98,7 +110,14 @@ async function buildCamp(startsSeated, hasRoof = true) {
         return { mainHand: selected };
       case 'get_inventory': return { slots, mainHand: selected };
       case 'place_block':
-        if (!hasRoof && args.pos[1] === 51 && position.y === 49) return { status: 'blocked' };
+        if (!hasRoof && args.pos[1] === 51) {
+          if (!firstHighBlock && position.y === 49) return { status: 'blocked' };
+          if (returnToGround && firstHighBlock && position.y === 50) {
+            lowerAngleNeeded = true;
+            return { status: 'blocked' };
+          }
+          firstHighBlock = true;
+        }
         if (String(args.pos) === String([position.x, position.y, position.z].map(Math.floor))) {
           const [x, y, z] = args.pos;
           scaffold = { x, y, z, b: selected.id };
@@ -128,11 +147,13 @@ async function buildCamp(startsSeated, hasRoof = true) {
   assert.ok(placements.some(({ pos, block }) => String(pos) === String(result.mat)
     && block === 'mushroom_yorkie:camp_mat'));
   assert.equal(removedScaffold, !hasRoof);
+  assert.equal(lowerAngleNeeded, returnToGround);
 }
 
 test('a prepared camp adds side cover without releasing the original seated dog', () => buildCamp(true));
 test('End camp waits for a delayed sit and builds around the new footing', () => buildCamp(false));
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
+test('End camp returns to the ground when a finished roof block hides the next face', () => buildCamp(true, false, true));
 
 test('the generated dragon arena puts the mat beside Mushroom under the existing roof', async () => {
   const { planEndCamp } = await import('./expedition-end-camp.mjs');
