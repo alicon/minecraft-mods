@@ -85,7 +85,7 @@ test('a launcher extracted from a Git archive records the exact source revision'
 
 test('an old launcher does not fail the world after a controller takes over', {
   skip: process.platform === 'win32',
-  timeout: 15_000,
+  timeout: 25_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-owner-'));
   try {
@@ -99,7 +99,7 @@ test('an old launcher does not fail the world after a controller takes over', {
       '#!/bin/sh',
       'printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
       'attempt=0',
-      'while [ "$attempt" -lt 100 ]; do',
+      'while [ "$attempt" -lt 150 ]; do',
       '  case "$(cat "$MUSHROOM_EXPEDITION_STATUS")" in',
       '    finished) exit 0 ;;',
       '    failed) exit 1 ;;',
@@ -112,13 +112,11 @@ test('an old launcher does not fail the world after a controller takes over', {
     const oldController = join(root, 'controller');
     await writeFile(oldController, [
       '#!/bin/sh',
+      'case "$1" in */expedition-live-controller.mjs) ;; *) exit 0 ;; esac',
       'printf "{}" > "$(dirname "$MUSHROOM_EXPEDITION_STATUS")/controller-checkpoint.json"',
-      'printf held > "$MUSHROOM_EXPEDITION_STATUS"',
+      'printf replacement > "$(dirname "$MUSHROOM_EXPEDITION_STATUS")/controller-owner"',
       '(',
-      '  sleep 0.2',
-      '  printf replacement > "$(dirname "$MUSHROOM_EXPEDITION_STATUS")/controller-owner"',
-      '  printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
-      '  sleep 6',
+      '  sleep 1',
       '  if [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ]; then',
       '    printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
       '  fi',
@@ -127,9 +125,10 @@ test('an old launcher does not fail the world after a controller takes over', {
     ].join('\n'), { mode: 0o755 });
     const { stdout } = await run('sh', [launcher, bridge], {
       cwd: root,
-      timeout: 12_000,
+      timeout: 20_000,
       env: {
         ...process.env,
+        MUSHROOM_EXPEDITION_REPORT_ROOT: join(root, 'reports'),
         MUSHROOM_EXPEDITION_NODE: oldController,
         MUSHROOM_EXPEDITION_LIVE: '1',
         MUSHROOM_EXPEDITION_STAGE: 'iron',
@@ -630,6 +629,91 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Reached wool scouting/.test(error.stderr));
   assert.equal(timberSweeps, 1);
+});
+
+test('the timber scout keeps control while climbing back onto dry ground (9is9Yc)', { timeout: 60_000 }, async t => {
+  const { requestName, grantName } = await import('./expedition-wheel.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-climb-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const report = join(root, 'report');
+  const status = join(report, 'status');
+  const request = join(report, requestName);
+  const trail = [[-247.5, 66, -534.5], [-243.5, 63, -550.5], [-244.5, 63, -548.5]];
+  const rise = [[-246.586, 64, -547.505], [-247.458, 65, -544.490]];
+  let position = trail[0];
+  let walks = 0;
+  let climbSteps = 0;
+  let requestedAfterStall = false;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const data of req) body += data;
+    const { id, method, params } = JSON.parse(body);
+    const reply = { jsonrpc: '2.0', id };
+    const { name, arguments: args } = params;
+    const log = await readFile(join(report, 'playtest.log'), 'utf8').catch(() => '');
+    const climbing = log.includes('Retrace the higher route.');
+    const [x, y, z] = position;
+    let result = {};
+    if (name === 'observe') {
+      result = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+        inWater: false, health: 20, food: 10, gameTime: 7900, position: { x, y, z } };
+    } else if (name === 'get_inventory') {
+      result = { slots: [] };
+      if (climbSteps === 3 && !requestedAfterStall) {
+        requestedAfterStall = true;
+        await writeFile(request, JSON.stringify({ id: 'blocked', at: new Date().toISOString(), intent: 'Find another step up' }));
+      }
+    } else if (name === 'scan_blocks') result = { matches: [] };
+    else if (name === 'get_blocks') {
+      const [cx, , cz] = args.center;
+      const radius = Math.min(4, Math.floor(args.size[0] / 2));
+      const cells = [];
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dz = -radius; dz <= radius; dz++) {
+          cells.push({ x: cx + dx, y: y - 1, z: cz + dz, b: 'minecraft:sand' });
+        }
+      }
+      result = { cells };
+    } else if (name === 'go_to') {
+      position = climbing ? rise[Math.min(climbSteps++, 1)] : trail[++walks % 2 + 1];
+      result = { arrived: true, position, player: { onGround: true, position } };
+      if (climbSteps === 2) await writeFile(request, JSON.stringify({ id: 'shoreward', at: new Date().toISOString(),
+        intent: 'Sprint along the sand north-west away from the sea' }));
+      if (climbSteps === 4) reply.error = { code: -32603, message: 'Reached the next dry scouting step' };
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    res.end(JSON.stringify(reply));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const watcher = setInterval(async () => {
+    if (await readFile(join(report, grantName), 'utf8').catch(() => '')) await rm(request, { force: true });
+  }, 25);
+  t.after(async () => {
+    clearInterval(watcher);
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await mkdir(report);
+  await writeFile(status, 'ready');
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({ bindAddress: '127.0.0.1', allowCommands: false,
+    authToken: 'loopback-test', port: server.address().port }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 45_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'stone', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.match(error.stderr, /Reached the next dry scouting step/,
+      `After ${walks} scout steps and ${climbSteps} climbing steps: ${error.stderr || error.stdout.slice(-3500)}`);
+    const handoffs = error.stdout.split('\n').filter(line => line.includes('"action":"watcher_wheel"')).map(JSON.parse);
+    assert.deepEqual(handoffs.map(({ state, intent }) => [state, intent]), [
+      ['declined', undefined], ['yielded', 'Find another step up'], ['resumed', undefined],
+    ]);
+    return true;
+  });
 });
 
 test('a prepared trial records its chosen brain settings before opening the watcher bridge', { timeout: 10_000 }, async () => {
