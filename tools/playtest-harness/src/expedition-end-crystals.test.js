@@ -717,14 +717,24 @@ test('a close swooping dragon triggers retreat during crystal work even at full 
   );
 });
 
-test('an attacking Enderman triggers sword defense during crystal work when water refuge fails (#266)', async () => {
+test('an attacking Enderman triggers sword defense when water refuge fails',
+  () => checkEndermanDefense('minecraft:iron_sword'));
+
+test('an attacking Enderman triggers pickaxe defense when water refuge fails',
+  () => checkEndermanDefense('minecraft:diamond_pickaxe'));
+
+async function checkEndermanDefense(weaponId) {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const struck = new Error('Defended against pursuing Enderman');
   const dog = { uuid: 'original', health: 12, pos: [0, 60, 20] };
   const crystal = { uuid: 'c1', pos: [24, 80, 0] };
   const enderman = { id: 77, type: 'minecraft:enderman', distance: 2.4, pos: [2.4, 60, 0.5] };
-  const sword = { slot: 0, id: 'minecraft:iron_sword', count: 1 };
-  const bow = { slot: 1, id: 'minecraft:bow', count: 1 };
+  const weapon = { slot: 0, id: weaponId, count: 1 };
+  const food = { slot: 1, id: 'minecraft:cooked_beef', count: 15 };
+  const bow = { slot: 2, id: 'minecraft:bow', count: 1 };
+  const slots = [weapon, food, bow];
+  let hand = food;
+  let windUp = 0;
   let obsCount = 0;
   const action = async (name, args) => {
     if (name === 'set_reflexes') return { interruptOnDamage: false };
@@ -733,8 +743,8 @@ test('an attacking Enderman triggers sword defense during crystal work when wate
       // First observe (health 20) sets lastHealth; second observe (health 17) triggers endermanThatHit.
       return {
         inWorld: true, dimension: 'minecraft:the_end', onGround: true,
-        health: obsCount === 1 ? 20 : 17, food: 20, attackStrength: 1, gameTime: obsCount * 20,
-        position: { x: 0.5, y: 60, z: 0.5 }, mainHand: sword,
+        health: obsCount === 1 ? 20 : 17, food: 20, attackStrength: windUp-- > 0 ? 0.5 : 1, gameTime: obsCount * 20,
+        position: { x: 0.5, y: 60, z: 0.5 }, mainHand: hand,
         threats: obsCount === 1 ? [] : [enderman],
         crosshair: { type: 'entity', id: enderman.id },
       };
@@ -744,8 +754,12 @@ test('an attacking Enderman triggers sword defense during crystal work when wate
       if (args.type === 'minecraft:end_crystal') return { entities: [crystal] };
       return { entities: [] };
     }
-    if (name === 'get_inventory') return { slots: [sword, bow], mainHand: sword, selectedSlot: 0 };
-    if (name === 'select_slot') return { mainHand: args.slot === 0 ? sword : bow, selectedSlot: args.slot };
+    if (name === 'get_inventory') return { slots, mainHand: hand, selectedSlot: hand.slot };
+    if (name === 'select_slot') {
+      hand = slots[args.slot];
+      if (hand === weapon) windUp = 1;
+      return { mainHand: hand, selectedSlot: hand.slot };
+    }
     if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
     if (name === 'use_item') return { completed: false };
     if (name === 'get_blocks') return { cells: [{ x: 0, y: 59, z: 0, b: 'minecraft:end_stone' }], stats: { unloadedChunks: 0 } };
@@ -753,6 +767,8 @@ test('an attacking Enderman triggers sword defense during crystal work when wate
     if (name === 'go_to') return { arrived: false };
     if (name === 'attack_entity') {
       assert.equal(args.entityId, enderman.id);
+      assert.equal(hand, weapon, 'pick an effective carried tool before attacking');
+      assert.ok(windUp < 0, 'wait for the equipped weapon to recover');
       throw struck;
     }
     assert.fail(`Unexpected action: ${name}`);
@@ -761,4 +777,4 @@ test('an attacking Enderman triggers sword defense during crystal work when wate
     clearGeneratedCrystals(action, dog.uuid, () => {}),
     error => error === struck,
   );
-});
+}
