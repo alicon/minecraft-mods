@@ -79,6 +79,21 @@ class WaitingTest(unittest.TestCase):
     def now(self, seconds):
         return (START + timedelta(seconds=seconds)).timestamp()
 
+    def test_qesi2x_keeps_the_roof_closed_while_waiting_safely(self):
+        rows = []
+        for second in range(0, 103, 3):
+            player = observe(second, health=19, food=9)
+            player['observation']['position'] = {'x': 110.47, 'y': 61, 'z': 272.52}
+            rows.extend([player, {'at': at(second), 'action': 'stationary_activity', 'activity': 'shelter'}])
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / 'actions.jsonl'
+            trace.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            self.assertTrue(cortisol.calm_wait_in_trace(trace, self.now(103)))
+            with trace.open('a') as events:
+                injured = {**player['observation'], 'health': 17}
+                events.write(json.dumps({'at': at(104), 'action': 'observe', 'observation': injured}) + '\n')
+            self.assertFalse(cortisol.calm_wait_in_trace(trace, self.now(104)))
+
     def test_a_declared_wait_is_patience_not_stuck(self):
         rows = [observe(second) for second in range(0, 120, 3)]
         idle = cortisol.level(rows, self.now(120))[0]

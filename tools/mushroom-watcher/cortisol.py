@@ -118,7 +118,10 @@ def waiting(rows, now):
 def calm_wait_in_trace(path, now):
     """Check the current trace before acting on a reply computed from earlier frames."""
     rows = tail_rows(path)
-    return bool(waiting(rows, now)) and level(rows, now)[0] < 0.5
+    if not waiting(rows, now):
+        return False
+    stress, _, mode = level(rows, now)
+    return mode == 'settled' and stress < 0.5
 
 
 def health_loss(rows, now, seconds):
@@ -146,10 +149,9 @@ def level(rows, now):
     last_progress = max((stamp(r) for r in rows if productive(r)), default=stamp(rows[0]))
     idle = now - last_progress
     waits = waiting(rows, now)
-    if idle > 30:
-        # A deliberate wait (smelting, waiting for Mushroom) is patience, not being stuck: it stresses half as much.
-        weight = min(1.0, (idle - 30) / 90) * (0.5 if waits else 1.0)
-        signals[f'no progress for {idle:.0f}s' + (f' (waiting: {waits})' if waits else '')] = weight
+    # qESI2X: time spent standing still during a declared wait is expected. Other stress signals still count.
+    if idle > 30 and not waits:
+        signals[f'no progress for {idle:.0f}s'] = min(1.0, (idle - 30) / 90)
 
     # In the zone: if he is getting things done, moving around and repeating himself is just work.
     busy = any(productive(r) for r in recent)
@@ -163,8 +165,8 @@ def level(rows, now):
     if not busy and covered and len(spots) >= 2:
         net = math.dist(spots[0], spots[-1])
         path = sum(math.dist(a, b) for a, b in zip(spots, spots[1:]))
-        if path < 1.5:
-            signals['standing still'] = 0.2 if waits else 0.6
+        if path < 1.5 and not waits:
+            signals['standing still'] = 0.6
         elif path >= 15 and net < path / 4:
             signals['pacing without getting anywhere'] = 0.6
         turns = [y for y in (yaw(r) for r in recent) if y is not None]
