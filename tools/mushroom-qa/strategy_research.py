@@ -318,7 +318,7 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--home', type=Path, default=QA_HOME)
+    parser.add_argument('--home', '--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--reports', type=Path, action='append', default=[])
     parser.add_argument('--request', choices=TOPICS)
     args = parser.parse_args()
