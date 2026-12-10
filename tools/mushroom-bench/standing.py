@@ -279,6 +279,10 @@ class Backlog:
         if host == 'linux':
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
+            if trial.heartbeat_only or trial.label == 'world-exploration':
+                # Frequent background captures fill the shared benchmark disk. The live view
+                # has its own capture path, and postmortems still get a sampled contact sheet.
+                segment['environment'].setdefault('MUSHROOM_DEEP_DIVE_PERIOD', '12')
             return launch_linux_trial(self.pool, digest, None, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
         pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})

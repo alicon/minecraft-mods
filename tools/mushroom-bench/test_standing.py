@@ -16,6 +16,32 @@ from standing import NATURAL_ROUTE, Backlog, Trial, roster
 
 
 class StandingBacklogTests(unittest.TestCase):
+    def test_linux_background_survival_keeps_a_sampled_film(self):
+        revision = 'a' * 40
+        backlog = Backlog.__new__(Backlog)
+        backlog.pool = Path('pool')
+        backlog.native_stop = Event()
+        backlog.archives = {revision: (Path('archive'), 'snapshot')}
+        backlog.native_revisions = {revision: revision}
+        backlog.definitions = {'S1': {'stage': 'stone'}}
+        backlog.trial_path = Mock(return_value=Path('report'))
+        period = 'MUSHROOM_DEEP_DIVE_PERIOD'
+        cases = (
+            ('heartbeat', True, None, '12'),
+            ('world-exploration', False, None, '12'),
+            ('targeted-regression', False, None, None),
+            ('world-exploration', False, '3', '3'),
+        )
+        with patch('standing.launch_linux_trial') as launch:
+            for label, heartbeat, configured, expected in cases:
+                with self.subTest(label=label, configured=configured):
+                    backlog.definitions['S1']['environment'] = {period: configured} if configured else {}
+                    trial = Trial(label, revision, 20, 'S1', ('seed-1', 1, None), heartbeat_only=heartbeat)
+                    backlog.native_trial('linux', 1, None, trial, 'trial')
+                    environment = launch.call_args.args[5]['environment']
+                    self.assertEqual(environment.get(period), expected)
+                    self.assertEqual(environment['MUSHROOM_EXPEDITION_LIVE_VIEW'], '1')
+
     def test_natural_route_uses_one_exploration_seat_after_prepared_coverage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
