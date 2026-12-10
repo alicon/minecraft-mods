@@ -1,10 +1,13 @@
 """Run a pinned Bedrock companion circuit in an ordinary Linux QA seat."""
 
+from contextlib import nullcontext
+import json
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
+from threading import Event
 import time
 
 import rejoin
@@ -48,8 +51,8 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
     source = Path(settings["source_root"])
     sys.path.insert(0, str(source / "tools/mushroom-bench"))
     try:
-        from bench_mix import request_work
-        from worker import admit_workers
+        from bench_mix import mix
+        from worker import admit_workers, queue_gate_trials
     except ImportError as error:
         raise WorkerUnavailable("The launchd runner cannot load its installed Linux benchmark helpers") from error
 
@@ -62,19 +65,26 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
         args.extend(("--play-case", case))
     command = shlex.join(map(str, ["bash", "-c", RUN, "bedrock-gameplay", bundle, server,
                                    rejoin.ARCHIVE_SHA256, *args]))
-    with request_work(pool, "linux", "exploration"):
-        deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
-        while True:
-            try:
-                (_, lock), = admit_workers(pool, 1, min(15, max(0, deadline - time.monotonic())),
-                                           "linux", defer_to_gate=True)
-            except TimeoutError as error:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise CapacityUnavailable(str(error)) from error
-                time.sleep(min(5, remaining))
-            else:
-                break
+    config = json.loads((pool / "pool-config.json").read_text())
+    deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
+    # On a mixed pool, prevent exploration from borrowing exam seats during admission.
+    # The legacy pool's global queue is still checked by admit_workers.
+    demand = queue_gate_trials(pool, "linux", 15, Event()) if mix(config, "linux") else nullcontext()
+    try:
+        with demand:
+            while True:
+                try:
+                    (_, lock), = admit_workers(pool, 1, min(15, max(0, deadline - time.monotonic())),
+                                               "linux", defer_to_gate=True, work_type="exam")
+                except TimeoutError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise
+                    time.sleep(min(5, remaining))
+                else:
+                    break
+    except TimeoutError as error:
+        raise CapacityUnavailable(str(error)) from error
     with lock:
         if on_admitted is not None:
             on_admitted()

@@ -246,9 +246,15 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(read_json(evidence / "deferred.json"), report)
             self.assertFalse((evidence / "result.json").exists())
 
-    def test_linux_capacity_wait_keeps_demand_and_retries_the_same_request(self):
+    def test_linux_capacity_wait_holds_exam_demand_and_retries_the_same_request(self):
         with TemporaryDirectory() as folder:
-            home = Path(folder)
+            home = Path(folder) / "background-bedrock"
+            home.mkdir()
+            pool = home.parent / "dads-beast"
+            pool.mkdir()
+            write_json(pool / "pool-config.json", {
+                "bench_work_mix": {"dojo": 1, "exam": 34, "exploration": 65},
+            })
             bundle = "a" * 64
             settings = {"source_root": folder, "revision": "b" * 40, "addon_sha256": "c" * 64}
             write_json(home / "config.json", {"bundle_sha256": bundle, "linux_gameplay": settings})
@@ -260,23 +266,24 @@ class BackgroundBedrockTest(unittest.TestCase):
             demand = []
 
             @contextmanager
-            def request_work(_pool, host, role):
-                demand.append(("start", host, role))
+            def queue_gate_trials(_pool, host, _timeout, _stop):
+                demand.append(("start", host))
                 try:
                     yield
                 finally:
-                    demand.append(("end", host, role))
+                    demand.append(("end", host))
 
-            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate):
+            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate, work_type):
                 self.assertTrue(defer_to_gate)
                 self.assertEqual(host, "linux")
-                self.assertEqual(demand, [("start", "linux", "exploration")])
+                self.assertEqual(work_type, "exam")
+                self.assertEqual(demand, [("start", "linux")])
                 attempts.append(timeout)
                 clock[0] += timeout
                 raise TimeoutError("No reserved linux benchmark slot")
 
-            modules = {"bench_mix": SimpleNamespace(request_work=request_work),
-                       "worker": SimpleNamespace(admit_workers=unavailable)}
+            modules = {"bench_mix": SimpleNamespace(mix=lambda config, host: config["bench_work_mix"]),
+                       "worker": SimpleNamespace(admit_workers=unavailable, queue_gate_trials=queue_gate_trials)}
             with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules, modules), \
                     patch("rejoin.linux_worker", return_value=SimpleNamespace(root=home)), \
                     patch("time.monotonic", side_effect=lambda: clock[0]), \
@@ -287,7 +294,7 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["status"], "cooldown")
             self.assertLessEqual(report["retry_at"] - clock[0], 60)
             self.assertGreater(len(attempts), 1)
-            self.assertEqual(demand, [("start", "linux", "exploration"), ("end", "linux", "exploration")])
+            self.assertEqual(demand, [("start", "linux"), ("end", "linux")])
             self.assertEqual(read_json(request)["seed"], 3872)
             self.assertFalse(read_json(request).get("finished"))
             self.assertFalse((home / "evidence" / report["run"] / "result.json").exists())
