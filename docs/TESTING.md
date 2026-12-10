@@ -47,6 +47,10 @@ same dog's armor, camp and training progress. A final Nether crossing checks
 that a seated dog stays behind.
 Screenshots are under `mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots/`.
 
+Set `MUSHROOM_EXPEDITION_SEATED_BREATH_ONLY=1` to replay the seated dog's
+dragon-breath regression. A radius-three cloud lands on Mushroom's seat.
+The test verifies the original dog survives and sits clear of the active cloud.
+
 Prefix the Java command with `MUSHROOM_EXPEDITION_SLEEP_OWNERSHIP_ONLY=1` for
 the focused wake-up regression. A native bed interaction adopts Mushroom.
 The fixture moves him out of loaded chunks and saves and reopens the world.

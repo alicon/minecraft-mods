@@ -46,7 +46,8 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_PORTAL_ROOM_SCENT_ONLY"))) {
 				ExpeditionPortalRoomScentClientScenario.verify(context);
 			} else {
-				travelAndReopen(context);
+				ExpeditionEndShelterClientScenario.seatedDogEscapesBreath(context);
+				if (!"1".equals(System.getenv("MUSHROOM_EXPEDITION_SEATED_BREATH_ONLY"))) travelAndReopen(context);
 			}
 		} finally {
 			context.runOnClient(client -> client.options.pauseOnLostFocus = pauseOnLostFocus);

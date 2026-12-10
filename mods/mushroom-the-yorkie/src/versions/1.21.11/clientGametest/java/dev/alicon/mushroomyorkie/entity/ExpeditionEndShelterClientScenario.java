@@ -14,8 +14,10 @@ import net.minecraft.core.particles.PowerParticleOption;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -23,6 +25,54 @@ final class ExpeditionEndShelterClientScenario {
 	static final GlobalPos CAMP = GlobalPos.of(Level.END, new BlockPos(98, 64, 1));
 
 	private ExpeditionEndShelterClientScenario() {
+	}
+
+	// WrHPmN: a fireball landed directly on the seat at (20.5, 66, 3.5).
+	static void seatedDogEscapesBreath(ClientGameTestContext context) {
+		try (var world = context.worldBuilder().create()) {
+			var server = world.getServer();
+			var ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var seat = new Vec3(20.5, 66, 3.5);
+			var dogId = server.computeOnServer(minecraft -> {
+				var end = minecraft.getLevel(Level.END);
+				for (BlockPos floor : BlockPos.betweenClosed(new BlockPos(13, 65, -4), new BlockPos(27, 65, 10))) {
+					end.setBlockAndUpdate(floor, Blocks.END_STONE.defaultBlockState());
+					for (int dy = 1; dy <= 4; dy++) end.setBlockAndUpdate(floor.above(dy), Blocks.AIR.defaultBlockState());
+				}
+				for (BlockPos roof : BlockPos.betweenClosed(new BlockPos(19, 68, 2), new BlockPos(22, 68, 5))) {
+					end.setBlockAndUpdate(roof, Blocks.OBSIDIAN.defaultBlockState());
+				}
+				var dog = ModEntities.MUSHROOM_YORKIE.create(end, EntitySpawnReason.TRIGGERED);
+				dog.claimFor(minecraft.getPlayerList().getPlayer(ownerId));
+				dog.setPos(seat);
+				dog.setHealth(12);
+				dog.setMushroomOrderedToSit(true);
+				end.addFreshEntity(dog);
+				return dog.getUUID();
+			});
+			server.runCommand("execute in minecraft:the_end run tp @a 16.5 66 0.5");
+			context.waitTicks(10);
+			server.runOnServer(minecraft -> {
+				var dog = (MushroomYorkieEntity) minecraft.getLevel(Level.END).getEntity(dogId);
+				if (!dog.isInSittingPose() || dog.distanceToSqr(seat) > 0.01) {
+					throw new AssertionError("Mushroom did not wait on safe ground before the cloud arrived at " + dog.position());
+				}
+			});
+			var cloudId = spawnBreath(context, server, dogId, true);
+			context.waitTicks(65);
+			server.runOnServer(minecraft -> {
+				var end = minecraft.getLevel(Level.END);
+				var dog = (MushroomYorkieEntity) end.getEntity(dogId);
+				var cloud = (AreaEffectCloud) end.getEntity(cloudId);
+				if (cloud == null || dog == null || !dog.isAlive() || !dog.isOwnedBy(minecraft.getPlayerList().getPlayer(ownerId))
+						|| !dog.isOrderedToSit() || !dog.isInSittingPose() || dog.isHoldingExpeditionShelter()
+						|| dog.position().subtract(seat).horizontalDistanceSqr() <= cloud.getRadius() * cloud.getRadius()) {
+					throw new AssertionError("The original seated Mushroom did not survive and sit clear of the active dragon breath");
+				}
+				System.out.printf(Locale.ROOT, "Seated Mushroom survived dragon breath: health=%.1f, distance=%.2f, radius=%.2f%n",
+						dog.getHealth(), dog.position().subtract(seat).horizontalDistance(), cloud.getRadius());
+			});
+		}
 	}
 
 	static void shelterThroughOwnerDeath(ClientGameTestContext context, TestServerContext server, UUID ownerId, UUID dogId) {
@@ -49,7 +99,7 @@ final class ExpeditionEndShelterClientScenario {
 		});
 		context.waitFor(client -> client.player.blockPosition().equals(new BlockPos(100, 64, 3)));
 		ExpeditionCampClientScenario.placeAndMark(context, server, ownerId, dogId, Level.END, CAMP.pos());
-		UUID cloudId = spawnBreath(context, server, dogId);
+		UUID cloudId = spawnBreath(context, server, dogId, false);
 		for (int tick = 0; tick < 150; tick += 5) {
 			if (sheltered(server, ownerId, dogId)) {
 				break;
@@ -123,7 +173,7 @@ final class ExpeditionEndShelterClientScenario {
 		throw new AssertionError("The returned owner could not recall Mushroom for the exit");
 	}
 
-	private static UUID spawnBreath(ClientGameTestContext context, TestServerContext server, UUID dogId) {
+	private static UUID spawnBreath(ClientGameTestContext context, TestServerContext server, UUID dogId, boolean fireball) {
 		for (int tick = 0; tick < 200; tick += 5) {
 			UUID cloudId = server.computeOnServer(minecraft -> {
 				var end = minecraft.getLevel(Level.END);
@@ -135,10 +185,11 @@ final class ExpeditionEndShelterClientScenario {
 				var cloud = new AreaEffectCloud(end, dog.getX(), dog.getY(), dog.getZ());
 				cloud.setOwner(owner);
 				cloud.setCustomParticle(PowerParticleOption.create(ParticleTypes.DRAGON_BREATH, 1.0F));
-				cloud.setRadius(2);
-				cloud.setWaitTime(0);
+				cloud.setRadius(fireball ? 3 : 2);
+				cloud.setWaitTime(fireball ? 20 : 0);
+				if (fireball) cloud.setRadiusPerTick(4.0F / 600);
 				cloud.setDuration(120);
-				cloud.addEffect(new MobEffectInstance(MobEffects.INSTANT_DAMAGE, 1));
+				cloud.addEffect(new MobEffectInstance(MobEffects.INSTANT_DAMAGE, 1, fireball ? 1 : 0));
 				end.addFreshEntity(cloud);
 				dog.setNoAi(false);
 				return cloud.getUUID();

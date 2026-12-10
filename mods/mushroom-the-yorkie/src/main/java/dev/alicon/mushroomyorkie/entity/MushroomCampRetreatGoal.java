@@ -56,13 +56,15 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		var camp = this.dog.expeditionCamp;
 		boolean onMagma = this.dog.onGround() && level.getBlockState(this.dog.getOnPos()).is(Blocks.MAGMA_BLOCK);
+		boolean unsafeGround = onMagma || inBreath(this.breathAt(level), this.dog.position());
+		// WrHPmN: a stay order still lets Mushroom step clear when his seat becomes dangerous.
+		if (this.dog.isOrderedToSit()) return unsafeGround;
 		var attacker = this.hostileAttacker(level);
 		boolean attackerNearby = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR;
 		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
 				&& this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR;
-		boolean danger = onMagma || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
-				|| woundedThreat || this.creeperInWarningRange(attacker)
-				|| inBreath(this.breathAt(level), this.dog.position());
+		boolean danger = unsafeGround || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
+				|| woundedThreat || this.creeperInWarningRange(attacker);
 		if (!camp.holding()) {
 			return danger;
 		}
@@ -77,12 +79,12 @@ final class MushroomCampRetreatGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
-		return this.dog.expeditionCamp.holding() && this.canUse();
+		return (this.dog.isOrderedToSit() || this.dog.expeditionCamp.holding()) && this.canUse();
 	}
 
 	@Override
 	public void start() {
-		if (!this.dog.expeditionCamp.holding()) {
+		if (!this.dog.isOrderedToSit() && !this.dog.expeditionCamp.holding()) {
 			this.dog.expeditionCamp.setHolding(true);
 			MushroomYorkieSounds.bark(this.dog);
 			if (this.dog.getOwner() instanceof Player owner) {
@@ -90,6 +92,7 @@ final class MushroomCampRetreatGoal extends Goal {
 			}
 		}
 		this.dog.setSleeping(false);
+		this.dog.setInSittingPose(false);
 		this.replanTicks = 0;
 	}
 
@@ -115,7 +118,7 @@ final class MushroomCampRetreatGoal extends Goal {
 			this.destination = null;
 			return;
 		}
-		BlockPos camp = markedMat(level, this.dog);
+		BlockPos camp = this.dog.isOrderedToSit() ? null : markedMat(level, this.dog);
 		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
 				&& (this.isSafe(level, this.destination, breath, attacker)
 						|| this.headingAway && this.canKeepMovingAway(level, this.destination, breath, attacker))) {
@@ -182,7 +185,7 @@ final class MushroomCampRetreatGoal extends Goal {
 				awaySteps.add(pos.immutable());
 			}
 		}
-		if (!this.reachClosest(level, alternatives, attacker, true)) {
+		if (!this.reachClosest(level, alternatives, attacker, !this.dog.isOrderedToSit())) {
 			// Keep taking dry steps away from the threat when safe cover is beyond the search area.
 			this.headingAway = this.reachClosest(level, awaySteps, attacker, false);
 		}
@@ -242,7 +245,7 @@ final class MushroomCampRetreatGoal extends Goal {
 	}
 
 	static boolean canRetreat(MushroomYorkieEntity dog) {
-		return dog.isTame() && !dog.isOrderedToSit() && !dog.isPassenger() && !dog.isLeashed()
+		return dog.isTame() && !dog.isPassenger() && !dog.isLeashed()
 				&& !MushroomYorkieStateQueries.ownerIsCreative(dog);
 	}
 
