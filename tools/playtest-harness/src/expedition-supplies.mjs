@@ -30,7 +30,7 @@ import {
   settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
@@ -3227,6 +3227,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
   let harvestedFromDryRoute = false;
   let walksWithoutTimber = 0;
   let lookElsewhereUntil = 0;
+  const bearing = createScoutingBearing();
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
@@ -3341,8 +3342,11 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
+        if (!target && bearing.observe([x, y, z].map(Math.floor))) {
+          await narrate('Decision', 'This direction has stopped reaching new ground. Scout another way for wood.');
+        }
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target,
+          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target, explorationSector: bearing.sector,
             rejectedClimbs: sustainedSearch && !companion ? rejectedClimbs : undefined });
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),

@@ -26,6 +26,38 @@ export function configureExploration(config) {
   explorationState = { seed, attempt, baseAngle, failedZones, calls: 0 };
 }
 
+export function createScoutingBearing() {
+  let sector = 0;
+  let origin;
+  let farthest = 0;
+  let stagnant = 0;
+
+  function turn(here) {
+    sector++;
+    origin = here;
+    farthest = 0;
+    stagnant = 0;
+  }
+
+  return {
+    get sector() { return sector; },
+    get stagnant() { return stagnant; },
+    turn,
+    observe(here) {
+      origin ??= here;
+      const range = Math.hypot(here[0] - origin[0], here[2] - origin[2]);
+      if (range >= farthest + 4) {
+        farthest = range;
+        stagnant = 0;
+      } else if (++stagnant >= 14) {
+        turn(here);
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
 function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   if (!explorationState?.failedZones.length) return 0;
   let penalty = 0;
