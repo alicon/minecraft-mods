@@ -57,20 +57,23 @@ test('an End camp on the landing terrace keeps ground-level runoff outside the d
   }), 'Mushroom can step over a low lip when recalled');
 });
 
-async function buildCamp(startsSeated) {
+async function buildCamp(startsSeated, hasRoof = true) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
   const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
-  for (let x = 99; x <= 102; x++) {
+  for (let x = 99; hasRoof && x <= 102; x++) {
     for (let z = -1; z <= 2; z++) cells.push({ x, y: 51, z, b: 'minecraft:obsidian' });
   }
   const slots = [{ id: 'minecraft:cobblestone', slot: 0, count: 64 },
-    { id: 'mushroom_yorkie:camp_mat', slot: 1, count: 1 }];
+    { id: 'mushroom_yorkie:camp_mat', slot: 1, count: 1 },
+    { id: 'minecraft:diamond_pickaxe', slot: 2, count: 1 }];
   let selected;
   let position = { x: 99.5, y: 49, z: 0.5 };
   let readsSinceUse = 0;
   let uses = 0;
   const placements = [];
+  let scaffold;
+  let removedScaffold = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, position,
@@ -83,7 +86,7 @@ async function buildCamp(startsSeated) {
         return { entities: [{ ...dog }] };
       case 'look': return {};
       case 'interact_entity': uses++; return { success: true };
-      case 'get_blocks': return { cells };
+      case 'get_blocks': return { cells: scaffold ? [...cells, scaffold] : cells };
       case 'set_reflexes': return {};
       case 'go_to': {
         const [x, y, z] = args.pos;
@@ -95,8 +98,25 @@ async function buildCamp(startsSeated) {
         return { mainHand: selected };
       case 'get_inventory': return { slots, mainHand: selected };
       case 'place_block':
+        if (!hasRoof && args.pos[1] === 51 && position.y === 49) return { status: 'blocked' };
+        if (String(args.pos) === String([position.x, position.y, position.z].map(Math.floor))) {
+          const [x, y, z] = args.pos;
+          scaffold = { x, y, z, b: selected.id };
+          position = { ...position, y: y + 1 };
+          return { placed: true, blockAtPos: selected.id };
+        }
         placements.push({ pos: args.pos, block: selected.id });
         return { blockAtPos: selected.id };
+      case 'can_reach':
+        return { status: 'blocked', pillar: true,
+          reposition: [Math.floor(position.x), position.y + 1, Math.floor(position.z)] };
+      case 'break_block':
+        assert.deepEqual(args.pos, [scaffold.x, scaffold.y, scaffold.z]);
+        assert.equal(selected.id, 'minecraft:diamond_pickaxe');
+        position = { ...position, y: position.y - 1 };
+        removedScaffold = true;
+        scaffold = undefined;
+        return { broken: true, block: 'minecraft:cobblestone' };
       case 'interact_block': return { success: true };
       default: assert.fail(name);
     }
@@ -107,10 +127,12 @@ async function buildCamp(startsSeated) {
   assert.ok(placements.some(({ pos, block }) => pos[1] === 49 && block === 'minecraft:cobblestone'));
   assert.ok(placements.some(({ pos, block }) => String(pos) === String(result.mat)
     && block === 'mushroom_yorkie:camp_mat'));
+  assert.equal(removedScaffold, !hasRoof);
 }
 
 test('a prepared camp adds side cover without releasing the original seated dog', () => buildCamp(true));
 test('End camp waits for a delayed sit and builds around the new footing', () => buildCamp(false));
+test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 
 test('the generated dragon arena puts the mat beside Mushroom under the existing roof', async () => {
   const { planEndCamp } = await import('./expedition-end-camp.mjs');
