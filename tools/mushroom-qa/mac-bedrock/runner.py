@@ -82,8 +82,12 @@ def client_pid():
 
 
 def open_files(pid):
-    return [Path(line[1:]) for line in executable("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn").splitlines()
-            if line.startswith("n/")]
+    command = ("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn")
+    try:
+        output = executable(*command)
+    except subprocess.TimeoutExpired:
+        output = executable(*command)
+    return [Path(line[1:]) for line in output.splitlines() if line.startswith("n/")]
 
 
 def open_worlds(paths):
