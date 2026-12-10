@@ -9,11 +9,11 @@ import subprocess
 import sys
 
 from bench_mix import request_work
-from fixtures import cases, read_json, sha256, unpack
+from fixtures import cases, read_json, sha256
 from forward_pass import ForwardCheckFailed, land_on_main, promote as promote_forward, promotion_matches
 from kb import KNOWLEDGE_DATABASE, writer
 from linux_worker import launch_linux_trial
-from worker import admit_workers, clean_source_build, launch_trial, snapshot
+from worker import admit_workers, clean_source_build, launch_trial, snapshot, unpack
 from pool_supervisor import ROSTER_NAME, benchmark_host_receipts, prepared_roster_version, require_benchmark_pass
 
 

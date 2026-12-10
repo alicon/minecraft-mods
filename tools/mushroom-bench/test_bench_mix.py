@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work, seat_order, waiting
 from bet_selection import exact_java_canary
@@ -45,6 +46,35 @@ class WorkMixTest(unittest.TestCase):
                                                    case=('public-start',), release_smoke=True), home / 'finished')
                 (_, lease), = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)
                 lease.close()
+
+    def test_mac_release_restores_its_exact_archive_if_the_wait_outlasts_the_cache(self):
+        with TemporaryDirectory() as folder:
+            qa = Path(folder)
+            (qa / 'dads-beast').mkdir()
+            bridge = qa / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            revision = 'a' * 40
+            rebuilt = qa / 'rebuilt.zip'
+            with ZipFile(rebuilt, 'w') as archive:
+                archive.writestr('gradlew', '')
+                archive.writestr('scripts/run-mushroom-java-survival.sh', f"expedition_archive_revision='{revision}'")
+            digest = sha256(rebuilt)
+            original = qa / 'source.zip'
+            original.write_bytes(rebuilt.read_bytes())
+
+            def admit(*args, **kwargs):
+                original.unlink()
+                return [(0, (qa / 'seat').open('w'))]
+
+            gate = {'bridge_sha256': sha256(bridge)}
+            with patch('bet_selection.snapshot', return_value=(original, digest)), \
+                 patch('worker.snapshot', return_value=(rebuilt, digest)) as restore, \
+                 patch('bet_selection.admit_workers', side_effect=admit), \
+                 patch('bet_selection.launch_trial', return_value={'outcome': 'pass', 'report': str(qa / 'passed')}):
+                self.assertEqual(exact_java_canary(qa, qa / 'run', 'mac', revision, gate, {},
+                                                   case=('public-start',), release_smoke=True), qa / 'passed')
+            restore.assert_called_once_with(revision, original.parent)
 
     def test_release_smoke_keeps_its_seats_from_being_loaned_while_waiting(self):
         with TemporaryDirectory() as folder:
