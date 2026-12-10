@@ -2,6 +2,7 @@ package dev.alicon.mushroomyorkie.entity;
 
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -101,27 +102,39 @@ final class ExpeditionCampScenarios {
 	}
 
 	static void retreatsTowardOwnerWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		retreatsSafelyWithoutMat(helper, hurt, false);
+	}
+
+	static void retreatsWhenOwnerSideIsUnsafe(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		retreatsSafelyWithoutMat(helper, hurt, true);
+	}
+
+	private static void retreatsSafelyWithoutMat(GameTestHelper helper,
+			BiConsumer<MushroomYorkieEntity, DamageSource> hurt, boolean ownerSideUnsafe) {
 		buildHostileArena(helper);
 		var level = helper.getLevel();
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
-		owner.setPos(helper.absoluteVec(new Vec3(13.5, 1, 4.5)));
+		owner.setPos(helper.absoluteVec(new Vec3(ownerSideUnsafe ? -8.5 : 13.5, 1, 4.5)));
 		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
 		dog.claimFor(owner);
 		var identity = dog.getUUID();
 		double initialOwnerDistSqr = dog.distanceToSqr(owner);
-		var zombie = helper.spawn(EntityType.ZOMBIE, 8, 1, 1);
+		var zombie = ownerSideUnsafe ? helper.spawn(EntityType.ZOMBIE, 5, 1, 4)
+				: helper.spawn(EntityType.ZOMBIE, 8, 1, 1);
 		zombie.setNoAi(true);
 		zombie.setInvulnerable(true);
 		hurt.accept(dog, level.damageSources().mobAttack(zombie));
 		helper.assertTrue(dog.getHealth() < dog.getMaxHealth(), "The hostile hit did not reach Mushroom");
+		BooleanSupplier safeCover = () -> dog.distanceToSqr(zombie) >= 25
+				&& (ownerSideUnsafe ? dog.distanceToSqr(owner) > initialOwnerDistSqr
+						: dog.distanceToSqr(owner) < initialOwnerDistSqr);
 		helper.startSequence().thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter()
-				&& dog.distanceToSqr(zombie) >= 25 && dog.distanceToSqr(owner) < initialOwnerDistSqr,
-				"Hurt Mushroom retreated away from his owner instead of taking cover nearby: dog=" + dog.position()
+				&& safeCover.getAsBoolean(),
+				"Hurt Mushroom did not reach safe cover: dog=" + dog.position()
 						+ ", owner=" + owner.position()))
 				.thenExecuteAfter(10, () -> {
 					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(identity) && dog.isOwnedBy(owner)
-							&& dog.distanceToSqr(zombie) >= 25 && dog.distanceToSqr(owner) < initialOwnerDistSqr,
-							"Hurt Mushroom did not hold cover closer to his owner");
+							&& safeCover.getAsBoolean(), "The original Mushroom did not hold safe cover");
 					zombie.discard();
 					dog.discard();
 					level.getServer().getPlayerList().remove(owner);

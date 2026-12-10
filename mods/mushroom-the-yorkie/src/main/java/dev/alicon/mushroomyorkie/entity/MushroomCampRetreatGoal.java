@@ -28,7 +28,6 @@ final class MushroomCampRetreatGoal extends Goal {
 	private static final int SEARCH_RANGE = 5;
 	private static final int MAX_FALLBACK_PATHS = 12;
 	private static final int REPLAN_TICKS = 12;
-	private static final double MAX_OWNER_RETREAT_DISTANCE_SQR = 14.0D * 14.0D;
 	private static final double HOSTILE_CLEARANCE_SQR = 25;
 	private static final double HOSTILE_DESTINATION_CLEARANCE_SQR = 36;
 	private static final double VISIBLE_THREAT_RANGE = 8;
@@ -162,12 +161,8 @@ final class MushroomCampRetreatGoal extends Goal {
 	private boolean reachClosest(ServerLevel level, List<BlockPos> destinations, LivingEntity attacker, boolean preferOwner) {
 		Player owner = preferOwner && this.dog.getOwner() instanceof Player player && player.level() == level && player.isAlive()
 				? player : null;
-		if (owner != null) {
-			double currentOwnerDistSqr = this.dog.distanceToSqr(owner);
-			if (!isPrimedCreeper(attacker) && currentOwnerDistSqr > MAX_OWNER_RETREAT_DISTANCE_SQR
-					&& destinations.stream().anyMatch(pos -> owner.distanceToSqr(Vec3.atBottomCenterOf(pos)) <= currentOwnerDistSqr)) {
-				destinations.removeIf(pos -> owner.distanceToSqr(Vec3.atBottomCenterOf(pos)) > currentOwnerDistSqr);
-			}
+		if (owner != null && !isPrimedCreeper(attacker)) {
+			// Prefer cover near the owner. When the threat is between them, the dog can still move away to safety.
 			destinations.sort(Comparator.comparingDouble(pos -> {
 				Vec3 center = Vec3.atBottomCenterOf(pos);
 				return owner.distanceToSqr(center) + 0.25D * this.dog.distanceToSqr(center);
