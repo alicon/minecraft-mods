@@ -181,9 +181,22 @@ export async function walkToCastingTile(action, tile) {
   if (sameCell(feet(player), tile) && player.onGround) return;
   const walk = () => action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
   let result = await walk();
-  // A lava warning can arrive after the player has reached the dry tile.
-  // Confirm footing without the usual settlement nudge at a drop.
-  const inspect = name => name === 'observe' ? safeCastingPlayer(action) : undefined;
+  const inspect = async (name, args) => {
+    if (name === 'observe') return safeCastingPlayer(action);
+    // The walker can arrive horizontally while the player's hitbox still
+    // overlaps the higher stair. Only center within a verified dry column.
+    if (name !== 'move' || !result?.arrived || result.reason) return;
+    const current = await safeCastingPlayer(action);
+    const [x, y, z] = tile;
+    if (!current.onGround || !sameCell(feet(current), [x, y + 1, z])) return;
+    const terrain = await action('get_blocks', { center: tile, size: [1, 5, 1], format: 'json' });
+    if (!terrain?.cells || terrain.stats?.unloadedChunks) return;
+    const column = terrain.cells.filter(cell => cell.x === x && cell.z === z);
+    if (hasDrySupport(column.find(cell => cell.y === y - 1)?.b)
+        && column.every(cell => cell.y < y || cell.y > y + 2 || AIR.test(cell.b))) {
+      await action(name, args);
+    }
+  };
   if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
   const pausedForMushroom = result?.reason === 'interrupted: regrouped with Mushroom';
   if (pausedForMushroom || result?.arrived) {
