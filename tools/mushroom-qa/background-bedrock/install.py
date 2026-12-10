@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 RUNNER_FILES = ("gameplay.py", "rejoin.py", "runner.py")
 REJOIN_FILES = ("scripts/bedrock_smoke.py", "scripts/smoke-bedrock-headless.py",
+                "scripts/fixtures/pickles-bedrock-walk.js",
                 "tools/playtest-harness/src", "tools/playtest-harness/bedrock")
 GAMEPLAY_TOOLS = ("tools/mushroom-bench", "tools/mushroom-pool")
 
