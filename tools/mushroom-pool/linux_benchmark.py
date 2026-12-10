@@ -22,6 +22,25 @@ def launch_budget(sample, slots, leases, settings):
                       int((available - reserve) // startup) - starting - pending))
 
 
+def _short_diagnostic(raw, limit=240):
+    if not raw:
+        return ''
+    text = raw.decode('utf-8', errors='replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(text) > limit:
+        text = text[: limit - 1] + '…'
+    return text
+
+
+class RemoteCommandError(subprocess.CalledProcessError):
+    """CalledProcessError that retains a short sanitized stderr diagnostic in its message."""
+
+    def __str__(self):
+        base = super().__str__()
+        detail = _short_diagnostic(self.stderr)
+        return f'{base} (stderr: {detail})' if detail else base
+
+
 class LinuxBenchmark:
     def __init__(self, settings):
         required = {'bench_root', 'host', 'user', 'host_key_alias', 'known_hosts', 'identity'}
@@ -40,6 +59,7 @@ class LinuxBenchmark:
         known_hosts = Path(settings['known_hosts']).expanduser()
         identity = Path(settings['identity']).expanduser()
         self.ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
+                    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
                     '-o', 'ControlMaster=auto', '-o', 'ControlPersist=30',
                     '-o', f'ControlPath={identity.parent}/qa-linux-%C',
                     '-o', f'HostKeyAlias={alias}', '-o', f'UserKnownHostsFile={known_hosts}',
@@ -47,8 +67,11 @@ class LinuxBenchmark:
         self.user = user
 
     def command(self, *arguments, payload=None, stdin=None, stdout=subprocess.PIPE, timeout=20):
-        return subprocess.run([*self.ssh, shlex.join(map(str, arguments))], input=payload, stdin=stdin, stdout=stdout,
-                              stderr=subprocess.PIPE, check=True, timeout=timeout).stdout
+        try:
+            return subprocess.run([*self.ssh, shlex.join(map(str, arguments))], input=payload, stdin=stdin, stdout=stdout,
+                                  stderr=subprocess.PIPE, check=True, timeout=timeout).stdout
+        except subprocess.CalledProcessError as error:
+            raise RemoteCommandError(error.returncode, error.cmd, output=error.output, stderr=error.stderr) from None
 
     def worker(self, operation, *arguments, inputs=None, timeout=20):
         payload = json.dumps(inputs).encode() if inputs is not None else None

@@ -40,25 +40,25 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 
 def fetch_report(worker, job_id, root):
-    for attempt in range(3):
+    for attempt in range(4):
         with tempfile.TemporaryFile() as payload:
             try:
-                worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
-                               '--exclude=session.lock',
+                worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world',
+                               '--exclude=reports/fixture-world', '--exclude=work', '--exclude=session.lock',
                                '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                if attempt == 2:
+                payload.seek(0)
+                with tarfile.open(fileobj=payload) as archive:
+                    members = archive.getmembers()
+                    for member in members:
+                        path = Path(member.name)
+                        if path.is_absolute() or '..' in path.parts or not (member.isfile() or member.isdir()):
+                            raise ValueError('The Linux report contains an unexpected archive member')
+                    archive.extractall(root)
+                return
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, tarfile.TarError, EOFError):
+                if attempt == 3:
                     raise
                 time.sleep(attempt + 1)
-                continue
-            payload.seek(0)
-            with tarfile.open(fileobj=payload) as archive:
-                for member in archive.getmembers():
-                    path = Path(member.name)
-                    if path.is_absolute() or '..' in path.parts or not (member.isfile() or member.isdir()):
-                        raise ValueError('The Linux report contains an unexpected archive member')
-                archive.extractall(root)
-            return
 
 
 def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segment, case, slot, tick_rate, stop,
@@ -122,7 +122,7 @@ def inspect_linux_trial(worker, job_id):
     for attempt in range(3):
         try:
             return worker.worker('inspect', job_id)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
             if attempt == 2:
                 raise
             time.sleep(attempt + 1)
@@ -161,11 +161,6 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
         return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
                 'category': 'Linux benchmark produced no scored native receipt', 'report': str(root)}
     result = read_json(root / 'scored.json')
-    record_collected(live_root.parent, job_id, root)
-    try:  # free Linux copies the Mac already holds; never let this fail the trial
-        release_due(worker, live_root.parent)
-    except Exception as error:  # noqa: BLE001
-        print(f'Linux report release skipped: {error}', file=sys.stderr)
     if result != state['receipt'] or any(result.get(key) != value for key, value in request.items()):
         raise ValueError('Linux benchmark returned a receipt for different native inputs')
     local = (root / result['report']).resolve()
@@ -174,6 +169,11 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     if (result['outcome'] != 'fail-harness'
             and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
+    record_collected(live_root.parent, job_id, root)
+    try:  # free Linux copies the Mac already holds; never let this fail the trial
+        release_due(worker, live_root.parent)
+    except Exception as error:  # noqa: BLE001
+        print(f'Linux report release skipped: {error}', file=sys.stderr)
     collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
                  'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
     if request.get('baritone_sha256'):

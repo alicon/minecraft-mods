@@ -169,11 +169,13 @@ def run_job(bench, job_id):
              'report': str(report.relative_to(job)), 'returncode': returncode, 'timed_out': timed_out,
              'outcome': outcome, 'category': category}
     with storage_lock(bench):
-        # The collector can start reading native evidence as soon as scored.json exists.
+        # The collector can start reading native evidence as soon as scored.json exists,
+        # so finish removing disposable workspaces before publishing the receipt.
         with suppress(OSError):
             discard_passed_world(bench, job, score)
+        with suppress(OSError):
+            discard_job_workspace(bench, job)
         write_json(job / 'scored.json', score)
-        discard_job_workspace(bench, job)
     return score
 
 
