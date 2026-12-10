@@ -3237,15 +3237,20 @@ export async function adoptAtNight(action, camp, craft,
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;
     }
-    if (!player.screen && isBedtime(player)) {
+    const bedtime = isBedtime(player);
+    const safeWait = !bedtime && safeCompanionWait(player);
+    if (!player.screen && (bedtime || safeWait)) {
       const { x, y, z } = player.position;
-      // pTfRiv: walk back within reach of the field bed before trying to sleep.
-      if (!door && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) > 3) {
+      const nearBed = Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= 3;
+      // Return to the placed bed while the route is still dry and light (xnuGEQ).
+      if (!door && !nearBed) {
         bedApproach.push(feet(player));
         if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
-      } else if (await useNativeBed(action, bed)) {
+      } else if (bedtime && await useNativeBed(action, bed)) {
         await setTimeout(500);
         continue;
+      } else if (safeWait && nearBed) {
+        action.reportStationary?.('before-bed', player.gameTime);
       }
     }
     const job = await action.idlePulse?.('before-bed', player, {
