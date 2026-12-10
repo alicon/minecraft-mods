@@ -346,13 +346,24 @@ async function parkAtShelter(action, uuid, opening, shelter) {
     }
     if (triedSteps.size < 2 && (dog.sitting || clear) && dog.distance <= COMPANION_USE_RANGE + 2) {
       const owner = await action('observe');
-      if (owner?.dimension === NETHER && safeInteractionFooting(owner) && !owner.onFire) {
+      if (owner?.dimension === NETHER && !owner.onFire && safeInteractionFooting({ ...owner, threats: [] })) {
         const here = feet(owner);
+        const threats = owner.threats ?? [];
+        const entities = threats.length ? await action('get_entities', { radius: 12, max: 32 }) : undefined;
+        const threatPositions = new Map((entities?.entities ?? []).map(entity => [entity.id, entity.pos]));
         const ground = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
         const step = ground && !ground.stats?.unloadedChunks && dryWaypoint(ground.cells, here, [], dog.pos,
           undefined, triedSteps, undefined, undefined, { searchSteps: 1, acceptEndpoint: ([x, y, z]) => {
             const center = [x + 0.5, y, z + 0.5];
-            return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= dog.distance - 0.5;
+            if (y !== here[1] || distance(center, opening) < 4 || distance(center, dog.pos) > dog.distance - 0.5) {
+              return false;
+            }
+            // The step can get us out of a hostile's reach before we stop to click.
+            const atEndpoint = threats.map(threat => {
+              const position = threatPositions.get(threat.id);
+              return position ? { ...threat, distance: distance(center, position) } : threat;
+            });
+            return safeInteractionFooting({ ...owner, threats: atEndpoint });
           } });
         if (step) {
           triedSteps.add(dryStepKey(here, step));
