@@ -2997,6 +2997,26 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   return false;
 }
 
+async function openTableForBed(action, craft, timberSite) {
+  const item = 'minecraft:crafting_table';
+  if (!count(await action('get_inventory'), item)) {
+    // l3oaAu: a table set down while gathering wool is still usable. Walk back and open it.
+    const origin = feet(await action('observe'));
+    const scan = await action('scan_blocks', { center: origin, radius: 16, blocks: [item], max: 4 });
+    const positions = scan?.matches?.flatMap(match => match.positions) ?? [];
+    const distance = pos => Math.hypot(...pos.map((n, i) => n - origin[i]));
+    for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
+      await action('go_to', { pos, stopDistance: 2.5, maxTicks: 100 });
+      if ((await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return pos;
+    }
+    await ensurePlanks(action, craft, 7, timberSite); // Four for a new table and three for the bed.
+    await craft(item, 1);
+  }
+  const table = await placeBeside(action, item);
+  assert.equal((await action('interact_block', { pos: table }))?.screenOpened, 'CraftingScreen');
+  return table;
+}
+
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
   const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
@@ -3005,9 +3025,7 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }
   await ensurePlanks(action, craft, 3, timberSite);
-  // Bring the first table to the flock so sleeping doesn't depend on retracing the route.
-  const table = await placeBeside(action, 'minecraft:crafting_table');
-  assert.equal((await action('interact_block', { pos: table }))?.screenOpened, 'CraftingScreen');
+  const table = await openTableForBed(action, craft, timberSite);
   const bed = `minecraft:${bedding}_bed`;
   await craft(bed, 1);
   await action('stop', { closeScreen: true });

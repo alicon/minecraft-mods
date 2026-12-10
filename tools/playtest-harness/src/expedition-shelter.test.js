@@ -156,6 +156,41 @@ test('a nearby house gives the Survival run a bed from a full block or lowered p
     () => assert.fail('No animal scouting needed')), { bed, door, entrance });
 });
 
+test('the wool scout returns to the placed table to craft the bed', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = [15, 80, 30];
+  const player = { position: { x: 9.49, y: 84, z: 20.61 } };
+  const slots = [{ id: 'minecraft:white_wool', count: 3 }, { id: 'minecraft:oak_planks', count: 3 }];
+  let arrived = false;
+  let opened = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return player;
+      case 'scan_blocks':
+        assert.ok(args.blocks.includes('minecraft:crafting_table'));
+        return { matches: [{ name: 'minecraft:crafting_table', positions: [table] }] };
+      case 'go_to':
+        assert.deepEqual(args.pos, table);
+        arrived = true;
+        return { arrived };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        assert.ok(arrived);
+        opened = true;
+        return { screenOpened: 'CraftingScreen' };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  const bedCrafted = new Error('Bed crafted');
+  await assert.rejects(prepareAdoptionCamp(action, async (item, quantity) => {
+    assert.ok(opened);
+    assert.equal(item, 'minecraft:white_bed');
+    assert.equal(quantity, 1);
+    throw bedCrafted;
+  }), error => error === bedCrafted);
+});
+
 test('a missed observation after crafting the furnace does not lose the new camp', async () => {
   const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
