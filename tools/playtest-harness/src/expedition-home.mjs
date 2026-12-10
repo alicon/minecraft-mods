@@ -1104,7 +1104,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   if (Object.keys(disable).length) await action('set_reflexes', disable);
   try {
     let interruptedByCombat = false;
-    const moved = await stepOut(action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
+    // Take the escape step before regrouping with Mushroom (8gb7Pw).
+    const moved = await stepOut(action.evade ?? action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
       pursuit ? 40 : 90, { onBlocked: reason => {
         interruptedByCombat = reason.includes('took damage') || reason.includes('committed to');
       } });
