@@ -417,6 +417,11 @@ public final class FetchPersistenceGameTests {
 		FireEscapeScenarios.extinguishesInNearbyWaterWhenBurning(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 200)
+	public void escapesFireOnDryLedgeAfterBlast(GameTestHelper helper) {
+		FireEscapeScenarios.escapesFireOnDryLedgeAfterBlast(helper);
+	}
+
 	/** An open passage around a dividing wall leads Mushroom without triggering a dig cue. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
 	public void scentLeadsThroughOpenCorridorWithoutDigCue(GameTestHelper helper) {
