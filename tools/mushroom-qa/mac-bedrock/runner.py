@@ -406,7 +406,7 @@ class Session:
         matches = []
         for path in self.world.parent.glob("*/levelname.txt"):
             name = path.read_text().strip().casefold()
-            if any(name == alias or name.startswith(alias + " ") for alias in aliases):
+            if any(name.startswith(alias) for alias in aliases):
                 matches.append(path.parent)
         if matches != [self.world]:
             return None

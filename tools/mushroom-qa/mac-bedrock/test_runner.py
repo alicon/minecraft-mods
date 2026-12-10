@@ -200,7 +200,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(session.fixture_row(frame), frame[1])
             (neighbor / "levelname.txt").write_text("Mushroom Mac OA Copy")
             self.assertIsNone(session.fixture_row(frame))
-            (neighbor / "levelname.txt").write_text("Mushroom Mac QA Copy")
+            (neighbor / "levelname.txt").write_text("Mushroom Mac QA-Copy")
             self.assertIsNone(session.fixture_row(frame))
             frame[1]["text"] = runner.TITLE
             self.assertIsNone(session.fixture_row(frame))
