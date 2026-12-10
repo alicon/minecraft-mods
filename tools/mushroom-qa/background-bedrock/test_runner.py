@@ -1,10 +1,12 @@
 import json
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -195,7 +197,10 @@ class BackgroundBedrockTest(unittest.TestCase):
             settings = {"source_root": folder, "revision": "b" * 40, "addon_sha256": "c" * 64}
             write_json(home / "config.json", {"bundle_sha256": bundle, "linux_gameplay": settings})
 
-            def run(_home, _settings, _bundle, _case, _seed, _seconds, log):
+            def run(_home, _settings, _bundle, _case, _seed, _seconds, log, *, on_admitted):
+                self.assertEqual(read_json(home / "status.json")["status"], "starting")
+                on_admitted()
+                self.assertEqual(read_json(home / "status.json")["status"], "running")
                 log.write_text(PROOF)
                 return 0
 
@@ -240,6 +245,52 @@ class BackgroundBedrockTest(unittest.TestCase):
             evidence = home / "evidence" / report["run"]
             self.assertEqual(read_json(evidence / "deferred.json"), report)
             self.assertFalse((evidence / "result.json").exists())
+
+    def test_linux_capacity_wait_keeps_demand_and_retries_the_same_request(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            settings = {"source_root": folder, "revision": "b" * 40, "addon_sha256": "c" * 64}
+            write_json(home / "config.json", {"bundle_sha256": bundle, "linux_gameplay": settings})
+            (home / "incident-requests").mkdir()
+            request = home / "incident-requests" / ("b" * 16 + ".json")
+            write_json(request, {"case": "guest-walk", "seed": 3872, "bundle_sha256": bundle})
+            clock = [100]
+            attempts = []
+            demand = []
+
+            @contextmanager
+            def request_work(_pool, host, role):
+                demand.append(("start", host, role))
+                try:
+                    yield
+                finally:
+                    demand.append(("end", host, role))
+
+            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate):
+                self.assertTrue(defer_to_gate)
+                self.assertEqual(host, "linux")
+                self.assertEqual(demand, [("start", "linux", "exploration")])
+                attempts.append(timeout)
+                clock[0] += timeout
+                raise TimeoutError("No reserved linux benchmark slot")
+
+            modules = {"bench_mix": SimpleNamespace(request_work=request_work),
+                       "worker": SimpleNamespace(admit_workers=unavailable)}
+            with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules, modules), \
+                    patch("rejoin.linux_worker", return_value=SimpleNamespace(root=home)), \
+                    patch("time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("time.sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+                    patch("runner.time.time", side_effect=lambda: clock[0]):
+                tick(home)
+            report = read_json(home / "status.json")
+            self.assertEqual(report["status"], "cooldown")
+            self.assertLessEqual(report["retry_at"] - clock[0], 60)
+            self.assertGreater(len(attempts), 1)
+            self.assertEqual(demand, [("start", "linux", "exploration"), ("end", "linux", "exploration")])
+            self.assertEqual(read_json(request)["seed"], 3872)
+            self.assertFalse(read_json(request).get("finished"))
+            self.assertFalse((home / "evidence" / report["run"] / "result.json").exists())
 
     def test_ssh_unavailable_defers_the_same_directed_request(self):
         with TemporaryDirectory() as folder:

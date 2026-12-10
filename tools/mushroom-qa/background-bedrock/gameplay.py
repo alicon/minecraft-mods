@@ -5,15 +5,26 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 import rejoin
 
 WORKER_UNAVAILABLE = 255  # SSH returned without starting the remote command.
 RETRY_SECONDS = 15 * 60
+CAPACITY_WAIT_SECONDS = 75
+CAPACITY_RETRY_SECONDS = 60
 
 
 class WorkerUnavailable(Exception):
     """The companion circuit could not start on the worker."""
+
+    retry_seconds = RETRY_SECONDS
+
+
+class CapacityUnavailable(WorkerUnavailable):
+    """No shared benchmark seat admitted the circuit."""
+
+    retry_seconds = CAPACITY_RETRY_SECONDS
 
 
 RUN = """
@@ -31,7 +42,7 @@ env -u MUSHROOM_BEDROCK_SERVER_PREFIX timeout --kill-after=15s 270s \
 """
 
 
-def run_linux(home, settings, bundle, case, seed, seconds, log):
+def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=None):
     if not re.fullmatch(r"[a-f0-9]{64}", bundle):
         raise ValueError("The Bedrock runner needs a pinned bundle digest.")
     source = Path(settings["source_root"])
@@ -52,10 +63,21 @@ def run_linux(home, settings, bundle, case, seed, seconds, log):
     command = shlex.join(map(str, ["bash", "-c", RUN, "bedrock-gameplay", bundle, server,
                                    rejoin.ARCHIVE_SHA256, *args]))
     with request_work(pool, "linux", "exploration"):
-        try:
-            (_, lock), = admit_workers(pool, 1, 15, "linux", defer_to_gate=True)
-        except TimeoutError as error:
-            raise WorkerUnavailable(str(error)) from error
-    with lock, archive.open("rb") as payload, log.open("wb") as stream:
-        return subprocess.run([*worker.ssh, command], stdin=payload, stdout=stream,
-                              stderr=subprocess.STDOUT, timeout=305, check=False).returncode
+        deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
+        while True:
+            try:
+                (_, lock), = admit_workers(pool, 1, min(15, max(0, deadline - time.monotonic())),
+                                           "linux", defer_to_gate=True)
+            except TimeoutError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CapacityUnavailable(str(error)) from error
+                time.sleep(min(5, remaining))
+            else:
+                break
+    with lock:
+        if on_admitted is not None:
+            on_admitted()
+        with archive.open("rb") as payload, log.open("wb") as stream:
+            return subprocess.run([*worker.ssh, command], stdin=payload, stdout=stream,
+                                  stderr=subprocess.STDOUT, timeout=305, check=False).returncode
