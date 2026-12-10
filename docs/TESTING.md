@@ -139,6 +139,18 @@ In Blockintosh, close Minecraft and import into the disposable QA profile
 before relaunching it. Replacing a world directory while the client was
 running retained the previous pack's script modules in the retail replay.
 
+The retail squirrel fixture puts a Squirrel Spawn Egg in the player's hand.
+Use it on the grass at `ACORN EGG READY` and watch the squirrel climb, perch
+and descend. The fixture blocks all four sides of the trunk after the squirrel
+lands and checks that it stays below the obstruction without losing health.
+Save and reopen after `ACORN SAVE READY`. `ACORN REOPEN PASS` verifies that
+the original squirrel returned with the same health.
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-client-squirrel build/playtest-reports/Mushroom-Squirrel-Tree-QA.mcworld
+```
+
 The sitting portal fixture uses a disposable Survival save on the retail client.
 Use an empty hand at `TEST PORTAL SIT`, walk into the portal at `TEST PORTAL WALK`,
 then save and reopen after `TEST PORTAL STAY`. `TEST PORTAL SAVED` confirms that
