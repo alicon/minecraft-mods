@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS run_postmortem (
 );
 CREATE INDEX IF NOT EXISTS postmortem_finished ON run_postmortem(finished_at);
 """
-DOJO_DRILLS = {'idle': 'survive', 'cycle': 'walk', 'hollow-arrival': 'log'}
+DOJO_DRILLS = {'idle': 'survive', 'cycle': 'walk', 'hollow-arrival': 'log', 'walk-stall': 'walk', 'pacing': 'walk'}
 
 
 def inspect_trial(trial, *, archive=False):
@@ -47,6 +47,7 @@ def inspect_trial(trial, *, archive=False):
         return None
     return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'],
             'kinds': dict(Counter(item['kind'] for item in data['findings'])),
+            **({'trapped_share': data['trapped_share']} if data.get('trapped_share') is not None else {}),
             **({'contact_sheet': data['contact_sheet']} if data.get('contact_sheet') else {})}
 
 

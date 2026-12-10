@@ -160,6 +160,58 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(kinds(report), ['hollow-arrival', 'hollow-arrival'])
         self.assertEqual(report['dumb_seconds'], 36)
 
+    def test_large_box_pacing_with_varied_waypoints_is_detected(self):
+        # Mirrors 9uoYx3: 8x12 pacing area with >6 distinct waypoints and no inventory progress.
+        waypoints = [
+            (-551, 1685), (-548, 1688), (-545, 1691), (-543, 1694), (-544, 1697),
+            (-547, 1695), (-550, 1692), (-551, 1689), (-549, 1686), (-546, 1687),
+        ]
+        rows = [inventory(0, 5)]
+        t = 1
+        for pass_index in range(4):
+            for x, z in waypoints:
+                jitter = (pass_index % 2) * 0.25
+                rows.append({'at': at(t), 'action': 'go_to', 'args': {'pos': [x, 12, z]},
+                             'observation': {'arrived': True, 'position': [x + jitter, 12, z]}})
+                t += 1.5
+        report = run(rows)
+        self.assertIn('pacing', kinds(report))
+        self.assertGreaterEqual(report['dumb_seconds'], 30)
+
+    def test_walk_goal_sample_stall_reports_walk_stall_and_trapped_share(self):
+        rows = [
+            {'at': at(0), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 1,
+             'elapsedMs': 5000, 'withoutProgressMs': 0},
+            {'at': at(5), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 1,
+             'elapsedMs': 5000, 'withoutProgressMs': 5000},
+            {'at': at(10), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
+             'elapsedMs': 4000, 'withoutProgressMs': 0, 'gained': True},
+            {'at': at(14), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
+             'elapsedMs': 10000, 'withoutProgressMs': 10000},
+            {'at': at(38), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
+             'elapsedMs': 20000, 'withoutProgressMs': 25000},
+        ]
+        report = run(rows)
+        self.assertEqual(kinds(report), ['walk-stall'])
+        self.assertEqual(report['movement_seconds'], 44.0)
+        self.assertEqual(report['trapped_seconds'], 30.0)
+        self.assertEqual(report['trapped_share'], 0.682)
+        self.assertGreaterEqual(report['dumb_seconds'], 20.0)
+
+    def test_productive_work_inside_small_box_is_not_pacing(self):
+        rows = [inventory(0, 1)]
+        t = 1
+        for step in range(24):
+            x = -10 + (step % 4) * 2
+            rows.append({'at': at(t), 'action': 'go_to', 'args': {'pos': [x, 64, 0]},
+                         'observation': {'arrived': True, 'position': [x, 64, 0]}})
+            if step % 6 == 3:
+                rows.append({'at': at(t + 0.5), 'action': 'break_block', 'args': {'pos': [x + 1, 64, 0]},
+                             'observation': {'broken': True}})
+            t += 2
+        report = run(rows)
+        self.assertNotIn('pacing', kinds(report))
+
 
 if __name__ == '__main__':
     unittest.main()
