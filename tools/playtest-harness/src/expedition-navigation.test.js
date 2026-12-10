@@ -5566,6 +5566,54 @@ test('regrouping routes to feeding range when a nearby lower dog tile is isolate
   assert.notDeepEqual(owner, dog.pos.map(Math.floor));
 });
 
+test('regrouping revisits the dry descent when the dog climbs onto a reachable ledge', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const lower = [463.77, 85, 37.95];
+  const upper = [463.49, 87, 34.52];
+  const beside = [464, 87, 33];
+  const grass = [34, 35, 36, 37, 38].flatMap(z => [463, 464, 465].map(x => cell(x, 88, z, 'grass_block')));
+  const floor = [...grass, cell(463, 84, 37, 'jungle_leaves'), cell(463, 85, 37, 'vine'),
+    cell(463, 86, 34, 'jungle_leaves'), cell(464, 86, 33, 'jungle_leaves')];
+  let owner = [463, 89, 35];
+  let dogPosition = lower;
+  const wideSurveys = [];
+  const walks = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    if (name === 'observe') {
+      return { inWorld: true, onGround: true, health: 20, timeOfDay: 7000,
+        dimension: 'minecraft:overworld', position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+    }
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') {
+      return { entities: [{ uuid: 'original', health: 12, pos: dogPosition,
+        distance: Math.hypot(x + 0.5 - dogPosition[0], y - dogPosition[1], z + 0.5 - dogPosition[2]) }] };
+    }
+    if (name === 'get_blocks') {
+      if (args.size[0] >= 37) {
+        wideSurveys.push(dogPosition);
+        dogPosition = upper;
+      }
+      return { cells: floor, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') {
+      if (args.maxTicks === 52) {
+        owner = args.pos;
+        walks.push(owner);
+        return { arrived: true, position: owner };
+      }
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    if (name === 'break_block' || name === 'look' || name === 'can_reach') return {};
+    assert.fail(`Unexpected action: ${name}`);
+  };
+
+  const found = await regroupExpeditionCompanion(action, 'original', lower, [], { confirmWalkable: true });
+  assert.deepEqual(wideSurveys, [lower, upper]);
+  assert.deepEqual(walks, [[464, 89, 35], [464, 89, 34], beside]);
+  assert.ok(found.distance < 2.5);
+});
+
 test('paired travel regroups with the dog on the bank even when the swimmer is already close', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, distance: 2.6, pos: [476.02, 62.84, 64.49],
