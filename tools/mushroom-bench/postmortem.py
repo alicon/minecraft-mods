@@ -37,7 +37,12 @@ CYCLE_MIN_REPEATS = 3
 ARRIVAL_REPEATS = 3
 ARRIVAL_WINDOW = 60
 MIN_SECONDS = 15  # quick repeats are normal (swinging at a mob, nudging into place)
-VERSION = 2
+STALL_MS = 20_000  # walking without improving best distance to the route goal
+PACING_SECONDS = 30
+PACING_BOX_SPAN = 18.0
+PACING_MIN_PATH = 24.0
+PACING_MIN_WALKS = 8
+VERSION = 3
 
 
 def instant(value):
@@ -244,15 +249,157 @@ def hollow_arrivals(rows):
                       f"arrived at {target} {hit['count']} times without acting on it")
 
 
+def walk_goal_stalls(rows):
+    """Best-distance-to-goal stalls emitted by walk-progress.mjs (walk_goal_sample)."""
+    groups = {}
+    order = []
+    for row in rows:
+        if row['action'] != 'walk_goal_sample':
+            continue
+        obs = observation_of(row)
+        route = row.get('route') or obs.get('route') or 'goal'
+        revision = row.get('revision') if row.get('revision') is not None else obs.get('revision', 0)
+        key = (str(route), revision)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+    findings = []
+    movement_ms = 0.0
+    trapped_ms = 0.0
+    for key in order:
+        samples = groups[key]
+        elapsed_total = 0.0
+        max_stall_ms = 0.0
+        stall_start = None
+        stall_end = None
+        for sample in samples:
+            obs = observation_of(sample)
+            elapsed = sample.get('elapsedMs', obs.get('elapsedMs', 0))
+            without = sample.get('withoutProgressMs', obs.get('withoutProgressMs', 0))
+            if type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed > 0:
+                elapsed_total += elapsed
+            if type(without) in (int, float) and math.isfinite(without):
+                max_stall_ms = max(max_stall_ms, without)
+                if without >= STALL_MS:
+                    if stall_start is None:
+                        stall_start = sample
+                    stall_end = sample
+        if elapsed_total <= 0 and len(samples) >= 2:
+            elapsed_total = max(0.0, (samples[-1]['t'] - samples[0]['t']) * 1000.0)
+        movement_ms += elapsed_total
+        if max_stall_ms >= STALL_MS:
+            trapped_ms += elapsed_total
+            start_row = samples[0] if stall_start is None else samples[0]
+            end_row = samples[-1] if stall_end is None else stall_end
+            duration = end_row['t'] - start_row['t']
+            if duration >= MIN_SECONDS or elapsed_total >= STALL_MS:
+                findings.append(finding(
+                    'walk-stall', start_row, end_row,
+                    f"no new best distance toward {key[0]} for {max_stall_ms / 1000:.1f}s",
+                ))
+    movement_seconds = round(movement_ms / 1000.0, 1)
+    trapped_seconds = round(trapped_ms / 1000.0, 1)
+    trapped_share = round(trapped_ms / movement_ms, 3) if movement_ms > 0 else None
+    return findings, {'movement_seconds': movement_seconds, 'trapped_seconds': trapped_seconds,
+                      'trapped_share': trapped_share}
+
+
+def box_pacing(rows):
+    """Catch pacing inside a bounded room/corridor (e.g. 8x12) even when waypoints vary."""
+    found = []
+    start = None
+    last_walk = None
+    last_pos = None
+    bounds = None  # [min_x, max_x, min_z, max_z]
+    path_length = 0.0
+    walks = 0
+    baseline = None  # (inventory, health)
+    inventory = None
+    health = None
+
+    def flush():
+        nonlocal start, last_walk, last_pos, bounds, path_length, walks, baseline
+        if start is not None and last_walk is not None and bounds is not None:
+            dx = bounds[1] - bounds[0]
+            dz = bounds[3] - bounds[2]
+            span = max(dx, dz)
+            duration = last_walk['t'] - start['t']
+            if (duration >= PACING_SECONDS and walks >= PACING_MIN_WALKS
+                    and span <= PACING_BOX_SPAN and path_length >= PACING_MIN_PATH
+                    and path_length >= 2.0 * max(span, 1.0)):
+                found.append(finding(
+                    'pacing', start, last_walk,
+                    f'paced {path_length:.0f} blocks inside a {dx:.0f}x{dz:.0f} area without progress',
+                ))
+        start = last_walk = last_pos = bounds = baseline = None
+        path_length = 0.0
+        walks = 0
+
+    for row in rows:
+        key = inventory_key(row)
+        if key is not None:
+            inventory = key
+        obs = observation_of(row)
+        player = obs.get('player')
+        actor = player if isinstance(player, dict) else obs
+        if isinstance(actor.get('health'), (int, float)):
+            health = actor['health']
+        sleeping = actor.get('sleeping') is True or actor.get('screen') == 'InBedChatScreen'
+        if sleeping or productive_idle_action(row):
+            flush()
+            continue
+        if baseline is not None and (inventory, health) != baseline:
+            flush()
+            continue
+        if row['action'] in ('go_to', 'move'):
+            pos = position_of(row)
+            if pos is None:
+                args = row.get('args') if isinstance(row.get('args'), dict) else {}
+                raw = args.get('pos')
+                if isinstance(raw, list) and len(raw) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in raw):
+                    pos = raw
+            if pos is None:
+                continue
+            if start is None:
+                start = last_walk = row
+                last_pos = pos
+                bounds = [pos[0], pos[0], pos[2], pos[2]]
+                baseline = (inventory, health)
+                walks = 1
+                path_length = 0.0
+            else:
+                new_bounds = [min(bounds[0], pos[0]), max(bounds[1], pos[0]),
+                              min(bounds[2], pos[2]), max(bounds[3], pos[2])]
+                if max(new_bounds[1] - new_bounds[0], new_bounds[3] - new_bounds[2]) > PACING_BOX_SPAN:
+                    flush()
+                    start = last_walk = row
+                    last_pos = pos
+                    bounds = [pos[0], pos[0], pos[2], pos[2]]
+                    baseline = (inventory, health)
+                    walks = 1
+                    path_length = 0.0
+                else:
+                    path_length += math.hypot(pos[0] - last_pos[0], pos[2] - last_pos[2])
+                    bounds = new_bounds
+                    last_pos = pos
+                    last_walk = row
+                    walks += 1
+    flush()
+    return found
+
+
 def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
     rows = read_rows(actions)
     ordinary = [list(group) for following, group in groupby(rows, key=lambda row:
                 row.get('phase') == 'following_scent' or row['action'] == 'following_scent') if not following]
+    goal_hits, movement = walk_goal_stalls(rows)
     hits = [finding for section in ordinary
-            for finding in idle_stretches(section) + cycles(section) + list(hollow_arrivals(section))
+            for finding in idle_stretches(section) + cycles(section) + list(hollow_arrivals(section)) + box_pacing(section)
             if finding['kind'] == 'idle' or finding['seconds'] >= MIN_SECONDS]
+    hits.extend(item for item in goal_hits if item['seconds'] >= MIN_SECONDS)
     jobs = [row for row in rows if row['action'] == 'idle_work']
     gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)
     notices = sum(row['action'] == 'noticed' and row.get('kind') in ('idle', 'long_idle', 'long-idle') for row in rows)
@@ -261,6 +408,7 @@ def review(path):
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
+            **movement,
             'findings': dedupe(hits)}
 
 
