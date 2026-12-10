@@ -1542,8 +1542,8 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (player.dimension === 'minecraft:overworld' && player.onGround
         && player.timeOfDay >= 10_500 && player.timeOfDay < 12_000 && player.gameTime >= nextDugoutSurvey) {
       nextDugoutSurvey = player.gameTime + 200;
-      const nearby = await action('get_entities', { radius: 24, max: 96 });
-      if (nearby?.entities && !nearby.entities.some(entity => entity.hostile)
+      // A mob below the hillside cannot stop a scout from sheltering before dark.
+      if (Array.isArray(player.threats) && !player.threats.some(threat => threat.distance <= 7 || threat.lineOfSight !== false)
           && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true, tendShelter })) {
         // A safe emergence can earn one extension. Repeated nights cannot renew it.
         if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
