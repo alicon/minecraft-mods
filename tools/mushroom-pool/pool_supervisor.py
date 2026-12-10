@@ -401,7 +401,9 @@ def inspect_and_reap_mac(cfg):
             m = re.search(r"-Dfabric\.dli\.config=(.+?)/\.gradle/loom-cache/", cmd)
             if not m:
                 continue
-            root = Path(m.group(1)).resolve()
+            # Loom's dev launch injector encodes spaces as @@0020 in JVM arguments.
+            source = re.sub(r"@@([0-9a-fA-F]{1,4})", lambda match: chr(int(match[1], 16)), m[1])
+            root = Path(source).resolve()
             live_java_roots.add(root)
             if (root.parent != pool_root or not re.fullmatch(r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name)
                     or any(tok in str(root) for tok in protected)):
