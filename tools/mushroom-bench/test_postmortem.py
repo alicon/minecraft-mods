@@ -185,15 +185,17 @@ class PostmortemTests(unittest.TestCase):
             {'at': at(5), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 1,
              'elapsedMs': 5000, 'withoutProgressMs': 5000},
             {'at': at(10), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
+             'elapsedMs': 4000, 'withoutProgressMs': 0, 'gained': True},
+            {'at': at(14), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
              'elapsedMs': 10000, 'withoutProgressMs': 10000},
-            {'at': at(30), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
+            {'at': at(38), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 2,
              'elapsedMs': 20000, 'withoutProgressMs': 25000},
         ]
         report = run(rows)
         self.assertEqual(kinds(report), ['walk-stall'])
-        self.assertEqual(report['movement_seconds'], 40.0)
+        self.assertEqual(report['movement_seconds'], 44.0)
         self.assertEqual(report['trapped_seconds'], 30.0)
-        self.assertEqual(report['trapped_share'], 0.75)
+        self.assertEqual(report['trapped_share'], 0.682)
         self.assertGreaterEqual(report['dumb_seconds'], 20.0)
 
     def test_productive_work_inside_small_box_is_not_pacing(self):

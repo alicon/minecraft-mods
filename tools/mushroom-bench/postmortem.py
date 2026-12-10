@@ -270,6 +270,7 @@ def walk_goal_stalls(rows):
     for key in order:
         samples = groups[key]
         elapsed_total = 0.0
+        progress_elapsed = 0.0
         max_stall_ms = 0.0
         stall_start = None
         stall_end = None
@@ -277,25 +278,31 @@ def walk_goal_stalls(rows):
             obs = observation_of(sample)
             elapsed = sample.get('elapsedMs', obs.get('elapsedMs', 0))
             without = sample.get('withoutProgressMs', obs.get('withoutProgressMs', 0))
+            gained = sample.get('gained', obs.get('gained')) is True
             if type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed > 0:
                 elapsed_total += elapsed
+                if gained:
+                    progress_elapsed += elapsed
+            if gained:
+                continue
+            if stall_start is None:
+                stall_start = sample
             if type(without) in (int, float) and math.isfinite(without):
                 max_stall_ms = max(max_stall_ms, without)
                 if without >= STALL_MS:
-                    if stall_start is None:
-                        stall_start = sample
                     stall_end = sample
+        stall_elapsed = elapsed_total - progress_elapsed
         if elapsed_total <= 0 and len(samples) >= 2:
             elapsed_total = max(0.0, (samples[-1]['t'] - samples[0]['t']) * 1000.0)
+            if stall_start is not None:
+                stall_elapsed = max(0.0, (samples[-1]['t'] - stall_start['t']) * 1000.0)
         movement_ms += elapsed_total
-        if max_stall_ms >= STALL_MS:
-            trapped_ms += elapsed_total
-            start_row = samples[0] if stall_start is None else samples[0]
-            end_row = samples[-1] if stall_end is None else stall_end
-            duration = end_row['t'] - start_row['t']
-            if duration >= MIN_SECONDS or elapsed_total >= STALL_MS:
+        if stall_end is not None:
+            trapped_ms += stall_elapsed
+            duration = stall_end['t'] - stall_start['t']
+            if duration >= MIN_SECONDS or stall_elapsed >= STALL_MS:
                 findings.append(finding(
-                    'walk-stall', start_row, end_row,
+                    'walk-stall', stall_start, stall_end,
                     f"no new best distance toward {key[0]} for {max_stall_ms / 1000:.1f}s",
                 ))
     movement_seconds = round(movement_ms / 1000.0, 1)
