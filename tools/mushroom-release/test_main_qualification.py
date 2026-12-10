@@ -80,6 +80,52 @@ class MainQualificationTest(unittest.TestCase):
             self.assertEqual(release.load(directory / 'mac.json')['state'], 'qualified')
             self.assertEqual(release.load(directory / 'linux.json')['state'], 'qualified')
 
+    def test_idle_linux_host_can_qualify_new_main_while_mac_is_still_in_smoke(self):
+        base, first, next_revision = 'a' * 40, 'b' * 40, 'c' * 40
+        next_linux_registered = Event()
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            for lane in ('linux', 'mac'):
+                release.save(queue / f'production-{lane}-java.json', {'revision': base})
+
+            def select(home, queue, pins, revision):
+                if pins == {base}:
+                    selected = first
+                elif pins == {first}:
+                    selected = next_revision
+                else:
+                    return None
+                directory = queue / 'main-qualification' / selected
+                directory.mkdir(parents=True, exist_ok=True)
+                return selected, directory, {}
+
+            def smoke(home, attempt, lane, base, revision, files, checks):
+                if lane == 'mac':
+                    self.assertTrue(next_linux_registered.wait(2), 'Linux could not qualify a second commit during Mac smoke')
+                return {'revision': revision}
+
+            def register(home, candidate, proof):
+                lane = candidate.split('-', 1)[0]
+                revision = release.load(proof)['revision']
+                release.save(queue / f'production-{lane}-java.json', {'revision': revision})
+                if lane == 'linux' and revision == next_revision:
+                    next_linux_registered.set()
+
+            with (patch.object(main, 'MAIN_REFRESH_SECONDS', 0.02, create=True),
+                  patch.object(main, 'qualified_source', side_effect=select),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(release, 'submit'),
+                  patch.object(release, 'git', return_value=''),
+                  patch.object(main, 'qualify_native', side_effect=smoke) as canary):
+                main.qualify_main(home, register)
+
+            self.assertCountEqual(
+                [(call.args[2], call.args[4]) for call in canary.call_args_list],
+                [('mac', first), ('linux', first), ('linux', next_revision)])
+            self.assertEqual(release.load(queue / 'production-linux-java.json')['revision'], next_revision)
+            self.assertEqual(release.load(queue / 'production-mac-java.json')['revision'], first)
+
     def test_requires_build_and_harness_for_the_exact_main_commit(self):
         revision = 'a' * 40
         runs = [{'databaseId': 31, 'headSha': revision}]

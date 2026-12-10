@@ -1,7 +1,7 @@
 """Qualify recent first-parent main revisions on the existing Java release queue."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager, suppress
 import json
 import os
@@ -19,6 +19,7 @@ REPOSITORY = 'alicon/minecraft-mods'
 ISSUE = '#564'
 REVISION = re.compile(r'[0-9a-f]{40}')
 RETRY_DELAY = 300
+MAIN_REFRESH_SECONDS = 45
 MAIN_WINDOW = 8
 CHECKS = {'build (1.21.11, build)': 'build', 'harness': 'harness'}
 SMOKE_PATHS = {
@@ -203,15 +204,31 @@ def qualify_main(home, register, *, revision=None):
     if application_paused(home):
         return
     lanes = ('linux', 'mac')
-    pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in lanes}
-    selected = qualified_source(home, queue, pins, revision)
-    if not selected:
-        return
-    revision, directory, checks = selected
+    active = {}
+    attempted = set()
+    refresh = None if revision else MAIN_REFRESH_SECONDS
     with ThreadPoolExecutor(max_workers=len(lanes)) as executor:
-        attempts = [executor.submit(qualify_lane, home, register, lane, revision, directory, checks) for lane in lanes]
-        for attempt in attempts:
-            attempt.result()
+        while True:
+            idle = [lane for lane in lanes if lane not in active]
+            pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in idle}
+            selected = qualified_source(home, queue, pins, revision) if idle and not application_paused(home) else None
+            if selected:
+                candidate, directory, checks = selected
+                for lane in idle:
+                    if (lane, candidate) not in attempted:
+                        attempted.add((lane, candidate))
+                        active[lane] = executor.submit(qualify_lane, home, register, lane, candidate, directory, checks)
+            if not active:
+                return
+            # The application already owns the ship phase. Refresh an idle host
+            # here while the other canary retains its worker and native seat.
+            done, _ = wait(active.values(), timeout=refresh)
+            for lane, attempt in list(active.items()):
+                if attempt in done:
+                    attempt.result()
+                    del active[lane]
+            if not active:
+                return
 
 
 def qualify_lane(home, register, lane, revision, directory, checks):
