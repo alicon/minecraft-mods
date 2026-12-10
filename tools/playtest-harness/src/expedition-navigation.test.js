@@ -2538,6 +2538,29 @@ test('route sleep tries the other reachable half when the first Use leaves the p
   assert.deepEqual(clicks, [bed, foot]);
 });
 
+test('18BaSe: use the exposed side of the camp bed from the lower ground', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [8, 82, -40];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 12_542, dimension: 'minecraft:overworld',
+    position: { x: 9.589495, y: 81, z: -37.505004 } };
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return player;
+      case 'get_entities': return { entities: slept ? [{ uuid: 'mushroom', health: 20 }] : [] };
+      case 'get_inventory': return { slots: [] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        assert.equal(args.face, undefined, 'The top-only ray missed this half-height bed from the bank');
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
+});
+
 test('adoption tries the other observed bed half when Use leaves the player standing', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-20, 65, 56];
