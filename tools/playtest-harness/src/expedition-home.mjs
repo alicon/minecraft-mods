@@ -3114,7 +3114,8 @@ function ownedReplacement(dogs, fallen, verified) {
 }
 
 async function useNativeBed(action, bed) {
-  const use = await action('interact_block', { pos: bed, face: 'up' });
+  // 18BaSe: a bed works from any visible face, including its side from lower ground.
+  const use = await action('interact_block', { pos: bed });
   if (use?.screenOpened === 'InBedChatScreen') return true;
 
   // The Use packet can succeed while the player stays standing, or the sleep
@@ -3134,7 +3135,7 @@ async function useNativeBed(action, bed) {
   const other = halves[0];
   const position = standing.position;
   if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > 3) return false;
-  const retry = await action('interact_block', { pos: [other.x, y, other.z], face: 'up' });
+  const retry = await action('interact_block', { pos: [other.x, y, other.z] });
   if (retry?.screenOpened === 'InBedChatScreen') return true;
   await setTimeout(350);
   return (await action('observe'))?.screen === 'InBedChatScreen';
