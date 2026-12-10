@@ -119,8 +119,16 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait
     await walk(action, home);
     log('Played hide and seek in zigzags');
   } else if (profile === 'circle-run') {
-    for (const pos of circlePoints(home)) await walk(action, pos);
-    log('Ran two laps around Mushroom');
+    const waypoints = circlePoints(home);
+    let waypointsReached = 0;
+    for (const pos of waypoints) {
+      if (await walk(action, pos)) {
+        waypointsReached++;
+        action.reportObjectiveProgress?.(profile, waypointsReached);
+      }
+    }
+    log(waypointsReached === waypoints.length ? 'Ran two laps around Mushroom'
+      : `Reached ${waypointsReached} of ${waypoints.length} circle waypoints`);
   } else if (profile === 'sheep-chase') {
     // Run to Cupcake and circle her: Mushroom must tag along without hurting the named pet sheep.
     for (const pos of circlePoints(offset(home, SHEEP), 3, 6, 1)) await walk(action, pos);
