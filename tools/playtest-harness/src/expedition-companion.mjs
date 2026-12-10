@@ -12,6 +12,7 @@ const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wood
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 const CREEPER_APPROACH_RADIUS = 8;
 const CREEPER_DANGER = 4;
+const CREEPER_BLAST_RADIUS = 6;
 const creeperRetreats = new WeakMap();
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const SOLID_QUARRY_ROCK = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|cobblestone|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore)$/;
@@ -249,8 +250,16 @@ async function retreat(action, player, threat, trySprint = false) {
   if (!local?.cells || local.stats?.unloadedChunks) return false;
   const gap = distance(from, threat.pos);
   const farther = ([x, y, z]) => distance([x + 0.5, y, z + 0.5], threat.pos) > gap + 0.1;
-  const waypoint = dryWaypoint(local.cells, start, [start], goal, undefined, new Set(), threat.pos);
-  if (waypoint && farther(waypoint)) {
+  let waypoint = dryWaypoint(local.cells, start, [start], goal, undefined, new Set(), threat.pos);
+  if (waypoint && !farther(waypoint)) waypoint = null;
+  // wV8kYa: take the turn along dry ground while there is blast clearance if it leads farther away.
+  if (!waypoint && threat.type === 'minecraft:creeper' && gap >= CREEPER_BLAST_RADIUS) {
+    waypoint = dryWaypoint(local.cells, start, [start], goal, undefined, new Set(), threat.pos, undefined, {
+      hazardsUseBlockCenters: true, stayOutsideHazards: true, minimumHazardClearance: CREEPER_BLAST_RADIUS,
+      acceptEndpoint: farther, searchSteps: 3,
+    });
+  }
+  if (waypoint) {
     if (player.screen) await action('stop', { closeScreen: true });
     const walked = await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
     if (walked?.arrived || (walked?.position && distance(walked.position, threat.pos) > gap + 0.25)) return true;

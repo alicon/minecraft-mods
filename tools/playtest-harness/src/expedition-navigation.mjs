@@ -533,7 +533,8 @@ export function saferHazardStep(hazards, from, to) {
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
       waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, stayOutsideHazards = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
+      minimumHazardClearance = 0 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const fix = strongholdFrontier?.surfaceFix;
@@ -614,7 +615,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
-  const clearOfHazards = position => hazards.every(hazard => hazardClearance(hazard, hazardPoint(position)) >= 0);
+  const clearOfHazards = position => hazards.every(hazard =>
+    hazardClearance(hazard, hazardPoint(position)) >= minimumHazardClearance);
   const safeHazardStep = (from, to) => {
     if (stayOutsideHazards) return clearOfHazards(to);
     if (escapeHazards) {
