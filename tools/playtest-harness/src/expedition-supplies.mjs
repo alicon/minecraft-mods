@@ -570,6 +570,10 @@ action.reportStationary = (activity, gameTime) => {
     activity, gameTime, ok: true }));
 };
 
+action.reportObjectiveProgress = (objective, completed) => {
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'objective_progress', objective, completed }));
+};
+
 action.reachCompanionStair = async (landing, drop) => {
   if (!companionEmergency) return reachQuarryLanding(action, landing, drop);
   const reached = await reachQuarryLanding(playerAction, landing, drop);

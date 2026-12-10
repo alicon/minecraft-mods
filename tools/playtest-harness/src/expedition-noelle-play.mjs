@@ -59,12 +59,20 @@ export async function playLikeNoelle(action, uuid, start, profile, { pet, stay, 
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
+  const repeatPats = async (attempts, minimumPause, randomPause) => {
+    let accepted = 0;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (await pet()) {
+        accepted++;
+        action.reportObjectiveProgress?.(profile, accepted);
+      }
+      await wait(minimumPause + Math.floor(rand() * randomPause));
+    }
+    return accepted;
+  };
   if (profile === 'command-spam') {
     // Sit! Up! Sit! Up! ... as fast as small hands click.
-    for (let press = 0; press < 10; press++) {
-      await pet();
-      await wait(150 + Math.floor(rand() * 450));
-    }
+    await repeatPats(10, 150, 450);
     log('Spammed sit and stand ten times');
     await release(action, uuid, pet);
   } else if (profile === 'stay-wander') {
@@ -111,12 +119,9 @@ export async function playLikeNoelle(action, uuid, start, profile, { pet, stay, 
     log('Chased Cupcake the sheep around with Mushroom');
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
-    for (let pat = 0; pat < 20; pat++) {
-      await pet();
-      await wait(800 + Math.floor(rand() * 700));
-    }
+    const accepted = await repeatPats(20, 800, 700);
     await release(action, uuid, pet);
-    log('Petted Mushroom twenty times');
+    log(accepted === 20 ? 'Petted Mushroom twenty times' : `Mushroom accepted ${accepted} of 20 pats`);
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
