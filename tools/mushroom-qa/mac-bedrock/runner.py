@@ -30,7 +30,8 @@ FOLDER = "MushroomMacQAAutomation"
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
 RETRY_LIMIT = 2
 RECOVERY_PROBE_SECONDS = 120
-STARTUP_WITNESSES = {"dispatch", "visible-window"}
+CLIENT_LAUNCH = "client-launch"
+STARTUP_WITNESSES = {"dispatch", CLIENT_LAUNCH, "visible-window"}
 APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
 APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
 POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.I)
@@ -336,10 +337,16 @@ class Session:
             raise Blocked("The disposable QA save is no longer the open world.")
         return self.frame(proof)
 
+    def client_identity(self, pid):
+        return [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), self.config["client"]]
+
     def connect(self):
         self.pid = client_pid()
         if not self.pid:
-            raise Blocked("The pinned Blockintosh client is closed. Waiting for a background client.")
+            self.progress = CLIENT_LAUNCH
+            executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
+            self.pid = self.waits_for(client_pid, "Blockintosh Play did not open the pinned Minecraft client.", seconds=80)
+            self.progress = "dispatch"
         worlds = self.attached()
         if worlds and worlds != {self.world}:
             raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
@@ -358,12 +365,12 @@ class Session:
         """Check the missing prerequisite without sending input or opening a save."""
         self.pid = client_pid()
         if not self.pid:
-            # The held client is gone. A closed client counts as a changed one: the next attempt starts a fresh client
-            # through the normal Play flow. Waiting for the old one would wait forever.
-            return True
+            # A closed client frees a hold on a former game window. A failed
+            # Play action needs evidence that a client can start before retrying.
+            return guard["witness"] != CLIENT_LAUNCH
         if self.attached():
             return False
-        client = [self.pid, executable("/bin/ps", "-p", str(self.pid), "-o", "lstart="), self.config["client"]]
+        client = self.client_identity(self.pid)
         if guard["witness"] not in STARTUP_WITNESSES and guard.get("client") in (None, client):
             return False
         with tempfile.TemporaryDirectory(prefix=".readiness-", dir=self.home) as folder:
@@ -567,11 +574,9 @@ def tick(home):
     if managed:
         try:
             pid = client_pid()
-            if pid is None:
-                session.publish("blocked", "The pinned Blockintosh client is closed. Waiting for a background client.")
-                return
-            identity = [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), session.config["client"]]
-            if preflight == identity:
+            if pid is not None:
+                identity = session.client_identity(pid)
+            if identity is not None and preflight == identity:
                 session.assignment = pending_assignment(home, session.config["scenario_fixtures"])
                 if session.assignment is None:
                     session.assignment = generated_trail(session.config["scenario_fixtures"])
@@ -601,7 +606,7 @@ def tick(home):
             detail = session.exercise()
             status, reason = "passed", "Retail Survival movement, inventory, and saved position verified after reopen."
             if managed:
-                preflight = identity
+                preflight = session.client_identity(session.pid)
     except OtherWorldOpen:
         with suppress(OSError):
             session.out.rmdir()

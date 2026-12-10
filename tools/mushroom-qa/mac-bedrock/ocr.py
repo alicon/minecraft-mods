@@ -74,8 +74,7 @@ def read_frame(frame):
     if coordinates and not frame.stem.startswith("scenario-"):
         return [{"text": coordinates, "x": .09, "y": .23}]
     with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
-        # The native title has fixed relative button positions. Read it as
-        # single lines so nearby UI and the mountain panorama cannot merge.
+        # Read anchored labels as single lines so the nearby panorama cannot merge with them.
         def button(bounds, threshold=None, scale=1, invert=True):
             image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
             if scale != 1:
@@ -109,22 +108,28 @@ def read_frame(frame):
 
         # These known screens need only a few lines. Skip full-window OCR
         # when any anchored read identifies the rendered UI.
-        title_play = any(button((.39, .502, .61, .569), cutoff, invert=invert) in {"play", "flay"}
-                         for cutoff, invert in ((150, True), (165, False), (200, False)))
-        if (title_play and any(button((.40, .610, .60, .669), cutoff, invert=False) == "settings"
-                               for cutoff in (None, 150))
-                and any(button((.752, .817, .90, .876), cutoff) in {
-                    "dressing room", "oressing foom", "dressing foom", "dressing foor",
-                } for cutoff in (None, 165))):
-            return [marked("Play", .50, .535, .39)]
+        # The promotional title layout moves the two central rows up.
+        # Require both central labels and the fixed Dressing Room anchor.
+        for play_y, settings_y in ((.535, .640), (.478, .592)):
+            play_bounds = (.39, play_y - .033, .61, play_y + .034)
+            settings_bounds = (.40, settings_y - .030, .60, settings_y + .029)
+            title_play = any(button(play_bounds, cutoff, invert=invert) in {"play", "flay"}
+                             for cutoff, invert in ((150, True), (165, False), (200, False)))
+            if (title_play and any(button(settings_bounds, cutoff, invert=False) == "settings"
+                                   for cutoff in (None, 150))
+                    and any(button((.752, .817, .90, .876), cutoff) in {
+                        "dressing room", "oressing foom", "dressing foom", "dressing foor",
+                    } for cutoff in (None, 165))):
+                return [marked("Play", .50, play_y, .39)]
 
         resume = button((.20, .334, .395, .389), 170)
         if (resume in {"resume game", "fiesume game"}
                 and button((.20, .666, .395, .710), 170) == "save & quit"):
             return [marked(label, .294, y, .14) for label, y in (("Resume Game", .36), ("Save & Quit", .689))]
-        if ((button((.65, .245, .756, .285), 140, invert=False) == "crafting"
-             or button((.65, .245, .756, .285), 180, invert=False) == "crafting")
-                and button((.325, .247, .465, .286)).rstrip(" |") == "all recipes"):
+        if (any(button((.65, .245, .756, .285), cutoff, invert=False) == "crafting"
+                for cutoff in (140, 180))
+                and any(button((.325, .247, .465, .286), cutoff, invert=False).rstrip(" |") == "all recipes"
+                        for cutoff in (None, 140))):
             return [{"text": "Crafting", "x": .70, "y": .264}]
         hud = button((.0025, .213, .182, .25), 150, .6)
         # This pinned GUI scale renders the slashed zero as @ in the stable crop.
