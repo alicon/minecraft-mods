@@ -113,6 +113,12 @@ A restart checks the same dog's mark and safety hold. The trail fixture
 checks a one-wide bridge for an owner and for a guest holding the lead. It also
 checks a deep gap beside a solid shoulder. Mushroom resumes walking when the
 crossing has safe footing.
+
+The bank fixture also seats Mushroom in a submerged vanilla minecart after
+his owner gives a normal sit order. It checks that he drops the sit order in
+water, ejects him into the pool using the engine's rider API, and waits for
+the same dog to reach his owner on the dry bank at full health.
+
 The Dragon fixture watches for a native fireball and its breath cloud, then
 tests the original dog walking out on prepared footing. A separate fresh world
 stages the final hit by reducing the Dragon's health and clearing its crystals.
