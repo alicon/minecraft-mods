@@ -270,6 +270,33 @@ test('a dry casting step is retried when the player is moved after arrival', asy
   assert.equal(walks, 2);
 });
 
+test('a casting step retries after the player lands despite an earlier high bridge result', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-151, 100, -259];
+  const samples = [
+    [-150.45, 101, -258.27, true],
+    [-150.51, 100.77, -258.55, false],
+    [-150.54, 100, -258.66, true],
+    [-150.55, 100, -258.71, true],
+  ];
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z, onGround] = walks === 1
+        ? samples.shift() ?? [-150.49, 101, -256.38, true]
+        : walks === 0 ? [-149.46, 101, -253.53, true] : [-150.5, 100, -258.5, true];
+      return { inWorld: true, dimension: 'minecraft:overworld', onGround, health: 20, position: { x, y, z } };
+    }
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, tile);
+    if (++walks === 1) return { arrived: false, position: [-150.45, 101, -258.27],
+      reason: 'landed at y 101 on top of -151,100,-259 instead of in it' };
+    return { arrived: true };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walks, 2);
+});
+
 test('a casting step routes around surveyed lava after the direct approach is refused', async () => {
   const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
   const tile = [-2, 108, 0];
