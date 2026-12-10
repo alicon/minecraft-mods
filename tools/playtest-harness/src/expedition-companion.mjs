@@ -6,7 +6,6 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const DOG_FULL_HEALTH = 12;
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
-const SPIDER = /^minecraft:(?:spider|cave_spider)$/;
 const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
@@ -25,15 +24,12 @@ function shouldIntercept(entity, dog, engaging = false) {
   // Intercept a close hostile after even a glancing hit (ihg5gM: 12 to 10.6 with a spider two blocks away).
   if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health < DOG_FULL_HEALTH)) return true;
   const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);
-  // One spider hit leaves the dog at ten. Intercept during the pursuit instead
-  // of waiting until it lands a second hit or pins the dog at an obstacle.
-  if (SPIDER.test(entity.type)) return dog.health <= 10 && gap <= 6.5 && heightGap <= 2;
-  if (!ZOMBIE.test(entity.type)) return false;
-  // Start sooner if a pursuing zombie can finish the dog in one or two hits.
-  if (dog.health <= 6) return gap <= 6.5 && heightGap <= 2;
+  // Protect an injured dog while the hostile is still close and near its elevation
+  // (expedition-survival.q5VVKH: the Drowned followed 9.7-HP Mushroom onto the beach).
+  if (dog.health <= 10 && gap <= 6.5 && heightGap <= 2) return true;
   // A player draws a sword on a zombie heading for their dog well before it bites, uphill or not (d07bRq: a zombie
   // climbed a hillside after a full-health Mushroom, never came within 1.25 height, and five bites killed him).
-  return dog.distance <= 12 && gap <= 6 && heightGap <= 3;
+  return ZOMBIE.test(entity.type) && dog.health > 6 && dog.distance <= 12 && gap <= 6 && heightGap <= 3;
 }
 
 export async function defendCompanion(action, player, dogUuid, record = () => {}) {
