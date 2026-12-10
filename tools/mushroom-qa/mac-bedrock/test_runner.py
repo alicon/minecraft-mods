@@ -1,13 +1,15 @@
+import hashlib
 import json
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from ocr import fixture_coordinates
 import runner
+import retail_scenarios
 
 
 def tag(kind, name, data):
@@ -27,6 +29,33 @@ def make_fixture(path, *, valid=True):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_adoption_uses_the_active_keyboard_binding(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fixture = make_fixture(home / "fixture.mcworld")
+            settings = home / "minecraftpe/options.txt"
+            settings.parent.mkdir()
+            settings.write_text(
+                "ctrl_fullkeyboardgameplay:0\n"
+                "keyboard_type_0_key.use:67\nkeyboard_type_0_key.inventory:69\n"
+                "keyboard_type_1_key.use:69\nkeyboard_type_1_key.inventory:67\n")
+            assignment = retail_scenarios.Assignment("", "adopt", "Adopt", 1, fixture,
+                                                       hashlib.sha256(fixture.read_bytes()).hexdigest())
+            session = Mock(world=home / "minecraftWorlds" / runner.FOLDER,
+                           config={"inventory_key": "e"})
+            with patch.object(retail_scenarios, "expect_phase",
+                              side_effect=["TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
+                                           "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED"]):
+                retail_scenarios.exercise_adoption(session, assignment)
+            self.assertEqual([call.args for call in session.ui.call_args_list], [("key", "c")] * 3)
+
+            settings.write_text(settings.read_text().replace("key.use:67", "key.use:-98"))
+            session.reset_mock()
+            with self.assertRaisesRegex(retail_scenarios.Blocked, "distinct.*Use"):
+                retail_scenarios.exercise_adoption(session, assignment)
+            session.prepare_fixture.assert_not_called()
+            session.ui.assert_not_called()
+
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
             size = (2400, 1368)
