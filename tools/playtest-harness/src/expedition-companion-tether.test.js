@@ -10,7 +10,7 @@ function dog(distance, pos, extra = {}) {
   return { uuid: 'mushroom', distance, pos, health: 12, sitting: false, sleeping: false, ...extra };
 }
 
-async function rig(afterBackStep, cells = [], knownGoals) {
+async function rig(afterBackStep, cells = [], knownGoals, { dogAt, ...options } = {}) {
   const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
   let time = 0;
   let player;
@@ -18,7 +18,10 @@ async function rig(afterBackStep, cells = [], knownGoals) {
   const calls = [];
   const states = [];
   const { beforeTravel, pausePath } = createCompanionTether(async (name, args) => {
-    if (name === 'get_entities') return { entities: pet ? [pet] : [] };
+    if (name === 'get_entities') {
+      const observed = dogAt?.(time, pet) ?? pet;
+      return { entities: observed ? [observed] : [] };
+    }
     if (name === 'observe') return player;
     if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
     calls.push({ name, args, time });
@@ -33,7 +36,7 @@ async function rig(afterBackStep, cells = [], knownGoals) {
   }, (event, { state }) => {
     assert.equal(event, 'companion_tether');
     states.push(state);
-  }, { now: () => time, wait: async ms => { time += ms; }, knownGoals });
+  }, { now: () => time, wait: async ms => { time += ms; }, knownGoals, ...options });
   return {
     calls, states,
     async pollPath(nextPlayer, nextDog) {
@@ -87,6 +90,28 @@ test('after ten seconds apart on flat ground, call the existing regroup route', 
   assert.deepEqual(calls.at(-1).at, [-8.5, 64, 0.5]);
   assert.deepEqual(calls.at(-1).trail, [[0, 64, 0], [5, 64, 0]]);
   assert.deepEqual(states, ['hold', 'return', 'regrouped']);
+});
+
+test('a stalled dog on the snowy route gets moving-target regroup after two seconds', async () => {
+  const { sample, calls, states } = await rig(undefined, [], undefined, { movingFollow: true });
+  const around = tick => owner(tick, -1305.5, 74, -1711.5);
+  await sample(around(124), dog(7.26, [-1309.91, 72, -1706.09]));
+  await sample(around(151), dog(15.41, [-1314.4, 70, -1699.57]));
+
+  assert.deepEqual(calls.map(({ name, time }) => [name, time]), [['stop', 0], ['regroup', 2_000]]);
+  assert.deepEqual(states, ['hold', 'return', 'regrouped']);
+});
+
+test('a dog that is still closing the gap keeps the ordinary wait budget', async () => {
+  const { sample, calls } = await rig(undefined, [], undefined, {
+    movingFollow: true,
+    dogAt: (time, pet) => dog(pet.distance - time / 2_000, [-(pet.distance - time / 2_000), 64, 0.5]),
+  });
+  const still = tick => owner(tick, 0, 64, 0.5);
+  await sample(still(200), dog(9, [-9, 64, 0.5]));
+  await sample(still(238), dog(15, [-15, 64, 0.5]));
+
+  assert.deepEqual(calls.map(({ name, time }) => [name, time]), [['stop', 0], ['regroup', 10_000]]);
 });
 
 test('repeated returns to a dog pacing near the same spot allow a bounded approach', async () => {
