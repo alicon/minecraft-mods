@@ -15,7 +15,10 @@ function playerAt(dimension, x, y, z, name, gameMode = GameMode.Survival) {
 async function use(player) {
   player.stopUsingItem();
   await system.waitTicks(18);
-  if (!player.useItemInSlot(0)) {
+  const accepted = player.useItemInSlot(0);
+  console.warn("NARWHAL_FIXTURE " + JSON.stringify({ stage: "use", name: player.name,
+    tick: system.currentTick, accepted, dimension: player.dimension.id }));
+  if (!accepted) {
     throw new Error(player.name + " could not use the charm with the normal item action");
   }
   await system.waitTicks(5);
@@ -118,7 +121,11 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await use(indigo);
     assertRegrouped(indigo, second);
     casey.teleport({ x: 13.5, y: 101, z: 12.5 }, { dimension: nether, forceProvidedPositionOnDimensionChange: true });
+    console.warn("NARWHAL_FIXTURE " + JSON.stringify({ stage: "return-to-nether", tick: system.currentTick,
+      dimension: casey.dimension.id, location: casey.location }));
     await Promise.all([use(indigo), use(yara)]);
+    console.warn("NARWHAL_FIXTURE " + JSON.stringify({ stage: "post-use", tick: system.currentTick,
+      indigo: indigo.dimension.id, yara: yara.dimension.id, casey: casey.dimension.id }));
     assertRegrouped(indigo, third);
     assertRegrouped(yara, first);
     console.warn("NARWHAL_SAFE_CROSS_DIMENSION_CONCURRENT");
