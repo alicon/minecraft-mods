@@ -20,6 +20,7 @@ from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_cont
 LABEL = 'com.alicon.mushroom-qa-supervisor'
 PHASES = {
     'coordinator': 'supervisor.py',
+    'ship': 'java_autopilot.py',
     'agent': 'incident_worker.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
@@ -35,7 +36,7 @@ PHASES = {
 }
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
-                   'bedrock_coverage': 300, 'strategy_research': 45}
+                   'bedrock_coverage': 300, 'strategy_research': 45, 'ship': 45}
 
 
 def boot_session():
@@ -86,6 +87,14 @@ class Application:
     def timestamp(now):
         return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='seconds')
 
+    def start_phase(self, phase, script, arguments):
+        options = {'cwd': self.meta, 'stdin': subprocess.DEVNULL}
+        if phase == 'ship':
+            command = [sys.executable, '-uB', str(script), *arguments]
+            with (self.home / 'release-autopilot/promote.log').open('ab') as log:
+                return self.spawn(command, **options, stdout=log, stderr=subprocess.STDOUT)
+        return self.spawn([sys.executable, '-B', str(script), *arguments], **options)
+
     def tick(self, now):
         for phase, child in list(self.children.items()):
             exit_code = child.poll()
@@ -110,6 +119,9 @@ class Application:
                         continue
                     script = self.meta / module
                     arguments = ['--qa-home', str(self.home)]
+                    if phase == 'ship':
+                        script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
+                        arguments.extend(['--mode', 'promote'])
                     if phase == 'convergence':
                         config = read_json(self.home / 'knowledge/convergence-config.json')
                         checkout = Path(config.get('checkout') or '.')
@@ -126,10 +138,7 @@ class Application:
                         continue
                     self.due[phase] = now + PHASE_INTERVALS.get(phase, INTERVAL)
                     try:
-                        self.children[phase] = self.spawn(
-                            [sys.executable, '-B', str(script), *arguments],
-                            cwd=self.meta, stdin=subprocess.DEVNULL,
-                        )
+                        self.children[phase] = self.start_phase(phase, script, arguments)
                     except OSError:
                         self.exits[phase] = {'code': 127, 'at': self.timestamp(now)}
         write_json(self.meta / 'application-status.json', {
