@@ -40,6 +40,10 @@ final class ExpeditionNoellePlayClientScenario {
 			for (BlockPos pos : BlockPos.betweenClosed(home.offset(-8, 0, -14), home.offset(56, 4, 14))) {
 				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 			}
+			// A two-deep pond 18-24 blocks east for the pond-swim profile (expedition-noelle-play.mjs POND).
+			for (BlockPos pos : BlockPos.betweenClosed(home.offset(18, -2, -3), home.offset(24, -1, 3))) {
+				level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState());
+			}
 			level.setDayTime(1_000);
 			owner.teleportTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5);
 			owner.getInventory().setItem(3, new ItemStack(Items.MUTTON, 6));

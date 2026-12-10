@@ -342,6 +342,151 @@
           "training": "owned"
         }
       ]
+    },
+    {
+      "id": "noelle-pond-swim",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-pond-swim"
+      },
+      "title": "Noelle runs through the pond",
+      "player_goal": "Run straight through a two-deep pond and out the far side.",
+      "checks": [
+        "Mushroom crosses or goes around the pond and catches up within 30 seconds."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "pond-swim"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "pond-swim",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-zigzag-run",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-zigzag-run"
+      },
+      "title": "Noelle plays hide and seek",
+      "player_goal": "Sprint away in sharp zigzags, then stop and wait.",
+      "checks": [
+        "Mushroom finds her within 30 seconds and follows to the next spot."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "zigzag-run"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "zigzag-run",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-circle-run",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-circle-run"
+      },
+      "title": "Noelle runs circles around Mushroom",
+      "player_goal": "Run two tight laps around Mushroom.",
+      "checks": [
+        "He keeps up without jittering or getting stuck, then follows."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "circle-run"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "circle-run",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-sheep-chase",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-sheep-chase"
+      },
+      "title": "Noelle chases Cupcake the sheep",
+      "player_goal": "Run to the name-tagged sheep and circle her with Mushroom along.",
+      "checks": [
+        "Cupcake is never hurt (M8) and Mushroom follows home."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "sheep-chase"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "sheep-chase",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-pet-marathon",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-pet-marathon"
+      },
+      "title": "Noelle pets Mushroom twenty times",
+      "player_goal": "Pet Mushroom twenty times in a row.",
+      "checks": [
+        "He ends standing and follows; no stuck sit or stuck state."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "pet-marathon"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "pet-marathon",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
     }
   ]
 }

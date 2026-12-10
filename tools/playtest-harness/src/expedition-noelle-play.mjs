@@ -5,7 +5,11 @@
 import { setTimeout } from 'node:timers/promises';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
-export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam'];
+export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pond-swim', 'zigzag-run', 'circle-run',
+  'sheep-chase', 'pet-marathon'];
+// The meadow fixture puts a two-deep pond 18-24 blocks east of home and Cupcake the sheep 5 west, 4 north.
+export const POND = [21, 0, 0];
+export const SHEEP = [-5, 0, -4];
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -19,6 +23,16 @@ export function wanderLegs([x, y, z], distance, legs = 3) {
     out.push([x + Math.round(distance * leg / legs), y, z + side * Math.round(distance / 6)]);
   }
   return out;
+}
+
+const offset = ([x, y, z], [dx, dy, dz]) => [x + dx, y + dy, z + dz];
+
+// Run around Mushroom in a loop, the way kids do when they want him to chase them.
+export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
+  return Array.from({ length: points * laps + 1 }, (_, i) => {
+    const angle = 2 * Math.PI * i / points;
+    return [Math.round(x + radius * Math.cos(angle)) + 0, y, Math.round(z + radius * Math.sin(angle)) + 0];
+  });
 }
 
 async function walk(action, pos) {
@@ -75,6 +89,34 @@ export async function playLikeNoelle(action, uuid, start, profile, { pet, stay, 
       await release(action, uuid, pet);
     }
     log('Fed and petted Mushroom three times in a row');
+  } else if (profile === 'pond-swim') {
+    // Straight through the pond and out the far side; Mushroom has to swim or go around.
+    for (const pos of [offset(home, [16, 0, 0]), offset(home, POND), offset(home, [28, 0, 0])]) await walk(action, pos);
+    if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom did not make it across the pond');
+    await walk(action, home);
+    log('Swam across the pond and back with Mushroom');
+  } else if (profile === 'zigzag-run') {
+    // Hide and seek: sprint away in sharp zigzags, then stop and see if he finds her.
+    for (let leg = 1; leg <= 6; leg++) await walk(action, offset(home, [leg * 5, 0, leg % 2 ? 7 : -7]));
+    if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom lost Noelle in hide and seek');
+    await walk(action, home);
+    log('Played hide and seek in zigzags');
+  } else if (profile === 'circle-run') {
+    for (const pos of circlePoints(home)) await walk(action, pos);
+    log('Ran two laps around Mushroom');
+  } else if (profile === 'sheep-chase') {
+    // Run to Cupcake and circle her: Mushroom must tag along without hurting the named pet sheep.
+    for (const pos of circlePoints(offset(home, SHEEP), 3, 6, 1)) await walk(action, pos);
+    await walk(action, home);
+    log('Chased Cupcake the sheep around with Mushroom');
+  } else if (profile === 'pet-marathon') {
+    // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
+    for (let pat = 0; pat < 20; pat++) {
+      await pet();
+      await wait(800 + Math.floor(rand() * 700));
+    }
+    await release(action, uuid, pet);
+    log('Petted Mushroom twenty times');
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
