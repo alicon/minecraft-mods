@@ -124,7 +124,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       throw new Error('Mushroom left his stay spot while Noelle was away');
     }
     log('Wandered 40 blocks away and back while Mushroom stayed');
-    await release(action, uuid, pet);
+    if (back.sitting && !await pet({ inPlace: false, confirmSitChange: true })) {
+      throw new Error('Mushroom did not take the follow cue');
+    }
   } else if (profile === 'feed-spam') {
     // Treats, pats, more treats. A full dog should politely refuse, never break.
     for (let round = 0; round < 3; round++) {
