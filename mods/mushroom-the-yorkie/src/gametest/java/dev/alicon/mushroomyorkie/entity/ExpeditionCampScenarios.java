@@ -100,6 +100,35 @@ final class ExpeditionCampScenarios {
 				});
 	}
 
+	static void retreatsTowardOwnerWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		buildHostileArena(helper);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(13.5, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
+		dog.claimFor(owner);
+		var identity = dog.getUUID();
+		double initialOwnerDistSqr = dog.distanceToSqr(owner);
+		var zombie = helper.spawn(EntityType.ZOMBIE, 8, 1, 1);
+		zombie.setNoAi(true);
+		zombie.setInvulnerable(true);
+		hurt.accept(dog, level.damageSources().mobAttack(zombie));
+		helper.assertTrue(dog.getHealth() < dog.getMaxHealth(), "The hostile hit did not reach Mushroom");
+		helper.startSequence().thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter()
+				&& dog.distanceToSqr(zombie) >= 25 && dog.distanceToSqr(owner) < initialOwnerDistSqr,
+				"Hurt Mushroom retreated away from his owner instead of taking cover nearby: dog=" + dog.position()
+						+ ", owner=" + owner.position()))
+				.thenExecuteAfter(10, () -> {
+					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(identity) && dog.isOwnedBy(owner)
+							&& dog.distanceToSqr(zombie) >= 25 && dog.distanceToSqr(owner) < initialOwnerDistSqr,
+							"Hurt Mushroom did not hold cover closer to his owner");
+					zombie.discard();
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void buildHostileArena(GameTestHelper helper) {
 		for (int x = 1; x <= 14; x++) {
 			for (int z = 1; z <= 7; z++) {

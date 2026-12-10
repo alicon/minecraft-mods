@@ -125,6 +125,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)
+	public void expeditionRetreatsTowardOwnerWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsTowardOwnerWithoutMat(helper, (dog, damage) -> helper.hurt(dog, damage, 3.0F));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)
 	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
 		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> helper.hurt(dog, damage, 8.0F));
 	}
