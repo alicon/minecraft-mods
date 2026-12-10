@@ -100,10 +100,23 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     await approachOnDryFooting(action, dog.pos);
     return true;
   }
-  const target = aimed?.crosshair?.id;
+  let target = aimed?.crosshair?.id;
   // In a narrow passage a second hostile can block the swing at the dog's attacker.
-  const blocker = threats.find(entity => entity.id === target && entity.distance <= 3
+  let blocker = threats.find(entity => entity.id === target && entity.distance <= 3
     && entity.type !== 'minecraft:creeper');
+  // A hostile at 3.1-4.25 blocks is inside the outer gate but outside 3-block melee reach, so aiming misses.
+  // Close the gap once instead of freezing in place repeating stop + look (#501).
+  if (!target && !blocker && attacker.distance > 2.8) {
+    await approach(action, attacker, dog.pos);
+    aimed = await aimAtAttacker(action, attacker.id);
+    if (aimed?.crosshair?.type === 'block') {
+      await approachOnDryFooting(action, dog.pos);
+      return true;
+    }
+    target = aimed?.crosshair?.id;
+    blocker = threats.find(entity => entity.id === target && entity.distance <= 3
+      && entity.type !== 'minecraft:creeper');
+  }
   // At three health the next zombie hit can be fatal. Take a solid swing
   // while the actual pursuer is in reach and the crosshair is clear.
   const urgentStrike = target === attacker.id && dog.health <= 3 && ZOMBIE.test(attacker.type);
