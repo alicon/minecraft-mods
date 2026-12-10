@@ -1137,6 +1137,19 @@ class SwitchSupervisor(unittest.TestCase):
         wait.assert_called_once()
         runner.control.press.assert_not_called()
 
+    @patch("lane_recovery.wait_for_screen", return_value=MENU)
+    @patch("lane_recovery.wait_for_controller")
+    def test_idle_launches_the_verified_closed_tile_found_from_home(self, handshake, _screen):
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock()
+            runner.args.recovery_profile = Path(folder) / "profile.png"
+            runner.observable_console.return_value = "System Settings\n19:04"
+            runner.recover.return_value = HOME_CLOSED
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            self.assertEqual(assert_idle(runner), MENU)
+            runner.control.press.assert_called_once_with("a", duration=.30)
+            handshake.assert_called_once_with(runner.args.controller_host, stable_samples=3)
+
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.launch_minecraft", return_value=MENU)
     def test_picker_resume_requires_recent_recorded_avatar(self, launch, handshake):

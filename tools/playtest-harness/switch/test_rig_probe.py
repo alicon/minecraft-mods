@@ -39,6 +39,47 @@ class DockRecovery(unittest.TestCase):
             "dual_usb_secondary_report_mode_30": True, "usb_reports_per_second": 124,
         }))
 
+    @patch("rig_probe.wait_for_controller")
+    def test_unfocused_switch_home_resumes_only_the_verified_minecraft_tile(self, handshake):
+        unfocused = "PINECHNET\nPlaying\nCB\nONLINE\nMINECRAFT\n-DUNGEONS\n6:12 PM =\nSTARDEW\nVALLEY"
+        focused = "Minecraft for Nintendo Switch\nClose Software"
+        worlds = "Play\nWorlds\nCreate new world"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.record = Mock()
+            probe.screen = Mock(side_effect=[unfocused, focused, worlds])
+            self.assertEqual(probe.observable_console(), unfocused)
+            self.assertEqual(probe.recover(unfocused), worlds)
+            self.assertEqual([item.args for item in probe.control.press.call_args_list],
+                             [("up",), ("a",)])
+            handshake.assert_called_once_with("esp.local")
+
+    @patch("rig_probe.wait_for_controller")
+    def test_home_recovery_does_not_open_another_game(self, _handshake):
+        unfocused = "Nintendo Switch Online\nSystem Settings\n19:04"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.record = Mock()
+            probe.screen = Mock(return_value=unfocused)
+            with self.assertRaisesRegex(Blocked, "focus the Minecraft tile"):
+                probe.recover(unfocused)
+            self.assertEqual([item.args for item in probe.control.press.call_args_list],
+                             [("up",)] + [("left",)] * 7)
+
+    @patch("rig_probe.wait_for_controller")
+    def test_home_software_row_can_move_directly_to_the_closed_minecraft_tile(self, _handshake):
+        other_tile = "Nintendo Switch Online\nMinecraft Dungeons\nOptions\nStart\n19:04"
+        closed = "Minecraft for Nintendo Switch\nStart"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.record = Mock()
+            probe.screen = Mock(return_value=closed)
+            self.assertEqual(probe.recover(other_tile), closed)
+            probe.control.press.assert_called_once_with("left")
+
     @patch("rig_probe.time.sleep")
     def test_heartbeat_tolerates_a_missed_sample_and_rejects_three(self, _sleep):
         with tempfile.TemporaryDirectory() as folder:
