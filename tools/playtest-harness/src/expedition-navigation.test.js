@@ -2800,6 +2800,43 @@ test('a stocked camp stays beside the bed instead of starting another timber tri
   assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No more crafting needed')), 'original');
 });
 
+test('YajkRT: land at camp before checking for daylight supplies', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-60, 95, 101];
+  const stock = [
+    { id: 'minecraft:mutton', count: 4 },
+    { id: 'minecraft:stone_pickaxe', count: 1 },
+    { id: 'minecraft:furnace', count: 1 },
+    { id: 'minecraft:stick', count: 3 },
+  ];
+  let observations = 0;
+  let checkingForMushroom = false;
+  let checkedTimber = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const onGround = ++observations >= 3;
+        return { inWorld: true, onGround, health: 20, food: 20, timeOfDay: onGround ? 6301 : 6295,
+          position: { x: -60.50, y: onGround ? 95 : 96.18, z: 102.23 } };
+      }
+      case 'scan_blocks':
+        assert.ok(observations >= 3, 'Wait for the player to land before provisioning');
+        assert.ok(args.blocks.includes('acacia_log'));
+        checkedTimber = true;
+        return { matches: [] };
+      case 'get_inventory': return { slots: checkingForMushroom
+        ? [...stock, { id: 'mushroom_yorkie:field_guide', count: 1 }] : stock };
+      case 'get_entities': return { entities: checkingForMushroom
+        ? [{ name: 'Mushroom', uuid: 'adopted' }] : [] };
+      case 'look': checkingForMushroom = true; return {};
+      default: assert.fail(name);
+    }
+  };
+
+  assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No fuel collected in this fixture')), 'adopted');
+  assert.ok(checkedTimber, 'The landing must not skip the daylight timber check');
+});
+
 test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [125, 80, 120] };

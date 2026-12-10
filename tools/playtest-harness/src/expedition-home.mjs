@@ -2121,7 +2121,7 @@ async function prepareCamp(action, craft, table, bed) {
 async function cookAtCamp(action, craft) {
   const player = await action('observe');
   const supplies = await action('get_inventory');
-  if (!player?.inWorld || player.timeOfDay >= 10_300 || player.health < 14
+  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14
       || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)
       || !supplies.slots.some(stack => stack.id.endsWith('_log') || (stack.id.endsWith('_planks') && stack.count >= 2))) return;
   if (!supplies.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 2)) {
@@ -2144,9 +2144,17 @@ async function provisionCampBeforeSleep(action, craft, bed) {
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
-  for (let job = 0; job < 24; job++) {
+  let landingChecks = 4;
+  for (let job = 0; job < 24;) {
     const player = await action('observe');
-    if (!player?.onGround || player.timeOfDay >= 10_300 || player.health < 14) break;
+    if (!player?.inWorld || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14) break;
+    // YajkRT: a walk can finish mid-hop. Give the player up to half a second to land before skipping camp work.
+    if (!player.onGround) {
+      if (landingChecks-- === 0) break;
+      await setTimeout(125);
+      continue;
+    }
+    job++;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
     const rawMeals = count(inventory, MUTTON);
