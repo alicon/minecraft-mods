@@ -205,6 +205,10 @@ class Backlog:
             if any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
                 raise ValueError('Heartbeat-only groups require information-value scheduling')
         self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
+        # #875: the Noelle lane can run creative scenarios on Linux too (same Java scenarios).
+        self.creative_hosts = set(plan.get('creative_hosts', ['mac']))
+        if not self.creative_hosts <= set(HOSTS):
+            raise ValueError('creative_hosts names an unknown host')
         if self.creative and not self.rosters['mac']:
             raise ValueError('Creative scout dispatch needs a Mac standing roster')
         revisions = {trial.revision for trials in self.rosters.values() for trial in trials}
@@ -609,7 +613,7 @@ class Backlog:
                     'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
         if host in getattr(self, 'practice_hosts', set()):
             identity['practice_catalog'] = self.ladders[host].definitions_digest
-        creative = self.creative if host == 'mac' else None
+        creative = self.creative if host in getattr(self, 'creative_hosts', {'mac'}) else None
         if creative:
             identity['creative_catalog_sha256'] = sha256(SCENARIO_CATALOG)
         state = (read_json(state_path) if state_path.exists() else
