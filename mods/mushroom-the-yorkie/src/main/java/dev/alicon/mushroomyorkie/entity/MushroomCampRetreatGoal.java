@@ -39,7 +39,8 @@ final class MushroomCampRetreatGoal extends Goal {
 	private BlockPos destination;
 	private LivingEntity retreatAttacker;
 	private boolean headingToCamp;
-	private boolean headingToBank;
+	private boolean headingAway;
+	private boolean crossingBank;
 	private int replanTicks;
 
 	MushroomCampRetreatGoal(MushroomYorkieEntity dog) {
@@ -96,6 +97,7 @@ final class MushroomCampRetreatGoal extends Goal {
 	public void stop() {
 		this.destination = null;
 		this.retreatAttacker = null;
+		this.crossingBank = false;
 		this.dog.getNavigation().stop();
 	}
 
@@ -106,13 +108,20 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		var breath = this.breathAt(level);
 		var attacker = this.hostileAttacker(level);
+		boolean swimming = this.swimming(level);
+		this.crossingBank = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR
+				&& (swimming || this.crossingBank);
+		if (this.crossingBank && !swimming && this.dog.onGround() && this.stepAlongBank(level, breath, attacker)) {
+			this.destination = null;
+			return;
+		}
 		BlockPos camp = markedMat(level, this.dog);
 		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
 				&& (this.isSafe(level, this.destination, breath, attacker)
-						|| this.headingToBank && this.canKeepSwimming(level, this.destination, breath, attacker))) {
+						|| this.headingAway && this.canKeepMovingAway(level, this.destination, breath, attacker))) {
 			if (this.at(level, this.destination)) {
 				this.dog.getNavigation().stop();
-			} else if (this.headingToBank && this.dog.horizontalCollision && this.dog.isInWater()) {
+			} else if (this.headingAway && this.dog.horizontalCollision && this.dog.isInWater()) {
 				this.swimUpToBank(this.destination);
 			}
 			if (--this.replanTicks > 0) {
@@ -121,7 +130,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		this.replanTicks = REPLAN_TICKS;
 		this.destination = null;
-		this.headingToBank = false;
+		this.headingAway = false;
 		this.dog.getNavigation().stop();
 		if (camp != null && this.tryReach(level, camp, breath, attacker)) {
 			this.headingToCamp = true;
@@ -131,6 +140,29 @@ final class MushroomCampRetreatGoal extends Goal {
 		this.holdAtSafeFooting(level, breath, attacker);
 	}
 
+	private boolean stepAlongBank(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		Vec3 feet = this.dog.position();
+		Vec3 step = null;
+		double clearance = attacker.distanceToSqr(feet);
+		for (Direction direction : Direction.Plane.HORIZONTAL) {
+			Vec3 stride = new Vec3(direction.getStepX(), 0, direction.getStepZ());
+			Vec3 target = feet.add(stride);
+			BlockPos tile = BlockPos.containing(target);
+			double targetClearance = attacker.distanceToSqr(target);
+			// Walk along the bank at the current offset. Turning inward to a block centre can take him back toward danger.
+			if (targetClearance > clearance && this.isDryFooting(level, tile, breath)
+					&& !MushroomExpeditionFooting.unsafeStep(level, this.dog.blockPosition(), tile)
+					&& level.noCollision(this.dog, this.dog.getBoundingBox().deflate(1.0E-4D).expandTowards(stride))) {
+				step = target;
+				clearance = targetClearance;
+			}
+		}
+		if (step == null) return false;
+		this.dog.getNavigation().stop();
+		this.dog.getMoveControl().setWantedPosition(step.x, step.y, step.z, 1.25D);
+		return true;
+	}
+
 	private void holdAtSafeFooting(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
 		BlockPos center = this.dog.blockPosition();
 		if (this.isSafe(level, center, breath, attacker)) {
@@ -138,8 +170,7 @@ final class MushroomCampRetreatGoal extends Goal {
 			return;
 		}
 		List<BlockPos> alternatives = new ArrayList<>();
-		List<BlockPos> banks = new ArrayList<>();
-		boolean swimming = this.swimming(level);
+		List<BlockPos> awaySteps = new ArrayList<>();
 		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-SEARCH_RANGE, -1, -SEARCH_RANGE),
 				center.offset(SEARCH_RANGE, 1, SEARCH_RANGE))) {
 			if (!this.isDryFooting(level, pos, breath)) {
@@ -147,14 +178,13 @@ final class MushroomCampRetreatGoal extends Goal {
 			}
 			if (hasHostileClearance(pos, attacker)) {
 				alternatives.add(pos.immutable());
-			} else if (swimming && this.increasesClearance(pos, attacker)) {
-				banks.add(pos.immutable());
+			} else if (!this.at(level, pos) && this.increasesClearance(pos, attacker)) {
+				awaySteps.add(pos.immutable());
 			}
 		}
 		if (!this.reachClosest(level, alternatives, attacker, true)) {
-			// A closing hostile can rule out every fully safe destination.
-			// Leave the water on a dry step away from it, then keep retreating on land.
-			this.headingToBank = this.reachClosest(level, banks, attacker, false);
+			// Keep taking dry steps away from the threat when safe cover is beyond the search area.
+			this.headingAway = this.reachClosest(level, awaySteps, attacker, false);
 		}
 	}
 
@@ -286,8 +316,8 @@ final class MushroomCampRetreatGoal extends Goal {
 		return attacker == null || attacker.distanceToSqr(Vec3.atBottomCenterOf(pos)) >= HOSTILE_DESTINATION_CLEARANCE_SQR;
 	}
 
-	private boolean canKeepSwimming(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {
-		return this.swimming(level) && attacker != null && this.increasesClearance(pos, attacker)
+	private boolean canKeepMovingAway(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {
+		return attacker != null && !this.at(level, pos) && this.increasesClearance(pos, attacker)
 				&& this.isDryFooting(level, pos, breath);
 	}
 
