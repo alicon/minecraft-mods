@@ -4,6 +4,9 @@ d="$1"; here="${0:A:h}"; out="${TIGHT_LOOP_HOME:-$HOME/Library/Application Suppo
 id="${d##*.}"
 stats=$(python3 -I "$here/sweep.py" "$d" 2>/dev/null)
 err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
+if [[ -z "$err" ]]; then
+  err=$(sed -n 's/^.* Result | Run stopped\. //p' "$d/playtest.log" 2>/dev/null | tail -n 1 | cut -c1-140)
+fi
 frames=()
 if [[ ! -L "$d/progress-screenshots" ]]; then
   frames=("$d"/progress-screenshots/95-deep-*.png(N.))
