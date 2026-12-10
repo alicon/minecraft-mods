@@ -14,14 +14,16 @@ import rejoin
 from runner import LABEL, MIXED, MIXED_CASES, play_reason, read_json, tick, verified_play, write_json
 
 FEED = dict(healthBefore=14, healthAfter=17, maxHealth=20, treatsBefore=2, treatsAfter=1, orderedSit=False)
+OWNER_FOLLOW = dict(ownerAdvance=9.1, dogAdvance=7.4, ownerDistance=2.4, unleashed=True)
 WALK = dict(walkerRole="owner", walkerAdvance=8.3, dogAdvance=3.1, leadsAfterAttach=0,
             healthBefore=17, healthAfter=20, maxHealth=20, treatsAfter=0, walkerHeldLead=True,
-            ownerRetained=True, harnessRetained=True, leadReleased=True, leadsRecovered=1)
+            ownerRetained=True, harnessRetained=True, leadReleased=True, leadsRecovered=1, ownerFollow=OWNER_FOLLOW)
 OBSERVATIONS = {
     "survival-feed": FEED,
     "creative-feed": dict(FEED, treatsAfter=2),
     "owner-walk": WALK,
-    "guest-walk": dict(WALK, walkerRole="guest", bystander=dict(healthBefore=20, healthAfter=20, orderedSit=True)),
+    "guest-walk": dict(WALK, walkerRole="guest", ownerFollow=dict(OWNER_FOLLOW, guestDistance=6.3),
+                       bystander=dict(healthBefore=20, healthAfter=20, orderedSit=True)),
     "fetch": dict(item="mushroom_yorkie:yorkie_ball", label="Autoplay toy 33-3", afterThrow=0,
                   returned=1, dogHasToy=False, loose=False),
     "sleep-flight": dict(sleepSamples=12, dawnFlight="flying", landed=True),
@@ -46,6 +48,18 @@ PROOF = play_log()
 
 
 class BackgroundBedrockTest(unittest.TestCase):
+    def test_guest_walk_pass_requires_the_unleashed_dog_to_reach_its_owner(self):
+        case = "guest-walk"
+        valid = OBSERVATIONS[case]
+        missing = {key: value for key, value in valid.items() if key != "ownerFollow"}
+        self.assertIsNone(verified_play(play_log(case, observations={case: missing}), case, 119))
+        self.assertIn("followed the owner unleashed", play_reason(verified_play(play_log(case), case, 119)))
+        for key, value in (("dogAdvance", 0), ("ownerAdvance", 1), ("ownerDistance", 5),
+                           ("guestDistance", 2), ("unleashed", False)):
+            with self.subTest(key=key):
+                sample = dict(valid, ownerFollow=dict(valid["ownerFollow"], **{key: value}))
+                self.assertIsNone(verified_play(play_log(case, observations={case: sample}), case, 119))
+
     def test_mixed_run_names_both_modes_and_reports_verified_feeding_rounds(self):
         full_health = dict(FEED, healthBefore=20, healthAfter=20)
         observations = [*OBSERVATIONS.items(), ("survival-feed", full_health)]

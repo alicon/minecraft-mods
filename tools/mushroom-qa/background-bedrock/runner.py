@@ -31,7 +31,8 @@ MIXED_CASES = set(PLAY_TITLES)
 PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|RESULT|PASS) (.+)$", re.M)
 FEED_RESULT = "health {healthBefore:g} to {healthAfter:g}, treats {treatsBefore:g} to {treatsAfter:g}"
 FEED_CASES = {"survival-feed", "creative-feed"}
-WALK_RESULT = "dog advanced {dogAdvance:.1f} blocks on {walkerRole} lead, ownership retained, lead recovered"
+WALK_RESULT = ("dog advanced {dogAdvance:.1f} blocks on {walkerRole} lead, ownership retained, lead recovered, "
+               "then followed the owner unleashed to within {ownerFollow[ownerDistance]:.1f} blocks")
 PLAY_SUMMARIES = {
     "survival-feed": FEED_RESULT,
     "creative-feed": FEED_RESULT,
@@ -57,8 +58,8 @@ def verified_observation(case, evidence):
     if not isinstance(evidence, dict):
         return False
 
-    def number(name):
-        value = evidence.get(name)
+    def number(name, fields=evidence):
+        value = fields.get(name)
         return value if type(value) in (int, float) else float('nan')
 
     if case in FEED_CASES:
@@ -69,6 +70,12 @@ def verified_observation(case, evidence):
                 and evidence.get("orderedSit") is False)
     if case in {"owner-walk", "guest-walk"}:
         role = "owner" if case == "owner-walk" else "guest"
+        follow = evidence.get("ownerFollow")
+        if (not isinstance(follow, dict) or follow.get("unleashed") is not True
+                or not (number("ownerAdvance", follow) >= 8 and number("dogAdvance", follow) >= 4.5
+                        and 0 <= number("ownerDistance", follow) <= 3)
+                or (role == "guest" and not number("guestDistance", follow) >= 4)):
+            return False
         bystander = evidence.get("bystander")
         if bystander is not None and (role != "guest" or not isinstance(bystander, dict)
                                      or type(bystander.get("healthBefore")) not in (int, float)
