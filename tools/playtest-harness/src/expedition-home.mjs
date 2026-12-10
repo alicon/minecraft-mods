@@ -1347,7 +1347,9 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   let widerCells;
   let chartOrigin;
   let distanceInOpenWater = 0;
-  for (let pulse = 0; pulse <= pulseLimit; pulse++) {
+  let pulses = 0;
+  let settlePolls = 0;
+  while (true) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
     const center = feet(player);
     const standing = player.onGround && !player.inWater;
@@ -1355,8 +1357,10 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
     const overWater = standing && await standingOverWater(action, center);
     const fromShore = standing && !overWater && String(center) === shelf;
     if (standing && !fromShore && !overWater) return true;
-    if (pulse === pulseLimit) return false;
     if (fromShore || overWater || player.inWater) {
+      if (pulses === pulseLimit) return false;
+      pulses++;
+      settlePolls = 0;
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
@@ -1398,7 +1402,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         const advanced = await action('observe');
         if (!advanced?.position) return false;
         distanceInOpenWater += Math.hypot(advanced.position.x - player.position.x, advanced.position.z - player.position.z);
-        if (pulse % 24 === 23) {
+        if (pulses % 24 === 0) {
           if (distanceInOpenWater < 3) return false;
           distanceInOpenWater = 0;
         }
@@ -1408,6 +1412,9 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         await action('move', { jump: true, ticks: 18 });
       }
     } else {
+      // d1TnIe: a surface bob can take several observations. Give it time to
+      // settle without spending a stroke, including on the final landing.
+      if (++settlePolls > 8) return false;
       await setTimeout(150);
     }
     player = await action('observe');

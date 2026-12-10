@@ -466,6 +466,44 @@ test('an emergency swim looks outside the local view for reachable dry ground', 
   assert.equal(largeViews, 4);
 });
 
+test('a wool scout can finish a swim when surface bobs take extra observations', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  // d1TnIe surfaced near z=206 and stopped at z=233 with the bank at z=237.
+  const bank = 237;
+  const terrain = Array.from({ length: bank - 206 }, (_, i) => cell(-503, 62, 206 + i, 'water'))
+    .concat(cell(-503, 62, bank, 'stone'), cell(-503, 62, bank + 1, 'stone'));
+  let z = 206.0795;
+  let y = 61.1568;
+  let bobbing = false;
+  let strokes = 0;
+  const observe = () => ({
+    inWorld: true, health: 13, air: 300, inWater: z < bank && !bobbing, onGround: z >= bank && !bobbing,
+    position: { x: -502.5, y: bobbing ? 63.10 : y, z },
+  });
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const player = observe();
+      bobbing = false;
+      return player;
+    }
+    if (name === 'get_blocks') {
+      return { cells: terrain.filter(({ x, z }) => Math.abs(x - args.center[0]) <= args.size[0] / 2
+        && Math.abs(z - args.center[2]) <= args.size[2] / 2) };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.jump, true);
+    if (args.forward) {
+      assert.equal(Math.abs(args.yaw), 0);
+      strokes++;
+      z = Math.min(bank + 0.5, z + 1.2);
+      bobbing = true;
+    }
+    y = z < bank ? 62.56 : 63;
+  };
+  assert.equal(await swimToDryGround(action, observe()), true);
+  assert.equal(strokes, 26);
+});
+
 test('standing on a boat over water does not count as reaching a dry bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const at = (x, y, inWater) => ({ inWorld: true, health: 16, air: 300, onGround: !inWater, inWater,
