@@ -60,6 +60,7 @@ final class ExpeditionNoellePlayClientScenario {
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.home())
 				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
 		Files.writeString(status.resolveSibling("noelle-companion"), fixture.dogId().toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 9_000; tick += 5) {
 			String result = Files.readString(status);
@@ -83,6 +84,7 @@ final class ExpeditionNoellePlayClientScenario {
 				return;
 			}
 			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The controller did not finish Noelle play (" + profile + ")");
