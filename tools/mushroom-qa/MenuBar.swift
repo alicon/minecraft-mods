@@ -197,6 +197,16 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         for (name, label) in Self.strategies {
             row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
         }
+        let trialMix = row("Trial mix")
+        trialMix.isEnabled = true
+        let trialMixChoices = NSMenu()
+        for (name, label) in Self.trialMixes {
+            let entry = trialMixChoices.addItem(withTitle: label, action: #selector(performCommand(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = "trial-mix:\(name)"
+            entry.state = Self.trialMix() == name ? .on : .off
+        }
+        trialMix.submenu = trialMixChoices
         row("Avatar control · \(Self.jevSpendLabel())")
         for (name, label) in Self.avatarPolicies {
             row("  \(label)", command: "avatar:\(name)").state = Self.avatarPolicy() == name ? .on : .off
@@ -270,19 +280,45 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         ("tight-loop-fleet", "Tight loop · whole fleet"),
         ("off", "Watch only"),
     ]
+    static let trialMixes: [(String, String)] = [
+        ("noelle-first", "Noelle first · 75% creative"),
+        ("balanced", "Balanced · 65% creative"),
+        ("bug-hunter", "Bug hunter · 85% creative"),
+        ("dragon-push", "Survival focus · 20% creative"),
+    ]
+
+    static func strategySettings() -> [String: Any] {
+        guard let data = try? Data(contentsOf: strategyFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
 
     static func strategy() -> String {
-        guard let data = try? Data(contentsOf: strategyFile),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let name = object["strategy"] as? String,
+        guard let name = strategySettings()["strategy"] as? String,
               strategies.contains(where: { $0.0 == name }) else { return "tight-loop-one" }
         return name
     }
 
+    static func trialMix() -> String {
+        guard let name = strategySettings()["trial_mix"] as? String,
+              trialMixes.contains(where: { $0.0 == name }) else { return "noelle-first" }
+        return name
+    }
+
     func setStrategy(_ name: String) {
-        if let data = try? JSONSerialization.data(withJSONObject: ["strategy": name]) {
-            try? data.write(to: Self.strategyFile, options: .atomic)
-        }
+        updateStrategySettings("strategy", name)
+    }
+
+    func setTrialMix(_ name: String) {
+        updateStrategySettings("trial_mix", name)
+    }
+
+    private func updateStrategySettings(_ key: String, _ value: String) {
+        var settings = Self.strategySettings()
+        settings[key] = value
+        do {
+            try JSONSerialization.data(withJSONObject: settings).write(to: Self.strategyFile, options: .atomic)
+        } catch { problem = error.localizedDescription }
         objectWillChange.send()
         render()
     }
@@ -343,6 +379,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         case "settings": showSettings()
         case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
         case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
+        case let pick where pick.hasPrefix("trial-mix:"): setTrialMix(String(pick.dropFirst("trial-mix:".count)))
         case "mute-toggle":
             // Each test game checks this file about once a second and sets its master volume.
             if FileManager.default.fileExists(atPath: Self.muteFlag.path) {
@@ -456,6 +493,12 @@ struct MushroomSettings: View {
                     set: { model.setStrategy($0) }
                 )) {
                     ForEach(MushroomMenu.strategies, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Picker("Trial mix", selection: Binding(
+                    get: { MushroomMenu.trialMix() },
+                    set: { model.setTrialMix($0) }
+                )) {
+                    ForEach(MushroomMenu.trialMixes, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 Text("Tight loop: every finished trial is read like a person would, and a headless Claude fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
                     .font(.caption).foregroundStyle(.secondary)

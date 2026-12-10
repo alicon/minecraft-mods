@@ -84,7 +84,8 @@ def sync_catalog(revision, qa=QA, checkout=HERE.parents[1]):
 def start(folder):
     log = (folder / 'standing.log').open('a')
     return subprocess.Popen([sys.executable, '-uB', str(HERE / 'standing.py'), '--plan', str(folder / 'plan.json'),
-                             '--state-dir', str(folder), '--creative-share', str(CREATIVE_SHARE)],
+                             '--state-dir', str(folder), '--creative-share', str(CREATIVE_SHARE),
+                             '--trial-mix-file', str(QA / 'strategy.json')],
                             cwd=str(HERE), stdout=log, stderr=subprocess.STDOUT)
 
 
