@@ -1201,6 +1201,33 @@ test('a wool scout gives a stationary polar bear a wide berth before crossing th
   assert.equal(await gatherWool(action, () => assert.fail('The ice is traversable')), 'white');
 });
 
+test('a wool scout follows wider grass instead of descending onto a cliff ledge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // Ground heights from the 10:09:36 UTC survey in IKqYX4.
+  const blocks = [cell(50, 100, -60)];
+  const ledgeHeights = [99, 98, 97, 97, 96, 95, 95, 95, 95, 95, 95];
+  ledgeHeights.forEach((y, i) => blocks.push(cell(50, y, -59 + i)));
+  const ridgeHeights = [101, 102, 102, 103, 103, 103, 103, 103, 103, 103, 103];
+  ridgeHeights.forEach((y, i) => {
+    blocks.push(cell(51 + i, y, -60), cell(51 + i, y, -61));
+  });
+  let walked = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walked ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: 50.29261, y: 101, z: -59.47286 } };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: blocks };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [60, 104, -60]);
+      walked = true;
+      return { arrived: true, position: [60.5, 104, -59.5] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The ridge is walkable')), 'white');
+});
+
 test('a wool scout can take supported steps toward food uphill before becoming desperate', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14, position: { x: 0.5, y: 87, z: 0.5 } };
