@@ -92,6 +92,25 @@ class PlateauTest(unittest.TestCase):
         self.assertEqual(list(tl.plateaus(rows)), ['cast-portal-frame'])
         self.assertEqual(tl.plateaus(rows + self.rows('cast-portal-frame', ['finished'])), {})
 
+    def test_replay_uses_completion_order_and_only_its_failed_start(self):
+        rows = self.rows('earn-blaze-rod', ['failed'] * 5)
+        for index, row in enumerate(rows):
+            row['at'] = f'2026-12-09T12:0{index}:00+00:00'
+        replay = dict(event='native-replay-pass', rung='earn-blaze-rod', original_trial=rows[1]['trial'],
+                      completed_at='2026-12-09T12:03:30+00:00')
+        self.assertEqual(tl.plateaus([replay, *rows, replay]), {})
+        for wrong in (
+            {**replay, 'completed_at': '2026-12-09T12:00:30+00:00'},
+            {**replay, 'original_trial': '/unrelated/trial'},
+            {**replay, 'rung': 'cast-portal-frame'},
+        ):
+            self.assertIn('earn-blaze-rod', tl.plateaus([*rows, wrong]))
+        new_rows = [{**row, 'trial': row['trial'] + '-next', 'at': f'2026-12-09T12:1{i}:00+00:00'}
+                    for i, row in enumerate(rows)]
+        self.assertEqual(tl.plateaus([*rows, *new_rows, replay]), {
+            'earn-blaze-rod': [row['trial'] for row in new_rows],
+        })
+
     def test_plateau_holds_patches_and_queues_one_deep_investigation(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

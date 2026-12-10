@@ -15,3 +15,11 @@ includes its JSON in the #553 receipt. The schema is in `tools/mushroom-qa/visua
 Frame names refer to `progress-screenshots/`. A null judgment records only the disposition.
 Private and text-only trials are excluded before review. The existing incident supervisor
 groups a class after three distinct public trials finish within a rolling 24 hours.
+
+The plateau check also reads public feature replays archived under
+`MushroomQA/feature-evidence`. A native pass tied to a frozen start in the
+current failure streak ends that streak at the native completion time. The
+ledger records `native-replay-pass` separately from fresh trials and identifies
+whether the replay started on the recorded production pin. Candidate replay
+evidence can end the investigation hold. Use a separate pinned run and a
+fresh start to measure production behavior and transfer.
