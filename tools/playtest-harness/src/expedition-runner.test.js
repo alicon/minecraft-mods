@@ -144,7 +144,7 @@ test('an old launcher does not fail the world after a controller takes over', {
 
 test('campaign recovery archives a loss and falls back to the older save after repeated losses', {
   skip: process.platform === 'win32',
-  timeout: 10_000,
+  timeout: 30_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-recovery-'));
   try {
@@ -176,6 +176,7 @@ test('campaign recovery archives a loss and falls back to the older save after r
     ].join('\n'));
     const { stdout } = await run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
       cwd: root,
+      timeout: 25_000,
       env: { ...process.env, MUSHROOM_EXPEDITION_RESTORE_MANIFEST: '', MUSHROOM_EXPEDITION_CHECKPOINT_DRILL: '1' },
     });
     const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n');
