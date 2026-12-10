@@ -89,6 +89,10 @@ world.afterEvents.worldLoad.subscribe(async () => {
       console.warn("MUSHROOM_FLIGHT_TRICK_COMPLETE " + JSON.stringify({ trick, highest }));
     }
     if (tricks.size !== 2) throw new Error("Both flight tricks did not complete");
+    owner.teleport({ ...air, z: air.z + 5 });
+    await waitFor(() => pet.getProperty(FLIGHT) === "flying" && pet.location.z > air.z + 3,
+      "Mushroom did not resume moving with his owner after the flight tricks");
+    console.warn("MUSHROOM_FLIGHT_TRICK_FOLLOW_RESUMED");
 
     await waitFor(() => pet.getProperty(TRICK_PROGRESS) >= 12, "Mushroom did not start an interruptible trick", 145);
     owner.setGameMode(GameMode.Survival);
