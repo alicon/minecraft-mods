@@ -103,53 +103,59 @@ test('the mold resumes from its own verified step after a watcher displaces the 
   await assert.rejects(castPortalOnDryBank(action, site), error => error === nextPlacement);
 });
 
-test('the mold uses the existing dry scaffold block placed during a watcher handoff', async () => {
-  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
-  const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
-  const first = '-6,64,1';
-  const watcherBlock = '-5,64,1';
-  const landing = '-5,65,1';
-  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
-    position: { x: 0.5, y: 64, z: 1.5 } };
-  const stone = { id: 'minecraft:cobblestone', count: 64 };
-  const blocks = new Map();
-  const continued = new Error('continued on the retained scaffold');
-  let crossed = false;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'observe': return player;
-      case 'get_inventory': return { slots: [stone], mainHand: stone };
-      case 'get_blocks': {
-        const [x, y, z] = args.center;
-        const block = blocks.get(String(args.center));
-        return { cells: block ? [{ x, y, z, b: block }] : [] };
-      }
-      case 'go_to': {
-        const [x, y, z] = args.pos;
-        if (String(args.pos) === watcherBlock) assert.fail('the old stance is occupied by the new support');
-        if (String(args.pos) === landing) crossed = true;
-        player.position = { x: x + 0.5, y, z: z + 0.5 };
-        return { arrived: true };
-      }
-      case 'place_block': {
-        const key = String(args.pos);
-        assert.notEqual(key, watcherBlock);
-        if (key === '-4,64,1') {
-          assert.ok(crossed);
-          throw continued;
+for (const when of ['before', 'during']) {
+  test(`the mold uses the dry scaffold placed ${when} the walk`, async () => {
+    const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+    const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
+    const first = '-6,64,1';
+    const watcherBlock = '-5,64,1';
+    const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+      position: { x: 0.5, y: 64, z: 1.5 } };
+    const stone = { id: 'minecraft:cobblestone', count: 64 };
+    const blocks = new Map();
+    const continued = new Error('continued on the retained scaffold');
+    let supportReads = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_inventory': return { slots: [stone], mainHand: stone };
+        case 'get_blocks': {
+          const [x, y, z] = args.center;
+          const block = blocks.get(String(args.center));
+          if (block && String(args.center) === watcherBlock && args.size[1] === 1) supportReads++;
+          return { cells: block ? [{ x, y, z, b: block }] : [] };
         }
-        blocks.set(key, stone.id);
-        if (key === first) {
-          blocks.set(watcherBlock, stone.id);
-          player.position.y++;
+        case 'go_to': {
+          const [x, y, z] = args.pos;
+          if (String(args.pos) === watcherBlock) {
+            assert.equal(when, 'during');
+            blocks.set(watcherBlock, stone.id);
+            player.position = { x: x + 0.5, y: y + 1, z: z + 0.5 };
+            return { arrived: true };
+          }
+          player.position = { x: x + 0.5, y, z: z + 0.5 };
+          return { arrived: true };
         }
-        return { blockAtPos: stone.id };
+        case 'place_block': {
+          const key = String(args.pos);
+          assert.notEqual(key, watcherBlock);
+          if (key === '-4,64,1') {
+            assert.equal(supportReads, 2);
+            throw continued;
+          }
+          blocks.set(key, stone.id);
+          if (key === first) {
+            if (when === 'before') blocks.set(watcherBlock, stone.id);
+            player.position.y++;
+          }
+          return { blockAtPos: stone.id };
+        }
+        default: assert.fail(name);
       }
-      default: assert.fail(name);
-    }
-  };
-  await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
-});
+    };
+    await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
+  });
+}
 
 test('a watcher handoff out of reach returns to the wall stance before placing', async () => {
   const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');

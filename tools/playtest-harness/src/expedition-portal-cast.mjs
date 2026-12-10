@@ -176,6 +176,8 @@ async function safeCastingPlayer(action, options) {
   return player;
 }
 
+class CastingRouteError extends Error {}
+
 export async function walkToCastingTile(action, tile) {
   const player = await safeCastingPlayer(action);
   if (sameCell(feet(player), tile) && player.onGround) return;
@@ -244,7 +246,7 @@ export async function walkToCastingTile(action, tile) {
       if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
     }
   }
-  throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
+  throw new CastingRouteError(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
 }
 
 async function clearCastingGroundCover(action, pos, cover) {
@@ -521,15 +523,23 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       for (let column = -6 + layer; column <= 2; column++) {
         const current = at(column, layer, 1);
         const landing = at(column, layer + 1, 1);
-        const support = await observeBlock(action, current);
+        let support = await observeBlock(action, current);
+        if (!FORM_MATERIAL.test(support)) {
+          try {
+            await walk(current);
+          } catch (error) {
+            if (!(error instanceof CastingRouteError)) throw error;
+            support = await observeBlock(action, current);
+            if (!FORM_MATERIAL.test(support)) throw error;
+          }
+        }
         if (FORM_MATERIAL.test(support)) {
-          // A handoff can fill a planned stair. Use its verified dry top as the landing.
+          // A handoff can fill a planned stair before or during the walk.
           await walk(landing);
           assert.equal(await observeBlock(action, current), support, `The casting step changed at ${current}`);
           form.set(String(current), support);
           continue;
         }
-        await walk(current);
         await place(current, current);
         const checkLanding = (name, args) => action(name, args, { deferAvatarSkill: true });
         if (!await settleOnDryStep(checkLanding, landing, setTimeout, true, 14)) {
