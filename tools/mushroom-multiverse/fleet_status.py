@@ -121,8 +121,9 @@ def java_pool(home, now):
     if linux.get('disk_admission') is False:
         return check('java', 'Java bench', 'bad', 'Linux disk full: trials stopped')
     active = sum(int((pool.get(host) or {}).get('active_count') or 0) for host in ('mac', 'windows', 'linux'))
-    results = sorted((home / 'bench/results').glob('*/*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:1]
-    last = now - results[0].stat().st_mtime if results else None
+    latest = max((p.stat().st_mtime for p in (home / 'bench/results').glob('*/*.json')
+                  if not p.name.startswith('bedrock-')), default=None)
+    last = now - latest if latest is not None else None
     campaign = ' · campaign paused by you' if pause_owner(home / 'dads-beast/paused') else ''
     detail = f'{active} trials running · last result {ago(last)}{campaign}'
     return check('java', 'Java bench', 'ok' if active or (last is not None and last < 3 * 3600) else 'warn', detail)
