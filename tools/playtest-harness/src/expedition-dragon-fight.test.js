@@ -704,6 +704,39 @@ test('reclaiming End water aims at the reachable source after the current drifts
   assert.equal(selectedSlot, sword.slot);
 });
 
+test('a fighter in the flooded fountain swims to dry footing before staging', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  // ufnkMA was stuck in the bedrock lip at full health after the Enderman left.
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20,
+    gameTime: 600, position: { x: 1.3, y: 60, z: 0.599 } };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const cells = [];
+  for (let x = 1; x <= 4; x++) {
+    cells.push({ x, y: 59, z: 0, b: 'minecraft:end_stone' },
+      { x, y: 60, z: 0, b: x < 3 ? 'minecraft:water' : 'minecraft:bedrock' });
+  }
+  const leftRefuge = new Error('Swam out of the fountain');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'scan_blocks') return { matches: [
+      { name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] },
+    ] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.size, [13, 7, 13]);
+      return { cells };
+    }
+    if (name === 'move') {
+      assert.ok(args.forward && args.jump && args.yaw < -80 && args.yaw > -100);
+      throw leftRefuge;
+    }
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:diamond_sword', slot: 0 }] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}), error => error === leftRefuge);
+});
+
 test('a water landing scoops its spent bucket back up even when a reserve bucket remains', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };

@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
-import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
+import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
 import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
@@ -189,6 +189,18 @@ export function breathBlocksWalk(player, target, clouds) {
     const nearest = relative.map((coordinate, index) => coordinate - direction[index] * along);
     return Math.hypot(...nearest) < 8;
   });
+}
+
+async function swimFromEndRefuge(action, player, hazards) {
+  const center = feet(player);
+  const volume = await action('get_blocks', { center, size: [13, 7, 13], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const route = waterExitWaypoint(volume.cells, center, center[1] + 3);
+  if (!route?.waypoint) return false;
+  const [x, z] = route.waypoint;
+  if (breathBlocksWalk(player, [x, route.surface + 1, z], hazards)) return false;
+  const yaw = Math.atan2(player.position.x - x - 0.5, z + 0.5 - player.position.z) * 180 / Math.PI;
+  return Boolean((await action('move', { yaw, forward: true, jump: true, ticks: 14 }))?.completed);
 }
 
 export function perchApproach(player, head, fountain, clouds) {
@@ -595,9 +607,8 @@ export async function fightEndDragon(action, report, progress = {},
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
       const activeThreat = player.threats?.some(threat => threat.distance < 6 && threat.type !== ENDERMAN);
-      if (player.inWater && !activeThreat) {
-        await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
-      }
+      if (player.inWater && !activeThreat
+          && await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true })) continue;
     }
     if (player.health < 8) recovering = true;
     if (recovering && player.health >= 14) {
@@ -612,6 +623,8 @@ export async function fightEndDragon(action, report, progress = {},
       await setTimeout(200);
       continue;
     }
+    if (player.inWater && player.gameTime >= refugeUntil
+        && await swimFromEndRefuge(action, player, [...approachClouds, ...(camp ?? [])])) continue;
     // The bridge lists neutral Endermen alongside active threats. The water
     // route looks down, so only an Enderman that attacked interrupts it.
     if (needsLandingBucket && player.gameTime >= rearmPauseUntil) {
