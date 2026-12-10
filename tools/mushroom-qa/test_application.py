@@ -202,6 +202,8 @@ class ApplicationTest(unittest.TestCase):
         script = self.home / 'release-autopilot/source/tools/mushroom-watcher/sleep.py'
         script.parent.mkdir(parents=True)
         script.touch()
+        (self.home / 'meta-supervisor').mkdir()
+        write_json(self.home / 'meta-supervisor/config.json', {'watcher_lessons_daily_usd': 7})
         passes = []
 
         def spawn(command, **options):
@@ -209,8 +211,10 @@ class ApplicationTest(unittest.TestCase):
             if command[2] == str(script):
                 self.assertEqual(command[2:], [str(script)])
                 self.assertEqual(options['env']['MUSHROOM_QA_HOME'], str(self.home))
+                self.assertEqual(options['env']['MUSHROOM_WATCH_DAILY_USD'], '7')
                 passes.append(child)
             else:
+                self.assertNotIn('env', options)
                 child.code = 0
             return child
 
