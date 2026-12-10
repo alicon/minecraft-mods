@@ -184,7 +184,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Screen & System Audio Recording", status["reason"])
 
-    def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
+    def test_world_alias_distinguishes_separate_fixtures_from_lookalikes(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
             session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
@@ -196,7 +196,11 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(session.fixture_row(frame), frame[1])
             neighbor = home / "other"
             neighbor.mkdir()
-            (neighbor / "levelname.txt").write_text("Mushroom Mac QA Copy")
+            (neighbor / "levelname.txt").write_text("Mushroom Mac Squirrel")
+            self.assertEqual(session.fixture_row(frame), frame[1])
+            (neighbor / "levelname.txt").write_text("Mushroom Mac OA Copy")
+            self.assertIsNone(session.fixture_row(frame))
+            (neighbor / "levelname.txt").write_text("Mushroom Mac QA-Copy")
             self.assertIsNone(session.fixture_row(frame))
             frame[1]["text"] = runner.TITLE
             self.assertIsNone(session.fixture_row(frame))
@@ -225,6 +229,13 @@ class RunnerTest(unittest.TestCase):
                     patch.object(session, "ui") as keyboard, patch("runner.time.sleep"):
                 session.enter(expect_position=False)
             keyboard.assert_called_once_with("key", "enter")
+
+    def test_only_anchored_title_play_has_a_focus_witness(self):
+        heading = {"text": "Play", "x": .50, "y": .073}
+        realms = {"text": "Realms", "x": .51, "y": .170}
+        play = {"text": "Play", "x": .50, "y": .535, "selected": False}
+        self.assertIsNone(runner.title_play_button([heading, realms]))
+        self.assertEqual(runner.title_play_button([play]), play)
 
     def test_native_capture_and_ocr_are_independently_bounded(self):
         with TemporaryDirectory() as folder:

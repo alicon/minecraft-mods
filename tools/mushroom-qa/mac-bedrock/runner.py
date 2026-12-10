@@ -396,16 +396,18 @@ class Session:
     def fixture_row(self, frame):
         if not worlds_menu(frame):
             return None
-        # The pixel Q can look like O or D to Tesseract. Every accepted
-        # spelling requires that the fixture alone has the name prefix on disk.
+        # The pixel Q can look like O or D to Tesseract. Reject local names
+        # whose visible title could match any recognized fixture label.
         aliases = {TITLE.casefold(), "mushroom mac oa", "mushroom mac ofa", "mushroom mac da"}
         rows = [row for row in frame if row["text"].casefold() in aliases]
         if not rows or any(abs(row["x"] - rows[0]["x"]) > .035 or abs(row["y"] - rows[0]["y"]) > .025
                            for row in rows):
             return None
-        prefix = TITLE.rsplit(" ", 1)[0].casefold()
-        matches = [path.parent for path in self.world.parent.glob("*/levelname.txt")
-                   if path.read_text().strip().casefold().startswith(prefix)]
+        matches = []
+        for path in self.world.parent.glob("*/levelname.txt"):
+            name = path.read_text().strip().casefold()
+            if any(name.startswith(alias) for alias in aliases):
+                matches.append(path.parent)
         if matches != [self.world]:
             return None
         return rows[0]
