@@ -1547,8 +1547,11 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(threat => threat.distance <= 7 || threat.lineOfSight !== false)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
+      // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
       if (threats && !threats.length
-          && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true, tendShelter })) {
+          && await shelterUnderRangedFire(action, player, {
+            report: reportScouting, waitThroughNight: true, allowNearbySite: true, tendShelter,
+          })) {
         // A safe emergence can earn one extension. Repeated nights cannot renew it.
         if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
           roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
@@ -4375,15 +4378,19 @@ export async function shelterUnderRangedFire(action, player, {
 } = {}) {
   if (!player.onGround || player.inWater) return false;
   let here = feet(player);
-  const volume = await action('get_blocks', { center: here,
-    size: allowNearbySite ? [15, 11, 15] : [9, 11, 9], format: 'json' });
+  let volume = await action('get_blocks', { center: here,
+    size: allowNearbySite && !waitThroughNight ? [15, 11, 15] : [9, 11, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   let plan = planEmergencyDugout(volume.cells, here);
   if (!plan && allowNearbySite) {
     const archers = player.threats?.filter(threat => threat.distance <= 14 && ARCHER.test(threat.type)) ?? [];
-    const nearby = await action('get_entities', { radius: 15, max: 48 });
+    const nearby = archers.length ? await action('get_entities', { radius: 15, max: 48 }) : undefined;
     const hazards = nearby?.entities.filter(entity => archers.some(threat => threat.id === entity.id)) ?? [];
-    if (!hazards.length) return false;
+    if (!hazards.length && (!waitThroughNight || archers.length)) return false;
+    if (waitThroughNight) {
+      volume = await action('get_blocks', { center: here, size: [15, 11, 15], format: 'json' });
+      if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+    }
     const [x, y, z] = here;
     const distance = ([x, y, z], threat) => Math.hypot(x - threat.pos[0], y - threat.pos[1], z - threat.pos[2]);
     const from = [player.position.x, player.position.y, player.position.z];
