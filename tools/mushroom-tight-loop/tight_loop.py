@@ -64,6 +64,9 @@ SLOW_FINDINGS = {'hollow-arrival'}
 FILER = Path(os.environ.get('TIGHT_LOOP_FILER',
                             QA / 'release-autopilot/source/tools/mushroom-bench/file_violations.py'))
 FILE_EVERY_S = 300
+# #878: a rung or scenario whose last PLATEAU_RUN reviewed trials all failed stops getting per-trial patches.
+# It gets one deep investigation instead, and per-trial work resumes on its first pass.
+PLATEAU_RUN = 5
 
 
 def trial_parts(trial: Path):
@@ -124,15 +127,37 @@ def read_strategy(path=STRATEGY_FILE):
     return name, STRATEGIES[name]
 
 
+def plateaus(rows, run=PLATEAU_RUN):
+    """{rung: [last `run` failed trial paths]} for every rung whose last `run` reviewed trials all failed."""
+    history = {}
+    for row in rows:
+        if row.get('event') == 'trial' and row.get('rung'):
+            history.setdefault(row['rung'], []).append(row)
+    return {rung: [row['trial'] for row in trials[-run:]] for rung, trials in history.items()
+            if len(trials) >= run and all(row.get('status') in FAILED for row in trials[-run:])}
+
+
+DEEP = """
+This rung is on a PLATEAU: its last {count} trials all failed, and per-trial fixes have not converged.
+Do a deep investigation, not another patch. Read EVERY one of these trials' contact sheets and postmortems:
+{trials}
+Also read the recent worker dispositions for this rung on #553 and the merged PRs that targeted it.
+Find the ONE shared root cause. Fix it at the root if you can. Otherwise file one issue titled
+"Plateau: {rung}: <root cause>" with "Part of #878." and a concrete plan, and stop.
+"""
+
+
 def worker_prompt(item, worktree: Path):
     trial = item['trial']
+    deep = DEEP.format(count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
+        if item.get('plateau') else ''
     return f"""You are a tight-loop worker for the Mushroom QA project (epic #191, repo alicon/minecraft-mods).
 Operating stance: AGENTS.md "Operating mode for #191". Full authority in scope; fix, don't ask.
 
 One trial needs a look ({item['why']}): {trial}
 Rung: {item['rung']}. Build: {item['revision']}. Review line: {item['review_line']}
 Contact sheet: {item.get('sheet') or 'none'}
-
+{deep}
 Do this:
 1. Read the contact sheet image first (Read tool) and say in one line what the player and Mushroom were doing.
    Then read playtest.log, controller.log and actions.jsonl in the trial dir. Surveys are gzip members in
@@ -301,7 +326,11 @@ class Loop:
         active = [j for j in self.jobs.values() if j['state'] == 'claimed']
         for index, item in enumerate(active):
             self.launch(item, allowed=index < limit and not paused)
+        held = self.plateau_check()
         for item in self.queue:
+            if item['rung'] in held and not item.get('plateau') and not item.get('measurement'):
+                self.put(item, state='plateau-held', reason='rung is on a plateau; one deep investigation runs instead')
+                continue
             if not item.get('measurement') and time.time() - item['queued'] > 6 * 3600:
                 self.put(item, state='expired', reason='queued over six hours', owner='none')
                 continue
@@ -313,6 +342,34 @@ class Loop:
                                            or (STATE / 'REVIEW_ONLY').exists()))
             active.append(item)
             self.launch(item, allowed=True)
+
+    def plateau_check(self):
+        """Track plateaus in plateaus.json; queue one deep investigation per plateau episode."""
+        ledger = STATE / 'ledger.jsonl'
+        rows = []
+        for line in ledger.read_text().splitlines() if ledger.exists() else ():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        current = plateaus(rows)
+        path = STATE / 'plateaus.json'
+        known = json.loads(path.read_text()) if path.exists() else {}
+        for rung in set(known) - set(current):
+            self.log(event='plateau-lifted', rung=rung)
+        for rung, trials in current.items():
+            if rung in known:
+                continue
+            latest = trials[-1]
+            revision, _, ident = trial_parts(Path(latest))
+            claim = claim_id('plateau:' + latest)
+            if claim not in self.jobs:
+                self.put(dict(claim=claim, state='pending', trial=latest, id=ident, rung=rung, revision=revision,
+                              why='plateau', plateau=trials, review_line=f'plateau: last {len(trials)} trials failed',
+                              sheet=str(Path(latest) / 'contact-sheet.png'), queued=time.time()))
+            self.log(event='plateau', rung=rung, trials=trials)
+        save(path, {rung: known.get(rung, time.strftime('%Y-%m-%dT%H:%M:%S')) for rung in current})
+        return set(current)
 
     def launch(self, job, allowed):
         if not public_trial(root_of(job['trial']), Path(job['trial'])):
@@ -365,7 +422,8 @@ class Loop:
         self.file_violations()
         save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'), strategy=self.strategy,
              deferred='paused' if (STATE / 'PAUSE').exists() else ('strategy off' if not read_strategy()[1] else None),
-             queued=len(self.queue), workers={j['claim']: j['id'] for j in self.jobs.values() if j['state'] == 'claimed'}))
+             queued=len(self.queue), plateaus=sorted(json.loads((STATE / 'plateaus.json').read_text()))
+             if (STATE / 'plateaus.json').exists() else [], workers={j['claim']: j['id'] for j in self.jobs.values() if j['state'] == 'claimed'}))
 
 
 def worker(job, folder, lock_fd):
