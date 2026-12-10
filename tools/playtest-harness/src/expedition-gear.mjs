@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+import { companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
   regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
@@ -195,6 +195,15 @@ export const safeInteractionFooting = (player, { inPlace = false } = {}) =>
     const closeRange = covered || threat.type === 'minecraft:zombified_piglin';
     return threat.distance <= (closeRange ? 4 : 8);
   });
+
+export async function showCompanionRecallFood(action) {
+  const player = await action('observe');
+  if (!safeInteractionFooting(player, { inPlace: true }) || player.onFire) return;
+  const stock = await action('get_inventory');
+  const food = companionRecallFood(stock);
+  // Holding meat or fish pauses a native scent lead while the owner finds a safe camp.
+  if (food && stock.mainHand?.id !== food) await hold(action, food, { allowConsumed: true });
+}
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
   const stock = await action('get_inventory');

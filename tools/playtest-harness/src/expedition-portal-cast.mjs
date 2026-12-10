@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, settleOnDryStep, usablePortalPickaxe } from './expedition-home.mjs';
-import { recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { recallNearbySeatedCompanion, showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { CASTING_GROUND_COVER, portalSiteBlock } from './expedition-portal-site.mjs';
@@ -452,6 +452,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     return Array.from({ length: layer + 1 }, (_, step) => at(-6 + step, step + 1, 1));
   }
 
+  if (companionUuid && !resume?.stayAt) await showCompanionRecallFood(action);
   await route(site.path);
   if (companionUuid && resume?.stayAt) {
     const seated = await verifyCastingCampStay(action, companionUuid, resume.stayAt);

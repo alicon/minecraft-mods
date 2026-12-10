@@ -2,10 +2,10 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { breakVisible, companionRecallFood, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt,
+import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt,
   settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
-  useEmptyHandOnCompanion } from './expedition-gear.mjs';
+  showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
@@ -314,20 +314,11 @@ export function parkCompanion(action, uuid, opening, shelter) {
   return withScentTargets([], () => parkAtShelter(action, uuid, opening, shelter));
 }
 
-async function showShelterRecallFood(action) {
-  const player = await action('observe');
-  if (!safeInteractionFooting(player, { inPlace: true }) || player.onFire) return;
-  const stock = await action('get_inventory');
-  const food = companionRecallFood(stock);
-  // Holding meat or fish pauses a native scent lead while the owner finds a safe camp.
-  if (food && stock.mainHand?.id !== food) await hold(action, food, { allowConsumed: true });
-}
-
 async function parkAtShelter(action, uuid, opening, shelter) {
-  await showShelterRecallFood(action);
+  await showCompanionRecallFood(action);
   await returnToShelter(action, shelter, 0, uuid);
   const mat = await markExpeditionCamp(action);
-  await showShelterRecallFood(action);
+  await showCompanionRecallFood(action);
   const triedSteps = new Set();
   let previousSeat;
   let stillSamples = 0;
