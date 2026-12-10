@@ -366,6 +366,22 @@ def mac_java_process_rows():
     return details.stdout.splitlines()
 
 
+MAC_BENCH_CLIENT_LOCK = ".mushroom-bench-client.lock"
+
+
+def mac_bench_client_active(source):
+    # Custom replays and release smokes can use arbitrary source directory names.
+    try:
+        with (source / MAC_BENCH_CLIENT_LOCK).open("r") as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return (source.name.startswith("mushroom-bench-") or
+            (source.name in {"standard", "assisted"} and source.parent.name.startswith("mushroom-bench-")))
+
+
 def inspect_and_reap_mac(cfg):
     protected = tuple(cfg.get("protected_substrings") or ())
     stale_sec = float(cfg.get("stale_hold_minutes", 5)) * 60
@@ -532,10 +548,7 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
-    # A slot can keep separate standard and assisted source trees under its worker directory.
-    bench_active = sum(root.name.startswith("mushroom-bench-") or
-                       (root.name in {"standard", "assisted"} and root.parent.name.startswith("mushroom-bench-"))
-                       for root in live_java_roots)
+    bench_active = sum(mac_bench_client_active(root) for root in live_java_roots)
 
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
