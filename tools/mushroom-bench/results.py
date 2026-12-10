@@ -232,6 +232,21 @@ def observer_category(report, status, playtest):
         return category
 
 
+def startup_failure(report, controller=None):
+    """Recognize a recorded path bridge setup failure before the controller played."""
+    try:
+        actions = report / 'actions.jsonl'
+        if actions.is_file() and actions.stat().st_size:
+            return None
+        if controller is None:
+            controller = (report / 'controller.log').read_text(errors='replace')
+    except OSError:
+        return None
+    port_error = 'Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port'
+    return next((line.strip() for line in controller.splitlines()
+                 if line.lstrip().startswith('AssertionError') and port_error in line), None)
+
+
 def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
     status = read_log(report, 'status').strip()
     playtest = read_log(report, 'playtest.log')
@@ -263,6 +278,7 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         reported_errors = [line.split(' | ', 1)[-1] for line in playtest.splitlines() if ' | Run stopped. ' in line]
         terminal_errors = bot_errors or reported_errors
         matched = list(chain(bot_errors, reported_errors, native_errors))
+        startup_error = startup_failure(report, controller)
         transport_error = next((line for line in reversed(matched) if TRANSPORT.search(line)), None)
         starting_dimension = next((line for line in bot_errors
                                    if line.endswith('The controller was not in its expected starting dimension')), None)
@@ -278,6 +294,8 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         elif deadline and returncode and returncode > 0 and all(TRANSPORT.search(line) for line in terminal_errors):
             # The native timer can close the client before the bridge returns its current action.
             outcome, error = 'timeout', deadline
+        elif startup_error:
+            outcome, error = 'fail-harness', startup_error
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif starting_dimension:

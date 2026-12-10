@@ -115,7 +115,26 @@ class PlateauTest(unittest.TestCase):
     def test_five_failures_in_a_row_is_a_plateau_and_a_pass_lifts_it(self):
         rows = self.rows('cast-portal-frame', ['finished'] + ['failed'] * 5) + self.rows('craft-bed', ['failed'] * 4)
         self.assertEqual(list(tl.plateaus(rows)), ['cast-portal-frame'])
-        self.assertEqual(tl.plateaus(rows + self.rows('cast-portal-frame', ['finished'])), {})
+        later, = self.rows('cast-portal-frame', ['finished'])
+        later['trial'] += '-later'
+        self.assertEqual(tl.plateaus([*rows, later]), {})
+
+    def test_recovers_archived_bootstrap_errors_and_ignores_duplicate_receipts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = self.rows('S0-adopt', ['failed'] * 5)
+            for row in rows:
+                row['trial'] = row['trial'].replace('/q', folder)
+                Path(row['trial']).mkdir(parents=True)
+            startup = Path(rows[-2]['trial'])
+            (startup / 'controller.log').write_text(
+                'AssertionError [ERR_ASSERTION]: Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port\n')
+            other = Path(rows[-1]['trial'])
+            receipt = Path(folder) / 'bench' / 'results' / ('a' * 40) / '4.json'
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({'revision': 'a' * 40, 'segments': {'S0-adopt': {'runs': [
+                {'report': str(other), 'outcome': 'fail-harness'},
+            ]}}}))
+            self.assertEqual(tl.plateaus([*rows, rows[0], rows[1]]), {})
 
     def test_replay_uses_completion_order_and_only_its_failed_start(self):
         rows = self.rows('earn-blaze-rod', ['failed'] * 5)

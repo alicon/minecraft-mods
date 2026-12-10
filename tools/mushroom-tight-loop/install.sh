@@ -12,6 +12,7 @@ seen="$app/../seen.txt"
   -type d -name 'expedition-survival.*' > "$seen"
 cp "$src/../mushroom-qa/visual_review.py" "$src/tight_loop.py" "$src/review_trial.sh" "$src/sweep.py" "$src/brain_search.py" "$src/digest.py" "$app/"
 cp "$src/replay_receipts.py" "$src/../mushroom-bench/ladders-v3.json" "$app/"
+cp "$src/../mushroom-bench/results.py" "$src/../mushroom-bench/idle_score.py" "$app/"
 /usr/bin/swiftc -O "$src/contact_sheet.swift" -o "$app/contact_sheet"
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
