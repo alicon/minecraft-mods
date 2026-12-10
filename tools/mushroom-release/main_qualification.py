@@ -189,6 +189,8 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
     smoke = {**evidence(log, marker), 'name': f'{rung} on {lane}'}
     if lane == 'linux':
         smoke['runtime'] = release.load(report.parent.parent / 'linux-job.json')['request']
+    elif case[2] is not None:
+        smoke['fixture_sha256'] = release.load(case[2] / 'fixture.json')['sha256_of_tar']
     return {'source': 'main', 'revision': revision, 'target': f'{lane}-java', 'build': checks['build'],
             'tests': [checks['harness']], 'smoke': smoke, 'bridge_sha256': gate['bridge_sha256'],
             'baritone_sha256': baritone, 'stages': [rung]}
@@ -254,3 +256,11 @@ def qualify_lane(home, register, lane, revision, directory, checks):
         print(f'{candidate_id}: waiting for native qualification ({type(error).__name__})', flush=True)
     else:
         release.save(status_path, {**status, 'state': 'qualified', 'receipt': str(proof)})
+        smoke = evidence.get('smoke', {})
+        if lane == 'mac' and smoke.get('fixture_sha256'):
+            from mac_retention import discard_mac_fixture_copy
+
+            discard_mac_fixture_copy(Path(attempt) / 'run', {
+                'host': lane, 'returncode': smoke['exit_code'], 'report': str(Path(smoke['log']).parent),
+                'fixture_sha256': smoke['fixture_sha256'],
+            }, home / 'bench/retention.jsonl')
