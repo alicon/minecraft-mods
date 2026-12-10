@@ -1,4 +1,4 @@
-import { BlockVolume, GameMode, system, world } from "@minecraft/server";
+import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
@@ -7,6 +7,8 @@ const TRICK = "mushroom_yorkie:flight_trick";
 const TRICK_PROGRESS = "mushroom_yorkie:flight_trick_progress";
 const SIT = "mushroom_yorkie:ordered_sit";
 const HOME_GOAL = "mushroom_yorkie:home_goal";
+const FETCH_BUSY = "mushroom_yorkie:fetch_busy";
+const BALL = "mushroom_yorkie:yorkie_ball";
 // These checks reuse the other Bedrock fixtures' world. Keep the flight deck
 // above their beds, bowls, and terrain.
 const FLOOR = 270;
@@ -19,6 +21,55 @@ async function waitFor(predicate, message, ticks = 120) {
     await system.waitTicks(2);
   }
   throw new Error(typeof message === "function" ? message() : message);
+}
+
+async function checkInterruptedFetch(dimension, owner, pet, interruptAfterPickup) {
+  const hovering = { x: 5.5, y: FLOOR + 12, z: 5.5 };
+  const bank = { x: 3.5, y: FLOOR + 1, z: 10.5 };
+  const shelf = { x: 12, y: FLOOR + 3, z: 6 };
+  dimension.setBlockType(shelf, "minecraft:stone");
+  owner.getComponent("minecraft:inventory").container.clearAll();
+  owner.fly();
+  owner.teleport(hovering);
+  await waitFor(() => owner.isFlying && pet.getProperty(FLIGHT) === "flying"
+    && Math.abs(pet.location.y - hovering.y) < 1, "The pet must settle in flight before the toss");
+
+  // Stage a real dropped ball out of the player's pickup reach. This case
+  // checks movement and cargo, independently of the controller's throw binding.
+  const toy = dimension.spawnItem(new ItemStack(BALL), { x: shelf.x + .5, y: shelf.y + 1.2, z: shelf.z + .5 });
+  toy.setDynamicProperty("mushroom_yorkie:fetch_thrower", owner.id);
+  toy.setDynamicProperty("mushroom_yorkie:fetch_drop_amount", 1);
+  toy.addTag("mushroom_fetch_toy");
+  const cargo = pet.getComponent("minecraft:inventory").container;
+  if (interruptAfterPickup) {
+    await waitFor(() => cargo.getItem(0)?.typeId === BALL && pet.location.y > FLOOR + 3
+      && pet.getProperty(FLIGHT) === "flying", "The dog did not pick up the real toy in flight");
+  } else {
+    await waitFor(() => pet.getProperty(FETCH_BUSY) && pet.location.y < hovering.y - 1.5
+      && cargo.getItem(0) === undefined && toy.isValid, "The dog did not pursue the toy before landing");
+  }
+
+  owner.stopFlying();
+  owner.teleport(bank);
+  const inventory = owner.getComponent("minecraft:inventory").container;
+  const ballCount = () => {
+    let count = 0;
+    for (let slot = 0; slot < inventory.size; ++slot) {
+      const stack = inventory.getItem(slot);
+      if (stack?.typeId === BALL) count += stack.amount;
+    }
+    return count;
+  };
+  await waitFor(() => !owner.isFlying && !toy.isValid && !cargo.getItem(0) && ballCount() === 1,
+    `Grounded owner did not receive the original airborne toy, interrupted after pickup: ${interruptAfterPickup}`, 180);
+  await waitFor(() => pet.getProperty(FLIGHT) === "ground" && pet.isOnGround, "The dog did not settle on the deck");
+  await system.waitTicks(8);
+  if (ballCount() !== 1 || pet.getProperty(FETCH_BUSY)
+    || pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
+    || pet.getComponent("minecraft:health").currentValue !== 20) {
+    throw new Error("Interrupted fetch changed the original dog, flight support or toy count");
+  }
+  console.warn(`MUSHROOM_FLIGHT_FETCH_INTERRUPTED ${interruptAfterPickup ? "carry" : "pursuit"}`);
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -138,6 +189,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
     owner.teleport(air);
     await waitFor(() => pet.getProperty(HOME_GOAL) !== "sleep" && pet.getProperty(FLIGHT) === "flying",
       "Mushroom did not resume flight follow after waking at dawn");
+    await checkInterruptedFetch(dimension, owner, pet, false);
+    await checkInterruptedFetch(dimension, owner, pet, true);
     console.warn("MUSHROOM_FLIGHT_PASS");
   } catch (error) {
     console.error(`MUSHROOM_TEST_FAIL ${error?.message ?? error}\n${error?.stack ?? ""}`);
