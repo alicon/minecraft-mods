@@ -1155,7 +1155,20 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
 
 export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
   for (const pos of logs) {
-    const mined = await action('break_block', { pos, maxTicks: 100 });
+    let mined = await action('break_block', { pos, maxTicks: 100 });
+    if (mined?.status === 'blocked' && mined.blockedAt) {
+      const player = await action('observe');
+      const blocker = mined.blockedAt;
+      // Clear foliage in the mining ray without cutting away the player's footing.
+      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8
+          && blocker[1] >= Math.floor(player.position.y)) {
+        const survey = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
+        if (/_leaves$/.test(survey?.cells?.[0]?.b)
+            && (await action('break_block', { pos: blocker, maxTicks: 30 }))?.broken) {
+          mined = await action('break_block', { pos, maxTicks: 100 });
+        }
+      }
+    }
     if (mined?.broken) continue;
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
