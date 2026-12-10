@@ -25,6 +25,16 @@
         }
       }
     },
+    "animation.mushroom_yorkie.squirrel.climb": {
+      "loop": true,
+      "bones": {
+        "root": { "rotation": ["query.property('mushroom_yorkie:tree_pose') == 'descending' ? -75 : 75", 0, 0] },
+        "front_left_leg": { "rotation": ["math.sin(query.life_time * 720) * 24", 0, 0] },
+        "front_right_leg": { "rotation": ["-math.sin(query.life_time * 720) * 24", 0, 0] },
+        "back_left_leg": { "rotation": ["-math.sin(query.life_time * 720) * 24", 0, 0] },
+        "back_right_leg": { "rotation": ["math.sin(query.life_time * 720) * 24", 0, 0] }
+      }
+    },
     "animation.mushroom_yorkie.squirrel.walk": {
       "loop": true,
       "bones": {

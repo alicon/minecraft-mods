@@ -4,7 +4,29 @@
     "description": {
       "identifier": "mushroom_yorkie:squirrel",
       "is_spawnable": true,
-      "is_summonable": true
+      "is_summonable": true,
+      "properties": {
+        "mushroom_yorkie:tree_pose": {
+          "type": "enum",
+          "values": ["ground", "climbing", "perched", "descending"],
+          "default": "ground",
+          "client_sync": true
+        }
+      }
+    },
+    "component_groups": {
+      "mushroom_yorkie:tree_grip": {
+        "minecraft:physics": { "has_gravity": false },
+        "minecraft:movement": { "value": 0 }
+      },
+      "mushroom_yorkie:tree_perch": {
+        "minecraft:physics": {},
+        "minecraft:movement": { "value": 0 }
+      },
+      "mushroom_yorkie:tree_ground": {
+        "minecraft:physics": {},
+        "minecraft:movement": { "value": 0.26 }
+      }
     },
     "components": {
       "minecraft:type_family": {
@@ -61,6 +83,20 @@
         "priority": 6
       },
       "minecraft:nameable": {}
+    },
+    "events": {
+      "mushroom_yorkie:grip_tree": {
+        "remove": { "component_groups": ["mushroom_yorkie:tree_ground", "mushroom_yorkie:tree_perch"] },
+        "add": { "component_groups": ["mushroom_yorkie:tree_grip"] }
+      },
+      "mushroom_yorkie:perch_in_tree": {
+        "remove": { "component_groups": ["mushroom_yorkie:tree_grip"] },
+        "add": { "component_groups": ["mushroom_yorkie:tree_perch"] }
+      },
+      "mushroom_yorkie:release_tree": {
+        "remove": { "component_groups": ["mushroom_yorkie:tree_grip", "mushroom_yorkie:tree_perch"] },
+        "add": { "component_groups": ["mushroom_yorkie:tree_ground"] }
+      }
     }
   }
 }
