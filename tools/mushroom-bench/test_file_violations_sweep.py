@@ -11,10 +11,11 @@ from test_file_violations import FakeGithub
 REV = 'a' * 40
 
 
-def trial(runs, name='expedition-survival.X1', fixture='craft-bed'):
-    path = runs / REV / fixture / 'seed-1' / '20261209T000000Z' / name
+def trial(runs, name='expedition-survival.X1', *, status='finished'):
+    path = runs / REV / 'craft-bed' / 'seed-1' / '20261209T000000Z' / name
     path.mkdir(parents=True)
     (path / 'postmortem.json').write_text('{}')
+    (path / 'status').write_text(status + '\n')
     return path
 
 
@@ -44,8 +45,7 @@ class SweepTests(unittest.TestCase):
             runs = Path(location) / 'runs'
             first = trial(runs)
             (first / 'mushroom-deaths.jsonl').write_text('{"cause": "Mushroom fell from a high place"}\n')
-            unfinished = trial(runs, 'expedition-survival.X2')
-            (unfinished / 'postmortem.json').unlink()
+            unfinished = trial(runs, 'expedition-survival.X2', status='ready')
             (unfinished / 'mushroom-deaths.jsonl').write_text('{"cause": "Mushroom burned to death"}\n')
             github = FakeGithub()
             state = Path(location) / 'sweep.json'
@@ -53,9 +53,29 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(sweep(runs, 0, github, state, receipts), [('created', 123)])
             self.assertEqual(sweep(runs, 0, github, state, receipts), [])
             self.assertEqual(len(github.records), 1)
+            self.assertIn('Fixture `seed-1`', github.records[0]['body'])
             old = time.time() - 3600
             os.utime(unfinished / 'mushroom-deaths.jsonl', (old, old))
+            self.assertEqual(sweep(runs, 0, github, state, receipts), [])
+            (unfinished / 'status').write_text('failed\n')
             self.assertEqual(len(sweep(runs, 0, github, state, receipts)), 1)
+            self.assertEqual(sweep(runs, 0, github, state, receipts), [])
+
+    def test_sweep_skips_held_out_reports(self):
+        with tempfile.TemporaryDirectory() as location:
+            root = Path(location)
+            runs = root / 'runs'
+            runs.mkdir()
+            held_out = root / 'held-out'
+            report = trial(held_out)
+            (report / 'mushroom-deaths.jsonl').write_text('{"cause": "Mushroom drowned"}\n')
+            alias = runs / report.relative_to(held_out)
+            alias.parent.mkdir(parents=True)
+            alias.symlink_to(report, target_is_directory=True)
+            github = FakeGithub()
+            for selected in (runs, held_out):
+                self.assertEqual(sweep(selected, 0, github, root / 'state.json', root / 'receipts.json'), [])
+            self.assertEqual(github.writes, [])
 
 
 if __name__ == '__main__':

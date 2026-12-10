@@ -225,19 +225,27 @@ def github_token():
         return None
 
 
-def finished_trials(runs, since, now=None):
-    """Trial folders runs/<revision>/<fixture>/<seed>/<stamp>/<trial> that stopped changing, oldest first."""
-    now = time.time() if now is None else now
+def finished_trials(runs, since):
+    """Completed public runs/<revision>/<rung>/<fixture>/<stamp>/<trial> folders, oldest first."""
+    root = runs.resolve()
+    private_parts = {'held-out', 'sealed'}
+    if private_parts.intersection(root.parts):
+        return []
     found = []
     for trial in runs.glob('*/*/*/*/*'):
         revision = trial.relative_to(runs).parts[0]
         if not trial.is_dir() or not re.fullmatch(r'[0-9a-f]{40}', revision):
             continue
+        report = trial.resolve()
+        if not report.is_relative_to(root) or private_parts.intersection(report.parts):
+            continue
+        if read_log(report, 'status').strip() not in ('finished', 'failed'):
+            continue
         logs = [trial / name for name in ('mushroom-violations.jsonl', 'mushroom-deaths.jsonl') if (trial / name).is_file()]
         if not logs:
             continue
         changed = max(path.stat().st_mtime for path in logs)
-        if since <= changed and ((trial / 'postmortem.json').is_file() or now - changed > 1800):
+        if since <= changed:
             found.append((changed, trial))
     return [trial for _, trial in sorted(found)]
 
@@ -251,7 +259,7 @@ def sweep(runs, since, github, state_path=SWEEP_STATE, receipt_path=RECEIPTS):
         key = str(trial.relative_to(runs))
         if key in done:
             continue
-        revision, fixture = trial.relative_to(runs).parts[:2]
+        revision, _, fixture, _, _ = trial.relative_to(runs).parts
         items = list(observations(trial, fixture, revision))
         results += reconcile(github, items, receipt_path)
         done.add(key)
