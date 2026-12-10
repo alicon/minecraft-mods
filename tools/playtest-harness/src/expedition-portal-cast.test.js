@@ -611,6 +611,30 @@ test('a casting step centers on the verified dry stair when the walker arrives o
   assert.equal(pulses, 1);
 });
 
+test('a casting walk defers a queued avatar move until after the landing is verified', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-151, 100, -259];
+  let position = { x: -150.5, y: 101, z: -256.5 };
+  let walks = 0;
+  let samples = 0;
+  const action = async (name, args, options) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, tile);
+      assert.equal(++walks, 1);
+      position = { x: -150.5, y: 100, z: -258.5 };
+      return { arrived: true };
+    }
+    assert.equal(name, 'observe');
+    if (walks) {
+      samples++;
+      if (!options?.deferAvatarSkill) position = { x: -150.5, y: 101, z: -256.5 };
+    }
+    return { position, inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld' };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(samples, 2);
+});
+
 test('casting waits for a dog that is still closing the gap to the safe parking tile', async () => {
   const { waitForCastingPark } = await import('./expedition-portal-cast.mjs');
   const tile = [-3, 113, 4];

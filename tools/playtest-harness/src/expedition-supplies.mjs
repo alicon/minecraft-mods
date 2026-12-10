@@ -380,10 +380,10 @@ async function lightAtWaypoint() {
   }
 }
 
-async function action(name, args = {}) {
+async function action(name, args = {}, { deferAvatarSkill = false } = {}) {
   if (avatarSkillContext.getStore()) return runAction(name, args);
   if (avatarSkillBoundary) await avatarSkillBoundary;
-  if (runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
+  if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
       && !lastPlayer.dead && !lastPlayer.screen) {
     avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action));
     try {

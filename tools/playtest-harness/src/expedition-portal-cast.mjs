@@ -168,8 +168,8 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   return target;
 }
 
-async function safeCastingPlayer(action) {
-  const player = await action('observe');
+async function safeCastingPlayer(action, options) {
+  const player = await action('observe', undefined, options);
   assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
     && player.dimension === 'minecraft:overworld' && player.health >= 14
     && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
@@ -182,7 +182,8 @@ export async function walkToCastingTile(action, tile) {
   const walk = () => action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
   let result = await walk();
   const inspect = async (name, args) => {
-    if (name === 'observe') return safeCastingPlayer(action);
+    // A queued look skill can walk away between the two grounded samples.
+    if (name === 'observe') return safeCastingPlayer(action, { deferAvatarSkill: true });
     // The walker can arrive horizontally while the player's hitbox still
     // overlaps the higher stair. Only center within a verified dry column.
     if (name !== 'move' || !result?.arrived || result.reason) return;
@@ -523,7 +524,8 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         }
         await walk(current);
         await place(current, current);
-        if (!await settleOnDryStep(action, landing, setTimeout, true, 14)) {
+        const checkLanding = (name, args) => action(name, args, { deferAvatarSkill: true });
+        if (!await settleOnDryStep(checkLanding, landing, setTimeout, true, 14)) {
           // A watcher can hand back away from the scaffold just after placement.
           assert.equal(await observeBlock(action, current), form.get(String(current)),
             `The new casting step changed at ${current}`);
