@@ -233,7 +233,12 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'exact Baritone artifact'):
                 release.promote_mac_java(candidate, self.work, self.home, self.production, report)
             self.assertFalse(self.production.exists())
-            release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
+            with patch.object(release.sys, 'platform', 'darwin'), \
+                    patch.object(release.subprocess, 'run', wraps=release.subprocess.run) as run:
+                release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
+        clones = [call.args[0] for call in run.call_args_list if call.args[0][:2] == ['/bin/cp', '-c']]
+        self.assertEqual([command[2] for command in clones], [str(archive)])
+        self.assertEqual(release.sha(self.home / 'mac-runtime' / archive.name), candidate['sha256'])
         profile = release.load(config)['fleet_campaign_rollout']['mac']['walking_profile']
         self.assertEqual(profile, {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64})
         self.assertEqual(release.sha(self.home / 'mac-runtime' / f'baritone-{digest}.jar'), digest)
@@ -260,8 +265,7 @@ class ReleaseTests(unittest.TestCase):
             f'Revision {revision}\nBaritone 1.17.0 SHA-256 {release.sha(baritone)}\n')
         (report / 'game.log').write_text('World loading finished\n')
         (report / 'playtest.log').write_text('[time] Run | policy rules.\n[time] Result | Completed Survival.\n')
-        with patch.object(release.subprocess, 'run') as ancestry:
-            ancestry.return_value.returncode = 0
+        with patch.object(release, 'require_main_ancestry'):
             release.promote_mac_java(candidate, self.work, self.home, self.production, report, baritone,
                                      owner_cutover='Owner approved the canary', native_bridge_jar=bridge)
         expected = release.sha(bridge)
