@@ -322,6 +322,34 @@ test('hop out when the current stalls a shallow-water retreat from dragon breath
   assert.deepEqual(moves, [false, true]);
 });
 
+test('hop away from End camp when wading moves within the same water block', async () => {
+  const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
+  // Yw5BXb at 10:18:22 UTC waded west by 0.34 blocks but stayed in [47, 63, 5].
+  const player = { inWorld: true, inWater: true, onGround: true,
+    position: { x: 47.585553, y: 63, z: 5.539682 } };
+  const cells = [[47, 5], [46, 5], [48, 5], [47, 4], [47, 6]].flatMap(([x, z]) => [
+    { x, y: 62, z, b: 'minecraft:end_stone' },
+    { x, y: 63, z, b: 'minecraft:water' },
+  ]);
+  const moves = [];
+  let wadeLanding = [47.245465, 63, 5.520960];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.forward && args.yaw > 90 && args.yaw < 95);
+      moves.push(args.jump);
+      return { completed: true, player: { position: args.jump ? [46.8, 63.6, 5.51] : wadeLanding } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await moveAwayFromEndCamp(action, player, [60, 61, 8]), true);
+  assert.deepEqual(moves, [false, true]);
+  moves.length = 0;
+  wadeLanding = [46.95, 63, 5.52];
+  assert.equal(await moveAwayFromEndCamp(action, player, [60, 61, 8]), true);
+  assert.deepEqual(moves, [false]);
+});
+
 test('a dragon breath retreat considers the larger cloud beyond the first one', async () => {
   const { dragonBreathThreat, retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, position: { x: 62.35, y: 59, z: 22.21 } };

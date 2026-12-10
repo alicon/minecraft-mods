@@ -117,12 +117,11 @@ async function swimAwayFromHazards(action, player, danger) {
   const stride = { yaw, forward: true, jump: exit.jump, ticks: 10 };
   const moved = await action('move', stride);
   const landing = moved?.player?.position;
-  if (moved?.completed && landing && player.onGround && !exit.jump
-      && passable(at(x, y + 2, z)) && passable(at(Math.floor(exit.x), y + 2, Math.floor(exit.z)))) {
-    const before = Math.hypot(current[0] - exit.x, current[2] - exit.z);
-    const after = Math.hypot(landing[0] - exit.x, landing[2] - exit.z);
-    // In shallow water the current can cancel a whole walking segment.
-    if (before - after < 0.2) return Boolean((await action('move', { ...stride, jump: true }))?.completed);
+  // Yw5BXb: the current can undo a wade that never leaves the starting block.
+  if (moved?.completed && landing && Math.floor(landing[0]) === x && Math.floor(landing[2]) === z
+      && player.onGround && !exit.jump && passable(at(x, y + 2, z))
+      && passable(at(Math.floor(exit.x), y + 2, Math.floor(exit.z)))) {
+    return Boolean((await action('move', { ...stride, jump: true }))?.completed);
   }
   return Boolean(moved?.completed);
 }
