@@ -723,3 +723,41 @@ test('holding a block never pushes the pickaxe off the hotbar', async () => {
   assert.equal(await hold(action, 'minecraft:cobblestone'), true);
   assert.deepEqual(swaps, [2]);
 });
+
+test('defendCompanion steps into melee reach and strikes when crosshair misses a zombie at 3.8 blocks (#501)', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  let zombieDist = 3.8;
+  const zombie = () => ({
+    id: 77, type: 'minecraft:zombie', hostile: true, health: 20,
+    pos: [zombieDist, 64, 0], distance: zombieDist,
+  });
+  const nearbyDog = { ...dog, pos: [zombieDist + 1.5, 64, 0], distance: zombieDist + 1.5 };
+  const approached = [];
+  const attacks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [nearbyDog, zombie()] };
+      case 'stop': return { stopped: true };
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:iron_sword', count: 1 }] };
+      case 'look': return { looked: true };
+      case 'observe':
+        return {
+          inWorld: true, onGround: true, health: 20, attackStrength: 1,
+          position: { x: 0, y: 64, z: 0 },
+          crosshair: zombieDist <= 3 ? { type: 'entity', id: 77 } : { type: 'miss' },
+        };
+      case 'go_to':
+        approached.push(args);
+        if (args.entityId === 77) zombieDist = 2.3;
+        return { arrived: true, position: [1.5, 64, 0] };
+      case 'attack_entity':
+        attacks.push(args.entityId);
+        return { attacked: true };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
+  assert.ok(approached.length >= 1, 'Expected defendCompanion to close the gap instead of freezing');
+  assert.deepEqual(attacks, [77]);
+});
