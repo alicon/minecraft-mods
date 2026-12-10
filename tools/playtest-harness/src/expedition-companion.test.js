@@ -693,6 +693,38 @@ test('a close creeper with no dry exit never cancels the ongoing escape recorded
   assert.deepEqual(tracked, []);
 });
 
+test('the dry riverbank turn in wV8kYa is usable before the creeper closes in', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, onGround: true, position: { x: 50.55924151690007, y: 63, z: 189.50003394849256 } };
+  const cells = [
+    ...[[49, 188], [50, 188], [51, 188], [52, 188], [49, 189], [50, 189]]
+      .map(([x, z]) => ({ x, y: 62, z, b: 'minecraft:grass_block' })),
+    ...[[51, 189], [52, 189], [49, 190], [50, 190], [51, 190], [52, 190]]
+      .map(([x, z]) => ({ x, y: 62, z, b: 'minecraft:water' })),
+    { x: 49, y: 63, z: 188, b: 'minecraft:short_grass' },
+  ];
+  for (const { creeperPos, creeperGap, dogPos, dogGap, expectedMoves } of [
+    { creeperPos: [44.59, 64, 186.59], creeperGap: 6.72, dogPos: [49.71, 63, 189.31], dogGap: 0.87,
+      expectedMoves: [[50, 63, 188]] },
+    { creeperPos: [45.95, 64, 187.95], creeperGap: 4.96, dogPos: [49.95, 63, 189.47], dogGap: 0.61,
+      expectedMoves: [] },
+  ]) {
+    const creeper = { ...spider, id: 133, type: 'minecraft:creeper', pos: creeperPos, distance: creeperGap };
+    const original = { ...dog, pos: dogPos, distance: dogGap, health: 12, recentlyHurt: false };
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [original, creeper] };
+      if (name === 'get_blocks') return { cells, origin: args.center.map((axis, i) => axis - Math.floor(args.size[i] / 2)),
+        size: args.size, stats: { unloadedChunks: 0 } };
+      assert.equal(name, 'go_to');
+      moves.push(args.pos);
+      return { arrived: true };
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), Boolean(expectedMoves.length));
+    assert.deepEqual(moves, expectedMoves);
+  }
+});
+
 test('three missing normal retreat steps escalate to a surveyed emergency sprint', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const creeper = { ...spider, type: 'minecraft:creeper', pos: [5, 64, 0.5], distance: 4.5 };
