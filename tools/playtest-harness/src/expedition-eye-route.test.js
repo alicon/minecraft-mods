@@ -87,3 +87,62 @@ test('outbound eye route stops spinning surveys when every step is blocked inste
   );
   assert.ok(surveys < 120, `Expected bounded surveys when boxed in, got ${surveys}`);
 });
+
+test('the Eye confirming Mushroom’s scent is used to finish the stronghold approach', async () => {
+  const { navigateToStronghold } = await import('./expedition-eye-route.mjs');
+  let position = { x: -1531.5, y: 68, z: -933.5 };
+  let throws = 0;
+  let sample = 0;
+  let found = false;
+  const sights = [
+    [[-1531.5, 70, -933.5], [-1530.61, 70, -929.36]],
+    [[-1512.5, 68.9, -889.34], [-1515.41, 66.58, -885.72]],
+  ];
+  const fixes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { position, gameTime: 100, timeOfDay: 1_000, inWorld: true, onGround: true,
+          health: 20, food: 20, dimension: 'minecraft:overworld', threats: [] };
+      case 'get_inventory':
+        return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:ender_eye', count: 12 - throws }] };
+      case 'select_slot':
+        return { mainHand: { id: 'minecraft:ender_eye' } };
+      case 'use_item':
+        throws++;
+        sample = 0;
+        return { success: true };
+      case 'get_entities':
+        if (args.type === 'minecraft:eye_of_ender' && throws && sample < 2) {
+          return { entities: [{ uuid: `eye-${throws}`, pos: sights[throws - 1][sample++] }] };
+        }
+        if (args.type === 'mushroom_yorkie:mushroom_yorkie') {
+          return { entities: [{ uuid: 'dog-1', health: 12, distance: 1,
+            pos: [position.x - 1, position.y, position.z], sitting: false, sleeping: false }] };
+        }
+        return { entities: [] };
+      case 'get_blocks': {
+        const [x, , z] = args.center;
+        return { stats: { unloadedChunks: 0 }, cells: Array.from({ length: 23 * 23 }, (_, i) =>
+          cell(x + i % 23 - 11, 67, z + Math.floor(i / 23) - 11)) };
+      }
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default:
+        return {};
+    }
+  };
+  const result = await navigateToStronghold(action, 'dog-1', (kind, value) => {
+    if (kind === 'fix') fixes.push(value);
+  }, { strongholdFound: async () => {
+    if (found) return null;
+    found = true;
+    position = { x: -1512.5, y: 68, z: -889.34 };
+    return [-1513.45, 69, -885.8];
+  } });
+  assert.equal(throws, 2);
+  assert.equal(fixes.length, 1);
+  assert.ok(Math.hypot(result.x - -1520, result.z - -880) < 3);
+  assert.ok(Math.hypot(position.x - -1520, position.z - -880) <= 12);
+});
