@@ -16,6 +16,12 @@ Frame names refer to `progress-screenshots/`. A null judgment records only the d
 Private and text-only trials are excluded before review. The existing incident supervisor
 groups a class after three distinct public trials finish within a rolling 24 hours.
 
+The plateau check counts trials whose exact source includes the last verified
+fix for that rung. A worker marks a relevant PR with `<!-- mushroom-rung-fix:RUNG -->`
+and reports its merge. The service verifies the claim and merge into `main`, then
+records the rung, PR and merged revision in the ledger. Earlier trial rows stay
+in the ledger for review. Unrelated merges leave the count in place.
+
 The plateau check also reads public feature replays archived under
 `MushroomQA/feature-evidence`. A native pass tied to a frozen start in the
 current failure streak ends that streak at the native completion time. The

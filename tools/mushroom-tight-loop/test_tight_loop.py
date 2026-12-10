@@ -1,5 +1,6 @@
 import time
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -119,6 +120,68 @@ class PlateauTest(unittest.TestCase):
         later['trial'] += '-later'
         self.assertEqual(tl.plateaus([*rows, later]), {})
 
+    def git_history(self, repo, *messages):
+        subprocess.run(['git', 'init', '--quiet', str(repo)], check=True)
+        commits = []
+        for message in messages:
+            tl.git(repo, '-c', 'user.name=Test', '-c', 'user.email=qa@example.test',
+                   'commit', '--allow-empty', '-m', message)
+            commits.append(tl.git(repo, 'rev-parse', 'HEAD'))
+        return commits
+
+    def fix(self, rung, revision, merged_at='2026-12-10T09:00:00Z'):
+        return dict(event='rung-fix', rung=rung, revision=revision, merged_at=merged_at)
+
+    def test_archived_plateau_pattern_needs_five_post_fix_failures(self):
+        recorded = {'S0-adopt': ('1B1YpB', 'RQzFPX', 'qESI2X', 'pTfRiv', 'IKqYX4'),
+                    'S1-stone': ('18BaSe', 'l3oaAu', 'mozTXW', 'd1TnIe', 'ncPuUD')}
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            old, fix, unrelated, next_fix, updated = self.git_history(
+                repo, 'Old source', 'Rung fix', 'Unrelated change', 'Later rung fix', 'Another change')
+            for rung, ids in recorded.items():
+                with self.subTest(rung=rung):
+                    trials = self.rows(rung, ['failed'] * len(ids))
+                    for index, (row, ident) in enumerate(zip(trials, ids)):
+                        # The pre-fix runs can finish after a fix merged. They still ran on old source.
+                        row.update(trial=row['trial'].rsplit('.', 1)[0] + '.' + ident,
+                                   revision=unrelated if index == 4 else old,
+                                   completed_at=f'2026-12-10T09:{index:02}:10Z')
+                    floor = self.fix(rung, fix)
+                    self.assertEqual(tl.plateaus(trials, repo=repo), {rung: [r['trial'] for r in trials]})
+                    self.assertEqual(tl.plateaus([floor, *trials], run=1, repo=repo), {rung: [trials[-1]['trial']]})
+                    self.assertEqual(tl.plateaus([floor, *trials], repo=repo), {})
+                    later = [{**trials[-1], 'trial': trials[-1]['trial'] + f'-{index}',
+                              'revision': fix if index < 2 else unrelated,
+                              'completed_at': f'2026-12-10T09:1{index}:10Z'} for index in range(4)]
+                    self.assertEqual(tl.plateaus([floor, *trials, *later], repo=repo),
+                                     {rung: [r['trial'] for r in [trials[-1], *later]]})
+                    newer = self.fix(rung, next_fix, '2026-12-10T09:20:00Z')
+                    stale_replay = dict(event='native-replay-pass', rung=rung, revision=old,
+                                        original_trial=later[0]['trial'], completed_at='2026-12-10T09:15:00Z')
+                    self.assertIn(rung, tl.plateaus([floor, *trials, *later, stale_replay], repo=repo))
+                    self.assertEqual(tl.plateaus([floor, *trials, *later, {**stale_replay, 'revision': unrelated}],
+                                                 repo=repo), {})
+                    passed = {**later[-1], 'trial': later[-1]['trial'] + '-pass', 'revision': updated,
+                              'outcome': 'pass', 'completed_at': '2026-12-10T09:21:00Z'}
+                    self.assertEqual(tl.plateaus([floor, *trials, *later, passed], repo=repo), {})
+                    self.assertEqual(tl.plateaus([newer, floor, *trials, *later, passed], repo=repo), {})
+
+    def test_worker_records_only_a_merged_fix_for_the_claimed_rung(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'answer.txt').write_text('RESULT: merged #123 - Fixed the descent.\n')
+            job = dict(rung='S0-adopt', public_only=False, claim='my-claim')
+            pr = dict(state='MERGED', baseRefName='main', mergeCommit={'oid': 'a' * 40},
+                      mergedAt='2026-12-10T09:00:00Z',
+                      body='mushroom-review-my-claim\n<!-- mushroom-rung-fix:S0-adopt -->\n')
+            with patch.object(tl, 'gh', return_value=json.dumps(pr)):
+                self.assertEqual(tl.worker_rung_fix(job, folder),
+                                 dict(rung='S0-adopt', pr=123, revision='a' * 40, merged_at=pr['mergedAt']))
+                self.assertIsNone(tl.worker_rung_fix({**job, 'rung': 'S1-stone'}, folder))
+            with patch.object(tl, 'gh', return_value=json.dumps({**pr, 'state': 'OPEN'})):
+                self.assertIsNone(tl.worker_rung_fix(job, folder))
+
     def test_recovers_archived_bootstrap_errors_and_ignores_duplicate_receipts(self):
         with tempfile.TemporaryDirectory() as folder:
             rows = self.rows('S0-adopt', ['failed'] * 5)
@@ -179,6 +242,31 @@ class PlateauTest(unittest.TestCase):
                 self.assertEqual(len(deep), 1)
                 self.assertEqual(len(deep[0]['plateau']), 5)
                 self.assertIn('PLATEAU', tl.worker_prompt(deep[0], Path('/w')))
+
+    def test_fix_boundary_supersedes_a_pending_investigation_and_releases_a_current_trial(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / 'repo'
+            state = root / 'state'
+            state.mkdir()
+            old, fix = self.git_history(repo, 'Old source', 'Rung fix')
+            rung = 'cast-portal-frame'
+            rows = self.rows(rung, ['failed'] * 5)
+            for row in rows:
+                row['revision'] = old
+            rows[-1]['revision'] = fix
+            (state / 'ledger.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            with patch.object(tl, 'STATE', state), patch.object(tl, 'REPO', repo):
+                loop = tl.Loop()
+                self.assertEqual(loop.plateau_check(), {rung})
+                deep, = loop.queue
+                latest = dict(claim='ongoing', state='plateau-held', trial=rows[-1]['trial'],
+                              rung=rung, revision=fix, queued=time.time())
+                loop.put(latest)
+                loop.log(**self.fix(rung, fix))
+                self.assertEqual(loop.plateau_check(), set())
+                self.assertEqual(loop.jobs[deep['claim']]['state'], 'superseded')
+                self.assertEqual(loop.jobs['ongoing']['state'], 'pending')
 
 
 class WellbeingTest(unittest.TestCase):

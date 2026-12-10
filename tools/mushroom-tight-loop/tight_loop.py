@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 HOME = Path.home()
@@ -47,7 +48,7 @@ if not (HERE / 'results.py').is_file():
 from results import startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
-from replay_receipts import completed_time, discover_replays
+from replay_receipts import REVISION, completed_time, discover_replays
 
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
 WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
@@ -76,6 +77,13 @@ FILE_EVERY_S = 300
 # #878: a rung or scenario whose last PLATEAU_RUN reviewed trials all failed stops getting per-trial patches.
 # It gets one deep investigation instead, and per-trial work resumes on its first pass.
 PLATEAU_RUN = 5
+# The latest applicable fixes when the archived #1000 alerts were dispatched.
+RUNG_FIX_BACKFILL = (
+    dict(rung='S0-adopt', pr=974, revision='de2eedc449c02860e56cb666f4d48067f5266d3f',
+         merged_at='2026-12-10T08:18:52Z'),
+    dict(rung='S1-stone', pr=986, revision='c8330bb7a756f6f65314f4a978260be612320501',
+         merged_at='2026-12-10T09:10:55Z'),
+)
 # #909: open mushroom-bug issues (filed by file_violations.py) become worker jobs; one at a time (rung 'mushroom-bug').
 BUG_LABEL = 'mushroom-bug'
 BUG_EVERY_S = 600
@@ -165,8 +173,44 @@ def trial_outcome(trial, status):
         return None
 
 
-def plateaus(rows, run=PLATEAU_RUN):
-    """{rung: [last `run` failed trial paths]} for every rung whose last `run` reviewed trials all failed."""
+@lru_cache(maxsize=4096)
+def git_ancestor(repo, base, revision):
+    result = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', base, revision],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    if result.returncode not in (0, 1):
+        result.check_returncode()  # A missing object may arrive on the next fetch.
+    return result.returncode == 0
+
+
+def latest_rung_fixes(rows):
+    fixes = {}
+    for row in rows:
+        if row.get('event') != 'rung-fix' or not REVISION.fullmatch(row.get('revision') or ''):
+            continue
+        merged = completed_time({'completed_at': row.get('merged_at')})
+        if row.get('rung') and merged > fixes.get(row['rung'], (0, None))[0]:
+            fixes[row['rung']] = merged, row['revision']
+    return {rung: revision for rung, (_, revision) in fixes.items()}
+
+
+def contains_fix(row, fix, repo):
+    if fix is None:
+        return True
+    revision = row.get('revision') or trial_parts(Path(row.get('trial', '')))[0]
+    if not REVISION.fullmatch(revision or ''):
+        return False
+    try:
+        return git_ancestor(repo, fix, revision)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def plateaus(rows, run=PLATEAU_RUN, *, repo=None, fixes=None):
+    """Return each rung's consecutive failures since the latest fix for that rung."""
+    repo = REPO if repo is None else repo
+    if fixes is None:
+        rows = list(rows)
+        fixes = latest_rung_fixes(rows)
     history = {}
     replays = {}
     for row in rows:
@@ -180,6 +224,8 @@ def plateaus(rows, run=PLATEAU_RUN):
     for rung, known in history.items():
         trials = []
         for row in known.values():
+            if not contains_fix(row, fixes.get(rung), repo):
+                continue
             outcome = row.get('outcome') or trial_outcome(Path(row['trial']), row.get('status'))
             if outcome != 'fail-harness':
                 trials.append({**row, 'outcome': outcome})
@@ -192,7 +238,8 @@ def plateaus(rows, run=PLATEAU_RUN):
         failures = {row['trial']: completed_time(row) for row in tail}
         cutoff = min(failures.values())
         if any(0 < failures.get(row.get('original_trial'), 0) < completed_time(row)
-               and cutoff < completed_time(row) for row in replays.get(rung, ())):
+               and cutoff < completed_time(row) and contains_fix(row, fixes.get(rung), repo)
+               for row in replays.get(rung, ())):
             continue
         current[rung] = [row['trial'] for row in tail]
     return current
@@ -267,6 +314,8 @@ Do this:
    tools/playtest-harness: `node --test src/*.test.js` and keep it at 0 failures. Comment the rule with the trial id.
    Commit, push the assigned branch and open a PR. Identify yourself as Codex for the active gh account.
    Include the exact claim marker mushroom-review-{item['claim']} in every issue, comment or PR you create.
+   For a fix that changes the gameplay outcome of this rung, put <!-- mushroom-rung-fix:{item['rung']} -->
+   on its own line in the PR body. Use it only when the fix addresses a failure in this rung.
    Wait for checks (`gh pr checks <n> --watch`). A failed 1.21.x build job is a known flake: rerun it once with
    `gh run rerun <run> --failed`. Never rerun a harness failure; fix it. Merge with `gh pr merge <n> --merge` when green.
 4. If the cause is unclear or the fix is big: add the evidence to a matching open issue, or file a new one with
@@ -299,6 +348,29 @@ def gh(*args):
 
 def git(tree, *args):
     return command(['git', '-C', str(tree), *args])
+
+
+def worker_rung_fix(job, folder):
+    answer = folder / 'answer.txt'
+    if job['public_only'] or not answer.is_file():
+        return None
+    disposition = answer.read_text()
+    if (folder / 'answer-schema.json').is_file():
+        disposition = json.loads(disposition)['disposition']
+    match = re.search(r'^RESULT: merged #(\d+) - ', disposition, re.M)
+    if not match:
+        return None
+    number = int(match[1])
+    pr = json.loads(gh('pr', 'view', str(number), '-R', PROJECT, '--json',
+                       'state,baseRefName,body,mergeCommit,mergedAt'))
+    rung = job['rung']
+    revision = (pr.get('mergeCommit') or {}).get('oid', '')
+    body = pr.get('body') or ''
+    if (pr.get('state') == 'MERGED' and pr.get('baseRefName') == 'main' and pr.get('mergedAt')
+            and REVISION.fullmatch(revision) and f"mushroom-review-{job['claim']}" in body
+            and f'<!-- mushroom-rung-fix:{rung} -->' in body.splitlines()):
+        return dict(rung=rung, pr=number, revision=revision, merged_at=pr['mergedAt'])
+    return None
 
 
 def reclaim_completed_checkout(tree, public_only):
@@ -495,27 +567,46 @@ class Loop:
         for replay in discover_replays(QA, RUNS, rows, FAILED):
             self.log(**replay)
             rows.append(replay)
-        current = plateaus(rows)
+        registered = {(row.get('rung'), row.get('pr')) for row in rows if row.get('event') == 'rung-fix'}
+        for fix in RUNG_FIX_BACKFILL:
+            if (fix['rung'], fix['pr']) not in registered:
+                row = dict(event='rung-fix', **fix)
+                self.log(**row)
+                rows.append(row)
+        fixes = latest_rung_fixes(rows)
+        current = plateaus(rows, fixes=fixes)
         path = STATE / 'plateaus.json'
         known = json.loads(path.read_text()) if path.exists() else {}
+        previous = {rung: value if isinstance(value, dict) else {'started_at': value, 'fix_revision': None}
+                    for rung, value in known.items()}
         for rung in set(known) - set(current):
             self.log(event='plateau-lifted', rung=rung)
         for job in self.queue:
-            if job.get('plateau') and job['rung'] not in current:
+            if job.get('plateau') and (job['rung'] not in current or job.get('fix_revision') != fixes.get(job['rung'])):
                 self.put(job, state='superseded', reason='The failure streak ended before dispatch')
+        for job in list(self.jobs.values()):
+            fix = fixes.get(job['rung'])
+            if (job['state'] == 'plateau-held' and fix and job['rung'] not in current
+                    and contains_fix(job, fix, REPO)):
+                self.put(job, state='pending', reason='The corrected failure streak does not hold this trial')
+        episodes = {}
         for rung, trials in current.items():
-            if rung in known:
+            fix = fixes.get(rung)
+            if rung in previous and previous[rung]['fix_revision'] == fix:
+                episodes[rung] = previous[rung]
                 continue
+            episodes[rung] = dict(started_at=time.strftime('%Y-%m-%dT%H:%M:%S'), fix_revision=fix)
             latest = trials[-1]
             revision, _, ident = trial_parts(Path(latest))
             # 'deep:' keys a write-mode run; the first round ran under REVIEW_ONLY on 2026-12-09.
-            claim = claim_id('plateau-deep:' + latest)
+            claim = claim_id('plateau-deep:' + latest + (f':{fix}' if fix else ''))
             if claim not in self.jobs:
                 self.put(dict(claim=claim, state='pending', trial=latest, id=ident, rung=rung, revision=revision,
-                              why='plateau', plateau=trials, review_line=f'plateau: last {len(trials)} trials failed',
+                              why='plateau', plateau=trials, fix_revision=fix,
+                              review_line=f'plateau: last {len(trials)} trials failed',
                               sheet=str(Path(latest) / 'contact-sheet.png'), queued=time.time()))
-            self.log(event='plateau', rung=rung, trials=trials)
-        save(path, {rung: known.get(rung, time.strftime('%Y-%m-%dT%H:%M:%S')) for rung in current})
+            self.log(event='plateau', rung=rung, trials=trials, fix_revision=fix)
+        save(path, episodes)
         return set(current)
 
     def launch(self, job, allowed):
@@ -532,6 +623,8 @@ class Loop:
             receipt = folder / 'receipt.json'
             if receipt.exists():
                 result = json.loads(receipt.read_text())
+                if fix := result.get('rung_fix'):
+                    self.log(event='rung-fix', **fix)
                 self.put(job, state='done', **result)
                 self.log(event='worker', id=job['id'], rung=job['rung'], claim=job['claim'], **result)
                 reclaim_completed_checkout(WORKTREES / job['claim'], job['public_only'])
@@ -613,7 +706,10 @@ def worker(job, folder, lock_fd):
     marker = 'mushroom-review-' + job['claim']
     author = gh('api', 'user', '--jq', '.login')
     def receipt(url):
-        save(folder / 'receipt.json', dict(result=url, owner='Mushroom QA #553', evidence=job['trial']))
+        data = dict(result=url, owner='Mushroom QA #553', evidence=job['trial'])
+        if fix := worker_rung_fix(job, folder):
+            data['rung_fix'] = fix
+        save(folder / 'receipt.json', data)
     # List issue comments directly. Search indexing can lag an accepted write.
     urls = gh('api', '--paginate', f'repos/{PROJECT}/issues/553/comments?per_page=100', '--jq',
               f'.[] | select(.user.login == "{author}" and (.body | startswith("<!-- {marker} -->"))) | .html_url')
