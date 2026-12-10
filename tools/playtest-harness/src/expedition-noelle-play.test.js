@@ -14,6 +14,9 @@ function world({ follows = true, leavesStay = false } = {}) {
       if (state.sitting && leavesStay) state.dog = [state.dog[0] + 5, state.dog[1], state.dog[2]];
       return { arrived: true };
     }
+    if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+      return { entities: [{ uuid: 'cupcake', name: 'Cupcake', pos: [-4.5, 64, -3.5] }] };
+    }
     if (name === 'get_entities') {
       const distance = Math.hypot(...state.dog.map((v, i) => v - state.player[i]));
       return { entities: [{ uuid: UUID, pos: state.dog, distance, sitting: state.sitting }] };
@@ -179,6 +182,46 @@ test('a companion who stops closing the gap is regrouped before retrying the sam
     assert.deepEqual(visits, [destination, destination]);
     assert.deepEqual(state.player, destination);
   }
+});
+
+test('739cGU: the chase follows the original Cupcake as she moves and counts successful legs', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers } = world();
+  const home = [240, 80, 512];
+  const route = [];
+  const events = [];
+  let sightings = 0;
+  helpers.log = line => route.push(line);
+  const walks = [];
+  const skill = async (name, args) => {
+    if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+      const pos = sightings++ === 0 ? [235.5, 80, 508.5] : [243.17, 80, 512.5];
+      const sheep = { uuid: 'cupcake', name: 'Cupcake', pos };
+      return { entities: sightings === 1 ? [sheep] : [
+        { uuid: 'another-sheep', name: 'Cupcake', pos: [100, 80, 100] }, sheep,
+      ] };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      if (walks.length === 2) return { arrived: false };
+    }
+    return action(name, args);
+  };
+  skill.reportObjectiveProgress = (...event) => events.push(event);
+  assert.equal(await playLikeNoelle(skill, UUID, home, 'sheep-chase', helpers), true);
+  assert.deepEqual(walks.slice(0, 2), [[238, 80, 508], [245, 80, 515]]);
+  assert.equal(sightings, 7);
+  assert.deepEqual(events, Array.from({ length: 6 }, (_, i) => ['sheep-chase', i + 1]));
+  assert.match(route.join('\n'), /6 of 7/);
+});
+
+test('the sheep chase fails if Cupcake was never seen or no chase waypoint was reached', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers } = world();
+  const lostSheep = (name, args) => args?.type === 'minecraft:sheep' ? undefined : action(name, args);
+  const blockedPath = (name, args) => name === 'go_to' ? { arrived: false } : action(name, args);
+  await assert.rejects(playLikeNoelle(lostSheep, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
+  await assert.rejects(playLikeNoelle(blockedPath, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
 });
 
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {

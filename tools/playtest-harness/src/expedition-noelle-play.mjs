@@ -9,9 +9,8 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
 export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pond-swim', 'zigzag-run', 'circle-run',
   'sheep-chase', 'pet-marathon'];
-// The meadow fixture puts a two-deep pond 18-24 blocks east of home and Cupcake the sheep 5 west, 4 north.
+// The meadow fixture puts a two-deep pond 18-24 blocks east of home.
 export const POND = [21, 0, 0];
-export const SHEEP = [-5, 0, -4];
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -160,10 +159,23 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log(waypointsReached === waypoints.length ? 'Ran two laps around Mushroom'
       : `Reached ${waypointsReached} of ${waypoints.length} circle waypoints`);
   } else if (profile === 'sheep-chase') {
-    // Run to Cupcake and circle her: Mushroom must tag along without hurting the named pet sheep.
-    for (const pos of circlePoints(offset(home, SHEEP), 3, 6, 1)) await walk(action, pos);
+    // Cupcake wanders during the chase. Aim each leg around the sheep we can actually see.
+    const legs = circlePoints([0, 0, 0], 3, 6, 1);
+    let sheepId;
+    let reached = 0;
+    for (const leg of legs) {
+      const view = await action('get_entities', { type: 'minecraft:sheep', radius: 24 });
+      const sheep = view?.entities?.find(candidate => sheepId ? candidate.uuid === sheepId : candidate.name === 'Cupcake');
+      if (!sheep?.pos) break;
+      sheepId = sheep.uuid;
+      if (await walk(action, offset(sheep.pos.map(Math.floor), leg))) {
+        reached++;
+        action.reportObjectiveProgress?.(profile, reached);
+      }
+    }
+    if (reached === 0) throw new Error('Reached no waypoint around Cupcake during the sheep chase');
     await walk(action, home);
-    log('Chased Cupcake the sheep around with Mushroom');
+    log(`Reached ${reached} of ${legs.length} chase waypoints around Cupcake with Mushroom`);
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
     const accepted = await repeatPats(20, 800, 700, { retries: 4, confirmSitChange: true });
