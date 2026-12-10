@@ -725,3 +725,64 @@ test('returning home leaves an already-following Mushroom standing', async () =>
   await recallEndCompanion(action, dog.uuid, dog.pos, async kind => events.push(kind));
   assert.deepEqual(events, ['camp_returned', 'recalled']);
 });
+
+test('dragonReadyFlanks rejects camp-overlapping flanks regardless of slope height (#814)', async () => {
+  const { dragonReadyFlanks } = await import('./expedition-dragon-fight.mjs');
+  const fountain = [0, 60, 0];
+  const camp = [21, 61, 3];
+  const startOnHill = { position: { x: 21.5, y: 65, z: 3.5 } };
+  const flanks = dragonReadyFlanks(fountain, startOnHill, 13, camp);
+  assert.ok(flanks.length >= 4);
+  for (const [x, , z] of flanks) {
+    assert.ok(Math.hypot(x + 0.5 - 21.5, z + 0.5 - 3.5) >= 14,
+      `Flank ${[x, z]} overlaps End camp clearance`);
+  }
+});
+
+test('isDragonDescendingToPerch detects an inbound descending dragon (#454)', async () => {
+  const { isDragonDescendingToPerch } = await import('./expedition-dragon-fight.mjs');
+  const fountain = [0, 60, 0];
+  const frame = (tick, center, perched = false) => ({
+    tick,
+    dragon: { uuid: 'd1', perched, parts: [{ name: 'head', center }] },
+  });
+  assert.equal(isDragonDescendingToPerch(frame(100, [20, 76, 0]), frame(110, [14, 72, 0]), fountain), true);
+  assert.equal(isDragonDescendingToPerch(frame(100, [14, 72, 0]), frame(110, [20, 76, 0]), fountain), false);
+  assert.equal(isDragonDescendingToPerch(frame(100, [20, 76, 0]), frame(110, [14, 72, 0], true), fountain), false);
+  assert.equal(isDragonDescendingToPerch(frame(100, [40, 76, 0]), frame(110, [34, 72, 0]), fountain), false);
+});
+
+test('a fighter near the fountain shoots an outer-orbit dragon instead of idling (#823)', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [{ id: 'minecraft:iron_sword', slot: 0 }, bow, { id: 'minecraft:arrow', count: 16, slot: 9 }];
+  const player = {
+    inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: bow, health: 20, food: 20, pitch: 50, position: { x: 8.5, y: 62, z: 0.5 },
+  };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 60, z]));
+  const shotTaken = new Error('Took outer-orbit bow shot');
+  let ticks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, gameTime: ++ticks * 20 };
+    if (name === 'get_inventory') return { slots, mainHand: bow, selectedSlot: 1 };
+    if (name === 'select_slot') return { mainHand: bow, selectedSlot: 1 };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 60, 0], [0, 61, 0], [0, 62, 0], ...rim] }] };
+    if (name === 'get_entities') {
+      if (args.type === 'minecraft:ender_dragon') {
+        return { entities: [{ id: 1, uuid: 'd1', perched: false, health: 200, distance: 64,
+          parts: [{ name: 'head', center: [64, 74, 0] }, { name: 'body', center: [66, 75, 0] }] }] };
+      }
+      return { entities: [] };
+    }
+    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'look') return {};
+    if (name === 'use_item') throw shotTaken;
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  await assert.rejects(
+    fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }),
+    error => error === shotTaken,
+  );
+});
