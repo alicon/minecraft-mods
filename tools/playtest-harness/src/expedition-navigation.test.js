@@ -4396,6 +4396,28 @@ test('timber scouting continues toward an observed tree while the route gets clo
   assert.equal(x, tree[0]);
 });
 
+test('starter trunk retries the log after clearing the leaf blocking its mining ray', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [0, 65, 448];
+  const leaf = [1, 66, 448];
+  const swings = [];
+  let cleared = false;
+  const action = async (name, { pos, center } = {}) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 3.12, y: 65, z: 448.58 } };
+    if (name === 'get_blocks') {
+      assert.deepEqual(center, leaf);
+      return { cells: [cell(...leaf, 'minecraft:oak_leaves')] };
+    }
+    assert.equal(name, 'break_block');
+    swings.push(pos);
+    if (String(pos) === String(leaf)) cleared = true;
+    return cleared ? { broken: true } : { status: 'blocked', blockedAt: leaf };
+  };
+  assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
+  assert.deepEqual(swings, [log, leaf, log]);
+});
+
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const entrance = [1, 65, 0];
