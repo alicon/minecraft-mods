@@ -12,8 +12,8 @@ seen it in the last LOOKBACK:
 Held runs (an operator or another driver took the rig) are ignored. When a lane has run at least MIN_RUNS times
 over at least MIN_SPAN since its last new run, it is in a loop (fast or slow, the same rule):
   1. pause it (its pause file, marked as the steward's),
-  2. open or update one GitHub issue with the evidence, and queue Sol a one-line notice,
-  3. relaunch it when its installed code or config changes or the issue is closed. The next loop pauses it again.
+  2. open or update one GitHub issue with the evidence and queue the chief a one-line notice,
+  3. relaunch it on new in-flight evidence, a code/config change or issue closure.
 
 Once an hour a slow-brain review (spend-capped by the watcher's budget) reviews recent recorded runs
 from unpaused lanes and files anything odd the rule can't see. It reports; only the rule pauses.
@@ -34,6 +34,7 @@ import time
 import urllib.request
 
 REPO = 'alicon/minecraft-mods'
+CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 OWNER = 'mushroom-qa-steward'
 LOOKBACK = 6 * 3600   # an outcome seen this recently is not news
 HISTORY = 24 * 3600   # how far back the steward reads
@@ -186,10 +187,10 @@ def report(github, lane, verdict, state, notify):
                      f"Steward lane: `{lane}`")})
         entry['issue'] = issue = created['number']
     if notify and issue:
-        subprocess.run(['codex', 'queue', '--thread', notify, '--message',
-                        f'Relayed by Claude (Claude Code) fleet steward: paused the {lane} lane, which looped with no new '
-                        f'information. See #{issue}. It resumes on a code/config change or when #{issue} closes.'],
-                       capture_output=True, timeout=60)
+        subprocess.run([shutil.which('codex') or CODEX_APP, 'queue', '--thread', notify, '--message',
+                        f'Fleet steward paused the {lane} lane after repeated outcomes. See #{issue}. It resumes '
+                        'on new evidence, a code/config change, or issue closure.', '--resume'],
+                       capture_output=True, check=True, timeout=60)
     return issue
 
 

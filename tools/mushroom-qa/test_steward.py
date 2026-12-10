@@ -123,6 +123,18 @@ class ActionTests(RuleTests):
         steward.step(self.home, self.now, log=lambda _: None)
         self.assertIn('observed_at', json.loads((self.home / 'meta-supervisor/steward.json').read_text()))
 
+    def test_pause_notice_can_resume_the_desktop_chief_without_codex_on_path(self):
+        self.loop()
+        verdict = self.verdict()
+        state = {'lanes': {LANE: {'issue': 123}}}
+        with patch.object(steward.shutil, 'which', return_value=None), \
+                patch.object(steward.subprocess, 'run') as run:
+            steward.report(None, LANE, verdict, state, 'chief-thread')
+        command = run.call_args.args[0]
+        self.assertTrue(command[0].endswith('/CodexCLI.app/Contents/MacOS/codex'))
+        self.assertEqual(command[1:4], ['queue', '--thread', 'chief-thread'])
+        self.assertEqual(command[-1], '--resume')
+
     def test_paused_and_empty_lanes_do_not_send_a_review(self):
         result(self.home, 1, self.now - 60, 'passed')
         (self.home / 'switch-supervisor/paused').write_text('Paused by the owner')
