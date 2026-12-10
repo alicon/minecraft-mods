@@ -1183,3 +1183,126 @@ test('a timber return abandons a two-block shelf loop while Mushroom waits below
   assert.equal(result, null);
   assert.ok(moves.length > 0 && moves.length <= 6, `Made ${moves.length} walks without leaving the shelf`);
 });
+
+for (const waterAhead of [false, true]) {
+  test(waterAhead
+    ? 'recoverWalkRoute stops a tunnel batch before opening the wall against water'
+    : 'recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single survey (#547)',
+  () => checkTunnelBatch(waterAhead));
+}
+
+async function checkTunnelBatch(waterAhead) {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  let player = { x: 0.5, y: 64, z: 0.5 };
+  let crosshair;
+  let surveys = 0;
+  const broken = [];
+  const terrain = new Map();
+  const put = (x, y, z, b) => terrain.set(String([x, y, z]), { x, y, z, b });
+  for (let x = -2; x <= 4; x++) {
+    for (let z = -2; z <= 2; z++) {
+      put(x, 63, z, 'minecraft:stone_bricks');
+      if (z !== 0 && x >= 0) {
+        put(x, 64, z, 'minecraft:stone_bricks');
+        put(x, 65, z, 'minecraft:stone_bricks');
+      }
+    }
+  }
+  // 3-block solid stone_brick tunnel ahead along +x
+  for (let x = 1; x <= 3; x++) {
+    put(x, 64, 0, 'minecraft:stone_bricks');
+    put(x, 65, 0, 'minecraft:stone_bricks');
+  }
+  if (waterAhead) put(4, 65, 0, 'minecraft:water');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dead: false, onGround: true, inWater: false, onFire: false,
+          health: 20, dimension: 'minecraft:overworld', position: { ...player }, threats: [], crosshair };
+      case 'get_blocks': {
+        if (args.size[0] >= 7) surveys++;
+        const [cx, cy, cz] = args.center;
+        const [sx, sy, sz] = args.size;
+        const cells = [];
+        for (const c of terrain.values()) {
+          if (Math.abs(c.x - cx) <= Math.floor(sx / 2) && Math.abs(c.y - cy) <= Math.floor(sy / 2)
+              && Math.abs(c.z - cz) <= Math.floor(sz / 2)) cells.push(c);
+        }
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'get_inventory':
+        return { selectedSlot: 0, mainHand: { id: 'minecraft:iron_pickaxe' },
+          slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 }] };
+      case 'select_slot':
+        return { selectedSlot: 0, mainHand: { id: 'minecraft:iron_pickaxe' } };
+      case 'look':
+        crosshair = args.at && { pos: args.at, block: terrain.get(String(args.at))?.b };
+        return { crosshair };
+      case 'break_block':
+        broken.push(args.pos);
+        terrain.delete(String(args.pos));
+        return { broken: true };
+      case 'go_to':
+        player = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: [player.x, player.y, player.z] };
+      default:
+        return {};
+    }
+  };
+  const ok = await recoverWalkRoute(action, [6, 64, 0], [], new Set(), 'stronghold');
+  assert.equal(ok, true);
+  assert.equal(surveys, 1, 'Expected one area survey for the tunnel batch');
+  assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
+  assert.equal(broken.length, waterAhead ? 4 : 6);
+}
+
+test('recoverWalkRoute does not dig out footing it previously placed (#644)', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  let player = { x: 0.5, y: 64, z: 0.5 };
+  const terrain = new Map();
+  const put = (x, y, z, b) => terrain.set(String([x, y, z]), { x, y, z, b });
+  put(0, 63, 0, 'minecraft:stone_bricks');
+  put(2, 63, 0, 'minecraft:stone_bricks');
+  // Gap at (1, 63, 0) requires placing support.
+  const placed = [];
+  const broken = [];
+  const rejected = new Set();
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dead: false, onGround: true, inWater: false, onFire: false,
+          health: 20, dimension: 'minecraft:overworld', position: { ...player }, threats: [] };
+      case 'get_blocks':
+        return { cells: [...terrain.values()], stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+        return { selectedSlot: 0, mainHand: { id: 'minecraft:cobblestone' },
+          slots: [
+            { slot: 0, id: 'minecraft:cobblestone', count: 16 },
+            { slot: 1, id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+          ] };
+      case 'select_slot':
+        return { selectedSlot: args.slot, mainHand: { id: args.slot === 0 ? 'minecraft:cobblestone' : 'minecraft:iron_pickaxe' } };
+      case 'place_block':
+        placed.push(args.pos);
+        put(...args.pos, 'minecraft:cobblestone');
+        return { placed: true, blockAtPos: 'minecraft:cobblestone' };
+      case 'break_block':
+        broken.push(args.pos);
+        terrain.delete(String(args.pos));
+        return { broken: true };
+      case 'go_to':
+        player = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: [player.x, player.y, player.z] };
+      default:
+        return {};
+    }
+  };
+  assert.equal(await recoverWalkRoute(action, [3, 64, 0], [], rejected, 'stronghold'), true);
+  assert.deepEqual(placed, [[1, 63, 0]]);
+  // Now stand at (0, 63, 0) trying to tunnel through (1, 63, 0): must refuse digging placed footing.
+  put(0, 62, 0, 'minecraft:stone_bricks');
+  put(1, 62, 0, 'minecraft:stone_bricks');
+  player = { x: 0.5, y: 63, z: 0.5 };
+  await recoverWalkRoute(action, [3, 63, 0], [], rejected, 'stronghold');
+  assert.ok(!broken.some(pos => String(pos) === '1,63,0'), 'Must never break recently placed footing');
+});

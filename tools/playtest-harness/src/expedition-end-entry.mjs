@@ -341,6 +341,8 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   let closest = Infinity;
   let lastGap = Infinity;
   let lastDogDistance = Infinity;
+  let lastRegroupSpot = null;
+  let repeatedRegroups = 0;
   for (let spent = 0; spent < 150; spent++) {
     const player = await action('observe');
     if (!player?.position) continue;
@@ -360,7 +362,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       // yo-yoed between the portal stairs and Mushroom 18 blocks down the corridor for three minutes).
       const closing = dog && dog.health > 8 && dog.distance < lastDogDistance - 2;
       lastDogDistance = dog?.distance ?? Infinity;
-      if (!dog || (!closing && dog.distance > (lastGap <= 12 ? 40 : 16))) {
+      const herePos = strongholdFeet(player);
+      if (lastRegroupSpot && Math.hypot(...herePos.map((v, i) => v - lastRegroupSpot[i])) > 12) {
+        repeatedRegroups = 0;
+        lastRegroupSpot = null;
+      }
+      // After two regroups from the same corridor where healthy Mushroom stays behind a barrier, stop shuttling back
+      // and keep advancing toward the portal room (#594).
+      const shuttleCapped = dog && dog.health > 8 && dog.distance <= 48 && repeatedRegroups >= 2;
+      if (!dog || (!closing && !shuttleCapped && dog.distance > (lastGap <= 12 ? 40 : 16))) {
+        lastRegroupSpot = herePos;
+        repeatedRegroups++;
         try {
           lastDog = (await regroupExpeditionCompanion(action, uuid, dog?.pos ?? lastDog)).pos;
         } catch (error) {
@@ -577,10 +589,13 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       const moved = await stepOut(action, player, visited, goals[0], 'stronghold', rejected, undefined, undefined, 45,
         { guardProgress: true, finalGoal: goals, onProgress });
       if (moved && !stuckHere) continue;
-      // Steps rejected earlier (often while Mushroom pulled us back) can be fine now: once per spot, forget them and retry.
+      // Steps rejected earlier (often while Mushroom pulled us back) can be fine now: once per spot, forget ordinary
+      // step rejections while preserving failed recovery/support/flank cuts (#594).
       if (!retriedTiles.has(String(here)) && rejected.size) {
         retriedTiles.add(String(here));
-        rejected.clear();
+        for (const key of [...rejected]) {
+          if (!/^(?:flank|tunnel|support|stair-detour|walk_stair):/.test(key)) rejected.delete(key);
+        }
         continue;
       }
     }
