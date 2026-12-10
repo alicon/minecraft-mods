@@ -1069,6 +1069,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let pursuit;
   let hazards;
   let mountedTarget;
+  let exposedToArcher;
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
@@ -1094,6 +1095,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
+    exposedToArcher = ranged && woundedUnderFire && threat.lineOfSight === true;
     hazards = surveyGroup
       ? nearby.entities.filter(entity => isHazard(entity) && (entity.distance ?? 0) <= warning).map(entity => entity.pos)
       : danger.pos;
@@ -1128,6 +1130,10 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (restoreCharge) restore.chargeRanged = true;
     if (Object.keys(restore).length) await action('set_reflexes', restore);
   }
+  // 6nmOeJ: the last safe retreat step ended on an exposed shelf. Take solid
+  // cover before the scout can step back into the archer's firing lane.
+  if (exposedToArcher && !player.threats.some(threat => threat.distance < 5 && !ARCHER.test(threat.type))
+      && await shelterUnderRangedFire(action.evade ?? action, player, { allowNearbySite: true })) return true;
   // No step away from a creeper that is still far off (mVQxgP froze ~480 times in a dirt hole for a creeper 11-14
   // blocks away, then lost Mushroom): a player keeps working and only holds still once it is within 7 blocks.
   if (danger.type !== 'minecraft:creeper' || danger.distance > 7) return false;
