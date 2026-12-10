@@ -46,6 +46,7 @@ SWITCH_GUIDE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-switch-field-guid
 WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.js")
 SQUIRREL_CLIENT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-squirrel.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
+BOAT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-boat-probe.js")
 AUTOPLAY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-autoplay.js")
 DAYCARE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-daycare.js")
 PARITY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-parity.js")
@@ -180,6 +181,7 @@ def main():
                         help="write a disposable .mcworld for a rendered squirrel ascent and descent")
     parser.add_argument("--verify-woodland", action="store_true", help="check squirrel chase, safety and native follow")
     parser.add_argument("--verify-flight", action="store_true", help="run an opt-in simulated-player Creative flight test")
+    parser.add_argument("--verify-boat", action="store_true", help="check boarding, dry sitting, and return to a dock")
     parser.add_argument("--play-seconds", type=int, help="run seeded simulated-player gameplay for at least this many seconds")
     parser.add_argument("--play-seed", type=int, default=119, help="seed for the gameplay action order and variants")
     parser.add_argument("--play-case", choices=AUTOPLAY_CASES, help="replay one gameplay case")
@@ -270,7 +272,7 @@ def main():
                 args.verify_stay_walk, args.verify_expedition_travel, args.verify_expedition_vest,
                 args.verify_expedition_camp, args.verify_expedition_iron_portal,
                 args.verify_expedition_trail, args.verify_expedition_dragon,
-                args.verify_flight, args.verify_woodland,
+                args.verify_flight, args.verify_boat, args.verify_woodland,
                 args.verify_parity, args.play_seconds)):
             probe = enable_beta_test_apis(server_dir, WORLD)
             if args.verify_parity or args.verify_fetch:
@@ -324,6 +326,9 @@ def main():
             if args.verify_flight:
                 shutil.copyfile(FLIGHT_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_FLIGHT_PASS")
+            if args.verify_boat or args.verify_expedition_travel:
+                shutil.copyfile(BOAT_PROBE_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_BOAT_PASS")
             if args.play_seconds:
                 shutil.copyfile(AUTOPLAY_SOURCE, probe.with_name(AUTOPLAY_SOURCE.name))
                 if args.play_case == "daycare":
