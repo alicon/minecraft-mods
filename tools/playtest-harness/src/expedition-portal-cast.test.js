@@ -527,3 +527,32 @@ test('casting can park Mushroom on supported ground he actually reaches, clear o
   blocks.push({ x: -6, y: 112, z: 14, b: 'minecraft:lava' });
   assert.equal(await canPark(dog.pos), false, 'do not seat him by another lava source');
 });
+
+test('in-range dog standing on a lip fails waitForCastingPark when canPark checks footprint (#773)', async () => {
+  const { safeNearbyCastingPark, waitForCastingPark } = await import('./expedition-portal-cast.mjs');
+  const site = { origin: [2, 113, 10], front: [0, 1], sources: [{ pos: [2, 112, 8], path: [[-5, 113, 15]] }] };
+  const parking = [-5, 113, 14];
+  // Within 1.5 blocks of planned park (-4.5, 14.5), but overhanging an unsupported edge at z=15 (#773 5DT9Xb).
+  const lipDog = { uuid: 'original', health: 12, distance: 1.0, pos: [-4.5, 113, 14.85], sitting: false };
+  const cells = [{ x: -5, y: 112, z: 14, b: 'minecraft:stone' }];
+  const action = async name => name === 'get_entities' ? { entities: [lipDog] } : { cells, stats: { unloadedChunks: 0 } };
+  const canPark = pos => safeNearbyCastingPark(action, site, parking, pos);
+  assert.equal(await waitForCastingPark(action, 'original', parking, { canPark, wait: async () => {} }), undefined);
+  // Also rejects parking on a source intake path tile.
+  const intakeCells = [
+    { x: -5, y: 112, z: 14, b: 'minecraft:stone' },
+    { x: -5, y: 112, z: 15, b: 'minecraft:stone' },
+  ];
+  const intakeAction = async () => ({ cells: intakeCells, stats: { unloadedChunks: 0 } });
+  assert.equal(await safeNearbyCastingPark(intakeAction, site, parking, [-4.5, 113, 15.2]), false);
+});
+
+test('verifyCastingCampStay tolerates slight sub-block footing like dirt_path (#773)', async () => {
+  const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
+  const dog = { uuid: 'original', sitting: true, sleeping: false, health: 12, pos: [-4.5, 112.9375, 14.5] };
+  const action = async name => name === 'get_entities'
+    ? { entities: [dog] }
+    : { cells: [{ x: -5, y: 112, z: 14, b: 'minecraft:dirt_path' }], stats: { unloadedChunks: 0 } };
+  const verified = await verifyCastingCampStay(action, 'original', [-4.5, 113, 14.5]);
+  assert.equal(verified.uuid, 'original');
+});
