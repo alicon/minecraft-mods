@@ -277,6 +277,33 @@ test('a shallow-water retreat stays in the water while leaving dragon breath', a
   ]), true);
 });
 
+test('hop out when the current stalls a shallow-water retreat from dragon breath', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  // h6lk5g stood in a shallow pool as the cloud grew. Walking north moved less than a tenth of a block.
+  const player = { inWorld: true, inWater: true, onGround: true, health: 2.39,
+    position: { x: 5.49, y: 61, z: -1.13 } };
+  const clouds = [{ pos: [2.1, 61, 3.18], radius: 5.14 }, { pos: [-0.34, 61, -3.49], radius: 4.33 }];
+  const cells = [];
+  for (let x = 4; x <= 6; x++) {
+    for (let z = -3; z <= -1; z++) {
+      cells.push({ x, y: 60, z, b: 'minecraft:end_stone' }, { x, y: 61, z, b: 'minecraft:water' });
+    }
+  }
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.forward && Math.abs(args.yaw) > 160);
+      moves.push(args.jump);
+      return { completed: true, player: { position: args.jump ? [5.5, 61.6, -2.15] : [5.5, 61, -1.05] } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
+  assert.deepEqual(moves, [false, true]);
+});
+
 test('a dragon breath retreat considers the larger cloud beyond the first one', async () => {
   const { dragonBreathThreat, retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, position: { x: 62.35, y: 59, z: 22.21 } };

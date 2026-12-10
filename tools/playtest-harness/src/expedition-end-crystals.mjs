@@ -114,7 +114,17 @@ async function swimAwayFromHazards(action, player, danger) {
   const exit = exits[0];
   if (!exit) return false;
   const yaw = Math.atan2(player.position.x - exit.x, exit.z - player.position.z) * 180 / Math.PI;
-  return Boolean((await action('move', { yaw, forward: true, jump: exit.jump, ticks: 10 }))?.completed);
+  const stride = { yaw, forward: true, jump: exit.jump, ticks: 10 };
+  const moved = await action('move', stride);
+  const landing = moved?.player?.position;
+  if (moved?.completed && landing && player.onGround && !exit.jump
+      && passable(at(x, y + 2, z)) && passable(at(Math.floor(exit.x), y + 2, Math.floor(exit.z)))) {
+    const before = Math.hypot(current[0] - exit.x, current[2] - exit.z);
+    const after = Math.hypot(landing[0] - exit.x, landing[2] - exit.z);
+    // In shallow water the current can cancel a whole walking segment.
+    if (before - after < 0.2) return Boolean((await action('move', { ...stride, jump: true }))?.completed);
+  }
+  return Boolean(moved?.completed);
 }
 
 async function moveIntoExistingWater(action, player, camp, clouds) {
