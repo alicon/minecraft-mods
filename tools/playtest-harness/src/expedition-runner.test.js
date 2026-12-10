@@ -631,7 +631,7 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
   assert.equal(timberSweeps, 1);
 });
 
-test('the timber scout keeps control while climbing back onto dry ground (9is9Yc)', { timeout: 60_000 }, async t => {
+test('the timber scout finishes a productive climb or leaves it when all safe uphill steps are blocked (9is9Yc)', { timeout: 60_000 }, async t => {
   const { requestName, grantName } = await import('./expedition-wheel.mjs');
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-climb-'));
   const source = join(root, 'tools/playtest-harness/src');
@@ -652,7 +652,8 @@ test('the timber scout keeps control while climbing back onto dry ground (9is9Yc
     const reply = { jsonrpc: '2.0', id };
     const { name, arguments: args } = params;
     const log = await readFile(join(report, 'playtest.log'), 'utf8').catch(() => '');
-    const climbing = log.includes('Retrace the higher route.');
+    const changedRoute = log.includes('No safe step up remains on this route.');
+    const climbing = log.includes('Retrace the higher route.') && !changedRoute;
     const [x, y, z] = position;
     let result = {};
     if (name === 'observe') {
@@ -674,13 +675,13 @@ test('the timber scout keeps control while climbing back onto dry ground (9is9Yc
           cells.push({ x: cx + dx, y: y - 1, z: cz + dz, b: 'minecraft:sand' });
         }
       }
-      result = { cells };
+      result = { cells: climbing && climbSteps === 3 ? [] : cells };
     } else if (name === 'go_to') {
       position = climbing ? rise[Math.min(climbSteps++, 1)] : trail[++walks % 2 + 1];
       result = { arrived: true, position, player: { onGround: true, position } };
       if (climbSteps === 2) await writeFile(request, JSON.stringify({ id: 'shoreward', at: new Date().toISOString(),
         intent: 'Sprint along the sand north-west away from the sea' }));
-      if (climbSteps === 4) reply.error = { code: -32603, message: 'Reached the next dry scouting step' };
+      if (changedRoute) reply.error = { code: -32603, message: 'Reached another dry scouting route' };
     }
     if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
     res.end(JSON.stringify(reply));
@@ -706,7 +707,7 @@ test('the timber scout keeps control while climbing back onto dry ground (9is9Yc
       MUSHROOM_EXPEDITION_STAGE: 'stone', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
-    assert.match(error.stderr, /Reached the next dry scouting step/,
+    assert.match(error.stderr, /Reached another dry scouting route/,
       `After ${walks} scout steps and ${climbSteps} climbing steps: ${error.stderr || error.stdout.slice(-3500)}`);
     const handoffs = error.stdout.split('\n').filter(line => line.includes('"action":"watcher_wheel"')).map(JSON.parse);
     assert.deepEqual(handoffs.map(({ state, intent }) => [state, intent]), [

@@ -3236,6 +3236,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
+  const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
@@ -3322,11 +3323,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       }
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
-      if (!ascent && !companion && recent.length === 8
+      const ascentAnchor = higherTrail ?? target;
+      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor)) && recent.length === 8
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
           && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {
-        ascent = { anchor: higherTrail ?? target, returning: Boolean(higherTrail), allowCeiling: true, allowHandRock: true,
+        ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true, allowHandRock: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
         await narrate('Decision', higherTrail ? 'The timber scout keeps returning to the same low ground. Retrace the higher route.'
           : 'The trees are above this shelf. Find a way uphill before scouting for more wood.');
@@ -3335,7 +3337,14 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
         const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
         if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
-          await cutScoutingFoothold(action, await action('observe'), ascent);
+          const cut = await cutScoutingFoothold(action, await action('observe'), ascent);
+          if (!cut && ascent.stalled >= 3) {
+            rejectedAscents.add(String(ascent.anchor));
+            ascent = undefined;
+            lookElsewhereUntil = step + 10;
+            bearing.turn([x, y, z].map(Math.floor));
+            await narrate('Decision', 'No safe step up remains on this route. Look for another way out.');
+          }
         }
       } else {
         const sustainedSearch = !target && walksWithoutTimber >= 12;
