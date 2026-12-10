@@ -45,7 +45,7 @@ final class ExpeditionReachProbe {
 				level.addFreshEntity(stand);
 				var coveredBlaze = Objects.requireNonNull(EntityType.BLAZE.create(level, EntitySpawnReason.COMMAND));
 				coveredBlaze.setNoAi(true);
-				coveredBlaze.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 4.5);
+				coveredBlaze.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 5.5);
 				level.addFreshEntity(coveredBlaze);
 				var visibleBlaze = Objects.requireNonNull(EntityType.BLAZE.create(level, EntitySpawnReason.COMMAND));
 				visibleBlaze.setNoAi(true);
