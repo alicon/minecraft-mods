@@ -151,6 +151,16 @@ final class ExpeditionCampScenarios {
 	}
 
 	static void retreatsOutOfWaterAfterArrow(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		retreatsAfterArrow(helper, hurt, false);
+	}
+
+	static void keepsMovingFromExposedBankAfterArrow(GameTestHelper helper,
+			BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		retreatsAfterArrow(helper, hurt, true);
+	}
+
+	private static void retreatsAfterArrow(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt,
+			boolean startOnBank) {
 		buildHostileArena(helper);
 		for (int x = 1; x <= 14; x++) {
 			for (int z = 1; z <= 7; z++) {
@@ -161,25 +171,36 @@ final class ExpeditionCampScenarios {
 		var level = helper.getLevel();
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
 		owner.setPos(helper.absoluteVec(new Vec3(12.5, 2, 4.5)));
-		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
+		var dog = startOnBank ? helper.spawn(ModEntities.MUSHROOM_YORKIE, 10, 2, 7)
+				: helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
 		dog.claimFor(owner);
 		var original = dog.getUUID();
 		var skeleton = helper.spawn(EntityType.SKELETON, 10, 2, 4);
 		skeleton.setNoAi(true);
 		skeleton.setInvulnerable(true);
 		helper.startSequence()
-				.thenWaitUntil(() -> helper.assertTrue(dog.isInWater(), "The original dog never entered the water"))
+				.thenWaitUntil(() -> helper.assertTrue(startOnBank ? dog.onGround() && !dog.isInWater() : dog.isInWater(),
+						"The original dog did not reach the starting position"))
 				.thenExecute(() -> {
 					var arrow = helper.spawn(EntityType.ARROW, 10, 2, 5);
 					arrow.setOwner(skeleton);
 					hurt.accept(dog, level.damageSources().arrow(arrow, skeleton));
 					arrow.discard();
+					if (startOnBank) {
+						// Reproduce the dry footing where the dog stopped after leaving the pool.
+						dog.setPos(helper.absoluteVec(new Vec3(10.08, 2, 7.99)));
+						dog.setDeltaMovement(Vec3.ZERO);
+					}
 					helper.assertTrue(dog.getLastHurtByMob() == skeleton && dog.getHealth() == 4.0F,
-							"The arrow did not leave the expected wounded dog in the pool");
+							"The arrow did not leave the expected wounded dog");
 				})
 				.thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.onGround()
 						&& dog.distanceToSqr(skeleton) >= 25,
-						"Mushroom did not hold on a dry bank away from the archer: " + dog.position()))
+						"Mushroom did not hold on a dry bank away from the archer: dog=" + dog.position()
+								+ ", origin=" + helper.absolutePos(BlockPos.ZERO) + ", archer=" + skeleton.position()
+								+ ", separation=" + Math.sqrt(dog.distanceToSqr(skeleton))
+								+ ", holding=" + dog.isHoldingExpeditionShelter() + ", wet=" + dog.isInWater()
+								+ ", grounded=" + dog.onGround() + ", path=" + dog.getNavigation().getPath()))
 				.thenExecuteAfter(10, () -> {
 					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original) && dog.isOwnedBy(owner)
 							&& dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.distanceToSqr(skeleton) >= 25,
