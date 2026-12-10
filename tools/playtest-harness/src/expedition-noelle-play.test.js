@@ -118,6 +118,40 @@ test('a Mushroom who does not follow fails the run', async () => {
   await assert.rejects(playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), /did not follow/);
 });
 
+test('a companion who stops closing the gap is regrouped before retrying the same play destination', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [0, 71, 0];
+  const destination = [12, 71, -6];
+  const stationary = [12.8, 71, -13.93];
+  const traces = [
+    [[stationary, 8.78], [stationary, 8.61], [stationary, 8.61]],
+    [[[12.39, 67.13, -20.09], 15.25], [[12.39, 67, -20.09], 15.28], [[12.39, 67.07, -20.09], 15.27]],
+  ];
+  for (const trace of traces) {
+    const { action, state, helpers } = world();
+    const visits = [];
+    const regroups = [];
+    let samples = 0;
+    helpers.regroup = async position => {
+      regroups.push({ position, samples });
+      state.player = position;
+      return { uuid: UUID, distance: 1.61 };
+    };
+    const skill = async (name, args) => {
+      if (name === 'go_to' && String(args.pos) === String(destination)) visits.push(args.pos);
+      if (name === 'get_entities' && visits.length === 1) {
+        const [pos, distance] = trace[Math.min(samples++, trace.length - 1)];
+        return { entities: [{ uuid: UUID, pos, distance, health: 12, sitting: false, sleeping: false }] };
+      }
+      return action(name, args);
+    };
+    assert.equal(await playLikeNoelle(skill, UUID, home, 'sheep-chase', helpers), true);
+    assert.deepEqual(regroups, [{ position: trace.at(-1)[0], samples: 3 }]);
+    assert.deepEqual(visits, [destination, destination]);
+    assert.deepEqual(state.player, destination);
+  }
+});
+
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   const { playLikeNoelle } = await load();
   const pond = world();

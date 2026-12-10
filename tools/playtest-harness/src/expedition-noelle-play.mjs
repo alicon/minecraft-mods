@@ -3,6 +3,7 @@
 // The native scenario (ExpeditionNoellePlayClientScenario) checks the original Mushroom is alive, owned and
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
+import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -46,10 +47,25 @@ async function walk(action, pos) {
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
-export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout } = {}) {
+export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout, onStall } = {}) {
+  let closestGap = Infinity;
+  let lastProgress = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
     if (dog && dog.distance <= near) return true;
+    // skZuTs: go back when Mushroom stops closing the gap, then retry the destination once.
+    if (onStall && dog?.health > 0 && !dog.sitting && !dog.sleeping) {
+      if (dog.distance <= closestGap - CATCH_UP_PROGRESS) {
+        closestGap = dog.distance;
+        lastProgress = second;
+      } else if (second - lastProgress >= 2) {
+        if (!await onStall(dog.pos)) return false;
+        onStall = undefined;
+        continue;
+      }
+    } else {
+      closestGap = Infinity;
+    }
     await wait(1000);
   }
   return false;
@@ -65,7 +81,7 @@ export function playLikeNoelle(action, uuid, start, profile, helpers) {
   return withScentTargets([], () => playProfile(action, uuid, start, profile, helpers));
 }
 
-async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait = setTimeout, rand = Math.random,
+async function playProfile(action, uuid, start, profile, { pet, stay, feed, regroup, wait = setTimeout, rand = Math.random,
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
@@ -148,7 +164,12 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
-  await walk(action, next);
-  if (!await cameAlong(action, uuid, { wait })) throw new Error('Mushroom did not follow Noelle to the next spot');
+  const onStall = regroup && (async position => {
+    log('Going back for Mushroom before trying the next spot again');
+    return await regroup(position) && await walk(action, next);
+  });
+  if (!await walk(action, next) || !await cameAlong(action, uuid, { wait, onStall })) {
+    throw new Error('Mushroom did not follow Noelle to the next spot');
+  }
   return true;
 }

@@ -1117,6 +1117,7 @@ try {
       pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
         useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
       stay: () => askCompanionToStay(action, companion),
+      regroup: position => regroupExpeditionCompanion(action, companion, position, [], { confirmWalkable: true }),
       feed: async () => {
         const here = (await action('observe'))?.position;
         const at = here ? [here.x, here.y, here.z].map(Math.floor) : home.map(Math.floor);
