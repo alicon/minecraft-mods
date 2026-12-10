@@ -180,9 +180,12 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Swam across the pond and back with Mushroom');
   } else if (profile === 'zigzag-run') {
     // Hide and seek: sprint away in sharp zigzags, then stop and see if he finds her.
-    for (let leg = 1; leg <= 6; leg++) await walk(action, offset(home, [leg * 5, 0, leg % 2 ? 7 : -7]));
+    for (let leg = 1; leg <= 6; leg++) {
+      const waypoint = offset(home, [leg * 5, 0, leg % 2 ? 7 : -7]);
+      if (!await walk(action, waypoint)) throw new Error(`Noelle did not reach zigzag leg ${leg}`);
+    }
     if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom lost Noelle in hide and seek');
-    await walk(action, home);
+    if (!await walk(action, home)) throw new Error('Noelle did not return to the start after the zigzag');
     log('Played hide and seek in zigzags');
   } else if (profile === 'circle-run') {
     const waypoints = circlePoints(home);
