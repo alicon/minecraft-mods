@@ -809,10 +809,19 @@ async function navigateToStrongholdNow(action, uuid, report = logRoute, { strong
     await withCompanion(action, OVERWORLD, uuid);
     const here = (await action('observe'))?.position;
     if (here && !near(here)) await travelToward(action, spot, near, 30, walk);
-    // A player checks the dog's nose with one Eye before digging: if it dives straight down, this is the place
-    // (Linux canary seed 14725: found after one throw, ended 3 blocks from his spot, and still failed the goal,
-    // which wants a second Eye thrown).
-    await watchOneThrownEye(action).catch(() => null);
+    // A diving Eye confirms the spot. If the Eye still leads sideways, cross it with the earlier throw.
+    const origin = (await action('observe'))?.position;
+    const bearing = await watchOneThrownEye(action).catch(() => null);
+    const refined = spot === nose && origin && bearing && travel.lastEye
+      && intersectEyeBearings(travel.lastEye, { origin, bearing });
+    if (refined && horizontalDistance(nose, refined) <= 32) {
+      await report('fix', refined);
+      const reached = await travelToward(action, refined, pos => horizontalDistance(pos, refined) <= 6, 30, walk);
+      if (reached) {
+        await withCompanion(action, OVERWORLD, uuid);
+        return refined;
+      }
+    }
     return spot;
   }
 }
@@ -821,6 +830,7 @@ async function followEyeBearings(action, uuid, report, travel) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
   for (let sight = 0; sight < 4; sight++) {
+    travel.lastEye = first;
     await report('bearing', first);
     const sideways = { x: -first.bearing.z, z: first.bearing.x };
     const baseline = [16, 32, 56, 96][sight];
