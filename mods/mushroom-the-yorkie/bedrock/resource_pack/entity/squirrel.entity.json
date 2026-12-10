@@ -19,14 +19,18 @@
       "animations": {
         "look": "animation.mushroom_yorkie.squirrel.look",
         "tail": "animation.mushroom_yorkie.squirrel.tail",
-        "walk": "animation.mushroom_yorkie.squirrel.walk"
+        "walk": "animation.mushroom_yorkie.squirrel.walk",
+        "climb": "animation.mushroom_yorkie.squirrel.climb"
       },
       "scripts": {
         "animate": [
-          "look",
+          { "look": "query.property('mushroom_yorkie:tree_pose') == 'ground' || query.property('mushroom_yorkie:tree_pose') == 'perched'" },
           "tail",
           {
-            "walk": "query.modified_move_speed > 0.01"
+            "walk": "query.property('mushroom_yorkie:tree_pose') == 'ground' && query.modified_move_speed > 0.01"
+          },
+          {
+            "climb": "query.property('mushroom_yorkie:tree_pose') == 'climbing' || query.property('mushroom_yorkie:tree_pose') == 'descending'"
           }
         ]
       },

@@ -8,6 +8,10 @@ const GUIDE = NS + "field_guide";
 const PAWS = NS + "leave_it_paws";
 const FIXTURE_PUP = "mushroom_woodland_fixture:pup";
 const FIXTURE_PROGRESS = "mushroom_woodland_fixture:paws";
+const FIXTURE_SQUIRREL = "mushroom_woodland_fixture:squirrel";
+const TREE_FLOOR = 231;
+const TREE_X = 44.5;
+const TREE_Z = 67.5;
 
 function expect(condition, description) {
   if (!condition) throw new Error(description);
@@ -21,12 +25,66 @@ async function waitFor(predicate, message, ticks = 120) {
   throw new Error(typeof message === "function" ? message() : message);
 }
 
+async function awaitPerch(squirrel, minY = 235) {
+  let highestY = TREE_FLOOR;
+  await waitFor(() => {
+    const { x, y, z } = squirrel.location;
+    highestY = Math.max(highestY, y);
+    return y >= minY && Math.hypot(x - TREE_X, z - TREE_Z) < 2.5 && squirrel.isOnGround;
+  }, () => "Squirrel did not reach a tree perch from below " + JSON.stringify({
+    highestY, position: squirrel.location,
+  }), 300);
+  console.warn("MUSHROOM_SQUIRREL_TREE_PERCHED " + JSON.stringify({ highestY, position: squirrel.location }));
+  return highestY;
+}
+
+async function awaitGround(squirrel) {
+  await waitFor(() => squirrel.location.y < TREE_FLOOR + 1 && squirrel.isOnGround,
+    () => "Squirrel did not return from its perch " + JSON.stringify(squirrel.location), 480);
+}
+
+function spawnAtTree(dimension) {
+  return dimension.spawnEntity(NS + "squirrel", { x: TREE_X - 4, y: TREE_FLOOR, z: TREE_Z });
+}
+
+async function checkSquirrelTree(dimension) {
+  const point = (x, y, z) => ({ x, y, z });
+  const fill = (a, b, type) => dimension.fillBlocks(new BlockVolume(a, b), type);
+  fill(point(36, 231, 60), point(52, 239, 74), "minecraft:air");
+  fill(point(36, 230, 60), point(52, 230, 74), "minecraft:grass_block");
+  fill(point(44, 231, 67), point(44, 235, 67), "minecraft:oak_log");
+  fill(point(44, 236, 66), point(46, 236, 68), "minecraft:oak_leaves");
+  const squirrel = spawnAtTree(dimension);
+  const health = squirrel.getComponent("minecraft:health").currentValue;
+  const highestY = await awaitPerch(squirrel);
+  await awaitGround(squirrel);
+  expect(squirrel.getComponent("minecraft:health").currentValue === health, "Tree descent hurt the squirrel");
+  console.warn("MUSHROOM_SQUIRREL_TREE_PASS " + JSON.stringify({ highestY, landing: squirrel.location, health }));
+  squirrel.remove();
+
+  const blockedFaces = [[43, 67], [45, 67], [44, 66], [44, 68]];
+  for (const [x, z] of blockedFaces) dimension.setBlockType(point(x, 234, z), "minecraft:stone");
+  const blocked = spawnAtTree(dimension);
+  for (let tick = 0; tick < 140; tick++) {
+    expect(blocked.location.y < 233 && blocked.getProperty(NS + "tree_pose") === "ground",
+      "Squirrel climbed toward a blocked perch");
+    await system.waitTicks(1);
+  }
+  expect(blocked.getComponent("minecraft:health").currentValue === health, "Blocked tree hurt the squirrel");
+  blocked.remove();
+  for (const [x, z] of blockedFaces) dimension.setBlockType(point(x, 234, z), "minecraft:air");
+  console.warn("MUSHROOM_SQUIRREL_BLOCKED_TREE_PASS");
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
     const at = (x, z = 43.5, y = 231) => ({ x, y, z });
     await world.tickingAreaManager.createTickingArea("mushroom_woodland_test", {
       dimension, from: at(32, 36, 230), to: at(95, 52, 236),
+    });
+    await world.tickingAreaManager.createTickingArea("mushroom_squirrel_tree_test", {
+      dimension, from: at(36, 60, 230), to: at(52, 74, 248),
     });
     const savedId = world.getDynamicProperty(FIXTURE_PUP);
     if (typeof savedId === "string") {
@@ -35,6 +93,15 @@ world.afterEvents.worldLoad.subscribe(async () => {
       expect(dog.getDynamicProperty(PAWS) === world.getDynamicProperty(FIXTURE_PROGRESS)
         && dog.getProperty(CUE) === "none" && !dog.getProperty(CHASE),
         "Reload lost training history or restored an incomplete cue");
+      const squirrelId = world.getDynamicProperty(FIXTURE_SQUIRREL);
+      await waitFor(() => world.getEntity(squirrelId)?.isValid, "The perched squirrel was missing on reopen");
+      const squirrel = world.getEntity(squirrelId);
+      const reloadedY = squirrel.location.y;
+      expect(reloadedY > TREE_FLOOR + 9, "Squirrel was already on the ground when the perched save reopened");
+      await awaitGround(squirrel);
+      const squirrelHealth = squirrel.getComponent("minecraft:health");
+      expect(squirrelHealth.currentValue === squirrelHealth.effectiveMax, "Reloaded squirrel was hurt on descent");
+      console.warn("MUSHROOM_SQUIRREL_TREE_REOPENED " + JSON.stringify({ squirrelId, reloadedY, landing: squirrel.location }));
       console.warn("MUSHROOM_WOODLAND_REOPENED");
       return;
     }
@@ -42,6 +109,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     fill(at(32, 36), at(95, 52, 236), "minecraft:air");
     fill(at(32, 36, 230), at(95, 52, 230), "minecraft:grass_block");
     world.setTimeOfDay(1000);
+    await checkSquirrelTree(dimension);
     const owner = spawnSimulatedPlayer({ dimension, ...at(39.5) }, "WoodlandOwner", GameMode.Survival);
     const pup = dimension.spawnEntity(NS + "mushroom_yorkie", at(43.5), { spawnEvent: "minecraft:entity_spawned" });
     await system.waitTicks(6);
@@ -82,6 +150,12 @@ world.afterEvents.worldLoad.subscribe(async () => {
     world.setDynamicProperty(FIXTURE_PUP, pup.id);
     world.setDynamicProperty(FIXTURE_PROGRESS, pup.getDynamicProperty(PAWS));
     owner.disconnect();
+    dimension.fillBlocks(new BlockVolume(at(44, 66, 236), at(46, 68, 236)), "minecraft:air");
+    dimension.fillBlocks(new BlockVolume(at(44, 67, TREE_FLOOR), at(44, 67, 242)), "minecraft:spruce_log");
+    dimension.fillBlocks(new BlockVolume(at(44, 66, 243), at(46, 68, 244)), "minecraft:spruce_leaves");
+    const savedSquirrel = spawnAtTree(dimension);
+    await awaitPerch(savedSquirrel, 245);
+    world.setDynamicProperty(FIXTURE_SQUIRREL, savedSquirrel.id);
     console.warn("MUSHROOM_WOODLAND_PASS");
   } catch (error) {
     console.warn("MUSHROOM_TEST_FAIL " + String(error) + "\n" + (error.stack ?? ""));

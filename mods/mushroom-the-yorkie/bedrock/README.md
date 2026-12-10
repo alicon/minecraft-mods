@@ -44,7 +44,8 @@ him a Yorkie Treat when he returns. Practice with a second squirrel, then cue
 heel and walk him past a squirrel before releasing him to play. He keeps
 his own three paw prints and their locations when you leave.
 
-Squirrels have spawn rules for forests and taiga. Mushroom
+Squirrels have spawn rules for forests and taiga. They climb clear trunk
+faces to supported perches and return along the same route. Mushroom
 chases on walkable ground. He gives up at blocked paths or if his owner moves
 too far away. The squirrel's tail moves while it runs and while it pauses.
 
@@ -75,7 +76,7 @@ Players can also adopt Mushroom by sleeping through a full night in an Overworld
 
 ## Edition differences
 
-Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, and Creative flight follow. Airborne fetch, flight tricks, structure scenting, vehicle and portal behavior, and squirrel tree climbing still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
+Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow, and squirrel tree climbing. Airborne fetch, flight tricks, structure scenting, vehicle and portal behavior, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
 
 ## Preview the model on the Mac
 
@@ -119,8 +120,13 @@ Add `--verify-stay-walk` to test a closed daycare door, a leashed dog, an owner 
 Add `--verify-woodland` for the squirrel and Field Guide scenario. Two
 simulated players check a non-damaging chase, return to normal following,
 wall handling, owner-only cues, and training progress through reopening
-the disposable world. Use the official client checks for the rendered guide,
+the disposable world. The server verifies the squirrel's ascent, safe return
+to ground, behavior at a closed trunk route, and descent after reopening a
+perched save. Use the official client checks for the rendered guide,
 controller and touch controls, and natural spawn and animation evidence.
+Use `--export-client-squirrel Squirrel-Tree-QA.mcworld` to place a retail player
+beside the test oak on first join. Save during the perch and reopen to observe
+the same squirrel. The action bar marks the climb, perch, descent and landing.
 
 Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks the sit order, landing after a switch to Survival, staying asleep as the owner flies away, and flight follow at dawn.
 

@@ -44,6 +44,7 @@ EXPEDITION_LEAD_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-cli
 EXPEDITION_CONTROLS_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-controls.js")
 SWITCH_GUIDE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-switch-field-guide.js")
 WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.js")
+SQUIRREL_CLIENT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-squirrel.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
 AUTOPLAY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-autoplay.js")
 DAYCARE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-daycare.js")
@@ -175,6 +176,8 @@ def main():
                         help="write a disposable .mcworld for independent Survival input and observations")
     parser.add_argument("--export-switch-field-guide", type=Path,
                         help="write a disposable .mcworld to test Field Guide use on a rendered Switch")
+    parser.add_argument("--export-client-squirrel", type=Path,
+                        help="write a disposable .mcworld for a rendered squirrel ascent and descent")
     parser.add_argument("--verify-woodland", action="store_true", help="check squirrel chase, safety and native follow")
     parser.add_argument("--verify-flight", action="store_true", help="run an opt-in simulated-player Creative flight test")
     parser.add_argument("--play-seconds", type=int, help="run seeded simulated-player gameplay for at least this many seconds")
@@ -214,6 +217,9 @@ def main():
         (args.export_switch_field_guide, "--export-switch-field-guide", "Mushroom Switch Guide QA",
          "1aae7497-1082-4db4-aa03-8ce963df76c3", "a0ad85df-2cbe-4ca5-ba88-8bb2564e7f36",
          SWITCH_GUIDE_SOURCE, "MUSHROOM_SWITCH_GUIDE_WORLD_READY", True),
+        (args.export_client_squirrel, "--export-client-squirrel", "Mushroom Squirrel Tree QA",
+         "4c4fa390-8c4f-4e95-9383-dd7846ad2e7f", "df6c4a4f-efda-481a-8652-802d3faf2068",
+         SQUIRREL_CLIENT_SOURCE, "MUSHROOM_SQUIRREL_CLIENT_WORLD_READY", False),
     )
     if args.export_expedition_client_controls and (
         args.export_expedition_client_exit or sum(entry[0] is not None for entry in client_exports) > 1
