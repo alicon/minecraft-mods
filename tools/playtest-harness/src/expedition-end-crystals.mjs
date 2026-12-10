@@ -362,7 +362,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (!danger && (player.health < 16 || player.threats?.some(threat => threat.type === DRAGON && threat.distance < 15))) {
       const dragons = await action('get_entities', { type: DRAGON, radius: 24, max: 4 });
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
-      if (approaching) danger = [approaching];
+      // 1h3Ary: keep existing breath clouds in the route when dodging a swoop.
+      if (approaching) danger = [approaching, ...clouds];
     }
     if (danger) {
       await retreatFromDragonThreat(action, player, danger);
