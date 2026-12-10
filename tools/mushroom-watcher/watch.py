@@ -197,6 +197,14 @@ def skill_reply(message):
     return result
 
 
+def respect_calm_wait(verdict, patient):
+    """A current, safe controller wait overrides advice based on sampled frames."""
+    if not patient:
+        return verdict
+    return {'noticed': [], 'line': "I'm waiting here on purpose.", 'suggestion': '',
+            'take_wheel': False, 'intent': ''}
+
+
 def offer_skills(body, mailbox):
     if mailbox is not None:
         body['tools'] = wheel.SKILL_TOOLS
@@ -351,6 +359,7 @@ def main():
         plan, deep['plan'] = deep['plan'], None
         if plan and mode != 'danger':
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
+            plan = respect_calm_wait(plan, patient)
             skill_requested = not patient and skills.apply(plan)
             plan['at'] = wheel.now()
             wheel.append(report / 'avatar-plan.jsonl', plan)
@@ -401,6 +410,7 @@ def main():
                 time.sleep(2)
                 continue
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
+            verdict = respect_calm_wait(verdict, patient)
             skill_requested = mode != 'danger' and not patient and skills.apply(verdict)
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
