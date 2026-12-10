@@ -627,8 +627,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
 
 export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, confirmSitChange = false } = {}) {
   if ((inPlace || confirmSitChange) && !safeInteractionFooting(await action('observe'), { inPlace })) return false;
+  if (confirmSitChange && !inPlace) {
+    // A shown treat gets Mushroom's attention while the player closes the gap.
+    await showCompanionRecallFood(action);
+    if (await aimAtDog(action, uuid) === undefined) return false;
+  }
   await selectEmptyHand(action);
-  const entityId = await aimAtDog(action, uuid, { inPlace });
+  const entityId = await aimAtDog(action, uuid, { inPlace: inPlace || confirmSitChange });
   if (entityId === undefined) return false;
   if (confirmSitChange) {
     const facingDog = async () => (await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_USE_RANGE) }))
