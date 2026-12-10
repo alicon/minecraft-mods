@@ -8,6 +8,13 @@ import sleep
 
 
 class RecallTest(unittest.TestCase):
+    def test_one_pass_surfaces_failure_to_the_application(self):
+        with (mock.patch('sys.argv', ['sleep.py']),
+              mock.patch.object(sleep, 'api_key', return_value='test-key'),
+              mock.patch.object(sleep, 'sleep_once', side_effect=RuntimeError('model unavailable')),
+              mock.patch('builtins.print')):
+            self.assertEqual(sleep.main(), 1)
+
     def test_recalls_general_and_matching_lessons_most_backed_first(self):
         lessons = [{'when': 'any', 'lesson': 'Take a concrete step when idle.', 'seen': 10},
                    {'when': 'underwater', 'lesson': 'Check for a ceiling before swimming up.', 'seen': 3},

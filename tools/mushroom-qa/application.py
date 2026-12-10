@@ -30,6 +30,7 @@ PHASES = {
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
     'strategy_research': 'strategy_research.py',
+    'watcher_lessons': 'sleep.py',
     'convergence': 'converge.py',
     'steward': 'steward.py',
     'measure': 'measure.py',
@@ -37,7 +38,8 @@ PHASES = {
 }
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
-                   'bedrock_coverage': 300, 'strategy_research': 45, 'ship': 45, 'release_compare': 60}
+                   'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
+                   'ship': 45, 'release_compare': 60}
 
 
 def boot_session():
@@ -95,6 +97,8 @@ class Application:
             command = [sys.executable, '-uB', str(script), *arguments]
             with (self.home / 'release-autopilot' / f'{mode}.log').open('ab') as log:
                 return self.spawn(command, **options, stdout=log, stderr=subprocess.STDOUT)
+        if phase == 'watcher_lessons':
+            options['env'] = {**os.environ, 'MUSHROOM_QA_HOME': str(self.home)}
         return self.spawn([sys.executable, '-B', str(script), *arguments], **options)
 
     def tick(self, now):
@@ -124,6 +128,9 @@ class Application:
                     if phase in JAVA_RELEASE_MODES:
                         script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
                         arguments.extend(['--mode', JAVA_RELEASE_MODES[phase]])
+                    if phase == 'watcher_lessons':
+                        script = self.home / 'release-autopilot/source/tools/mushroom-watcher' / module
+                        arguments = []
                     if phase == 'convergence':
                         config = read_json(self.home / 'knowledge/convergence-config.json')
                         checkout = Path(config.get('checkout') or '.')

@@ -200,6 +200,8 @@ def main():
             print(f"{time.strftime('%H:%M:%S')} slept on {count} games; {len(load(LESSONS, []))} lessons", flush=True)
         except Exception as error:  # a bad night's sleep shouldn't stop the next one
             print(f'sleep error: {error}', file=sys.stderr, flush=True)
+            if not args.every:
+                return 1
         if not args.every:
             return 0
         time.sleep(args.every)
