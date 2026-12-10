@@ -834,7 +834,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress, escapeHazards = false, rejectedClimbs,
+    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -971,6 +971,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Replan from the grounded observation instead of banning a usable exit.
   if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
   const moved = !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
+  if (onDryArrival && !wrongHeight && moved && result?.arrived && result.player?.onGround && !result.player.inWater
+      && result.position?.every((value, axis) => Math.floor(value) === pos[axis])) {
+    onDryArrival(result.position);
+  }
   if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
   return !wrongHeight && moved;
 }
@@ -1424,8 +1428,13 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
-export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
+export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
     { tendShelter, tendSupplies } = {}) {
+  // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
+  let pursuit;
+  const action = Object.assign((...args) => pursuit?.advancing
+    ? withControllerWheel('closing on a live target for the wool search', () => playerAction(...args))
+    : playerAction(...args), playerAction);
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -1459,7 +1468,11 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 4, 'Sheep search ran out of safe health');
-    if (await tendSupplies?.(player)) continue;
+    if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
+    if (await tendSupplies?.(player)) {
+      pursuit = undefined;
+      continue;
+    }
     if (player.inWater) {
       await reportScouting?.('In water. Swim up for air and find a dry bank before scouting again.');
       assert.ok(await swimToDryGround(action, player), 'Could not swim to a verified dry bank while looking for sheep');
@@ -1468,13 +1481,17 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       scoutingTrail.length = 0;
       continue;
     }
-    if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
+    if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) {
+      pursuit = undefined;
+      continue;
+    }
     const safeToEat = player.onGround && !player.threats?.some(threat => threat.distance <= 12);
     const emergencyFood = 'minecraft:rotten_flesh';
     const meal = [...COOKED_FOOD, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? (player.food <= 8 && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if (player.food <= 16 && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
+      pursuit = undefined;
       await reportScouting?.('Ate a meal before scouting for wool.');
       continue;
     }
@@ -1523,6 +1540,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       shelterSteps = 0;
     }
     if (shelter && player.food > 10) {
+      pursuit = undefined;
       await reportScouting?.('Found a sheltered bed. Looking for a dry approach to the door.');
       const here = feet(player);
       const [entranceX, entranceY, entranceZ] = shelter.entrance;
@@ -1560,6 +1578,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
         }
         await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
         detour = undefined;
+        pursuit = undefined;
         sheepSighting = undefined;
         scoutingTrail.length = 0;
         stalls = 0;
@@ -1585,6 +1604,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
       if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
         POLAR_BEAR_CLEARANCE)) {
+        pursuit = undefined;
         await reportScouting?.('Giving the polar bears space before resuming the wool search.');
         continue;
       }
@@ -1593,10 +1613,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20));
       if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
     }
+    if (target?.id !== pursuit?.id) pursuit = undefined;
     if (target?.distance <= 6) {
       triedAnimals.set(target.id, round);
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
-      if (await hunt(action, target, earns)) continue;
+      const earned = await hunt(action, target, earns);
+      pursuit = undefined;
+      if (earned) continue;
       const heightGap = player.position.y - target.pos[1];
       if (target === sheep && heightGap > 2
           && nearby.entities.some(entity => entity.id !== sheep.id && canPursue(entity, 8))) {
@@ -1613,6 +1636,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     const flower = mixed && (meal || player.food > 12) && target === sheep
       ? dyeTarget ?? await findDyeFlower(action, player, inventory, triedFlowers) : null;
     if (flower && (dyeTarget || !target || flower.distance < target.distance)) {
+      pursuit = undefined;
       const [fx, fy, fz] = flower.pos;
       const { x, y, z } = player.position;
       const distance = Math.hypot(fx + 0.5 - x, fy + 0.5 - y, fz + 0.5 - z);
@@ -1641,6 +1665,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
         if (detour) {
+          pursuit = undefined;
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
           scoutingTrail.length = 0;
@@ -1665,8 +1690,18 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
+    const liveTarget = target && target !== flower && here.onGround && !here.inWater && !here.onFire ? target : undefined;
+    const distance = liveTarget && (([x, y, z]) => Math.hypot(
+      x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]));
+    const closest = liveTarget && Math.min(pursuit?.closest ?? Infinity,
+      distance([here.position.x, here.position.y, here.position.z]));
+    let remaining = Infinity;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
-      routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy, preferPasture: terrain === 'downhill' });
+      routeChoice ? chooseRoute : undefined, undefined, 90, {
+        leaveCanopy, preferPasture: terrain === 'downhill',
+        onDryArrival: liveTarget && (position => { remaining = distance(position); }),
+      });
+    pursuit = liveTarget && { id: liveTarget.id, closest: Math.min(closest, remaining), advancing: remaining <= closest - 0.5 };
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;

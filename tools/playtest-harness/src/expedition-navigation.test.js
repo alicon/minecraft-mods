@@ -1446,6 +1446,58 @@ test('a wool scout without a flock leaves a high ridge on a supported slope', as
   assert.equal(await gatherWool(action, () => assert.fail('A dry route exists')), 'white');
 });
 
+test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t => {
+  const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const { requestName, watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'wool-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const request = join(report, requestName);
+  const at = '2026-12-10T13:57:41.491Z';
+  const ask = intent => writeFile(request, JSON.stringify({ id: intent, at, intent }));
+  const rows = [];
+  const yieldWheel = watcherWheel(report, {
+    now: () => Date.parse(at), wait: () => rm(request), log: row => rows.push(row),
+  });
+  const sheep = { id: 396, type: 'minecraft:sheep', pos: [-629.58, 74.14, 287.89] };
+  let position = [-616.525, 68, 290.499];
+  const landing = [-625, 71, 290];
+  const arrivedAt = [-624.35, 71, 290.5];
+  const heights = [67, 67, 68, 68, 68, 69, 69, 69, 70, 70, 70, 71, 71];
+  const cells = heights.flatMap((y, i) => [cell(-617 - i, y, 290), cell(-617 - i, y - 1, 290, 'dirt')]);
+  let walks = 0;
+  const action = async (name, args) => {
+    const yielded = await yieldWheel();
+    assert.equal(yielded, walks === 2, 'Only yield after the approach has stalled');
+    switch (name) {
+      case 'get_inventory':
+        return { slots: yielded ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, inWater: false, health: 20, food: 18,
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...sheep, distance: Math.hypot(...sheep.pos.map((v, i) => v - position[i])) }] };
+      case 'get_blocks': return { cells: walks === 0 ? cells.filter(block => block.x >= -625) : cells };
+      case 'go_to':
+        if (++walks === 1) {
+          assert.deepEqual(args.pos, landing);
+          position = arrivedAt;
+          await ask('walk back toward the lake');
+          return { arrived: true, position, player: { onGround: true } };
+        }
+        await ask('find another way to the sheep');
+        return { arrived: false, position, reason: 'blocked by minecraft:spruce_log at -626,71,290 (feet)' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+  assert.deepEqual(rows.map(({ state, intent }) => [state, intent]), [
+    ['declined', undefined], ['yielded', 'find another way to the sheep'], ['resumed', undefined],
+  ]);
+});
+
 test('a long search without a flock offers a bounded choice between observed dry routes', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   let x = 0;
