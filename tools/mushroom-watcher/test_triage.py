@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import triage
 
@@ -23,6 +24,52 @@ def run(report, reason, outcome='fail-bot'):
 
 
 class TriageTest(unittest.TestCase):
+    def test_status_only_stall_files_one_finding_without_fake_trials(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            meta = home / 'meta-supervisor'
+            meta.mkdir()
+            blocked = {'state': 'blocked', 'reason': 'The pinned Blockintosh client is closed'}
+            lanes = {triage.BEDROCK_LANES[0]: {'state': 'paused', 'reason': 'Operator hold'},
+                     triage.BEDROCK_LANES[1]: blocked, triage.BEDROCK_LANES[2]: blocked}
+            status_path = meta / 'status.json'
+            packet = {'observed_at': '2027-01-15T08:00:00+00:00', 'lanes': lanes}
+            status_path.write_text(json.dumps(packet))
+            now = triage.finished(packet['observed_at'])
+            (meta / 'incidents.json').write_text(json.dumps({'progress': {
+                f'{lane}|no-native-play': now - (4000 if index < 2 else 3500)
+                for index, lane in enumerate(lanes)}}))
+            stalls = list(triage.coverage_stalls(home, now))
+            self.assertEqual([stall['host'] for stall in stalls], ['Mac · Bedrock'])
+            self.assertEqual(list(triage.coverage_stalls(home, now + 121)), [])
+            status_path.write_text(json.dumps(dict(packet, paused=True)))
+            self.assertEqual(list(triage.coverage_stalls(home, now)), [])
+
+            github = Mock()
+            github.open_issues.return_value = []
+            github.call.return_value = {'number': 54}
+            state = {}
+            triage.triage_once(github, state, now, [], stalls=stalls)
+            triage.triage_once(github, state, now, [], stalls=stalls)
+            github.call.assert_called_once()
+            body = github.call.call_args.args[1]['body']
+            self.assertIn('66 minutes without verified native play', body)
+            self.assertIn('meta-supervisor/status.json', body)
+            self.assertNotIn('failed runs', body)
+
+    def test_coverage_recurs_only_after_a_new_gap(self):
+        reason = 'The pinned Blockintosh client is closed'
+        lane = 'Mac · Bedrock'
+        key = triage.key_of(f'{lane} coverage {reason}')
+        closed_at = NOW - 5000
+        state = {'filed': {key: {'issue': 54, 'state': 'closed', 'closed_at': closed_at}}}
+        stall = {'coverage': True, 'host': lane, 'reason': reason, 'state': 'blocked',
+                 'report': 'meta-supervisor/status.json', 'at': NOW, 'since': closed_at - 1}
+        self.assertEqual(triage.triage_once(None, state, NOW, [], True, stalls=[stall]), [])
+        stall['since'] = closed_at + 1
+        self.assertEqual(triage.triage_once(None, state, NOW, [], True, stalls=[stall]),
+                         ['reopen #54: a new coverage gap'])
+
     def test_numbers_and_paths_do_not_split_a_failure(self):
         self.assertEqual(triage.key_of('Stuck at 12, 64, -3 in /a/b/c'), triage.key_of('Stuck at 80, 70, 9 in /x/y'))
 

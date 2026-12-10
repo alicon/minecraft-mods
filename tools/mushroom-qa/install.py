@@ -85,6 +85,8 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     for name in ('results.py', 'idle_score.py'):
         install_file(home / name, (repo / 'tools/mushroom-bench' / name).read_bytes())
+    for name in ('triage.py', 'sleep.py'):
+        install_file(home / name, (repo / 'tools/mushroom-watcher' / name).read_bytes())
     switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
     install_file(home / switch.name, switch.read_bytes())
     install_file(home / 'native-java-launcher.sh', (repo / 'scripts/run-mushroom-java-survival.sh').read_bytes())

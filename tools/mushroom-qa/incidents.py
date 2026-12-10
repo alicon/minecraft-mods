@@ -395,8 +395,6 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
     active = {f'{label}|{lane["run"]}' for label, lane in running.items()} | live.keys()
     for label in (*RUNNERS, 'Mac · Java', 'Windows · Java'):
         lane = lanes.get(label, {})
-        if lane.get('retry_guard'):
-            continue
         if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle', 'capacity_limited'}:
             continue
         key = f'{label}|no-native-play'
@@ -411,19 +409,22 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
             progress[key] = max(progress.get(key, 0), passed)
         since = progress.setdefault(key, now)
         manual = operator_step(lane.get('reason') or '')
+        if lane.get('retry_guard'):
+            continue
         if java_play or native_play:
             events.append({'key': f'{key}|verified|{int(now)}', 'platform': label, 'at': now,
                            'run': lane.get('run') or (lane.get('gameplay') or {}).get('run', 'Java native activity'),
                            'scenario': 'Verified native play', 'proof': True, 'lane_proof': True,
                            'status': 'passed', 'reason': 'Native action observed'})
-        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and not any(
+        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and (label in RUNNERS or not any(
             item['platform'] == label and item['state'] != 'resolved' and item['scope'] != 'lane'
             for item in incidents.values()
-        ):
+        )):
             events.append({'key': f'{key}|{since}', 'platform': label, 'at': now,
                            'run': lane.get('run') or label, 'scenario': 'Verified native play',
                            'status': 'blocked', 'scope': 'lane', 'kind': 'Gameplay coverage',
-                           'reason': lane['reason'] if manual else 'The enabled lane has gone ten minutes without verified play.',
+                           'reason': (lane.get('reason') if manual or label in RUNNERS else '')
+                                     or 'The enabled lane has gone ten minutes without verified play.',
                            'operator_step': manual,
                            'transition': 'verified native play', 'deadline': True})
     progress = {key: value for key, value in progress.items() if key in active}

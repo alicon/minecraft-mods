@@ -20,6 +20,7 @@ runs are never read, so their seeds can't leak into an issue.
 State lives in QA_HOME/brain/triage.json.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import re
@@ -38,10 +39,13 @@ from sleep import QA_HOME, load, save  # noqa: E402
 REPO = 'alicon/minecraft-mods'
 EPIC = 191
 WINDOW = 6 * 3600   # seconds of runs considered
+STALL_SECONDS = 3600
+STATUS_MAX_AGE = 120
+BEDROCK_LANES = ('Switch · Bedrock', 'Mac · Bedrock', 'Windows · Bedrock server')
+BLOCKED_LANE_STATES = {'awaiting_driver', 'blocked', 'cooldown', 'stale'}
 REPEATS = 3         # failed runs before it's a pattern
 MAX_OPEN = 8        # open issues this job filed, at most
 MAX_NEW = 2         # new issues per cycle, at most
-STATE = QA_HOME / 'brain' / 'triage.json'
 CODE_ERROR = re.compile(r'is not defined|TypeError|ReferenceError|SyntaxError|KeyError|AttributeError|'
                         r'CalledProcessError|Traceback|cannot read propert', re.I)
 NUMBER = re.compile(r'(?<![A-Za-z\d.-])[-+]?\d+(?:\.\d+)?')
@@ -102,11 +106,39 @@ def patterns(runs, repeats=REPEATS):
     return sorted(found, key=lambda item: (not is_code_error(item[1]), -len(item[1])))
 
 
+def coverage_stalls(home, now):
+    """A long loss of coverage can occur without a single terminal test receipt."""
+    meta = home / 'meta-supervisor'
+    status = load(meta / 'status.json', {})
+    observed = finished(status.get('observed_at'))
+    if status.get('paused') or not 0 <= now - observed <= STATUS_MAX_AGE:
+        return
+    progress = load(meta / 'incidents.json', {}).get('progress', {})
+    for lane in BEDROCK_LANES:
+        heartbeat = (status.get('lanes') or {}).get(lane, {})
+        since = progress.get(f'{lane}|no-native-play')
+        reason = heartbeat.get('reason')
+        if (heartbeat.get('state') in BLOCKED_LANE_STATES and isinstance(reason, str) and reason
+                and isinstance(since, (int, float)) and 0 < since <= observed - STALL_SECONDS):
+            yield {'coverage': True, 'host': lane, 'reason': reason, 'outcome': 'fail-harness',
+                   'at': observed, 'since': since, 'state': heartbeat['state'],
+                   'report': 'meta-supervisor/status.json'}
+
+
 def is_code_error(runs):
     return any(CODE_ERROR.search(run['reason']) or run['outcome'] == 'fail-harness' for run in runs)
 
 
 def evidence(runs):
+    if runs[0].get('coverage'):
+        stall = runs[0]
+        stamp = lambda value: datetime.fromtimestamp(value).astimezone().isoformat(timespec='seconds')
+        return (f"**{stall['host']}** was `{stall['state']}` after at least "
+                f"{int((stall['at'] - stall['since']) / 60)} minutes without verified native play.\n\n"
+                f"- Last covered or first observed without coverage: {stamp(stall['since'])}\n"
+                f"- Supervisor observation: {stamp(stall['at'])}\n"
+                f"- Lane status: `{stall['report']}`\n"
+                f"- Reason: {normalize(stall['reason'])}")
     by_rung, by_host, by_revision = defaultdict(int), defaultdict(int), defaultdict(int)
     for run in runs:
         by_rung[run['rung']] += 1
@@ -122,7 +154,15 @@ def evidence(runs):
 
 
 class GitHub:
-    def __init__(self):
+    def __init__(self, home=QA_HOME):
+        installed = home / 'hourly-review/gh'
+        if installed.is_file():
+            auth = subprocess.run([installed, 'auth', 'token', '--hostname', 'github.com'],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=15)
+            self.token = auth.stdout.strip()
+            if not self.token:
+                raise ValueError('GitHub CLI returned no credentials')
+            return
         fill = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',
                               capture_output=True, text=True, cwd=Path(__file__).resolve().parent, check=True)
         self.token = next(line.split('=', 1)[1] for line in fill.stdout.splitlines() if line.startswith('password='))
@@ -146,7 +186,7 @@ class GitHub:
         return issues
 
 
-def tracking(issues, key, reason):
+def tracking(issues, key, reason=''):
     """The open issue that already tracks this failure: its triage key, or the failure's phrase, in its text."""
     words = phrase(reason).lower()
     for issue in issues:
@@ -164,22 +204,26 @@ def phrase(reason):
 
 
 def title_for(reason, runs):
+    if runs[0].get('coverage'):
+        return f"{runs[0]['host']} coverage stalled: {normalize(reason)[:84]}"
     short = re.sub(r'^[\w.]*(Error|Exception)?\s*(\[[A-Z_]+\])?:\s*', '', normalize(reason)).strip()
     rungs = sorted({run['rung'] for run in runs})
     return f"Recurring failure: {short[:90]} ({len(runs)} runs, {', '.join(rungs[:2])}{'…' if len(rungs) > 2 else ''})"
 
 
-def triage_once(github, state, now, results, dry_run=False, notify=None):
-    found = patterns(failed_runs(results, now))
+def triage_once(github, state, now, results, dry_run=False, notify=None, *, stalls=()):
+    found = [(key_of(f"{stall['host']} coverage {stall['reason']}"), [stall]) for stall in stalls]
+    found.extend(patterns(failed_runs(results, now)))
     filed = state.setdefault('filed', {})
     issues = github.open_issues() if github and not dry_run and found else []
     new = 0
     actions = []
-    open_mine = sum(1 for entry in filed.values() if entry.get('state') == 'open')
+    open_mine = sum(1 for entry in filed.values() if entry.get('state') == 'open' and entry.get('mine'))
     for key, runs in found:
         reason = runs[0]['reason']
+        coverage = runs[0].get('coverage')
         entry = filed.get(key)
-        if entry is None and (issue := tracking(issues, key, reason)):
+        if entry is None and (issue := tracking(issues, key, '' if coverage else reason)):
             entry = filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs)}
             actions.append(f"#{issue['number']} already tracks {key}")
         if entry and entry.get('state') == 'open':
@@ -190,9 +234,10 @@ def triage_once(github, state, now, results, dry_run=False, notify=None):
                 actions.append(f"#{entry['issue']} updated: {len(runs)} runs")
             continue
         if entry and entry.get('state') == 'closed':
-            since = [run for run in runs if run['at'] > entry.get('closed_at', 0)]
-            if len(since) >= REPEATS:
-                actions.append(f"reopen #{entry['issue']}: {len(since)} runs since it closed")
+            since = [run for run in runs if run.get('since', run['at']) > entry.get('closed_at', 0)]
+            if len(since) >= (1 if coverage else REPEATS):
+                detail = 'a new coverage gap' if coverage else f'{len(since)} runs since it closed'
+                actions.append(f"reopen #{entry['issue']}: {detail}")
                 if github and not dry_run:
                     github.call(f"/repos/{REPO}/issues/{entry['issue']}", {'state': 'open'}, 'PATCH')
                     github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
@@ -207,16 +252,16 @@ def triage_once(github, state, now, results, dry_run=False, notify=None):
         open_mine += 1
         if not github or dry_run:
             continue
-        body = (f'Parent: #{EPIC} · filed automatically by the findings-to-tickets job (#428) because this failure '
-                f'keeps repeating.\n\n**Failure:** `{normalize(reason)}`\n\n{evidence(runs)}\n\n'
-                f'Fix the cause, or close this with a note if it is expected. If it keeps failing after this '
-                f'closes, the job reopens it.\n\nTriage key: `{key}`')
+        trigger = 'a Bedrock lane missed its native coverage deadline' if coverage else 'this failure keeps repeating'
+        body = (f'Parent: #{EPIC} · filed automatically by the findings-to-tickets job (#428) because {trigger}.'
+                f'\n\n**Failure:** `{normalize(reason)}`\n\n{evidence(runs)}\n\nTriage key: `{key}`')
         issue = github.call(f'/repos/{REPO}/issues', {'title': title, 'body': body})
         filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs), 'mine': True}
         if notify:
+            detail = 'a prolonged Bedrock coverage gap' if coverage else f'a failure repeating across {len(runs)} runs'
             subprocess.run(['codex', 'queue', '--thread', notify, '--message',
                             f"Relayed by Claude (Claude Code) triage job: new ticket #{issue['number']} "
-                            f"under #191, a failure repeating across {len(runs)} runs. Fit it into your priority order."],
+                            f"under #191, {detail}. Fit it into your priority order."],
                            capture_output=True, timeout=60)
     return actions
 
@@ -238,21 +283,35 @@ def main():
     parser.add_argument('--every', type=float, default=0, help='check again every N seconds (0: once)')
     parser.add_argument('--dry-run', action='store_true', help='print what it would file, change nothing')
     parser.add_argument('--notify-thread', help='codex thread to queue a one-line notice to for each new issue')
+    parser.add_argument('--qa-home', type=Path, default=QA_HOME)
+    parser.add_argument('--coverage-only', action='store_true', help='check prolonged Bedrock coverage gaps')
     args = parser.parse_args()
-    github = GitHub()
+    home = args.qa_home
+    state_path = home / 'brain/triage.json'
     while True:
-        state = load(STATE, {})
-        try:
-            if not args.dry_run:
-                refresh(github, state)
-            results = list((QA_HOME / 'bench' / 'results').glob('*/*.json'))
-            for line in triage_once(github, state, time.time(), results, args.dry_run, args.notify_thread):
-                print(f"{time.strftime('%H:%M:%S')} {line}", flush=True)
-        except Exception as error:  # one bad cycle shouldn't stop the next
-            print(f'triage error: {error}', file=sys.stderr, flush=True)
-        finally:
-            if not args.dry_run:  # keep what this cycle filed even if it failed partway
-                save(STATE, state)
+        now = time.time()
+        stalls = list(coverage_stalls(home, now))
+        results = [] if args.coverage_only else list((home / 'bench/results').glob('*/*.json'))
+        if args.dry_run:
+            actions = triage_once(None, load(state_path, {}), now, results, True, stalls=stalls)
+        elif stalls or results:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            with state_path.with_suffix('.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                state = load(state_path, {})
+                actions = []
+                try:
+                    github = GitHub(home)
+                    refresh(github, state)
+                    actions = triage_once(github, state, now, results, notify=args.notify_thread, stalls=stalls)
+                except Exception as error:  # one bad cycle shouldn't stop the next
+                    print(f'triage error: {error}', file=sys.stderr, flush=True)
+                finally:
+                    save(state_path, state)
+        else:
+            actions = []
+        for line in actions:
+            print(f"{time.strftime('%H:%M:%S')} {line}", flush=True)
         if not args.every:
             return 0
         time.sleep(args.every)

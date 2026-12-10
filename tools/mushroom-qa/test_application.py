@@ -131,6 +131,30 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(Path(settings['ProgramArguments'][-1]).name, 'application.py')
         self.assertNotIn('StartInterval', settings)
 
+    def test_bedrock_coverage_uses_triage_on_the_five_minute_cadence(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        (meta / 'triage.py').touch()
+        write_json(meta / 'steward-config.json', {'notify_thread': 'existing-triage-destination'})
+        dispatched = []
+
+        def spawn(command, **_):
+            dispatched.append(command[2:])
+            child = Child(len(dispatched))
+            child.code = 0
+            return child
+
+        application = Application(self.home, spawn=spawn)
+        expected = [str(meta / 'triage.py'), '--qa-home', str(self.home), '--coverage-only',
+                    '--notify-thread', 'existing-triage-destination']
+        application.tick(100)
+        self.assertNotIn(expected, dispatched)
+        application.tick(102)
+        application.tick(401)
+        self.assertEqual(dispatched.count(expected), 1)
+        application.tick(402)
+        self.assertEqual(dispatched.count(expected), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

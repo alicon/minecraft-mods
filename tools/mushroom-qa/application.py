@@ -30,9 +30,11 @@ PHASES = {
     'convergence': 'converge.py',
     'steward': 'steward.py',
     'measure': 'measure.py',
+    'bedrock_coverage': 'triage.py',
 }
 INTERVAL = 30
-PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300}
+PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
+                   'bedrock_coverage': 300}
 
 
 def boot_session():
@@ -114,6 +116,11 @@ class Application:
                             continue
                         script = checkout / 'tools/mushroom-bench' / module
                         arguments.extend(['--check', '--publish'])
+                    if phase == 'bedrock_coverage':
+                        arguments.append('--coverage-only')
+                        notify = read_json(self.meta / 'steward-config.json').get('notify_thread')
+                        if isinstance(notify, str) and notify:
+                            arguments.extend(['--notify-thread', notify])
                     if phase not in ('coordinator', 'agent') and not script.is_file():
                         continue
                     self.due[phase] = now + PHASE_INTERVALS.get(phase, INTERVAL)
