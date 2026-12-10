@@ -43,6 +43,14 @@ final class ExpeditionReachProbe {
 				var stand = Objects.requireNonNull(EntityType.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND));
 				stand.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 2.55);
 				level.addFreshEntity(stand);
+				var coveredBlaze = Objects.requireNonNull(EntityType.BLAZE.create(level, EntitySpawnReason.COMMAND));
+				coveredBlaze.setNoAi(true);
+				coveredBlaze.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 4.5);
+				level.addFreshEntity(coveredBlaze);
+				var visibleBlaze = Objects.requireNonNull(EntityType.BLAZE.create(level, EntitySpawnReason.COMMAND));
+				visibleBlaze.setNoAi(true);
+				visibleBlaze.setPos(origin.getX() - 3.5, origin.getY(), origin.getZ() + 0.5);
+				level.addFreshEntity(visibleBlaze);
 				owner.getInventory().setSelectedSlot(0);
 				owner.getInventory().setItem(0, new ItemStack(Items.BOW));
 				owner.getInventory().setItem(9, new ItemStack(Items.ARROW, 4));
@@ -55,6 +63,8 @@ final class ExpeditionReachProbe {
 				doc.addProperty("y", origin.getY());
 				doc.addProperty("z", origin.getZ());
 				doc.addProperty("entityId", stand.getId());
+				doc.addProperty("coveredBlazeId", coveredBlaze.getId());
+				doc.addProperty("visibleBlazeId", visibleBlaze.getId());
 				return doc;
 			});
 			context.waitFor(client -> client.player.getBlockY() == fixture.get("y").getAsInt()

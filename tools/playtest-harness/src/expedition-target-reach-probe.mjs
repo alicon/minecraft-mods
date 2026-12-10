@@ -5,7 +5,18 @@ import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 
 export async function runNativeReachProbe(action, report) {
-  const { x, y, z, entityId } = JSON.parse(await readFile(join(report, 'reach-probe.json'), 'utf8'));
+  const { x, y, z, entityId, coveredBlazeId, visibleBlazeId } = JSON.parse(await readFile(join(report, 'reach-probe.json'), 'utf8'));
+  let coveredBlaze;
+  let visibleBlaze;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const threats = (await action('observe'))?.threats ?? [];
+    coveredBlaze = threats.find(threat => threat.id === coveredBlazeId);
+    visibleBlaze = threats.find(threat => threat.id === visibleBlazeId);
+    if (coveredBlaze && visibleBlaze) break;
+    await setTimeout(100);
+  }
+  assert.equal(coveredBlaze?.lineOfSight, false, 'The covered blaze must report a blocked sight line');
+  assert.equal(visibleBlaze?.lineOfSight, true, 'The visible blaze must report a clear sight line');
   const item = 'minecraft:bow';
   const point = { x: x + 0.5, y: y + 1.45, z: z + 7.5 };
   const barrel = { pos: [x, y + 1, z + 3] };
@@ -72,6 +83,6 @@ export async function runNativeReachProbe(action, report) {
   const distant = await action('can_reach', { ...point, z: z + 500, item });
   assert.equal(distant.status, 'out_of_range');
   await writeFile(join(report, 'native-reachability.json'), JSON.stringify({
-    blocked, open, matReach, matInteraction, profiles, arrows: { before, after: await arrowCount() },
+    blocked, open, matReach, matInteraction, profiles, coveredBlaze, visibleBlaze, arrows: { before, after: await arrowCount() },
   }, null, 2));
 }
