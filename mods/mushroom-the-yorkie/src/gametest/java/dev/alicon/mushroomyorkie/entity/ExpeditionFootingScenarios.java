@@ -246,6 +246,52 @@ final class ExpeditionFootingScenarios {
 				});
 	}
 
+	static void meleeKnockbackStopsAboveLava(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		// expedition-survival.RUKT5E: a 5.6 HP Piglin hit at the edge of the y=68 shelf.
+		// Keep the surveyed lip and relative positions, with a shorter drop to fit the arena.
+		for (int x = 3; x <= 6; x++) {
+			for (int z = 9; z <= 11; z++) {
+				helper.setBlock(x, 0, z, Blocks.NETHERRACK);
+				helper.setBlock(x, 1, z, Blocks.LAVA);
+			}
+		}
+		helper.setBlock(4, 9, 8, Blocks.CRIMSON_NYLIUM);
+		helper.setBlock(3, 10, 8, Blocks.NETHERRACK);
+		helper.setBlock(3, 10, 9, Blocks.CRIMSON_NYLIUM);
+		helper.setBlock(9, 14, 1, Blocks.NETHERRACK);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(9.5, 15, 1.34)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 4, 10, 8);
+		dog.claimFor(owner);
+		dog.setHealth(10.4F);
+		var start = helper.absoluteVec(new Vec3(4.21, 10, 8.98));
+		var piglin = helper.spawn(EntityType.PIGLIN, 4, 10, 8);
+		piglin.setNoAi(true);
+		piglin.setImmuneToZombification(true);
+		helper.startSequence().thenExecute(() -> {
+					dog.setPos(start);
+					dog.setOnGround(true);
+					piglin.setPos(helper.absoluteVec(new Vec3(4.90, 10.08, 8.63)));
+					hurt.accept(dog, level.damageSources().mobAttack(piglin));
+					piglin.discard();
+					helper.assertTrue(Math.abs(dog.getHealth() - 4.8F) < 0.01F,
+							"The Piglin hit did not leave Mushroom at 4.8 HP");
+					// Replay the displacement between the samples at ticks 2350 and 2357.
+					var afterHit = helper.absoluteVec(new Vec3(4.21, 10.42, 9.17));
+					dog.move(MoverType.SELF, afterHit.subtract(start));
+					helper.assertTrue(dog.position().subtract(start).horizontalDistanceSqr() < 0.01D,
+							"Melee knockback crossed the shelf lip at " + dog.position());
+				})
+				.thenExecuteFor(45, () -> helper.assertTrue(dog.isAlive() && !dog.isInLava() && dog.getY() >= start.y - 0.01D,
+						"Melee knockback carried Mushroom off the shelf above lava at " + dog.position()))
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void snowShelfDoesNotCatchAFall(GameTestHelper helper) {
 		for (int x = 1; x <= 4; x++) {
 			for (int z = 2; z <= 4; z++) {
