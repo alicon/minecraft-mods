@@ -42,9 +42,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 if not (HERE / 'visual_review.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-qa'))
-if not (HERE / 'native_trial_startup.py').is_file():
+if not (HERE / 'results.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-bench'))
-from native_trial_startup import startup_failure
+from results import startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
 from replay_receipts import completed_time, discover_replays

@@ -8,7 +8,6 @@ from math import comb, isfinite, sqrt
 import re
 
 from idle_score import idle_score
-from native_trial_startup import startup_failure
 
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
@@ -231,6 +230,21 @@ def observer_category(report, status, playtest):
     category = f'wtf:{kind}'
     if any(line.endswith(f' | Run stopped. {category}') for line in playtest.splitlines()):
         return category
+
+
+def startup_failure(report, controller=None):
+    """Recognize a recorded path bridge setup failure before the controller played."""
+    try:
+        actions = report / 'actions.jsonl'
+        if actions.is_file() and actions.stat().st_size:
+            return None
+        if controller is None:
+            controller = (report / 'controller.log').read_text(errors='replace')
+    except OSError:
+        return None
+    port_error = 'Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port'
+    return next((line.strip() for line in controller.splitlines()
+                 if line.lstrip().startswith('AssertionError') and port_error in line), None)
 
 
 def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
