@@ -202,12 +202,6 @@ async function firingGround(action, crystal, plan) {
   if (!view || view.stats?.unloadedChunks) return null;
   const solid = new Set(view.cells.filter(cell => !/:(?:fire|soul_fire)$/.test(cell.b))
     .map(cell => `${cell.x},${cell.y},${cell.z}`));
-  const [pillarX, pillarY, pillarZ] = plan.base;
-  for (let height = pillarY; height < plan.top; height++) {
-    solid.add(String([pillarX, height, pillarZ]));
-    solid.add(String([pillarX + plan.dx, height, pillarZ + plan.dz]));
-  }
-  const opening = new Set(plan.bars.map(String));
   const dry = view.cells.filter(cell => (cell.x - x) * plan.dx + (cell.z - z) * plan.dz >= 14
     && Math.abs(cell.y + 1 - plan.base[1]) <= 5 && hasDrySupport(cell.b)
     && !solid.has(`${cell.x},${cell.y + 1},${cell.z}`)
@@ -215,30 +209,43 @@ async function firingGround(action, crystal, plan) {
   const vantage = [x + plan.dx * 30, plan.base[1], z + plan.dz * 30];
   const candidates = dry.map(cell => [cell.x, cell.y + 1, cell.z])
     .sort((a, b) => horizontal(a, vantage) - horizontal(b, vantage));
-  let first;
-  for (const [x, y, z] of candidates) {
-    const needed = new Set();
-    const heights = [1, 1.5, 0.65, 1.75].filter(height => {
-      const blockers = new Set();
-      const target = [crystal.pos[0], crystal.pos[1] + height, crystal.pos[2]];
-      const clear = [0, -0.35, 0.35].every(offset => clearBowArc({
-        position: { x: x + 0.5 + plan.dz * offset, y, z: z + 0.5 + plan.dx * offset },
-      }, target, pos => {
-        const key = String(pos);
-        if (!solid.has(key)) return false;
-        if (!opening.has(key)) return true;
-        blockers.add(key);
-        return false;
-      }));
-      if (clear) for (const key of blockers) needed.add(key);
-      return clear;
-    });
-    if (!heights.length) continue;
-    const firing = { line: [x, y, z], heights, bars: plan.bars.filter(pos => needed.has(String(pos))) };
-    if (heights.length >= 2) return firing;
-    first ??= firing;
+  function findFiringLine(opening) {
+    let first;
+    for (const [x, y, z] of candidates) {
+      const needed = new Set();
+      const heights = [1, 1.5, 0.65, 1.75].filter(height => {
+        const blockers = new Set();
+        const target = [crystal.pos[0], crystal.pos[1] + height, crystal.pos[2]];
+        const clear = [0, -0.35, 0.35].every(offset => clearBowArc({
+          position: { x: x + 0.5 + plan.dz * offset, y, z: z + 0.5 + plan.dx * offset },
+        }, target, pos => {
+          const key = String(pos);
+          if (!solid.has(key)) return false;
+          if (!opening.has(key)) return true;
+          blockers.add(key);
+          return false;
+        }));
+        if (clear) for (const key of blockers) needed.add(key);
+        return clear;
+      });
+      if (!heights.length) continue;
+      const firing = { line: [x, y, z], heights, bars: plan.bars.filter(pos => needed.has(String(pos))) };
+      if (heights.length >= 2) return firing;
+      first ??= firing;
+    }
+    return first ?? null;
   }
-  return first ?? null;
+
+  // A previous climb may have opened a clear line before an interrupted descent.
+  const alreadyOpen = findFiringLine(new Set());
+  if (alreadyOpen) return alreadyOpen;
+
+  const [pillarX, pillarY, pillarZ] = plan.base;
+  for (let height = pillarY; height < plan.top; height++) {
+    solid.add(String([pillarX, height, pillarZ]));
+    solid.add(String([pillarX + plan.dx, height, pillarZ + plan.dz]));
+  }
+  return findFiringLine(new Set(plan.bars.map(String)));
 }
 
 export async function pillarUp(action, player, top, dangerous) {
@@ -270,6 +277,7 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   const firing = await firingGround(action, crystal, plan);
   if (!firing) return null;
   const { line, heights, bars } = firing;
+  if (bars.length === 0) return { line, heights };
   const stock = await action('get_inventory');
   const blocks = MATERIAL.find(item => stock.slots.reduce((sum, stack) =>
     sum + (stack.id === item ? stack.count : 0), 0) >= plan.top - plan.base[1]);
