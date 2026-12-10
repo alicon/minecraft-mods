@@ -91,14 +91,15 @@ def expect_phase(session, name, label, *, seconds=55, advanced=None):
 def seeded_trail(archive, output, seed):
     probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
     marker = b"const TRAIL_SEED = -1;"
-    with ZipFile(archive) as source, ZipFile(output, "w") as trial:
-        if source.namelist().count(probe) != 1 or source.read(probe).count(marker) != 1:
+    script = Path(__file__).with_name("trail_probe.js").read_bytes()
+    with ZipFile(archive) as source:
+        if source.namelist().count(probe) != 1 or source.read(probe).count(marker) != 1 or script.count(marker) != 1:
             raise Blocked("The pinned retail fixture has no unique trail configuration.")
-        for entry in source.infolist():
-            content = source.read(entry)
-            if entry.filename == probe:
-                content = content.replace(marker, f"const TRAIL_SEED = {seed};".encode())
-            trial.writestr(entry, content)
+        with ZipFile(output, "w") as trial:
+            for entry in source.infolist():
+                content = (script.replace(marker, f"const TRAIL_SEED = {seed};".encode())
+                           if entry.filename == probe else source.read(entry))
+                trial.writestr(entry, content)
     return output
 
 

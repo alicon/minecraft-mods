@@ -56,6 +56,21 @@ class RunnerTest(unittest.TestCase):
             session.prepare_fixture.assert_not_called()
             session.ui.assert_not_called()
 
+    def test_seeded_trail_uses_the_installed_probe(self):
+        probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            world = root / "template.mcworld"
+            with zipfile.ZipFile(world, "w") as archive:
+                archive.writestr(probe, "const TRAIL_SEED = -1;")
+                archive.writestr("level.dat", b"unchanged world")
+            generated = retail_scenarios.seeded_trail(world, root / "generated.mcworld", 123)
+            with zipfile.ZipFile(generated) as archive:
+                expected = Path(retail_scenarios.__file__).with_name("trail_probe.js").read_bytes()
+                self.assertEqual(archive.read(probe), expected.replace(
+                    b"const TRAIL_SEED = -1;", b"const TRAIL_SEED = 123;"))
+                self.assertEqual(archive.read("level.dat"), b"unchanged world")
+
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
             size = (2400, 1368)

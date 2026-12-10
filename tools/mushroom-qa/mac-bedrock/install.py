@@ -23,7 +23,7 @@ from bedrock_source import HELPER, MANIFEST, git_bytes, write_manifest
 
 LABEL = "com.alicon.mushroom-mac-bedrock"
 APP = "Mushroom Mac QA"
-RUNNER_FILES = ('runner.py', 'ocr.py', 'retail_scenarios.py')
+RUNNER_FILES = ('runner.py', 'ocr.py', 'retail_scenarios.py', 'trail_probe.js')
 
 
 def run(*args):
