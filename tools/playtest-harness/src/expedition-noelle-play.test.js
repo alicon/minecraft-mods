@@ -46,6 +46,19 @@ test('command spam presses ten times and stands Mushroom back up', async () => {
   assert.equal(state.pets, 10);
 });
 
+test('the pet marathon reports only accepted interactions toward its objective', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const events = [];
+  action.reportObjectiveProgress = (...event) => events.push(event);
+  const pet = helpers.pet;
+  let presses = 0;
+  helpers.pet = async () => ++presses === 3 ? false : pet();
+  await playLikeNoelle(action, UUID, [0, 64, 0], 'pet-marathon', helpers);
+  assert.deepEqual(events, Array.from({ length: 19 }, (_, i) => ['pet-marathon', i + 1]));
+  assert.equal(state.sitting, false);
+});
+
 test('stay-wander walks 40 blocks out and fails when Mushroom leaves his stay spot', async () => {
   const { playLikeNoelle } = await load();
   const ok = world();

@@ -130,6 +130,18 @@ class PostmortemTests(unittest.TestCase):
             rows += [{'at': at(i * 3), 'action': 'use_item', 'args': {}}, inventory(i * 3 + 1, 2)]
         self.assertEqual(kinds(run(rows)), ['cycle'])
 
+    def test_explicit_objective_progress_breaks_a_sequence_but_a_stale_counter_does_not(self):
+        rows = []
+        for index in range(20):
+            stamp = index * 1.5
+            rows.append({'at': at(stamp), 'action': 'interact_entity', 'args': {'entityId': 279},
+                         'ok': True, 'observation': {'success': True}})
+            rows.append({'at': at(stamp + 0.1), 'action': 'objective_progress', 'objective': 'pats',
+                         'completed': index + 1})
+        self.assertEqual(kinds(run(rows)), [])
+        stale = [{**row, 'completed': 1} if row['action'] == 'objective_progress' else row for row in rows]
+        self.assertEqual(kinds(run(stale)), ['cycle'])
+
     def test_quick_swings_at_a_mob_are_not_a_finding(self):
         rows = [inventory(0, 1)]
         for i in range(4):

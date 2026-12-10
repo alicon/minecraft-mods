@@ -2,7 +2,7 @@
 
 Three general rules, no per-scenario cases:
 - idle: the bot issues no world-changing action and its body stays put for a long stretch.
-- cycle: the same short sequence of world-changing actions repeats while inventory and health stay unchanged.
+- cycle: the same short sequence repeats with unchanged inventory, health, and objective progress.
 - hollow-arrival: a move toward one target keeps reporting arrival without anything else happening there.
 
 Usage: postmortem.py RUN_DIR_OR_ACTIONS_JSONL... [--write] [--json]
@@ -168,8 +168,9 @@ def idle_stretches(rows, threshold=IDLE_SECONDS, productive=False):
 
 
 def cycles(rows):
-    """Repeating action sequences with no change in inventory or health between their first and last pass."""
+    """Find action sequences that repeat without a change to the player or the objective."""
     active = []
+    progress = {}
     inventory = health = None
     for row in rows:
         key = inventory_key(row)
@@ -180,6 +181,12 @@ def cycles(rows):
             health = observation['health']
         if row['action'] in ACTIVE:
             active.append((row, signature(row), (inventory, health)))
+        elif row['action'] == 'objective_progress':
+            objective, completed = row.get('objective'), row.get('completed')
+            if isinstance(objective, str) and type(completed) is int and completed > progress.get(objective, 0):
+                progress[objective] = completed
+                # An advancing counter separates repetitions even when no inventory or health changed.
+                active.append((row, ('objective_progress', (objective, completed)), (inventory, health)))
     found = []
     i = 0
     while i < len(active):
