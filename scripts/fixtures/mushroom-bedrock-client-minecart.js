@@ -53,7 +53,6 @@ function prepareStay() {
   scene.cart = undefined;
   // Give the order on bare ground so the track cannot claim the Use input.
   dog.teleport(point(0.5, 5.5));
-  dog.addEffect("slowness", 200, { amplifier: 255, showParticles: false });
   player.teleport(point(-1.5, 5.5), { rotation: { x: 22, y: -90 } });
   scene.stage = "aim-stay";
 }
@@ -139,15 +138,18 @@ system.runInterval(() => {
       inspectDismount();
     } else if (scene.stage === "order" && elapsed >= 35) {
       prepareStay();
-    } else if (scene.stage === "aim-stay") {
-      aimAt({ ...dog.location, y: dog.location.y + 0.15 });
-      if (player.getEntitiesFromViewDirection({ maxDistance: 3 }).some(({ entity }) => entity.id === dog.id)) {
-        scene.stage = "set-stay";
-        display("TEST SET STAY", { dog: dog.id });
+    } else if (scene.stage === "aim-stay" || scene.stage === "set-stay") {
+      if (dog.getProperty(SIT)) {
+        stageCart(true);
+      } else {
+        // Follow AI can move Mushroom between the ray check and native Use.
+        aimAt({ ...dog.location, y: dog.location.y + 0.25 });
+        if (scene.stage === "aim-stay"
+            && player.getEntitiesFromViewDirection({ maxDistance: 3 }).some(({ entity }) => entity.id === dog.id)) {
+          scene.stage = "set-stay";
+          display("TEST SET STAY", { dog: dog.id });
+        }
       }
-    } else if (scene.stage === "set-stay" && dog.getProperty(SIT)) {
-      dog.removeEffect("slowness");
-      stageCart(true);
     }
   } catch (error) {
     scene.stage = "done";
