@@ -1052,17 +1052,27 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   const away = [here[0] + 8 * Math.sign(player.position.x - danger.pos[0]), here[1],
     here[2] + 8 * Math.sign(player.position.z - danger.pos[2])];
   visited.push(here);
-  // A blow while running should not leave the player standing next to the pursuer.
-  const restoreInterrupt = pursuit && (await action('set_reflexes'))?.interruptOnDamage;
-  if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
+  // A blow or ranged commitment reflex while running should not leave the player standing next to the pursuer (#842).
+  const reflexes = await action('set_reflexes').catch(() => null);
+  const restoreInterrupt = pursuit && reflexes?.interruptOnDamage;
+  const restoreCharge = reflexes?.chargeRanged;
+  const disable = {};
+  if (restoreInterrupt) disable.interruptOnDamage = false;
+  if (restoreCharge) disable.chargeRanged = false;
+  if (Object.keys(disable).length) await action('set_reflexes', disable);
   try {
-    let interruptedByDamage = false;
+    let interruptedByCombat = false;
     const moved = await stepOut(action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90, { onBlocked: reason => { interruptedByDamage = reason.includes('took damage'); } });
-    // A hit can change health and footing even when the retreat barely moved.
-    if (moved || interruptedByDamage) return true;
+      pursuit ? 40 : 90, { onBlocked: reason => {
+        interruptedByCombat = reason.includes('took damage') || reason.includes('committed to');
+      } });
+    // A hit or reflex interruption can change health and footing even when the retreat barely moved.
+    if (moved || interruptedByCombat) return true;
   } finally {
-    if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
+    const restore = {};
+    if (restoreInterrupt) restore.interruptOnDamage = true;
+    if (restoreCharge) restore.chargeRanged = true;
+    if (Object.keys(restore).length) await action('set_reflexes', restore);
   }
   // No step away from a creeper that is still far off (mVQxgP froze ~480 times in a dirt hole for a creeper 11-14
   // blocks away, then lost Mushroom): a player keeps working and only holds still once it is within 7 blocks.

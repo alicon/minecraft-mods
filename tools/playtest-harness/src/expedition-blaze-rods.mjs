@@ -153,8 +153,13 @@ export async function restAtShelter(action, landing) {
   const rejected = new Set();
   const rejectedCover = new Set();
   const temporaryCover = new Set();
-  const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
-  if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
+  const reflexes = await action('set_reflexes');
+  const restoreInterrupt = reflexes?.interruptOnDamage;
+  const restoreCharge = reflexes?.chargeRanged;
+  const disable = {};
+  if (restoreInterrupt) disable.interruptOnDamage = false;
+  if (restoreCharge) disable.chargeRanged = false;
+  if (Object.keys(disable).length) await action('set_reflexes', disable);
   try {
     for (let watch = 0; watch < 90; watch++) {
       const player = await action('observe');
@@ -187,7 +192,7 @@ export async function restAtShelter(action, landing) {
           visited.push(here);
           if (step) {
             const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
-            if (!moved?.arrived) rejected.add(dryStepKey(here, step));
+            if (!moved?.arrived && !moved?.reason?.startsWith('interrupted:')) rejected.add(dryStepKey(here, step));
           } else if (!await stepOut(action, player, visited, landing, undefined, rejected, undefined, shooters,
             40, { volume: area })
               && !await buildBlazeCover(action, area.cells, cover, shooters, player, rejectedCover, temporaryCover)) {
@@ -211,7 +216,10 @@ export async function restAtShelter(action, landing) {
       await setTimeout(500);
     }
   } finally {
-    if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
+    const restore = {};
+    if (restoreInterrupt) restore.interruptOnDamage = true;
+    if (restoreCharge) restore.chargeRanged = true;
+    if (Object.keys(restore).length) await action('set_reflexes', restore);
   }
   throw new Error('The player could not recover at the Nether shelter');
 }
@@ -364,72 +372,84 @@ export async function careForFortressCompanion(action, uuid, shelter) {
 
 export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScent = async () => false) {
   if (rods(await action('get_inventory')) >= wanted) return;
-  const { shelter, trail } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
-  const { mat, dog: shelteredDog } = await parkCompanion(action, uuid, exit.opening, shelter);
-  const visited = [];
-  const rejected = new Set();
-  let fortress;
-  let nextSurvey = 0;
-  for (let attempt = 0; attempt < 55 + wanted * 10; attempt++) {
-    const stock = await action('get_inventory');
-    if (rods(stock) >= wanted) break;
-    const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead, 'The player did not survive the blaze hunt');
-    const hungryAndWounded = player.health < 16 && player.food <= 16 && FOOD.some(item => hasItem(stock, item));
-    if (player.onFire || player.health < 14 || hungryAndWounded) {
-      await restAtShelter(action, shelter);
-      continue;
-    }
-    if (await careForFortressCompanion(action, uuid, shelter)) continue;
-    const here = feet(player);
-    const enemies = await action('get_entities', { type: BLAZE, radius: 28, max: 12 });
-    const blaze = enemies?.entities.find(entity => distance(entity.pos, shelteredDog.pos) >= 7);
-    const drops = await action('get_entities', { type: 'item', radius: 24 });
-    const drop = drops?.entities.find(entity => entity.item?.id === ROD && Math.abs(entity.pos[1] - here[1]) <= 2);
-    if (drop?.distance <= 6) {
-      if (await clearOfPiglins(action, drop.pos)) {
-        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 });
-        if (rods(await action('get_inventory')) > rods(stock)) continue;
+  const initialReflexes = await action('set_reflexes').catch(() => null);
+  const disable = {};
+  if (initialReflexes?.autoDefend) disable.autoDefend = false;
+  if (initialReflexes?.chargeRanged) disable.chargeRanged = false;
+  if (Object.keys(disable).length) await action('set_reflexes', disable);
+  try {
+    const { shelter, trail } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
+    const { mat, dog: shelteredDog } = await parkCompanion(action, uuid, exit.opening, shelter);
+    const visited = [];
+    const rejected = new Set();
+    let fortress;
+    let nextSurvey = 0;
+    for (let attempt = 0; attempt < 55 + wanted * 10; attempt++) {
+      const stock = await action('get_inventory');
+      if (rods(stock) >= wanted) break;
+      const player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead, 'The player did not survive the blaze hunt');
+      const hungryAndWounded = player.health < 16 && player.food <= 16 && FOOD.some(item => hasItem(stock, item));
+      if (player.onFire || player.health < 14 || hungryAndWounded) {
+        await restAtShelter(action, shelter);
+        continue;
       }
+      if (await careForFortressCompanion(action, uuid, shelter)) continue;
+      const here = feet(player);
+      const enemies = await action('get_entities', { type: BLAZE, radius: 28, max: 12 });
+      const blaze = enemies?.entities.find(entity => distance(entity.pos, shelteredDog.pos) >= 7);
+      const drops = await action('get_entities', { type: 'item', radius: 24 });
+      const drop = drops?.entities.find(entity => entity.item?.id === ROD && Math.abs(entity.pos[1] - here[1]) <= 2);
+      if (drop?.distance <= 6) {
+        if (await clearOfPiglins(action, drop.pos)) {
+          await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 });
+          if (rods(await action('get_inventory')) > rods(stock)) continue;
+        }
+      }
+      const ranged = hasItem(stock, BOW) && hasItem(stock, ARROW);
+      if (!drop && ranged && blaze?.distance >= 6 && blaze.distance <= 16
+          && await shootBlaze(action, blaze)) continue;
+      if (!drop && blaze?.distance <= (ranged ? 4 : 7) && Math.abs(blaze.pos[1] - here[1]) <= 2.5) {
+        const safeToSwing = async () => {
+          const current = await action('observe');
+          if (!current?.inWorld || current.dead || current.health < 14 || current.onFire) return false;
+          // A sweep can hit a neutral mob near the sword's intended target.
+          const view = await action('get_entities', { radius: 16, max: 64 });
+          const currentBlaze = view?.entities.find(entity => entity.uuid === blaze.uuid);
+          return view && view.entities.every(entity => entity.type !== ZOMBIFIED_PIGLIN
+            || distance(entity.pos, currentBlaze?.pos ?? feet(current)) >= 3 && entity.distance >= 3);
+        };
+        if (await hunt(action, blaze, item => item === ROD, safeToSwing)) continue;
+      }
+      if (!blaze && attempt >= nextSurvey) {
+        nextSurvey = attempt + 5;
+        fortress = await observedFortress(action, here);
+      }
+      visited.push(here);
+      const awayFromCamp = distance(here, shelter);
+      if (awayFromCamp > 36 && !blaze) break;
+      const scout = await action('observe');
+      const target = drop?.pos ?? blaze?.pos ?? fortress;
+      const onward = target && !await clearOfPiglins(action, target) ? shelter : target;
+      await stepOut(action, scout, visited, onward, undefined, rejected);
     }
-    const ranged = hasItem(stock, BOW) && hasItem(stock, ARROW);
-    if (!drop && ranged && blaze?.distance >= 6 && blaze.distance <= 16
-        && await shootBlaze(action, blaze)) continue;
-    if (!drop && blaze?.distance <= (ranged ? 4 : 7) && Math.abs(blaze.pos[1] - here[1]) <= 2.5) {
-      const safeToSwing = async () => {
-        const current = await action('observe');
-        if (!current?.inWorld || current.dead || current.health < 14 || current.onFire) return false;
-        // A sweep can hit a neutral mob near the sword's intended target.
-        const view = await action('get_entities', { radius: 16, max: 64 });
-        const currentBlaze = view?.entities.find(entity => entity.uuid === blaze.uuid);
-        return view && view.entities.every(entity => entity.type !== ZOMBIFIED_PIGLIN
-          || distance(entity.pos, currentBlaze?.pos ?? feet(current)) >= 3 && entity.distance >= 3);
-      };
-      if (await hunt(action, blaze, item => item === ROD, safeToSwing)) continue;
+    await returnToShelter(action, shelter);
+    await careForFortressCompanion(action, uuid, shelter);
+    // The final retreat walk can still drift after reporting arrival. Let it
+    // settle before aiming at a dog directly beside the player.
+    const owner = await action('observe');
+    await settleOnDryStep(action, feet(owner), setTimeout, true);
+    if (!await recallNearbySeatedCompanion(action, uuid, { coveredStep: true })) {
+      throw await companionPrerequisiteError(uuid, 'Could not recall Mushroom without leaving the Nether shelter',
+        ['M1-exists', 'M2-identity', 'M7-stay']);
     }
-    if (!blaze && attempt >= nextSurvey) {
-      nextSurvey = attempt + 5;
-      fortress = await observedFortress(action, here);
-    }
-    visited.push(here);
-    const awayFromCamp = distance(here, shelter);
-    if (awayFromCamp > 36 && !blaze) break;
-    const scout = await action('observe');
-    const target = drop?.pos ?? blaze?.pos ?? fortress;
-    const onward = target && !await clearOfPiglins(action, target) ? shelter : target;
-    await stepOut(action, scout, visited, onward, undefined, rejected);
+    assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
+    for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
+    return mat;
+  } finally {
+    const restore = {};
+    if (initialReflexes?.autoDefend) restore.autoDefend = true;
+    if (initialReflexes?.chargeRanged) restore.chargeRanged = true;
+    if (Object.keys(restore).length) await action('set_reflexes', restore).catch(() => null);
   }
-  await returnToShelter(action, shelter);
-  await careForFortressCompanion(action, uuid, shelter);
-  // The final retreat walk can still drift after reporting arrival. Let it
-  // settle before aiming at a dog directly beside the player.
-  const owner = await action('observe');
-  await settleOnDryStep(action, feet(owner), setTimeout, true);
-  if (!await recallNearbySeatedCompanion(action, uuid, { coveredStep: true })) {
-    throw await companionPrerequisiteError(uuid, 'Could not recall Mushroom without leaving the Nether shelter',
-      ['M1-exists', 'M2-identity', 'M7-stay']);
-  }
-  assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
-  for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
-  return mat;
 }

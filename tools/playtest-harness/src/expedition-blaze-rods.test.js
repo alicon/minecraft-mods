@@ -404,3 +404,51 @@ test('a recovered player opens a dry exit through its own temporary cover', asyn
   await restAtShelter(action, [21, 73, 16]);
   assert.deepEqual(broken, [[20, 74, 25], [20, 73, 25]]);
 });
+
+test('restAtShelter disables chargeRanged during retreat and retries instead of rejecting an interrupted cover step (#842)', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const reflexCalls = [];
+  const cells = [];
+  for (let x = -2; x <= 4; x++) {
+    for (let z = -2; z <= 4; z++) {
+      cells.push({ x, y: 67, z, b: 'minecraft:nether_bricks' });
+    }
+  }
+  // Pillar at (2, 68..69, 0) blocks blaze fireball line from (5, 68, 0) when standing at (0, 68, 0).
+  cells.push({ x: 2, y: 68, z: 0, b: 'minecraft:nether_bricks' });
+  cells.push({ x: 2, y: 69, z: 0, b: 'minecraft:nether_bricks' });
+  let pos = { x: 1.5, y: 68, z: 2.5 };
+  let goToAttempts = 0;
+  let healed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes':
+        reflexCalls.push(args ?? null);
+        return { interruptOnDamage: true, chargeRanged: true };
+      case 'observe':
+        return {
+          inWorld: true, dead: false, onGround: true, onFire: false,
+          dimension: 'minecraft:the_nether', health: healed ? 18 : 13, food: 20, position: pos,
+        };
+      case 'get_entities':
+        return { entities: [{ health: 20, pos: [5, 68, 0] }] };
+      case 'get_blocks':
+        return { cells, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        goToAttempts++;
+        if (goToAttempts === 1) return { arrived: false, reason: 'interrupted: committed to minecraft:piglin' };
+        pos = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        healed = true;
+        return { arrived: true };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await restAtShelter(action, [0, 68, 0]);
+  assert.equal(goToAttempts, 2, 'Interrupted cover step must be retried rather than rejected');
+  assert.deepEqual(reflexCalls, [
+    null,
+    { interruptOnDamage: false, chargeRanged: false },
+    { interruptOnDamage: true, chargeRanged: true },
+  ]);
+});
