@@ -106,6 +106,13 @@ def worlds_menu(frame):
                and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
 
 
+def title_play(frame):
+    play = exact_label(frame, "Play")
+    if play and .40 <= play["x"] <= .60 and .42 <= play["y"] <= .60 and not worlds_menu(frame):
+        return play
+    return None
+
+
 def position(frame):
     for row in frame:
         if match := POSITION.search(row["text"]):
@@ -381,7 +388,7 @@ class Session:
             self.out = Path(folder)
             try:
                 frame = self.frame()
-                return bool(worlds_menu(frame) or exact_label(frame, "Play"))
+                return bool(worlds_menu(frame) or title_play(frame))
             finally:
                 self.close_ocr()
                 self.out = None
@@ -408,21 +415,17 @@ class Session:
             frame = self.frame()
             return self.fixture_row(frame)
 
-        def title_play():
-            frame = self.frame()
-            return exact_label(frame, "Play") if not worlds_menu(frame) else None
-
         row = world_row()
         if not row:
             if worlds_menu(self.frame()):
                 # Back out to clear a scrolled list before seeking the named row.
                 self.ui("key", "escape")
-            play = self.waits_for(title_play, "Minecraft must be on its main menu or local Worlds list.")
+            play = self.waits_for(lambda: title_play(self.frame()), "Minecraft must be on its main menu or local Worlds list.")
             for _ in range(4):
                 if (play or {}).get("selected"):
                     break
                 self.ui("key", "up")
-                play = title_play()
+                play = title_play(self.frame())
             if not (play or {}).get("selected"):
                 raise Blocked("Keyboard navigation could not verify focus on Play.")
             self.ui("key", "enter")
@@ -472,7 +475,7 @@ class Session:
         self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
         def at_menu():
             frame = self.frame()
-            return exact_label(frame, "Play") or worlds_menu(frame)
+            return title_play(frame) or worlds_menu(frame)
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
@@ -487,7 +490,7 @@ class Session:
             if worlds:
                 return True
             frame = self.frame()
-            return worlds_menu(frame) or exact_label(frame, "Play")
+            return worlds_menu(frame) or title_play(frame)
 
         self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
         if self.in_fixture():

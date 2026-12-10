@@ -145,6 +145,14 @@ def read_frame(frame):
             return [{"text": "Loading", "x": .50, "y": .386}]
 
         words = []
+        # The keyboard focus outline can cause full-window OCR to drop Worlds.
+        # Require the neighboring tab and creation button before trusting the crop.
+        worlds_tab = any(button((.141, .153, .250, .202), cutoff).startswith("worlds ")
+                         for cutoff in (150, 175))
+        if (worlds_tab and button((.44, .145, .61, .207), 175) == "realms"
+                and button((.48, .246, .68, .292), 175) == "create new world"):
+            words.append({"text": "Worlds", "x": .19, "y": .175})
+
         reader.SetPageSegMode(PSM.SPARSE_TEXT)
         for image in (grey, grey.point(lambda level: 0 if level > 180 else 255)):
             reader.SetImage(image)

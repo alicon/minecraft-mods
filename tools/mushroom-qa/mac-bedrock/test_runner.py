@@ -13,6 +13,9 @@ import runner
 import retail_scenarios
 
 
+PLAY_BUTTON = {"text": "Play", "x": .50, "y": .535, "selected": True}
+
+
 def tag(kind, name, data):
     return bytes([kind]) + struct.pack("<H", len(name)) + name + data
 
@@ -171,6 +174,12 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(runner.exact_label(frame + [frame[2]], runner.TITLE))
         self.assertEqual(runner.position([row("Position: 19, 65, -30")]), (19, 65, -30))
 
+    def test_title_play_rejects_the_play_heading_when_worlds_ocr_misses(self):
+        heading = {"text": "Play", "x": .50, "y": .073}
+        realms = {"text": "Realms", "x": .51, "y": .170}
+        self.assertIsNone(runner.title_play([heading, realms]))
+        self.assertEqual(runner.title_play([PLAY_BUTTON]), PLAY_BUTTON)
+
     def test_permission_failure_publishes_actual_blocker_without_launching(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -301,7 +310,7 @@ class RunnerTest(unittest.TestCase):
             guard = {"witness": "visible-window", "client": [10, "original launch", "Retail"]}
             with patch("runner.client_pid", return_value=10), patch("runner.executable", return_value="original launch"), \
                     patch.object(session, "attached", side_effect=[{home / "other-world"}, set(), set()]), \
-                    patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                    patch.object(session, "frame", side_effect=[[], [PLAY_BUTTON]]) as capture, \
                     patch.object(session, "start_keys") as keys:
                 self.assertFalse(session.recovery_witness(guard))
                 capture.assert_not_called()
@@ -342,7 +351,7 @@ class RunnerTest(unittest.TestCase):
             with patch("runner.client_pid", side_effect=[None, None, 42]), \
                     patch("runner.executable", side_effect=["true true", "", "first launch"]) as command, \
                     patch.object(runner.Session, "attached", return_value=set()), \
-                    patch.object(runner.Session, "frame", return_value=[{"text": "Play"}]), \
+                    patch.object(runner.Session, "frame", return_value=[PLAY_BUTTON]), \
                     patch.object(runner.Session, "exercise", autospec=True, side_effect=play_fixture):
                 runner.tick(home)
 
@@ -370,7 +379,7 @@ class RunnerTest(unittest.TestCase):
         session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
                                         "fixture": str(archive)})
         with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
-                patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                patch.object(session, "frame", side_effect=[[], [PLAY_BUTTON]]) as capture, \
                 patch("runner.time.sleep"), patch("runner.stage_world") as reset, \
                 patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
             with self.assertRaisesRegex(runner.Blocked, "end of setup check"):
