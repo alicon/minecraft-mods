@@ -2001,6 +2001,27 @@ test('companion protection can interrupt a shield input without ending a living 
   assert.ok(interrupted && arrived);
 });
 
+test('a wool scout checks for a dugout at dusk despite mobs below the hillside', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const surveyed = new Error('The scout checked for a dugout');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
+    position: { x: -527.24, y: 72, z: 285.5 }, gameTime: 10527, timeOfDay: 10527, threats: [] };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities' && args.max === 96) return { entities: [
+      { type: 'minecraft:skeleton', hostile: true, pos: [-528.18, 58, 269.26], distance: 21.46 },
+      { type: 'minecraft:zombie', hostile: true, pos: [-537.51, 52, 278.91], distance: 23.43 },
+    ] };
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.size, [9, 11, 9]);
+      throw surveyed;
+    }
+    assert.fail('The scout kept looking for wool before it checked for shelter');
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === surveyed);
+});
+
 test('an unshielded owner checks for a dugout before pursuing Mushroom under nighttime arrows', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 31, type: 'minecraft:skeleton', distance: 13, pos: [47.5, 70, 606.5] };
