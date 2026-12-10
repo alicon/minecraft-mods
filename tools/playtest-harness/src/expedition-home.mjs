@@ -368,8 +368,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (++blockedApproaches > 3 || !present.pos) return false;
       if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
       visited.push(feet(player));
+      // 7MnKUE: a blocked chase needs a route to the animal's elevation, including when it is uphill.
+      const higherGround = livestock && present.pos[1] >= player.position.y + 1;
       let detourBlockage;
-      if (!await stepOut(action, player, visited, present.pos, lowerGround ? 'elevation' : 'surface', rejectedSteps,
+      if (!await stepOut(action, player, visited, present.pos, lowerGround || higherGround ? 'elevation' : 'surface', rejectedSteps,
         undefined, undefined, paired || lowerGround ? 22 : undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;

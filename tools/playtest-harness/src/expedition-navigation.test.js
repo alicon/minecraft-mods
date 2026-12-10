@@ -3691,6 +3691,41 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('a blocked wool hunt takes a surveyed rise toward a sheep one block higher', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 3486, type: 'minecraft:sheep', pos: [61.28, 74, -126.51] };
+  // Trial 7MnKUE at 14:01:05 UTC. The gully runs south to a supported rise.
+  const floor = [
+    cell(65, 72, -128), cell(65, 72, -127), cell(65, 72, -126), cell(65, 72, -125),
+    cell(65, 72, -124), cell(65, 73, -123), cell(64, 73, -127, 'minecraft:dirt'),
+    cell(64, 74, -127, 'minecraft:grass_block'),
+  ];
+  let walked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return {
+        inWorld: true, health: 20, food: 6, onGround: true,
+        position: { x: 65.3, y: 73, z: -126.068 },
+        crosshair: { type: 'block', block: 'minecraft:grass_block', pos: [64, 74, -127] },
+      };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        if (args.entityId === sheep.id) {
+          return { arrived: false, reason: 'blocked by minecraft:dirt at 64,73,-127 (feet)' };
+        }
+        assert.deepEqual(args.pos, [65, 74, -123], 'Go up the bank instead of returning to the gully waypoint');
+        walked = true;
+        return { arrived: true, position: [65.5, 74, -122.5] };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, item => item === 'minecraft:white_wool', () => !walked);
+  assert.ok(walked);
+});
+
 test('a hunt routes around an obstruction before giving up a wounded cow', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const cow = { id: 10, type: 'minecraft:cow', pos: [3, 64, 0] };
