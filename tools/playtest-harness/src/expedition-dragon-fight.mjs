@@ -533,7 +533,6 @@ export async function fightEndDragon(action, report, progress = {},
       }
       usedRefuge = true;
     }
-    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
     if ((player.health < 16 || player.food < 18) && player.gameTime >= nextMeal) {
       const inventory = await action('get_inventory');
       const choices = player.health < 14 ? [APPLE, ...RATIONS] : RATIONS;
@@ -563,6 +562,8 @@ export async function fightEndDragon(action, report, progress = {},
         continue;
       }
     }
+    // Resolve an active pursuit before trying to leave Mushroom's shelter radius.
+    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
       const activeThreat = player.threats?.some(threat => threat.distance < 6 && threat.type !== ENDERMAN);
