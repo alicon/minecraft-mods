@@ -224,6 +224,40 @@ test('reaching a spider attacking the dog converts the same interrupt into a swo
   assert.deepEqual(strikes, [spider.id]);
 });
 
+test('a clear swing takes priority over a terrain detour during companion defense', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, position: { x: 22.47, y: 73, z: -6.55 } };
+  const injuredDog = { ...dog, id: 44, pos: [28.44, 75.85, -2.99], distance: 7.51, health: 6 };
+  const piglin = { ...spider, id: 70, type: 'minecraft:piglin', pos: [26.77, 75.17, -2.42],
+    distance: 6.34, health: 7.66 };
+  const arrival = { ...owner, onGround: true, position: { x: 24.7, y: 73, z: -4.3 },
+    crosshair: { type: 'entity', id: piglin.id } };
+  const calls = [];
+  let approached = false;
+  const action = async (name, args) => {
+    switch (name) {
+      // Use the next recorded entity sample to exercise the same target moving away from Mushroom.
+      case 'get_entities': return approached ? { entities: [
+        { ...injuredDog, pos: [32.23, 73, -8.24], recentlyHurt: false },
+        { ...piglin, pos: [28.7, 74, -5.59], distance: 2.65 },
+      ] } : { entities: [injuredDog, piglin] };
+      case 'stop': return {};
+      case 'go_to':
+        assert.deepEqual(args, { entityId: piglin.id, stopDistance: 2.3, maxTicks: 24 });
+        approached = true;
+        return { arrived: true, position: [24.68, 73, -4.36] };
+      case 'observe': return arrival;
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ id: 'minecraft:iron_sword', slot: 3 }] };
+      case 'select_slot':
+      case 'attack_entity': calls.push([name, args]); return {};
+      case 'look': assert.equal(args.entityId, piglin.id); return {};
+      default: assert.fail(`Unexpected action before the clear swing: ${name}`);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, injuredDog.uuid), true);
+  assert.deepEqual(calls, [['select_slot', { slot: 3 }], ['attack_entity', { entityId: piglin.id }]]);
+});
+
 test('a spider following a lightly wounded Mushroom interrupts work before the next hit', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   // The first surface spider hit left Mushroom at 10 HP. The recorded pair
