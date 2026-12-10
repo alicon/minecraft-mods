@@ -50,6 +50,7 @@ Squirrels have spawn rules for forests and taiga. They climb clear trunk
 faces to supported perches and return along the same route. Mushroom
 chases on walkable ground. He gives up at blocked paths or if his owner moves
 too far away. The squirrel's tail moves while it runs and while it pauses.
+Canopy hops between trees and sapling planting are Java-only.
 
 ## Verify the add-on
 
@@ -78,7 +79,7 @@ Players can also adopt Mushroom by sleeping through a full night in an Overworld
 
 ## Edition differences
 
-Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, minecart and wet dismount behavior, portal recovery, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
+Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, minecart and wet dismount behavior, and portal recovery still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131)
 
 ## Preview the model on the Mac
 
@@ -129,7 +130,8 @@ to ground, behavior at a closed trunk route, and descent after reopening a
 perched save. Use the official client checks for the rendered guide,
 controller and touch controls, and natural spawn and animation evidence.
 Use `--export-client-squirrel Squirrel-Tree-QA.mcworld` to place a retail player
-beside the test oak on first join. Save during the perch and reopen to observe
+beside the test oak on first join. Use a retail build that can open worlds saved
+by the server used for the export. Save during the perch and reopen to observe
 the same squirrel. The action bar marks the climb, perch, descent and landing.
 
 Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick, the sit order, sleep, and flight follow at dawn. Use a rendered Bedrock client to verify the full rotations.
