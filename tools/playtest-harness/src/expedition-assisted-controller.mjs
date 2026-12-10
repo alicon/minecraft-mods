@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { fork } from 'node:child_process';
 import { appendFile, readFile, rename, stat, writeFile } from 'node:fs/promises';
@@ -58,7 +59,7 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   assert.ok(config.bindAddress === '127.0.0.1' && config.allowCommands === false && config.authToken
     && Number.isInteger(config.port) && config.port >= 1024 && config.port <= 65535, 'The bridge is not dedicated to local Survival');
-  const rpc = async (method, params, timeout = 20000) => {
+  const rpc = async (method, params, timeout = bridgeRequestTimeout(method, params)) => {
     const headers = { Authorization: 'Bearer ' + config.authToken, 'Content-Type': 'application/json' };
     if (session) headers['Mcp-Session-Id'] = session;
     const response = await fetch('http://127.0.0.1:' + config.port + '/mcp', {

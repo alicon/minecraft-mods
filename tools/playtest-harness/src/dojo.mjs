@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
@@ -76,7 +77,7 @@ async function rpc(method, args) {
   const headers = { Authorization: `Bearer ${config.authToken}`, 'Content-Type': 'application/json' };
   if (session) headers['Mcp-Session-Id'] = session;
   const response = await fetch(url, {
-    method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(20000),
+    method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(bridgeRequestTimeout(method, args)),
     body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params: args }),
   });
   assert.ok(response.ok, `Local controller returned HTTP ${response.status}`);

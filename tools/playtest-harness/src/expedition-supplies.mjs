@@ -1,4 +1,5 @@
 import { recordBrainKnobs } from './brain-knobs.mjs';
+import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
 import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
@@ -307,7 +308,7 @@ async function rpc(method, params) {
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     redirect: 'error',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(bridgeRequestTimeout(method, params)),
   });
   assert.ok(response.ok, `Local controller returned HTTP ${response.status}`);
   session = response.headers.get('Mcp-Session-Id') ?? session;
