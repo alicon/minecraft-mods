@@ -1,4 +1,6 @@
 import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
+import { steerFetchFlight } from "./fetch-flight.js";
+import { fetchFlightTarget } from "./fetch.js";
 import { blockAt, distanceSquared } from "./home-blocks.js";
 import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage, waitingForExpeditionSafety } from "./yorkie.js";
 
@@ -51,9 +53,8 @@ function updateTrick(pup, owner, tricks, now) {
   trick.type = trick.type === "roll" ? "loop" : "roll";
 }
 
-function canFollowByAir(pup, owner) {
+function canSteerFlight(pup, owner) {
   return owner?.isValid && owner.dimension.id === pup.dimension.id
-    && owner.getGameMode() === GameMode.Creative && owner.isFlying
     && !pup.getProperty(storage("ordered_sit"))
     && !pup.getProperty(WALKING_AFTER_STAY)
     && pup.getProperty(storage("home_goal")) !== "sleep"
@@ -85,7 +86,16 @@ function followByAir(pup, owner) {
 function update(pup, tricks, now) {
   const mode = pup.getProperty(FLIGHT_MODE);
   const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
-  if (canFollowByAir(pup, owner)) {
+  const target = fetchFlightTarget(pup);
+  const eligible = canSteerFlight(pup, owner);
+  if (eligible && target && owner.getGameMode() !== GameMode.Spectator) {
+    if (mode !== "flying") pup.triggerEvent(storage("flight_start"));
+    tricks.delete(pup.id);
+    clearTrick(pup);
+    steerFetchFlight(pup, target, MAX_FLIGHT_SPEED);
+    return;
+  }
+  if (eligible && owner.getGameMode() === GameMode.Creative && owner.isFlying) {
     if (mode !== "flying") {
       pup.triggerEvent(storage("flight_start"));
     }

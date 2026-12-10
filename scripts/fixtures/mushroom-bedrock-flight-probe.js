@@ -1,4 +1,4 @@
-import { BlockVolume, GameMode, system, world } from "@minecraft/server";
+import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
@@ -7,6 +7,8 @@ const TRICK = "mushroom_yorkie:flight_trick";
 const TRICK_PROGRESS = "mushroom_yorkie:flight_trick_progress";
 const SIT = "mushroom_yorkie:ordered_sit";
 const HOME_GOAL = "mushroom_yorkie:home_goal";
+const FETCH_BUSY = "mushroom_yorkie:fetch_busy";
+const BALL = "mushroom_yorkie:yorkie_ball";
 // These checks reuse the other Bedrock fixtures' world. Keep the flight deck
 // above their beds, bowls, and terrain.
 const FLOOR = 270;
@@ -19,6 +21,84 @@ async function waitFor(predicate, message, ticks = 120) {
     await system.waitTicks(2);
   }
   throw new Error(typeof message === "function" ? message() : message);
+}
+
+async function checkInterruptedFetch(dimension, owner, pet, interruptAfterPickup) {
+  const hovering = { x: 5.5, y: FLOOR + 12, z: 5.5 };
+  const bank = { x: 3.5, y: FLOOR + 1, z: 10.5 };
+  const shelf = { x: 11.5, y: FLOOR + 4, z: 6.5 };
+  const inventory = owner.getComponent("minecraft:inventory").container;
+  dimension.fillBlocks(new BlockVolume({ x: 9, y: FLOOR + 3, z: 4 },
+    { x: 14, y: FLOOR + 3, z: 9 }), "minecraft:stone");
+  inventory.clearAll();
+  owner.fly();
+  owner.teleport(hovering);
+  await waitFor(() => owner.isFlying && pet.getProperty(FLIGHT) === "flying"
+    && Math.abs(pet.location.y - hovering.y) < 1, "The pet must settle in flight before the toss");
+
+  // Drop through the native player action so the add-on records ownership
+  // and the original stack in its own behavior pack's dynamic properties.
+  const ball = new ItemStack(BALL);
+  ball.nameTag = interruptAfterPickup ? "Airborne carry ball" : "Airborne pursuit ball";
+  owner.setItem(ball, 0, true);
+  owner.teleport(shelf);
+  owner.setRotation({ x: 75, y: -90 });
+  const dropped = owner.dropSelectedItem();
+  owner.teleport(hovering);
+  let toy;
+  await waitFor(() => {
+    toy = dimension.getEntities({ type: "minecraft:item", tags: ["mushroom_fetch_toy"],
+      location: shelf, maxDistance: 5 }).find((entity) => entity.getComponent("minecraft:item")?.itemStack.nameTag === ball.nameTag);
+    return toy;
+  }, "The native Drop Item action did not produce one tagged ball (" + dropped + ")", 40);
+
+  const cargo = pet.getComponent("minecraft:inventory").container;
+  const observations = [];
+  let nextObservation = system.currentTick;
+  const observe = () => {
+    if (system.currentTick < nextObservation) return;
+    nextObservation = system.currentTick + 20;
+    const activeToy = toy.isValid;
+    observations.push({
+      dog: pet.location, mode: pet.getProperty(FLIGHT), busy: pet.getProperty(FETCH_BUSY),
+      owner: owner.location, ownerFlying: owner.isFlying,
+      toy: activeToy ? toy.location : null, cargo: cargo.getItem(0)?.nameTag,
+    });
+  };
+  if (interruptAfterPickup) {
+    await waitFor(() => {
+      observe();
+      return cargo.getItem(0)?.nameTag === ball.nameTag && pet.location.y > FLOOR + 3
+        && pet.getProperty(FLIGHT) === "flying";
+    }, () => "The dog did not pick up the real toy in flight " + JSON.stringify(observations));
+  } else {
+    await waitFor(() => {
+      observe();
+      return pet.getProperty(FETCH_BUSY) && pet.location.y < hovering.y - 1.5
+        && cargo.getItem(0) === undefined && toy.isValid;
+    }, () => "The dog did not pursue the toy before landing " + JSON.stringify(observations));
+  }
+
+  owner.stopFlying();
+  owner.teleport(bank);
+  const ballCount = () => {
+    let count = 0;
+    for (let slot = 0; slot < inventory.size; ++slot) {
+      const stack = inventory.getItem(slot);
+      if (stack?.typeId === BALL && stack.nameTag === ball.nameTag) count += stack.amount;
+    }
+    return count;
+  };
+  await waitFor(() => !owner.isFlying && !toy.isValid && !cargo.getItem(0) && ballCount() === 1,
+    `Grounded owner did not receive the original airborne toy, interrupted after pickup: ${interruptAfterPickup}`, 180);
+  await waitFor(() => pet.getProperty(FLIGHT) === "ground" && pet.isOnGround, "The dog did not settle on the deck");
+  await system.waitTicks(8);
+  if (ballCount() !== 1 || pet.getProperty(FETCH_BUSY)
+    || pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
+    || pet.getComponent("minecraft:health").currentValue !== 20) {
+    throw new Error("Interrupted fetch changed the original dog, flight support or toy count");
+  }
+  console.warn(`MUSHROOM_FLIGHT_FETCH_INTERRUPTED ${interruptAfterPickup ? "carry" : "pursuit"}`);
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -138,6 +218,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
     owner.teleport(air);
     await waitFor(() => pet.getProperty(HOME_GOAL) !== "sleep" && pet.getProperty(FLIGHT) === "flying",
       "Mushroom did not resume flight follow after waking at dawn");
+    await checkInterruptedFetch(dimension, owner, pet, false);
+    await checkInterruptedFetch(dimension, owner, pet, true);
     console.warn("MUSHROOM_FLIGHT_PASS");
   } catch (error) {
     console.error(`MUSHROOM_TEST_FAIL ${error?.message ?? error}\n${error?.stack ?? ""}`);
