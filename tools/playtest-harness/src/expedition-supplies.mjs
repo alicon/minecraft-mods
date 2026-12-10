@@ -1273,10 +1273,18 @@ try {
       await reportStatus('ready');
     } else {
       if (archive) assert.ok(blockPosition(archive.camp) && blockPosition(archive.shelter), 'The original End camp is missing');
-      camp = archive?.camp ?? await markExpeditionCamp(action);
-      progress = { bridgeFingerprint, owner: start.name, dog: companion, camp, hits: 0 };
+      // qm93KJ: before End combat, mark the mat under cover beside Mushroom.
+      let shelter = archive?.shelter;
+      if (generated && !archive) {
+        ({ mat: camp, shelter } = await shelterAtEndArrival(action, companion, reportEndCamp));
+      } else {
+        camp = archive?.camp ?? await markExpeditionCamp(action);
+      }
+      progress = { bridgeFingerprint, owner: start.name, dog: companion, camp, shelter, hits: 0 };
       if (generated) await writeFile(endFile, JSON.stringify(progress));
     }
+    // Older checkpoints only recorded the mat.
+    const campShelter = progress.shelter ?? archive?.shelter ?? camp;
     if (duel) {
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
       const fallOnly = !archive && process.env.MUSHROOM_EXPEDITION_FALL_ONLY === '1';
@@ -1310,7 +1318,7 @@ try {
       if (refugeOnly) await reportStatus('refuge-ready');
       const victory = fallOnly ? await replayBucketLanding(reflexes, start, report) : await fightEndDragon(action, report,
         progress, { useCarriedPickaxe: archivedEnd, nativeWaterLanding: reflexes?.waterLanding === true,
-          shootWhileFlying: archivedEnd, stopAfterRefuge: refugeOnly });
+          shootWhileFlying: archivedEnd, stopAfterRefuge: refugeOnly, campShelter });
       if (archive) {
         assert.equal(victory.dragon, archive.dragon, 'The controller must fight the original dragon from the crystal stage');
         await reportStatus('victory');
@@ -1324,7 +1332,7 @@ try {
       await clearGeneratedCrystals(action, companion, entry => reportGeneratedCrystal(entry, camp), {
         cageOnly: process.env.MUSHROOM_EXPEDITION_CAGE_ONLY === '1',
         tallestOnly: process.env.MUSHROOM_EXPEDITION_TALLEST_ONLY === '1',
-        progress: observations,
+        progress: observations, campShelter,
       });
     } else {
       let crystal;
