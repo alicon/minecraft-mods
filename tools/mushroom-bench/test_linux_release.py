@@ -69,6 +69,72 @@ class PruneRuntimeTests(unittest.TestCase):
             prune_runtimes(bench)
             self.assertEqual(sorted(p.name for p in (bench / 'runtime').iterdir()), ['a' * 40, 'c' * 40])
 
+    def test_pressure_evicts_scored_runtimes_oldest_first_while_protecting_active_and_newest(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            now_ts = time.time()
+            # Five runtimes inside the 12h window:
+            # - r0 (5h old, scored): should be evicted first under >70% pressure
+            # - r1 (4h old, unscored active job): MUST stay protected
+            # - r2 (3h old, scored): should be evicted under >70% pressure
+            # - r3 (3h old, in-progress build): MUST stay protected
+            # - r4 (1h old, newest warm) & r5 (0.5h old, newest warm): MUST stay protected (keep_newest=2)
+            specs = [
+                ('0' * 40, 5 * 3600, True, False),
+                ('1' * 40, 4 * 3600, False, False),
+                ('2' * 40, 3 * 3600, True, False),
+                ('3' * 40, 3 * 3600, None, True),
+                ('4' * 40, 3600, True, False),
+                ('5' * 40, 1800, True, False),
+            ]
+            for rev, age, scored, pending in specs:
+                rt = bench / 'runtime' / rev
+                (rt / 'source').mkdir(parents=True)
+                (rt / 'runtime.json').write_text('{}')
+                if pending:
+                    (rt / 'runtime.pending.json').write_text('{}')
+                for path in (rt, rt / 'runtime.json'):
+                    os.utime(path, (now_ts - age, now_ts - age))
+                if scored is not None:
+                    job = bench / 'jobs' / f'linux-{rev[:6]}'
+                    write_json(job / 'request.json', {'revision': rev})
+                    os.utime(job / 'request.json', (now_ts - age, now_ts - age))
+                    if scored:
+                        write_json(job / 'scored.json', {'job': job.name, 'finished_at': '2026-12-09T00:00:00Z'})
+                        os.utime(job / 'scored.json', (now_ts - age, now_ts - age))
+            above_target = SimpleNamespace(f_blocks=100, f_bfree=20, f_bavail=20)
+            with patch('mac_disk.os.statvfs', return_value=above_target):
+                self.assertTrue(linux_storage.sweep(bench))
+            self.assertEqual(
+                sorted(p.name for p in (bench / 'runtime').iterdir()),
+                ['1' * 40, '3' * 40, '4' * 40, '5' * 40],
+            )
+
+    def test_emergency_pressure_evicts_recent_scored_runtimes_past_ten_minutes(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            now_ts = time.time()
+            for idx, age in enumerate((1800, 1200, 60)):
+                rev = str(idx) * 40
+                rt = bench / 'runtime' / rev
+                (rt / 'source').mkdir(parents=True)
+                (rt / 'runtime.json').write_text('{}')
+                for path in (rt, rt / 'runtime.json'):
+                    os.utime(path, (now_ts - age, now_ts - age))
+                job = bench / 'jobs' / f'linux-{idx}'
+                write_json(job / 'request.json', {'revision': rev})
+                write_json(job / 'scored.json', {'job': job.name, 'finished_at': '2026-12-09T00:00:00Z'})
+                for path in (job / 'request.json', job / 'scored.json'):
+                    os.utime(path, (now_ts - age, now_ts - age))
+            above_stop = SimpleNamespace(f_blocks=100, f_bfree=14, f_bavail=14)
+            with patch('mac_disk.os.statvfs', return_value=above_stop):
+                linux_storage.sweep(bench)
+            # Only oldest (idx=0, 30m old) evicted; 2 newest warm runtimes (idx=1, idx=2) kept.
+            self.assertEqual(
+                sorted(p.name for p in (bench / 'runtime').iterdir()),
+                ['1' * 40, '2' * 40],
+            )
+
 
 class FixtureSourceRetentionTests(unittest.TestCase):
     def test_reclaims_only_the_stopped_builder_saves_when_exported(self):
