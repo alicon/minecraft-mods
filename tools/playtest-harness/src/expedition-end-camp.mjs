@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
 import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold } from './expedition-home.mjs';
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
 
@@ -74,6 +74,32 @@ export function planEndCamp(cells, dogPosition, player) {
     || close(a.entrance, player) - close(b.entrance, player))[0] ?? null;
 }
 
+export function planLowerEndCamp(area, owner, dogPosition) {
+  if (!area?.cells || !area.origin || !area.size || area.stats?.unloadedChunks) return [];
+  // An obsidian roof protects against incidental threats, but the dragon flew
+  // through the landing shelf at Mushroom's height. Look for a lower terrace
+  // away from the shelf that is reachable on ordinary supported steps.
+  const initialHeight = Math.floor(dogPosition[1]);
+  for (const drop of [4, 3]) {
+    const y = initialHeight - drop;
+    const sites = new Map();
+    for (const { x, y: ground, z, b } of area.cells) {
+      if (ground !== y - 1 || b !== 'minecraft:end_stone'
+          || Math.hypot(x + 0.5 - dogPosition[0], z + 0.5 - dogPosition[2]) < 8) continue;
+      const site = [x, y, z];
+      const camp = planEndCamp(area.cells, [x + 0.5, y, z + 0.5], site);
+      if (camp) sites.set(String(site), { site, step: camp.mat });
+    }
+    if (!sites.size) continue;
+    let route = [];
+    dryWaypoint(area.cells, owner, [], undefined, 'surface', new Set(), undefined, [...sites.values()].map(({ site }) => site), {
+      survey: area, plannedRoute: steps => { route = steps; },
+    });
+    if (route.length && route.length <= 24) return [...route, sites.get(String(route.at(-1))).step];
+  }
+  return [];
+}
+
 export async function shelterAtEndArrival(action, uuid, report) {
   await withCompanion(action, END, uuid);
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
@@ -123,6 +149,7 @@ export async function shelterAtEndArrival(action, uuid, report) {
     }
     if (scaffoldPick) await restoreFloor();
   };
+  let searchedForLowerCamp = false;
   for (let attempt = 0; attempt < 18; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && player.dimension === END && player.health >= 12, 'End camp construction needs a healthy player');
@@ -132,6 +159,34 @@ export async function shelterAtEndArrival(action, uuid, report) {
     }
     const owner = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     const dog = await observeDog();
+    if (!searchedForLowerCamp && dog?.distance < 4) {
+      searchedForLowerCamp = true;
+      const terrain = await action('get_blocks', { center: owner, size: [23, 15, 23], format: 'json' });
+      const route = planLowerEndCamp(terrain, owner, dog.pos);
+      if (route.length && (!dog.sitting || await useEmptyHandOnCompanion(action, uuid, {
+        inPlace: true, confirmSitChange: true,
+      }))) {
+        for (const waypoint of route) {
+          await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
+          const view = await action('observe');
+          const { x, y, z } = view.position;
+          assert.ok(view.dimension === END && view.onGround && view.health >= 12 && !view.inWater && !view.onFire
+            && String(tile([x, y, z])) === String(waypoint), `Could not reach the lower End camp step at ${waypoint}`);
+        }
+        const destination = route.at(-1);
+        let followed;
+        for (let check = 0; check < 12; check++) {
+          followed = await observeDog();
+          if (followed?.distance < 4 && Math.floor(followed.pos[1]) <= destination[1] + 1) break;
+          await setTimeout(250);
+        }
+        if (!(followed?.distance < 4 && Math.floor(followed.pos[1]) <= destination[1] + 1)) {
+          throw await companionPrerequisiteError(uuid, 'Mushroom did not follow down to the lower End camp', ['M3-follow']);
+        }
+        await report('lower-shelf', { start: owner, destination, companion: followed.pos });
+        continue;
+      }
+    }
     const area = await action('get_blocks', { center: owner, size: [11, 9, 11], format: 'json' });
     const plan = dog && dog.distance < 4 && area && !area.stats?.unloadedChunks
       ? planEndCamp(area.cells, dog.pos, owner) : null;
