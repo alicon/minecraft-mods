@@ -17,6 +17,28 @@ test('an injured Mushroom beside a zombified piglin does not trigger an attack',
   assert.equal(await defendCompanion(action, player, dog.uuid), false);
 });
 
+test('the first hit on Mushroom in the stronghold jungle interrupts travel', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, position: { x: 1951.52, y: 82, z: 327.5 } };
+  const pursuer = { ...spider, id: 576, pos: [1955.18, 81, 333.8], distance: 7.35, health: 13 };
+  const companion = { ...dog, pos: [1957.08, 81.71, 333.56], distance: 8.23, recentlyHurt: false };
+  for (const health of [12, 10.6]) {
+    const actions = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [{ ...companion, health }, pursuer] };
+      actions.push([name, args]);
+      if (name === 'go_to') return { arrived: false };
+      assert.equal(name, 'stop');
+    };
+    const hurt = health === 10.6;
+    assert.equal(await defendCompanion(action, owner, companion.uuid), hurt);
+    assert.deepEqual(actions, hurt ? [
+      ['stop', { closeScreen: false }],
+      ['go_to', { entityId: pursuer.id, stopDistance: 2.3, maxTicks: 24 }],
+    ] : []);
+  }
+});
+
 test('an injured original dog interrupts normal work and the player hits only the creature under the crosshair', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   for (const crosshair of [spider.id, dog.id]) {
