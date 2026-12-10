@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+function itemTotals(stacks) {
+  const totals = new Map();
+  for (const { id, count } of stacks) totals.set(id, (totals.get(id) ?? 0) + count);
+  return totals;
+}
+
+export function assertFreshInventory(slots, kit) {
+  // hSdGIf: a fresh player starts with exactly the supplies declared by the fixture.
+  if (!kit) {
+    assert.equal(slots.length, 0, 'Expected an empty expedition inventory');
+    return;
+  }
+  const expected = [...kit.items];
+  for (const id of kit.armor ?? []) expected.push({ id, count: 1 });
+  if (kit.head_equipment) expected.push(kit.head_equipment);
+  assert.deepEqual(itemTotals(slots), itemTotals(expected),
+    `Fresh expedition inventory is not in the expected state for the ${kit.kit_id} starter kit`);
+}
+
 export async function collectCreativeKit(action, report) {
   const raw = await readFile(join(report, 'creative-kit.json'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return null;
