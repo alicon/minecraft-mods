@@ -131,7 +131,7 @@ export function refreshCastingIntakes(view, site, remaining) {
   return sources ? { ...site, path: [departure], sources } : null;
 }
 
-export function findPortalCastingSite(view, player) {
+export function findPortalCastingSite(view, player, companionPosition) {
   if (!view?.cells || !view.origin || !view.size || view.stats?.unloadedChunks) return null;
   const { x, y, z } = player.position;
   const start = [x, y, z].map(Math.floor);
@@ -141,20 +141,40 @@ export function findPortalCastingSite(view, player) {
   const approaches = dryRoutes(start, dry, AT_MOST_BANK_STEPS, clearHead);
   const reachable = pools.filter(pool => intakeRoutes(pool, approaches).length >= CELLS_PER_FRAME);
   if (!reachable.length) return null;
-  for (const path of approaches.values()) {
-    const origin = path.at(-1);
-    for (const front of DIRECTIONS) {
-      const site = { origin, front };
+  const candidates = [...approaches.values()].flatMap(path =>
+    DIRECTIONS.map(front => ({ origin: path.at(-1), front })));
+  function firstUsable(sites, maxApproach = Infinity) {
+    for (const site of sites) {
       if (!fitsMold(site, dry, clearAt)) continue;
       const departure = portalSiteBlock(site, -7, 0, 1);
       const pathToDeparture = approaches.get(key(departure));
-      if (!pathToDeparture) continue;
+      if (!pathToDeparture || pathToDeparture.length > maxApproach) continue;
       const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS, clearHead);
       for (const pool of reachable) {
         const sources = intakeRoutes(pool, bank);
         if (sources.length >= CELLS_PER_FRAME) return { ...site, path: pathToDeparture, sources };
       }
     }
+    return null;
   }
-  return null;
+
+  const initial = firstUsable(candidates);
+  if (!initial || !Array.isArray(companionPosition) || companionPosition.length !== 3
+      || !companionPosition.every(Number.isFinite)) return initial;
+  const fromDog = dryRoutes(companionPosition.map(Math.floor), dry, AT_MOST_BANK_STEPS, clearHead);
+  if (!fromDog.size) return initial;
+  const parking = site => portalSiteBlock(site, -7, 0, 4);
+  const routeLength = site => fromDog.get(key(parking(site)))?.length ?? Infinity;
+  const originalDistance = routeLength(initial);
+  const lava = view.cells.filter(({ b }) => b === LAVA);
+  const lavaClearance = ([x, y, z]) => Math.min(...lava
+    .filter(cell => Math.abs(cell.y - y) <= 4)
+    .map(cell => (cell.x - x) ** 2 + (cell.z - z) ** 2));
+  const originalClearance = lavaClearance(parking(initial));
+  // Move the work to a bank the dog can reach sooner while preserving the
+  // player's dry approach and the original parking spot's lava clearance.
+  const closer = candidates.filter(site => routeLength(site) < originalDistance
+      && lavaClearance(parking(site)) >= originalClearance)
+    .sort((a, b) => routeLength(a) - routeLength(b));
+  return firstUsable(closer, initial.path.length) ?? initial;
 }

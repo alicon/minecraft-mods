@@ -867,7 +867,7 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
         && nearbyLavaCount >= 10) {
       nextCastingSurvey = player.gameTime + 240;
       const survey = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [29, 13, 29], format: 'json' });
-      const site = findPortalCastingSite(survey, player);
+      const site = findPortalCastingSite(survey, player, dog?.health >= 9 && !dog.sitting ? dog.pos : undefined);
       if (site) {
         if (parkedScout) {
           await retraceToParkedCompanion(site.path.at(-1));

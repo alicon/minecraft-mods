@@ -91,3 +91,20 @@ test('a sunken stepped lava lake with 1.21.11 dry grass and leaf litter still yi
   assert.ok(site, 'Expected stepped lava basin below bank elevation with 1.21.11 ground cover to qualify');
   assert.ok(site.sources.length >= 10);
 });
+
+test('choose a casting site that brings Mushroom to an equally safe parking spot by a shorter route', async () => {
+  const { findPortalCastingSite, portalSiteBlock } = await import('./expedition-portal-site.mjs');
+  const view = basin();
+  const player = { position: { x: 0.5, y: 64, z: 0.5 } };
+  const dogPosition = [4.5, 64, -5.5];
+  const initial = findPortalCastingSite(view, player);
+  const chosen = findPortalCastingSite(view, player, dogPosition);
+  const park = site => portalSiteBlock(site, -7, 0, 4);
+  const dogGap = ([x, , z]) => Math.hypot(x + 0.5 - dogPosition[0], z + 0.5 - dogPosition[2]);
+  const lavaGap = ([x, , z]) => Math.min(...view.cells.filter(cell => cell.b === 'minecraft:lava')
+    .map(cell => Math.hypot(x - cell.x, z - cell.z)));
+  assert.ok(dogGap(park(chosen)) < dogGap(park(initial)));
+  assert.ok(lavaGap(park(chosen)) >= lavaGap(park(initial)));
+  assert.ok(chosen.path.length <= initial.path.length);
+  assert.ok(chosen.sources.length >= 10);
+});
