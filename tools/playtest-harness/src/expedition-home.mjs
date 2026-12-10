@@ -1075,7 +1075,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
-    const woundedUnderFire = ranged && player.health <= 14;
+    const woundedUnderFire = (ranged || threat.type === 'minecraft:witch') && player.health <= 14;
     const normalWarning = ranged ? skeletonWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;

@@ -1804,6 +1804,27 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('a wounded scout retreats from a witch before entering melee range', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const witch = { id: 42, type: 'minecraft:witch', distance: 11.4, hostile: true, pos: [11.9, 63, 0.5] };
+  const player = { position: { x: 0.5, y: 63, z: 0.5 }, timeOfDay: 960, health: 10.36,
+    threats: [witch] };
+  const ground = Array.from({ length: 17 }, (_, index) => cell(index - 8, 62, 0));
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.radius >= witch.distance ? [witch] : [] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        steps.push(args.pos);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.ok(steps[0][0] < player.position.x);
+});
+
 test('a scout lowers the movement camera for an observed Enderman in daylight', async () => {
   const { lookAlongWalk } = await import('./expedition-home.mjs');
   const player = { dimension: 'minecraft:overworld', timeOfDay: 3361,
