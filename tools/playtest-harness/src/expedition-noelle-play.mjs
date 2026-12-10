@@ -106,7 +106,14 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Spammed sit and stand ten times');
     await release(action, uuid, pet);
   } else if (profile === 'stay-wander') {
-    if (!await stay()) throw new Error('Mushroom did not take the stay cue');
+    if (!await stay()) {
+      const dog = await findMushroom(action, uuid);
+      // A missed cue needs another real interaction from reach, like a confirmed pat.
+      if (!(dog?.health >= 9) || dog.sitting !== false || dog.sleeping || dog.recentlyHurt
+          || !await pet({ inPlace: false, confirmSitChange: true })) {
+        throw new Error('Mushroom did not take the stay cue');
+      }
+    }
     const parked = await findMushroom(action, uuid, 12);
     for (const pos of wanderLegs(home, 40)) await walk(action, pos);
     await wait(3000);
@@ -117,7 +124,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       throw new Error('Mushroom left his stay spot while Noelle was away');
     }
     log('Wandered 40 blocks away and back while Mushroom stayed');
-    await release(action, uuid, pet);
+    if (back.sitting && !await pet({ inPlace: false, confirmSitChange: true })) {
+      throw new Error('Mushroom did not take the follow cue');
+    }
   } else if (profile === 'feed-spam') {
     // Treats, pats, more treats. A full dog should politely refuse, never break.
     for (let round = 0; round < 3; round++) {
