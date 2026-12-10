@@ -15,13 +15,46 @@ test('End camp leaves clearance for a dog standing across block boundaries', asy
   assert.ok([[102, 49, 1], [101, 49, 2]].some(pos => String(pos) === String(camp.mat)));
   assert.ok(camp.placements.some(pos => String(pos) === '101,51,1'));
   assert.ok(camp.placements.some(pos => String(pos) === String([camp.mat[0], 51, camp.mat[2]])));
-  assert.ok(!camp.placements.some(pos => pos[1] < 51 && pos[0] <= 101 && pos[2] <= 1));
+  assert.ok(![...camp.placements, ...camp.threshold]
+    .some(pos => pos[1] < 51 && [100, 101].includes(pos[0]) && [0, 1].includes(pos[2])));
 });
 
 test('End camp rejects a mat over the void and construction on an isolated foothold', async () => {
   const { planEndCamp } = await import('./expedition-end-camp.mjs');
   const cells = [{ x: 101, y: 48, z: 1, b: 'minecraft:obsidian' }];
   assert.equal(planEndCamp(cells, [101.5, 49, 1.5], [101, 49, 1]), null);
+});
+
+test('an End camp on the landing terrace keeps ground-level runoff outside the dog and mat', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  // MDL7Os: the water landing on the upper terrace flooded the dog at [60,58,8].
+  const cells = [];
+  for (let x = 55; x <= 65; x++) {
+    for (let z = 3; z <= 13; z++) {
+      cells.push({ x, y: 57, z, b: 'minecraft:end_stone' });
+      if (x >= 59 && x <= 62 && z >= 7 && z <= 10) cells.push({ x, y: 60, z, b: 'minecraft:obsidian' });
+    }
+  }
+  const shelter = [60, 58, 8];
+  const plan = planEndCamp(cells, [60.5, 58, 8.5], [58, 58, 6]);
+  assert.ok(plan);
+  const rooms = new Set([String(shelter), String(plan.mat)]);
+  const solid = new Set([...plan.placements, ...plan.threshold].map(String));
+  const lip = new Set();
+  for (const [x, y, z] of [shelter, plan.mat]) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const edge = String([x + dx, y, z + dz]);
+      if (!rooms.has(edge)) {
+        assert.ok(solid.has(edge), `Runoff can enter at ${edge}`);
+        lip.add(edge);
+      }
+    }
+  }
+  assert.ok(!lip.has(String(plan.entrance)));
+  assert.ok([...lip].some(edge => {
+    const [x, y, z] = edge.split(',').map(Number);
+    return !solid.has(String([x, y + 1, z]));
+  }), 'Mushroom can step over a low lip when recalled');
 });
 
 async function buildCamp(startsSeated) {

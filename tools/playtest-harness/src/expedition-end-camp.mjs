@@ -29,26 +29,44 @@ export function planEndCamp(cells, dogPosition, player) {
     const block = at(above(pos, y));
     return !block || hasDrySupport(block);
   });
+  const dogFootprint = [-0.4, 0.4].flatMap(dx => [-0.4, 0.4].map(dz =>
+    tile(offset(dogPosition, dx, 0, dz))));
   if (!open(dog)) return null;
 
   const plans = [];
   for (const mat of neighbors(dog).filter(pos => open(pos) && spaceFromDog(pos))) {
     const roof = [above(dog, 2), above(mat, 2)];
     if (roof.some(pos => at(pos) && !hasDrySupport(at(pos)))) continue;
-    const outside = [player, ...neighbors(dog), ...neighbors(mat)]
-      .filter(pos => close(pos, dog) && close(pos, mat));
+    const footprint = new Set([...dogFootprint, mat].map(String));
+    const edge = [...new Map([...dogFootprint, mat].flatMap(neighbors)
+      .map(pos => [String(pos), pos])).values()].filter(pos => !footprint.has(String(pos)));
+    // Water from a landing can run under the roof (MDL7Os). Raise the dry
+    // boundary one block, keeping a low crossing for Mushroom to step over.
+    const dryEdge = edge.filter(supported);
+    if (dryEdge.some(pos => at(pos) && !hasDrySupport(at(pos)))) continue;
+    const sill = dryEdge.filter(pos => !at(pos));
+    const perimeter = new Set(edge.map(String));
+    const isOutside = pos => !footprint.has(String(pos)) && !perimeter.has(String(pos)) && open(pos);
+    const outside = [player, ...edge.flatMap(neighbors)].filter(isOutside);
     for (const wall of neighbors(dog).filter(pos => close(pos, mat) && canSupportRoof(pos))) {
       for (const side of neighbors(mat).filter(canSupportRoof)) {
-        const placements = [...[wall, side].flatMap(pos => [pos, above(pos, 1), above(pos, 2)]), ...roof]
-          .filter(pos => !at(pos));
-        for (const entrance of outside.filter(pos => open(pos) && close(pos, wall) && close(pos, side))) {
-          if (placements.some(pos => close(pos, entrance) > 4.1)) continue;
-          plans.push({ mat, entrance, placements });
+        const cover = [wall, side].flatMap(pos => [pos, above(pos, 1), above(pos, 2)]);
+        const blocked = new Set(cover.map(String));
+        const hasExit = dryEdge.some(pos => !at(above(pos, 1))
+          && !blocked.has(String(above(pos, 1))) && neighbors(pos).some(isOutside));
+        if (!hasExit) continue;
+        const placements = [...new Map([...cover, ...roof]
+          .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()];
+        const threshold = sill.filter(pos => !blocked.has(String(pos)));
+        for (const entrance of outside) {
+          if (close(mat, entrance) > 3.5) continue;
+          if ([...placements, ...threshold].some(pos => close(pos, entrance) > 4.1)) continue;
+          plans.push({ mat, entrance, placements, threshold });
         }
       }
     }
   }
-  return plans.sort((a, b) => a.placements.length - b.placements.length
+  return plans.sort((a, b) => a.placements.length + a.threshold.length - b.placements.length - b.threshold.length
     || close(a.entrance, player) - close(b.entrance, player))[0] ?? null;
 }
 
@@ -57,6 +75,18 @@ export async function shelterAtEndArrival(action, uuid, report) {
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
+  const buildCover = async positions => {
+    if (!positions.length) return;
+    await hold(action, COBBLE);
+    for (const pos of positions) {
+      let placed;
+      for (let retry = 0; retry < 3 && placed !== COBBLE; retry++) {
+        placed = (await action('place_block', { pos }))?.blockAtPos;
+        if (placed !== COBBLE) await setTimeout(150);
+      }
+      assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
+    }
+  };
   for (let attempt = 0; attempt < 18; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && player.dimension === END && player.health >= 12, 'End camp construction needs a healthy player');
@@ -83,21 +113,18 @@ export async function shelterAtEndArrival(action, uuid, report) {
       }
       continue;
     }
-    const pos = (await action('observe')).position;
-    if (String(tile([pos.x, pos.y, pos.z])) !== String(plan.entrance)) {
-      const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
-      assert.ok(reached?.arrived, 'Could not reach the supported End camp entrance');
-    }
-    if (plan.placements.length) await hold(action, COBBLE);
-    for (const pos of plan.placements) {
-      let placed;
-      for (let retry = 0; retry < 3 && placed !== COBBLE; retry++) {
-        placed = (await action('place_block', { pos }))?.blockAtPos;
-        if (placed !== COBBLE) await setTimeout(150);
+    const reachEntrance = async () => {
+      const { x, y, z } = (await action('observe')).position;
+      if (String(tile([x, y, z])) !== String(plan.entrance)) {
+        const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
+        assert.ok(reached?.arrived, 'Could not reach the supported End camp entrance');
       }
-      assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
-    }
+    };
+    await reachEntrance();
+    await buildCover(plan.placements);
     const mat = await markExpeditionCamp(action, plan.mat);
+    await reachEntrance();
+    await buildCover(plan.threshold);
     const parked = await observeDog();
     if (!parked || !(close(parked.pos, dog.pos) < 0.75)) {
       throw await companionPrerequisiteError(uuid, 'Mushroom left the covered End camp', ['M1-exists', 'M5-stuck', 'M7-stay']);
