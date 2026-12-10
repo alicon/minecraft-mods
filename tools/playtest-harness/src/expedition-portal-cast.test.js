@@ -445,3 +445,36 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
     assert.equal(bucket, 'minecraft:water_bucket');
   });
 }
+
+test('a casting step centers on the verified dry stair when the walker arrives one block high', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-123, 112, -221];
+  const [x, y, z] = tile;
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: -122.75, y: 113, z: -220.47 } };
+  let walks = 0;
+  let pulses = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      walks++;
+      assert.deepEqual(args.pos, tile);
+      player.position.x = -122.2534;
+      return { arrived: true };
+    }
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, tile);
+      return { cells: [{ x, y: y - 1, z, b: 'minecraft:cobblestone' }], stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'move') {
+      pulses++;
+      assert.ok(args.forward && args.ticks === 1 && args.yaw > 80 && args.yaw < 110);
+      player.position = { x: -122.38, y, z: -220.5 };
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walks, 1);
+  assert.equal(pulses, 1);
+});
