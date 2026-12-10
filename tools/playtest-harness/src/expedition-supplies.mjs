@@ -6,7 +6,8 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
-import { letHeldUseFinish, shareBridge, watcherWheel } from './expedition-wheel.mjs';
+import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
+import { recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -619,7 +620,7 @@ let diggingOut = false;
 
 const perchedOn = new Map();
 const longSwing = new Set();
-async function sendPlayerAction(name, args = {}) {
+async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
   // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
   // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
@@ -727,6 +728,10 @@ async function sendPlayerAction(name, args = {}) {
       await narrate('Status', `At ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)}. Health ${health}/20, food ${observation.food}/20.`
         + (threat ? ` Nearby: ${threat.type.split(':').at(-1).replaceAll('_', ' ')} at ${Math.round(threat.distance)} blocks.` : ''), 20_000);
     }
+  }
+  if (name === 'craft' && result.isError && recoverCraft) {
+    return withControllerWheel('put away an item before crafting', () => recoverBlockedCraft(
+      (tool, input) => sendPlayerAction(tool, input, { recoverCraft: false }), args, observation));
   }
   return bridgeActionObservation(name, result, observation);
 }

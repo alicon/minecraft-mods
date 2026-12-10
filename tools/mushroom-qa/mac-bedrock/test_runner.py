@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -81,6 +82,13 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([call.args for call in session.ui.call_args_list],
                          [("key", "w"), ("key", "d"), ("key", "s")])
         session.save.assert_called_once_with()
+
+    def test_world_inspection_retries_one_read_timeout(self):
+        with patch.object(runner, "executable", side_effect=[
+            subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"
+        ]) as run:
+            self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
+        self.assertEqual(run.call_count, 2)
 
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
