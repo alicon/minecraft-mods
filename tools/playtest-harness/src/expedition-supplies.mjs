@@ -641,8 +641,10 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
+  // Loading a saved world can stall the game thread for around 30 seconds before the first observation.
+  const startupDeadline = name === 'observe' && !lastPlayer ? performance.now() + 45_000 : 0;
   // A rate-limited call is not a game event: wait the bridge's stated delay and ask again, a few times.
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     const sentAt = performance.now();
     result = await rpc('tools/call', { name, arguments: args });
     observation = result.structuredContent ?? result.content;
@@ -663,7 +665,9 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
     // 'game-thread call failed' in the first seconds and a null inventory ended the run). Ask again shortly.
     const hiccup = result.isError && /game-thread call failed/.test(JSON.stringify(observation ?? ''));
     const delay = hiccup ? 500 : observation?.retryAfterMs;
-    if (attempt === 5 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
+    const waitingForFirstObservation = hiccup && receivedAt < startupDeadline;
+    if (!result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000
+        || (attempt >= 5 && !waitingForFirstObservation)) break;
     await setTimeout(delay + 20);
   }
   // A player keeps swinging at a block that is still there; a short tick budget is not a reason to quit (wMdyno: the
