@@ -20,6 +20,9 @@ LANE = QA / 'noelle-lane'
 HERE = Path(__file__).resolve().parent
 SEGMENTS = ['S0-adopt', 'S1-stone', 'S6-end-entry']
 CHECK_S = 60
+# The ship loop promotes every merge, often minutes apart. Switching pins drains the lane, so stay on a pin at least
+# this long; otherwise the lane restarts before any trial finishes.
+MIN_PIN_S = 2 * 3600
 
 
 def live_pin(qa=QA):
@@ -79,8 +82,13 @@ def update_checkout(checkout=HERE.parents[1]):
                   {**os.environ, 'NOELLE_LANE_UPDATED': '1'})
 
 
+def should_switch(revision, current, started, now, min_pin_s=MIN_PIN_S):
+    return current != revision and now - started >= min_pin_s
+
+
 def run():
     update_checkout()
+    started = time.time()
     revision = live_pin()
     folder = prepare(revision)
     child = start(folder)
@@ -94,7 +102,7 @@ def run():
             current = live_pin()
         except (OSError, ValueError, KeyError):
             continue
-        if current != revision:
+        if should_switch(revision, current, started, time.time()):
             print(f'{time.strftime("%FT%T")} pin moved {revision[:12]} -> {current[:12]}; draining', flush=True)
             (folder / 'stop-standing').write_text(f'Noelle lane follows the live pin {current}\n')
             child.wait()
