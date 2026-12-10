@@ -7,7 +7,9 @@ const TRICK = "mushroom_yorkie:flight_trick";
 const TRICK_PROGRESS = "mushroom_yorkie:flight_trick_progress";
 const SIT = "mushroom_yorkie:ordered_sit";
 const HOME_GOAL = "mushroom_yorkie:home_goal";
-const FLOOR = 230;
+// These checks reuse the other Bedrock fixtures' world. Keep the flight deck
+// above their beds, bowls, and terrain.
+const FLOOR = 270;
 
 async function waitFor(predicate, message, ticks = 120) {
   for (let tick = 0; tick < ticks; tick += 2) {
@@ -16,7 +18,7 @@ async function waitFor(predicate, message, ticks = 120) {
     }
     await system.waitTicks(2);
   }
-  throw new Error(message);
+  throw new Error(typeof message === "function" ? message() : message);
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -100,7 +102,10 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await waitFor(() => pet.getProperty(FLIGHT) === "landing" && pet.getProperty(TRICK) === "none"
       && pet.getProperty(TRICK_PROGRESS) === 0, "The landing left Mushroom in a trick pose", 20);
     await waitFor(() => pet.getProperty(FLIGHT) === "ground" && pet.isOnGround
-      && Math.abs(pet.location.y - ground.y) < 0.5, "The pet did not land after the owner left Creative mode");
+      && Math.abs(pet.location.y - ground.y) < 0.5,
+      () => "The pet did not land on the flight deck after leaving Creative mode " + JSON.stringify({
+        mode: pet.getProperty(FLIGHT), position: pet.location, grounded: pet.isOnGround, expectedY: ground.y,
+      }));
     if (pet.getComponent("minecraft:health")?.currentValue !== 20) {
       throw new Error("The pet took damage while landing");
     }
