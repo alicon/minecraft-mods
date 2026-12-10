@@ -136,66 +136,41 @@ def release_verified(bench, job_id, files, now_seconds=None):
     return released
 
 
-def active_runtimes(bench):
-    """Revisions referenced by unscored jobs or an in-progress runtime build."""
-    active = set()
-    for request in (bench / 'jobs').glob('*/request.json'):
-        if (request.parent / 'scored.json').is_file():
-            continue
-        with suppress(OSError, ValueError):
-            if isinstance(revision := read_json(request).get('revision'), str):
-                active.add(revision)
-    for pending in (bench / 'runtime').glob('*/runtime.pending.json'):
-        active.add(pending.parent.name)
-    return active
-
-
-def runtime_last_activity(bench, runtime):
-    """Most recent timestamp (Unix seconds) when this runtime was prepared or used by any job."""
-    latest = runtime.stat().st_mtime
-    with suppress(OSError):
-        latest = max(latest, (runtime / 'runtime.json').stat().st_mtime)
+def runtime_job_activity(bench):
+    """Latest use of each runtime. An unscored job keeps its runtime in use."""
+    latest = {}
     for request in (bench / 'jobs').glob('*/request.json'):
         with suppress(OSError, ValueError):
-            if read_json(request).get('revision') == runtime.name:
-                latest = max(latest, request.stat().st_mtime)
+            revision = read_json(request).get('revision')
+            if isinstance(revision, str):
                 marker = request.parent / 'scored.json'
-                if marker.is_file():
-                    latest = max(latest, marker.stat().st_mtime)
+                activity = max(request.stat().st_mtime, marker.stat().st_mtime) if marker.is_file() else float('inf')
+                latest[revision] = max(latest.get(revision, 0), activity)
     return latest
 
 
-def runtimes_in_use(bench, since):
-    """Revisions that a job staged since `since` (Unix seconds) asked for."""
-    used = set()
-    for request in (bench / 'jobs').glob('*/request.json'):
-        with suppress(OSError, ValueError):
-            if request.stat().st_mtime >= since and isinstance(revision := read_json(request).get('revision'), str):
-                used.add(revision)
-    return used
-
-
 def prune_runtimes(bench, now_seconds=None, *, idle_seconds=RUNTIME_IDLE_SECONDS,
-                   active_only=False, keep_newest=0, stop_when_room=False):
+                   keep_newest=0, stop_when_room=False):
     """Remove prepared runtimes idle for at least `idle_seconds`. Call with the storage lock held."""
     now_ts = now_seconds if now_seconds is not None else time.time()
     since = now_ts - idle_seconds
-    used = active_runtimes(bench) if active_only else runtimes_in_use(bench, since)
+    job_activity = runtime_job_activity(bench)
     candidates = []
     for runtime in sorted((bench / 'runtime').glob('*')):
-        if runtime.is_symlink() or not runtime.is_dir():
+        if runtime.is_symlink() or not runtime.is_dir() or (runtime / 'runtime.pending.json').exists():
             continue
         with suppress(OSError):
-            activity = runtime_last_activity(bench, runtime) if active_only else max(
-                runtime.stat().st_mtime, (runtime / 'runtime.json').stat().st_mtime)
-            candidates.append((activity, runtime))
-    candidates.sort(key=lambda item: (item[0], item[1].name))
-    protected_newest = {runtime.name for _, runtime in candidates[-keep_newest:]} if keep_newest > 0 else set()
+            prepared = max(runtime.stat().st_mtime, (runtime / 'runtime.json').stat().st_mtime)
+            candidates.append((prepared, runtime))
+    candidates.sort()
+    protected_newest = {runtime for _, runtime in candidates[-keep_newest:]} if keep_newest else set()
+    oldest_first = sorted((max(prepared, job_activity.get(runtime.name, 0)), runtime)
+                          for prepared, runtime in candidates)
     removed = 0
-    for activity, runtime in candidates:
+    for activity, runtime in oldest_first:
         if stop_when_room and volume_has_room(bench, RETENTION_TARGET_PERCENT):
             break
-        if runtime.name in used or runtime.name in protected_newest or activity >= since:
+        if runtime in protected_newest or activity >= since:
             continue
         with suppress(OSError):
             discard_tree(bench, bench / 'runtime', runtime.name)
@@ -237,12 +212,10 @@ def reclaim(bench):
                 break
             discard_job_workspace(bench, job)
     if not volume_has_room(bench, RETENTION_TARGET_PERCENT) and not reclaim_fixture_sources(bench):
-        prune_runtimes(bench)
-        if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
-            prune_runtimes(bench, idle_seconds=PRESSURE_RUNTIME_IDLE_SECONDS, active_only=True,
-                           keep_newest=MIN_WARM_RUNTIMES, stop_when_room=True)
+        prune_runtimes(bench, idle_seconds=PRESSURE_RUNTIME_IDLE_SECONDS,
+                       keep_newest=MIN_WARM_RUNTIMES, stop_when_room=True)
         if not linux_disk_has_room(bench):
-            prune_runtimes(bench, idle_seconds=EMERGENCY_RUNTIME_IDLE_SECONDS, active_only=True,
+            prune_runtimes(bench, idle_seconds=EMERGENCY_RUNTIME_IDLE_SECONDS,
                            keep_newest=MIN_WARM_RUNTIMES, stop_when_room=True)
     cutoff = time.time() - REPORT_TRANSFER_GRACE_SECONDS
     for _, job, score in scored:

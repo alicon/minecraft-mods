@@ -69,6 +69,28 @@ class PruneRuntimeTests(unittest.TestCase):
             prune_runtimes(bench)
             self.assertEqual(sorted(p.name for p in (bench / 'runtime').iterdir()), ['a' * 40, 'c' * 40])
 
+    def test_sweep_preserves_old_active_and_incomplete_runtimes(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            old = time.time() - RUNTIME_IDLE_SECONDS - 3600
+            runtime_root = bench / 'runtime'
+            for name in ('a', 'b', 'c', 'd', 'e'):
+                runtime = runtime_root / (name * 40)
+                runtime.mkdir(parents=True)
+                if name != 'b':
+                    (runtime / 'runtime.json').write_text('{}')
+                    os.utime(runtime / 'runtime.json', (old, old))
+                os.utime(runtime, (old, old))
+            request = bench / 'jobs/linux-x/request.json'
+            write_json(request, {'revision': 'a' * 40})
+            os.utime(request, (old, old))
+
+            above_target = SimpleNamespace(f_blocks=100, f_bfree=20, f_bavail=20)
+            with patch('mac_disk.os.statvfs', return_value=above_target):
+                self.assertTrue(linux_storage.sweep(bench))
+            self.assertEqual(sorted(p.name for p in runtime_root.iterdir()),
+                             [name * 40 for name in ('a', 'b', 'd', 'e')])
+
     def test_pressure_evicts_scored_runtimes_oldest_first_while_protecting_active_and_newest(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
