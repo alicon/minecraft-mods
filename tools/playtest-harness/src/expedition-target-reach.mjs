@@ -1,5 +1,6 @@
 import { hold } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
 
 const PROJECTILE_DRAW = new Map([
   ['minecraft:bow', 24],
@@ -84,15 +85,25 @@ export async function fireAtTarget(action, target, item, options = {}) {
   const reach = await findClearTarget(action, { ...shot, item, chargeTicks: ticks, operation: 'projectile' }, options);
   if (!reach?.ok) return reach;
   let aim = reach.aim;
+  let fallbackTarget;
   if (reach.status === 'unchecked' && item === 'minecraft:bow') {
     // Unchecked: aim with our own arrow ballistics, as the harness did before the bridge could.
-    const point = Number.isFinite(target.x) ? [target.x, target.y, target.z] : options.fallbackPoint;
-    if (!point) return null;
+    fallbackTarget = Number.isFinite(target.x) ? [target.x, target.y, target.z] : options.fallbackPoint;
+    if (!fallbackTarget) return null;
     const player = await action('observe');
-    aim = player?.position && bowAim(player, point, options.highArc ? 'high' : 'low');
+    aim = player?.position && bowAim(player, fallbackTarget, options.highArc ? 'high' : 'low');
     if (!aim) return null;
   }
   if (aim) await action('look', aim);
+  if (fallbackTarget && options.checkFallbackOcclusion) {
+    const { position, crosshair } = await action('observe') ?? {};
+    if (position && crosshair?.type === 'block' && crosshair.pos && hasDrySupport(crosshair.block)) {
+      const range = ([x, y, z]) => Math.hypot(x - position.x, y - position.y - 1.52, z - position.z);
+      if (range(crosshair.pos.map(axis => axis + 0.5)) + 1 < range(fallbackTarget)) {
+        return { ok: false, status: 'blocked', blockedAt: crosshair.pos };
+      }
+    }
+  }
   // An older bridge's use_item knows no target, so the unchecked shot goes where we look.
   const release = reach.status === 'unchecked' ? { ticks } : { ...shot, ticks };
   const result = await action('use_item', release);

@@ -157,6 +157,27 @@ test('a blaze shot uses the observed body when the bridge cannot calculate reach
   assert.deepEqual(inputs, ['aim', 'draw']);
 });
 
+test('the legacy blaze shot does not fire through the nearby wall after aiming', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const blaze = { id: 230, uuid: 'blaze', health: 13, pos: [1.18, 65, 32.66] };
+  const bow = { id: 'minecraft:bow', count: 1, slot: 5 };
+  let aimed = false;
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [bow], mainHand: bow };
+    if (name === 'select_slot') return { mainHand: bow };
+    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'observe') return { position: { x: -0.51, y: 68, z: 27.57 },
+      crosshair: aimed ? { type: 'block', pos: [-1, 69, 28], block: 'minecraft:nether_bricks' } : { type: 'miss' } };
+    if (name === 'look') {
+      aimed = true;
+      return {};
+    }
+    assert.fail(`Unexpected player action ${name}`);
+  };
+  assert.equal(await shootBlaze(action, blaze), false);
+  assert.equal(aimed, true);
+});
+
 function fortressCamp({ health, portions = 1, startingX = 5.5 }) {
   let x = startingX;
   let focused;
