@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -19,6 +20,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 
 /** Writes one event per invariant and distinct detail transition, with one consistent save per invariant. */
@@ -26,6 +29,7 @@ final class MushroomViolationReport {
 	private static final Gson JSON = new Gson();
 	private final Path report;
 	private final boolean companionViewEnabled = !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG"));
+	private final boolean endCampTraceEnabled = "1".equals(System.getenv("MUSHROOM_EXPEDITION_END_CAMP_TRACE"));
 	private final Map<String, String> snapshots = new HashMap<>();
 	private final Set<String> observed = new HashSet<>();
 	private Set<String> previousSample = Set.of();
@@ -63,6 +67,30 @@ final class MushroomViolationReport {
 		} catch (IOException failure) {
 			System.err.printf("Mushroom companion view failed: %s%n", failure.getMessage());
 		}
+	}
+
+	void endCampSample(long tick, ServerPlayer owner, UUID original, MushroomYorkieEntity dog) {
+		if (!endCampTraceEnabled || owner.level().dimension() != Level.END) return;
+		var end = owner.level();
+		var sample = new JsonObject();
+		sample.addProperty("tick", tick);
+		sample.addProperty("dog_uuid", original.toString());
+		sample.add("owner_pos", position(owner));
+		boolean dogPresent = dog != null && dog.level() == end;
+		sample.addProperty("dog_present", dogPresent);
+		if (dogPresent) {
+			sample.add("dog_pos", position(dog));
+			sample.addProperty("dog_health", dog.getHealth());
+			sample.addProperty("dog_sitting", dog.isOrderedToSit());
+		}
+		var fight = end.getDragonFight();
+		if (fight != null && fight.getDragonUUID() != null
+				&& end.getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon && dragon.isAlive()) {
+			var parts = new JsonArray();
+			for (var part : dragon.getSubEntities()) parts.add(position(part));
+			sample.add("dragon_parts", parts);
+		}
+		append("end-camp-timeline.jsonl", sample);
 	}
 
 	void record(MinecraftServer server, String id, String detail, UUID original, MushroomYorkieEntity dog,

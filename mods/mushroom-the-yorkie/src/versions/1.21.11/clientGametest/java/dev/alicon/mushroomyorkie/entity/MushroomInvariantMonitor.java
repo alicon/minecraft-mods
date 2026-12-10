@@ -242,6 +242,7 @@ final class MushroomInvariantMonitor {
 		} else {
 			evidence.companionView(deathRecorded ? "dead" : "unavailable", owner, null);
 		}
+		evidence.endCampSample(tick, owner, originalId, dog);
 		if (dog == null) {
 			if (absentSince < 0) absentSince = tick;
 			boolean unloaded = lastDog != null && lastDog.getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK;
