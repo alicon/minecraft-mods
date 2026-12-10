@@ -106,11 +106,11 @@ def worlds_menu(frame):
                and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
 
 
-def title_play(frame):
+def title_play_button(frame):
     play = exact_label(frame, "Play")
-    if play and .40 <= play["x"] <= .60 and .42 <= play["y"] <= .60 and not worlds_menu(frame):
-        return play
-    return None
+    # The anchored title-button reader supplies a focus witness. The Worlds
+    # header also says Play, but it never has a keyboard focus witness.
+    return play if play and isinstance(play.get("selected"), bool) else None
 
 
 def position(frame):
@@ -388,7 +388,7 @@ class Session:
             self.out = Path(folder)
             try:
                 frame = self.frame()
-                return bool(worlds_menu(frame) or title_play(frame))
+                return bool(worlds_menu(frame) or title_play_button(frame))
             finally:
                 self.close_ocr()
                 self.out = None
@@ -396,41 +396,49 @@ class Session:
     def fixture_row(self, frame):
         if not worlds_menu(frame):
             return None
-        # The pixel Q can look like O or D to Tesseract. Every accepted
-        # spelling requires that the fixture alone has the name prefix on disk.
+        # The pixel Q can look like O or D to Tesseract. Reject local names
+        # whose visible title could match any recognized fixture label.
         aliases = {TITLE.casefold(), "mushroom mac oa", "mushroom mac ofa", "mushroom mac da"}
         rows = [row for row in frame if row["text"].casefold() in aliases]
         if not rows or any(abs(row["x"] - rows[0]["x"]) > .035 or abs(row["y"] - rows[0]["y"]) > .025
                            for row in rows):
             return None
-        prefix = TITLE.rsplit(" ", 1)[0].casefold()
-        matches = [path.parent for path in self.world.parent.glob("*/levelname.txt")
-                   if path.read_text().strip().casefold().startswith(prefix)]
+        matches = []
+        for path in self.world.parent.glob("*/levelname.txt"):
+            name = path.read_text().strip().casefold()
+            if any(name == alias or name.startswith(alias + " ") for alias in aliases):
+                matches.append(path.parent)
         if matches != [self.world]:
             return None
         return rows[0]
 
     def enter(self, *, expect_position=True):
         def world_row():
-            frame = self.frame()
-            return self.fixture_row(frame)
+            return self.fixture_row(self.frame())
 
-        row = world_row()
+        def ready_menu():
+            frame = self.frame()
+            row = self.fixture_row(frame)
+            play = title_play_button(frame)
+            return (row, play) if row or play else None
+
+        frame = self.frame()
+        row = self.fixture_row(frame)
         if not row:
-            if worlds_menu(self.frame()):
+            if worlds_menu(frame):
                 # Back out to clear a scrolled list before seeking the named row.
                 self.ui("key", "escape")
-            play = self.waits_for(lambda: title_play(self.frame()), "Minecraft must be on its main menu or local Worlds list.")
+            row, play = self.waits_for(ready_menu, "Minecraft must be on its main menu or local Worlds list.")
             for _ in range(4):
-                if (play or {}).get("selected"):
+                if row or play["selected"]:
                     break
                 self.ui("key", "up")
-                play = title_play(self.frame())
-            if not (play or {}).get("selected"):
-                raise Blocked("Keyboard navigation could not verify focus on Play.")
-            self.ui("key", "enter")
-            self.waits_for(lambda: worlds_menu(self.frame()), "Targeted Play input did not open Worlds.", seconds=12)
-            row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
+                row, play = self.waits_for(ready_menu, "Minecraft lost its verified Play button or local Worlds list.")
+            if not row:
+                if not play["selected"]:
+                    raise Blocked("Keyboard navigation could not verify focus on Play.")
+                self.ui("key", "enter")
+                row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
         if self.attached():
             raise Blocked("Another world opened before the test started.")
         # Bedrock's focus advances across both the play and edit buttons for
@@ -475,7 +483,7 @@ class Session:
         self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
         def at_menu():
             frame = self.frame()
-            return title_play(frame) or worlds_menu(frame)
+            return title_play_button(frame) or worlds_menu(frame)
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
@@ -490,7 +498,7 @@ class Session:
             if worlds:
                 return True
             frame = self.frame()
-            return worlds_menu(frame) or title_play(frame)
+            return worlds_menu(frame) or title_play_button(frame)
 
         self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
         if self.in_fixture():
