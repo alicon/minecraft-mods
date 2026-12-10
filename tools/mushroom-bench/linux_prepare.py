@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from fixtures import read_json, sha256, unpack, write_json
-from linux_storage import RETENTION_TARGET_PERCENT, sweep, volume_has_room
+from linux_storage import RETENTION_TARGET_PERCENT, reuse_mapped_jars, sweep, volume_has_room
 
 
 @contextmanager
@@ -75,6 +75,7 @@ def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, nod
         if any(not Path(path).is_file() for path in spec['classpath'] if path.endswith('.jar')):
             raise ValueError('The exported Linux runtime has a missing dependency')
         write_json(final, {**spec, **expected})
+        reuse_mapped_jars(bench, directory, spec['classpath'])
         pending.unlink()
     return final
 

@@ -55,6 +55,39 @@ class ReleaseVerifiedTests(unittest.TestCase):
 
 
 class PruneRuntimeTests(unittest.TestCase):
+    def test_completed_runtimes_share_only_identical_read_only_mapped_jars(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder).resolve()
+
+            def mapped_jar(revision, payload, *, pending=False, writable=False):
+                runtime = bench / 'runtime' / (revision * 40)
+                jar = runtime / linux_storage.MAPPED_JARS / 'net/minecraft/game.jar'
+                jar.parent.mkdir(parents=True)
+                jar.write_bytes(payload)
+                if not writable:
+                    jar.chmod(0o444)
+                write_json(runtime / 'runtime.json', {'classpath': [str(jar)]})
+                if pending:
+                    write_json(runtime / 'runtime.pending.json', {})
+                return runtime, jar
+
+            _, first = mapped_jar('a', b'mapped')
+            _, writing = mapped_jar('b', b'mapped', writable=True)
+            _, incomplete = mapped_jar('c', b'mapped', pending=True)
+            new, second = mapped_jar('d', b'mapped', pending=True, writable=True)
+            changed, different = mapped_jar('e', b'edited', pending=True, writable=True)
+            linux_storage.reuse_mapped_jars(bench, new, [str(second)])
+            linux_storage.reuse_mapped_jars(bench, changed, [str(different)])
+
+            self.assertTrue(first.samefile(second))
+            self.assertFalse(writing.samefile(second))
+            self.assertFalse(incomplete.samefile(second))
+            self.assertFalse(different.samefile(second))
+            self.assertEqual(different.read_bytes(), b'edited')
+            self.assertEqual(second.stat().st_mode & 0o222, 0)
+            first.unlink()
+            self.assertEqual(second.read_bytes(), b'mapped')
+
     def test_keeps_runtimes_in_use_or_recently_prepared(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)

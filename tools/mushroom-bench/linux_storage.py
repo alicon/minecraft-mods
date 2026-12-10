@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 from fixtures import now, read_json
@@ -34,6 +35,7 @@ MIN_WARM_RUNTIMES = 2
 FIXTURE_SOURCE_IDLE_SECONDS = 4 * 3600
 FIXTURE_UNIT = re.compile(r'mushroom-qa-[a-z-]+-fixtures-[a-f0-9]{12}')
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
+MAPPED_JARS = Path('source/.gradle/loom-cache/minecraftMaven')
 
 
 @contextmanager
@@ -96,6 +98,38 @@ def file_sha256(path):
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def reuse_mapped_jars(bench, runtime, classpath):
+    """Share exact, read-only Minecraft JARs across finished native runtimes."""
+    mapped = runtime / MAPPED_JARS
+    with storage_lock(bench):
+        completed = [p.parent / MAPPED_JARS for p in (bench / 'runtime').glob('*/runtime.json')
+                     if p.parent != runtime and not p.parent.is_symlink() and not p.is_symlink()
+                     and not p.with_name('runtime.pending.json').exists()]
+        for jar in map(Path, classpath):
+            if jar.suffix != '.jar' or not jar.is_relative_to(mapped) or jar.resolve() != jar:
+                continue
+            with suppress(OSError):
+                local = jar.stat()
+                digest = file_sha256(jar)
+                relative = jar.relative_to(mapped)
+                jar.chmod(stat.S_IMODE(local.st_mode) & ~0o222)
+                for other in completed:
+                    source = other / relative
+                    if source.resolve() != source or not source.is_file():
+                        continue
+                    previous = source.stat()
+                    if previous.st_mode & 0o222 or previous.st_size != local.st_size:
+                        continue
+                    if file_sha256(source) != digest:
+                        continue
+                    if not os.path.samestat(local, previous):
+                        with tempfile.TemporaryDirectory(dir=jar.parent, prefix='.mapped-jar-') as stage:
+                            link = Path(stage) / jar.name
+                            os.link(source, link)
+                            link.replace(jar)
+                    break
 
 
 def release_verified(bench, job_id, files, now_seconds=None):
