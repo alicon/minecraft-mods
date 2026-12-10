@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
-import { COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
+import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -315,27 +315,47 @@ export function parkCompanion(action, uuid, opening, shelter) {
 async function parkAtShelter(action, uuid, opening, shelter) {
   await returnToShelter(action, shelter, 0, uuid);
   const mat = await markExpeditionCamp(action);
-  let steppedCloser = false;
+  const triedSteps = new Set();
+  let previousSeat;
+  let stillSamples = 0;
+  let sendToMat = false;
   for (let attempt = 0; attempt < 60; attempt++) {
     const nearby = await action('get_entities', { type: DOG, radius: 12 });
     const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-    if (dog?.distance <= COMPANION_USE_RANGE && distance(dog.pos, opening) >= 4) {
-      if (dog.sitting && !dog.sleeping) return { mat, dog };
-      if (!dog.sleeping && !await useEmptyHandOnCompanion(action, uuid, { inPlace: true }) && !steppedCloser) {
-        const owner = await action('observe');
-        if (owner?.dimension === NETHER && safeInteractionFooting(owner) && !owner.onFire) {
-          const here = feet(owner);
-          const ground = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
-          // Step into reach from the shelter when a dog paces just beyond the crosshair.
-          const step = ground && !ground.stats?.unloadedChunks && dryWaypoint(ground.cells, here, [], dog.pos,
-            undefined, undefined, undefined, undefined, { searchSteps: 1, acceptEndpoint: ([x, y, z]) => {
-              const center = [x + 0.5, y, z + 0.5];
-              return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= dog.distance - 0.5;
-            } });
-          if (step) {
-            steppedCloser = true;
-            await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 18 });
-          }
+    stillSamples = dog?.sitting && previousSeat && distance(previousSeat, dog.pos) <= 0.06 ? stillSamples + 1 : 0;
+    previousSeat = dog?.sitting ? dog.pos : undefined;
+    if (!dog || dog.sleeping || dog.sitting && stillSamples < 2) {
+      await setTimeout(100);
+      continue;
+    }
+    const clear = distance(dog.pos, opening) >= 4;
+    const inReach = dog.distance <= COMPANION_USE_RANGE;
+    if (dog.sitting && inReach && clear) return { mat, dog };
+    if (inReach && (dog.sitting || clear || sendToMat)) {
+      if (sendToMat && !dog.sitting) {
+        sendToMat = false;
+        if (await askCompanionToStay(action, uuid, { mat })) continue;
+      } else if ((!dog.sitting || !clear) && await useEmptyHandOnCompanion(action, uuid, { inPlace: true })) {
+        // A moving dog can accept Stay and still slide toward the portal.
+        // Release an unsafe stay before asking him to use the marked mat.
+        sendToMat = dog.sitting;
+        await setTimeout(100);
+        continue;
+      }
+    }
+    if (triedSteps.size < 2 && (dog.sitting || clear) && dog.distance <= COMPANION_USE_RANGE + 2) {
+      const owner = await action('observe');
+      if (owner?.dimension === NETHER && safeInteractionFooting(owner) && !owner.onFire) {
+        const here = feet(owner);
+        const ground = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
+        const step = ground && !ground.stats?.unloadedChunks && dryWaypoint(ground.cells, here, [], dog.pos,
+          undefined, triedSteps, undefined, undefined, { searchSteps: 1, acceptEndpoint: ([x, y, z]) => {
+            const center = [x + 0.5, y, z + 0.5];
+            return y === here[1] && distance(center, opening) >= 4 && distance(center, dog.pos) <= dog.distance - 0.5;
+          } });
+        if (step) {
+          triedSteps.add(dryStepKey(here, step));
+          await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 18 });
         }
       }
     }
