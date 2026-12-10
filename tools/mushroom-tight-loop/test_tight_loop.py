@@ -33,6 +33,12 @@ class ReviewTest(unittest.TestCase):
 
 
 class ScheduleTest(unittest.TestCase):
+    def test_creative_trials_use_the_scenario_as_rung(self):
+        path = tl.CREATIVE / ('a' * 40) / 'companion-feed' / 'seed--5' / '20261210T0000Z-standing-mac' / 'expedition-survival.Ab1'
+        self.assertEqual(tl.root_of(path), tl.CREATIVE)
+        self.assertEqual(tl.trial_parts(path), ('a' * 40, 'companion-feed', 'Ab1'))
+        self.assertEqual(tl.root_of(tl.RUNS / 'x'), tl.RUNS)
+
     def test_one_worker_per_rung_oldest_first(self):
         queue = [dict(rung='a', queued=100, id='1'), dict(rung='b', queued=101, id='2'), dict(rung='a', queued=102, id='3')]
         item, rest = tl.pick_next(queue, {'a'}, now=200)

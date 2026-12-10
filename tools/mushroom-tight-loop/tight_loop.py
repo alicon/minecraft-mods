@@ -28,6 +28,13 @@ from pathlib import Path
 HOME = Path.home()
 QA = Path(os.environ.get('TIGHT_LOOP_HOME', HOME / 'Library/Application Support/MushroomQA'))
 RUNS = QA / 'bench/runs'
+# #875: the Noelle (creative) lane writes the same layout under bench/creative; the scenario plays the rung's role.
+CREATIVE = QA / 'bench/creative'
+
+
+def root_of(trial):
+    trial = Path(trial)
+    return CREATIVE if trial.is_relative_to(CREATIVE) else RUNS
 STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
 # launchd runs Python in isolated mode. Use the installed sibling or its source location.
@@ -53,13 +60,17 @@ SLOW_SPAN_S = 300
 DONE = {'finished', 'failed', 'passed', 'interrupted', 'blocked'}
 FAILED = {'failed', 'blocked', 'interrupted'}
 SLOW_FINDINGS = {'hollow-arrival'}
+# #873: file Mushroom invariant violations and deaths from every finished trial as mushroom-bug issues.
+FILER = Path(os.environ.get('TIGHT_LOOP_FILER',
+                            QA / 'release-autopilot/source/tools/mushroom-bench/file_violations.py'))
+FILE_EVERY_S = 300
 
 
 def trial_parts(trial: Path):
     """(revision, rung, id) from .../runs/<revision>/<rung>/<seed>/<stamp>/expedition-survival.<id>."""
     parts = trial.parts
     try:
-        at = parts.index('runs')
+        at = parts.index('creative') if Path(trial).is_relative_to(CREATIVE) else parts.index('runs')
         return parts[at + 1], parts[at + 2], trial.name.rsplit('.', 1)[-1]
     except (ValueError, IndexError):
         return None, None, trial.name
@@ -228,11 +239,11 @@ class Loop:
     def scan(self):
         now = time.time()
         self.scan_measurements(now)
-        for trial in RUNS.glob('*/*/*/*/expedition-survival.*'):
+        for trial in [*RUNS.glob('*/*/*/*/expedition-survival.*'), *CREATIVE.glob('*/*/*/*/expedition-survival.*')]:
             key = str(trial)
             if key in self.seen:
                 continue
-            if not public_trial(RUNS, trial):
+            if not public_trial(root_of(trial), trial):
                 self.mark(trial)
                 continue
             if claim_id(key) in self.jobs:
@@ -253,7 +264,7 @@ class Loop:
                 why = worth_a_look(status, review)
                 revision, rung, ident = trial_parts(trial)
                 if (not why and int(claim_id(key), 16) % 16 == 0
-                        and opportunity(RUNS, trial)):
+                        and opportunity(root_of(trial), trial)):
                     why = 'sampled pass'
                 if why:
                     self.put(dict(claim=claim_id(key), state='pending', trial=key, id=ident, rung=rung,
@@ -304,7 +315,7 @@ class Loop:
             self.launch(item, allowed=True)
 
     def launch(self, job, allowed):
-        if not public_trial(RUNS, Path(job['trial'])):
+        if not public_trial(root_of(job['trial']), Path(job['trial'])):
             self.put(job, state='excluded', reason='outside public media scope')
             return
         folder = STATE / 'workers' / job['claim']
@@ -332,9 +343,26 @@ class Loop:
                 subprocess.Popen([sys.executable, str(HERE / 'tight_loop.py'), 'worker', job['claim'], str(lock.fileno())],
                                  pass_fds=(lock.fileno(),), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
+    def file_violations(self, now=None):
+        """Start one background filing sweep every FILE_EVERY_S; never block or fail the tick."""
+        now = time.time() if now is None else now
+        if now - getattr(self, 'filed_at', 0) < FILE_EVERY_S or not FILER.is_file():
+            return
+        running = getattr(self, 'filer', None)
+        if running is not None and running.poll() is None:
+            return
+        self.filed_at = now
+        with (STATE / 'violation-filing.log').open('a') as log:
+            log.write(time.strftime('%Y-%m-%dT%H:%M:%S sweep\n'))
+            log.flush()
+            self.filer = subprocess.Popen([sys.executable, str(FILER), '--sweep'], cwd=str(FILER.parent),
+                                          env={**os.environ, 'MUSHROOM_GH': GH}, stdout=log,
+                                          stderr=subprocess.STDOUT, start_new_session=True)
+
     def tick(self):
         self.scan()
         self.dispatch()
+        self.file_violations()
         save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'), strategy=self.strategy,
              deferred='paused' if (STATE / 'PAUSE').exists() else ('strategy off' if not read_strategy()[1] else None),
              queued=len(self.queue), workers={j['claim']: j['id'] for j in self.jobs.values() if j['state'] == 'claimed'}))
@@ -342,7 +370,7 @@ class Loop:
 
 def worker(job, folder, lock_fd):
     trial = Path(job['trial'])
-    if not public_trial(RUNS, trial):
+    if not public_trial(root_of(trial), trial):
         return
     target = job.get('measurement')
     marker = 'mushroom-review-' + job['claim']
@@ -439,7 +467,7 @@ def worker(job, folder, lock_fd):
             if not tmp.read_text().strip():
                 raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)
-    if not public_trial(RUNS, trial) or (target and not opportunity(RUNS, trial)):
+    if not public_trial(root_of(trial), trial) or (target and not opportunity(root_of(trial), trial)):
         return
     disposition = answer.read_text().strip()
     if target:
