@@ -644,3 +644,43 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
   };
   await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}), error => error === reclaimed);
 });
+
+test('an empty bucket sends an Enderman victim toward shallow water clear of the dog camp', async () => {
+  const { endCampHazard, enterEndermanRefuge } = await import('./expedition-end-crystals.mjs');
+  const player = { position: { x: 22.95, y: 61, z: -4.84 }, onGround: true, inWater: false };
+  const camp = endCampHazard([20, 61, 3], 61);
+  // Survey from ToZhOl just after an Enderman interrupted movement at the bank.
+  const rows = [
+    '##wwwwwwww##', '#wwwwwwwwwww', 'wwwwwwwwwwww', '...wwwwwwwww', '......wwwwww',
+    '......wwwwww', '......wwwww#', '......wwww##', '.......ww###', '.......w####',
+  ];
+  const cells = rows.flatMap((row, index) => [...row].flatMap((tile, column) => {
+    const x = column + 19;
+    const z = index - 12;
+    if (tile === '#') return [];
+    const support = { x, y: tile === 'w' ? 59 : 60, z, b: 'minecraft:end_stone' };
+    return tile === 'w' ? [support, { x, y: 60, z, b: 'minecraft:water' }] : [support];
+  }));
+  const look = [];
+  let landing = { x: 23.5, y: 60.6, z: -9.5 };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:bucket', count: 1 }] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') { look.push(args); return {}; }
+    if (name === 'move') {
+      assert.ok(look.at(-1).pitch > 0);
+      assert.ok(args.yaw < -160 || args.yaw > 160, 'head north out of camp, away from the closer water to the east');
+      assert.equal(args.forward, true);
+      return { completed: true };
+    }
+    if (name === 'observe') return { inWorld: true, inWater: true, position: landing };
+    assert.fail(name);
+  };
+  assert.equal(await enterEndermanRefuge(action, player, { camp }), true);
+  assert.equal(await enterEndermanRefuge(action, player, {
+    camp, clouds: [{ pos: [23.5, 60, -10.5], radius: 5 }],
+  }), false);
+  assert.equal(look.length, 1);
+  landing = { x: 22.5, y: 60.6, z: -8.5 };
+  assert.equal(await enterEndermanRefuge(action, player, { camp }), false);
+});

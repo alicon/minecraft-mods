@@ -115,16 +115,67 @@ async function swimAwayFromHazards(action, player, danger) {
   return Boolean((await action('move', { yaw, forward: true, jump: exit.jump, ticks: 10 }))?.completed);
 }
 
-export async function enterEndermanRefuge(action, player) {
-  if (player.inWater) return true;
-  if (!(await action('get_inventory')).slots.some(stack => stack.id === WATER_BUCKET)) return false;
-  await hold(action, WATER_BUCKET);
-  await action('look', { pitch: 90 });
-  if (!(await action('use_item'))?.success) return false;
+async function moveIntoExistingWater(action, player, camp, clouds) {
+  const here = feet(player);
+  const volume = await action('get_blocks', { center: here, size: [13, 5, 13], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const at = (x, y, z) => blocks.get(String([x, y, z]));
+  const open = id => id === undefined || /^minecraft:(?:air|cave_air|void_air)$/.test(id);
+  const { x: px, y: py, z: pz } = player.position;
+  const [, floor] = here;
+  const shallow = (x, y, z) => isWaterColumnBlock(at(x, y, z)) && hasDrySupport(at(x, y - 1, z));
+  const water = volume.cells
+    .filter(({ x, y, z }) => (y === floor || y === floor - 1) && shallow(x, y, z))
+    .map(({ x, y, z }) => ({ x: x + 0.5, y, z: z + 0.5, range: Math.hypot(x + 0.5 - px, z + 0.5 - pz) }))
+    .filter(target => target.range <= 6)
+    .sort((a, b) => a.range - b.range)
+    .find(target => {
+      if (camp && hazardClearance(camp, [target.x, target.y, target.z]) < 0) return false;
+      const samples = Math.max(1, Math.ceil(target.range * 4));
+      let campClearance = camp ? hazardClearance(camp, [px, py, pz]) : Infinity;
+      for (let index = 1; index <= samples; index++) {
+        const x = px + (target.x - px) * index / samples;
+        const z = pz + (target.z - pz) * index / samples;
+        const bx = Math.floor(x);
+        const bz = Math.floor(z);
+        const body = at(bx, floor, bz);
+        if (!open(at(bx, floor + 1, bz)) || (!open(body) && !shallow(bx, floor, bz))) return false;
+        if (!hasDrySupport(at(bx, floor - 1, bz)) && !shallow(bx, floor - 1, bz)) return false;
+        if (clouds.some(cloud => withinDragonBreath(cloud, [x, floor, z]))) return false;
+        if (camp) {
+          const clearance = hazardClearance(camp, [x, floor, z]);
+          if (clearance < Math.min(0, campClearance)) return false;
+          campClearance = clearance;
+        }
+      }
+      return true;
+    });
+  if (!water) return false;
+  const yaw = Math.atan2(px - water.x, water.z - pz) * 180 / Math.PI;
+  await action('look', { yaw, pitch: 60, fastAim: true });
+  await action('move', { yaw, forward: true, ticks: Math.ceil(water.range / 0.2) });
+  return true;
+}
+
+export async function enterEndermanRefuge(action, player, { camp, clouds = [] } = {}) {
+  const insideCamp = view => {
+    if (!camp) return false;
+    const { x, y, z } = view.position;
+    return hazardClearance(camp, [x, y, z]) < 0;
+  };
+  if (player.inWater) return !insideCamp(player);
+  if (!insideCamp(player) && (await action('get_inventory')).slots.some(stack => stack.id === WATER_BUCKET)) {
+    await hold(action, WATER_BUCKET);
+    await action('look', { pitch: 90 });
+    if (!(await action('use_item'))?.success) return false;
+  } else if (!await moveIntoExistingWater(action, player, camp, clouds)) {
+    return false;
+  }
   for (let check = 0; check < 6; check++) {
     const inside = await action('observe');
     if (!inside?.inWorld || inside.dead) return false;
-    if (inside.inWater) return true;
+    if (inside.inWater) return !insideCamp(inside);
     await setTimeout(75);
   }
   return false;
@@ -301,8 +352,9 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    if (await moveAwayFromEndCamp(action, player, campShelter, clouds)) continue;
-    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player);
+    const camp = campShelter && endCampHazard(campShelter, player.position.y);
+    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player, { camp, clouds });
+    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, clouds)) continue;
     if (sheltered) usedRefuge = true;
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;

@@ -482,15 +482,17 @@ export async function fightEndDragon(action, report, progress = {},
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    if (await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
     const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
-    let sheltered = player.inWater && usedRefuge;
-    if (player.gameTime < refugeUntil && !sheltered && await enterEndermanRefuge(action, player)) {
-      sheltered = true;
+    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,
+      { camp: camp?.[0], clouds: approachClouds });
+    if (sheltered) {
+      if (!player.inWater || !usedRefuge) {
+        await report('enderman_refuge', { attacker: endermanAttacker, health: player.health });
+        if (stopAfterRefuge) return null;
+      }
       usedRefuge = true;
-      await report('enderman_refuge', { attacker: endermanAttacker, health: player.health });
-      if (stopAfterRefuge) return null;
     }
+    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
     if ((player.health < 16 || player.food < 18) && player.gameTime >= nextMeal) {
       const inventory = await action('get_inventory');
       const choices = player.health < 14 ? [APPLE, ...RATIONS] : RATIONS;
