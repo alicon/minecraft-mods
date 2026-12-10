@@ -99,7 +99,19 @@ final class MushroomFlightController {
 		if (MushroomYorkieStateQueries.isWetForSitting(yorkie)) {
 			return distanceSqr > CREATIVE_WATER_RECOVERY_DISTANCE_SQ;
 		}
-		return distanceSqr > CREATIVE_RECOVERY_FLIGHT_DISTANCE_SQ && yorkie.getNavigation().isDone();
+		if (distanceSqr <= CREATIVE_RECOVERY_FLIGHT_DISTANCE_SQ || !yorkie.getNavigation().isDone()) {
+			return false;
+		}
+		if (!yorkie.onGround() && yorkie.fallDistance < 2.0F) {
+			return false;
+		}
+		if (yorkie.onGround()) {
+			var path = yorkie.getNavigation().createPath(owner, 1);
+			if (path != null && path.canReach()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static void faceFlightTarget(MushroomYorkieEntity yorkie, Vec3 delta) {

@@ -230,6 +230,18 @@ public final class FetchPersistenceGameTests {
 		DiveTrainingScenarios.airPocketAndMastery(helper);
 	}
 
+	/** A grounded Creative owner sees Mushroom walk back from 16 blocks without teleporting. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 220)
+	public void returnsGraduallyToGroundedCreativeOwner(GameTestHelper helper) {
+		ChaseReturnGroundScenarios.returnsGraduallyWithoutJump(helper, true);
+	}
+
+	/** A grounded Survival owner sees Mushroom walk back across open ground without teleporting. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 220)
+	public void returnsGraduallyToGroundedSurvivalOwner(GameTestHelper helper) {
+		ChaseReturnGroundScenarios.returnsGraduallyWithoutJump(helper, false);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		CompoundTag data = yorkie.saveWithoutId(new CompoundTag());
 		yorkie.discard();

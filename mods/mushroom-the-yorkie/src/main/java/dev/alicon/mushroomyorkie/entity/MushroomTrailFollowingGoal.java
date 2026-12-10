@@ -13,6 +13,8 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 	private static final double NEARBY_OWNER_SHELF_MARGIN = 0.75D;
 	// FollowOwnerGoal teleports at 12 blocks (TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ).
 	private static final double TELEPORT_DISTANCE_SQR = 144.0D;
+	private static final double SURVIVAL_WALK_RETURN_RANGE_SQR = 24.0D * 24.0D;
+	private static final double CREATIVE_WALK_RETURN_RANGE_SQR = 32.0D * 32.0D;
 	private final MushroomYorkieEntity dog;
 	private BlockPos blockedStep;
 	private Vec3 ownerAtWarning;
@@ -151,6 +153,49 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		if (warnAtStep(dog, level, handler, step)) {
 			pauseWalking(dog);
 		}
+	}
+
+	static boolean shouldTryTeleportToOwner(MushroomYorkieEntity dog) {
+		var owner = dog.getOwner();
+		if (owner == null || owner.level() != dog.level()) {
+			return false;
+		}
+		double distanceSqr = dog.distanceToSqr(owner);
+		if (distanceSqr < TELEPORT_DISTANCE_SQR) {
+			return false;
+		}
+		if (MushroomYorkieStateQueries.ownerIsCreative(dog)) {
+			// Grounded or flying Creative owners recover smoothly via ground walking or routed flight.
+			return distanceSqr >= CREATIVE_WALK_RETURN_RANGE_SQR;
+		}
+		if (distanceSqr < SURVIVAL_WALK_RETURN_RANGE_SQR && dog.level() instanceof ServerLevel level
+				&& (dog.trailFollowingGoal == null || dog.trailFollowingGoal.blockedStep == null)) {
+			if (!dog.onGround() && !dog.isInWater() && dog.fallDistance < 3.0F) {
+				return false;
+			}
+			var active = dog.getNavigation().getPath();
+			if (active != null && !active.isDone() && hasSafeGroundPath(level, dog, active)) {
+				return false;
+			}
+			var path = dog.getNavigation().createPath(owner, 1);
+			if (path != null && path.canReach() && hasSafeGroundPath(level, dog, path)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean hasSafeGroundPath(ServerLevel level, MushroomYorkieEntity dog,
+			net.minecraft.world.level.pathfinder.Path path) {
+		BlockPos previous = dog.blockPosition();
+		for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
+			BlockPos step = path.getNode(i).asBlockPos();
+			if (!previous.equals(step) && MushroomExpeditionFooting.unsafeStep(level, previous, step)) {
+				return false;
+			}
+			previous = step;
+		}
+		return true;
 	}
 
 	private static boolean warnAtStep(MushroomYorkieEntity dog, ServerLevel level, Player handler, BlockPos step) {

@@ -198,6 +198,11 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	}
 
 	@Override
+	public boolean shouldTryTeleportToOwner() {
+		return MushroomTrailFollowingGoal.shouldTryTeleportToOwner(this);
+	}
+
+	@Override
 	protected double getDefaultGravity() {
 		return MushroomYorkieStateQueries.restingInDoghouse(this) ? 0.0D : super.getDefaultGravity();
 	}
