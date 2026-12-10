@@ -166,6 +166,59 @@ class WheelTests(unittest.TestCase):
     def test_linux_frames_keep_their_native_mime_type(self):
         self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
 
+    def test_avatar_preserves_an_existing_mushroom_stay(self):
+        interaction = {'tool': 'interact_entity', 'args': {'entityId': 21}}
+        cases = (
+            ('interact_entity', interaction['args'], True, False),
+            ('batch', {'steps': [interaction]}, True, False),
+            ('interact_entity', interaction['args'], False, True),
+            ('interact_entity', interaction['args'], None, False),
+            ('interact_entity', {'entityId': 30}, True, True),
+        )
+        for name, args, sitting, allowed in cases:
+            with self.subTest(name=name, args=args, sitting=sitting), TemporaryDirectory() as folder, \
+                    patch('wheel.Bridge') as connection, patch('wheel.ask_for_wheel') as ask, \
+                    patch('wheel.brainstem'), patch('wheel.chat') as chat:
+                report = Path(folder)
+                (report / wheel.BRIDGE).touch()
+                healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:the_end'}}
+
+                def call(method, params, **kwargs):
+                    if method == 'tools/list':
+                        return {'tools': []}
+                    if params['name'] == 'observe':
+                        return healthy
+                    if params['name'] == 'get_entities':
+                        self.assertEqual('mushroom_yorkie:mushroom_yorkie', params['arguments']['type'])
+                        return {'structuredContent': {'entities': [{'id': 21, 'sitting': sitting}]}}
+                    return {'structuredContent': {'success': True}}
+
+                def grant(*_):
+                    (report / wheel.REQUEST).touch()
+                    (report / wheel.GRANT).touch()
+                    return lambda: None
+
+                connection.return_value.call.side_effect = call
+                ask.side_effect = grant
+                chat.side_effect = [
+                    {'role': 'assistant', 'tool_calls': [
+                        {'id': 'pet', 'function': {'name': name, 'arguments': json.dumps(args)}},
+                    ]},
+                    {'role': 'assistant', 'tool_calls': []},
+                ]
+                wheel.drive(report, 'key', 'm', 'walk over and pet Mushroom', lambda: None, print)
+                dispatched = [item.args[1]['name'] for item in connection.return_value.call.call_args_list
+                              if item.args[0] == 'tools/call']
+                self.assertEqual(allowed, name in dispatched)
+                logged = next(row for row in wheel.tail(report / 'actions.jsonl', 10) if row['action'] == name)
+                self.assertEqual(allowed, logged['ok'])
+                if name == 'batch':
+                    self.assertIn('call interact_entity on its own', logged['observation']['error'])
+                elif sitting is None:
+                    self.assertIn('could not check', logged['observation']['error'])
+                elif not allowed:
+                    self.assertIn('already on stay', logged['observation']['error'])
+
     def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
         healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
         cases = (
