@@ -4668,6 +4668,7 @@ async function widenSwimmerBank(action, player, dog) {
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
     { quarryTrail = [], waitForBank = false, reachRetreatedDog = false, confirmWalkable = false, chooseEscape } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
+  const beside = (distance, rise) => distance <= 2.5 && Math.abs(rise) <= 0.6;
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
   const visited = [];
@@ -4706,6 +4707,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let extendedNearby = false;
   let previousRange;
   let wideSurvey;
+  let wideSurveyDogHeight;
   const surveyedSteps = new Set();
   let bankAttempts = 0;
   const canWait = dog => dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight;
@@ -4749,7 +4751,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // native release range once the owner and the original dog are safe.
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
     // Mushroom within arm's reach is regrouped, on about the same level, whatever odd block he stands on (a fence post, a slab).
-    const besideOwner = (target, pose) => target.distance <= 2.5 && Math.abs(target.pos[1] - pose.position.y) <= 0.6;
+    const besideOwner = (target, pose) => beside(target.distance, target.pos[1] - pose.position.y);
     const closeEnoughToRelease = async (target, pose) => besideOwner(target, pose) || ((!confirmRetreat
       || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
       && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target)));
@@ -5027,7 +5029,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         && ledgeDrop >= 2 && ledgeDrop <= 18 && (localRouteFailed || confirmWalkable);
       const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
         && Math.abs(rise) < 2 && localRouteFailed;
-      if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
+      // A ledge the dog reaches next can have a route even if the previous shelf was isolated.
+      const dogChangedLedge = confirmWalkable && lowerLedgeDetour && dogTile[1] !== wideSurveyDogHeight;
+      if ((wideSurvey === undefined || dogChangedLedge) && surveyedSteps.size < 96
+          && (ravineAscent || lowerLedgeDetour || levelDetour)) {
+        wideSurveyDogHeight = dogTile[1];
         const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
         const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
           Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 21 : 37)));
@@ -5035,22 +5041,26 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
           const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
             'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
-          wideSurvey = { volume: observed, nearDog: levelDetour || (isolatedLowerTile && !confirmWalkable),
-            allowTwoBlockDrop: lowerLedgeDetour };
+          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile,
+            meetBeside: isolatedLowerTile && confirmWalkable, allowTwoBlockDrop: lowerLedgeDetour };
         } else {
           wideSurvey = false;
         }
       }
-      if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
-        surveyedSteps.add(String(here));
-        // The dog's block can be isolated or wet even when a nearby stance is reachable.
-        const landings = wideSurvey.nearDog ? wideSurvey.volume.cells.filter(({ x, y, z, b }) =>
-          hasDrySupport(b) && Math.abs(y + 1 - dog.pos[1]) <= 3
-          && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
-          .map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
-        if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
-          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true,
-            allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
+      const surveyStep = `${here}:${wideSurveyDogHeight}`;
+      if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(surveyStep)) {
+        surveyedSteps.add(surveyStep);
+        // Aim beside the dog when his own block fits him but a player cannot stand there.
+        const landings = wideSurvey.nearDog ? wideSurvey.volume.cells.filter(({ x, y, z, b }) => {
+          if (!hasDrySupport(b)) return false;
+          const landing = [x + 0.5, y + 1, z + 0.5];
+          const distance = distanceFrom(landing, dog.pos);
+          const rise = y + 1 - dog.pos[1];
+          return wideSurvey.meetBeside ? beside(distance, rise) : Math.abs(rise) <= 3 && distance <= 5.5;
+        }).map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
+        if (await stepOut(action, player, visited, dog.pos, wideSurvey.meetBeside ? undefined : 'surface',
+          rejected, undefined, undefined, 52, { volume: wideSurvey.volume, exactTargets: landings,
+            longDryRoute: true, allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
           blocked = 0;
           approach--;
           continue;
