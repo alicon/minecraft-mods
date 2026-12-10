@@ -121,20 +121,6 @@
         "minecraft:interact": {
           "interactions": [
             {
-              "interact_text": "action.interact.mushroom_minecart_exit",
-              "on_interact": {
-                "filters": {
-                  "all_of": [
-                    { "test": "is_owner", "subject": "other" },
-                    { "test": "all_slots_empty", "subject": "other", "value": "main_hand" },
-                    { "test": "is_vehicle_family", "value": "minecart" }
-                  ]
-                },
-                "event": "mushroom_yorkie:leave_minecart",
-                "target": "self"
-              }
-            },
-            {
               "use_item": true,
               "interact_text": "action.interact.mushroom_feed",
               "on_interact": {
@@ -727,7 +713,6 @@
     },
     "events": {
       "mushroom_yorkie:camp_cue": {},
-      "mushroom_yorkie:leave_minecart": {},
       "mushroom_yorkie:use_expedition_vest": {},
       "mushroom_yorkie:maintain_expedition_vest": {},
       "mushroom_yorkie:unclip_expedition_vest": {},
