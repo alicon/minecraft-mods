@@ -3,6 +3,7 @@
 // The native scenario (ExpeditionNoellePlayClientScenario) checks the original Mushroom is alive, owned and
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
 export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pond-swim', 'zigzag-run', 'circle-run',
@@ -55,7 +56,11 @@ async function release(action, uuid, press) {
   if (dog?.sitting) await press();
 }
 
-export async function playLikeNoelle(action, uuid, start, profile, { pet, stay, feed, wait = setTimeout, rand = Math.random,
+export function playLikeNoelle(action, uuid, start, profile, helpers) {
+  return withScentTargets([], () => playProfile(action, uuid, start, profile, helpers));
+}
+
+async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait = setTimeout, rand = Math.random,
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);

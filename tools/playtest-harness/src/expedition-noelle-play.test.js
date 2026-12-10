@@ -59,6 +59,32 @@ test('the pet marathon reports only accepted interactions toward its objective',
   assert.equal(state.sitting, false);
 });
 
+test('a fresh mineshaft scent cannot take the player away from planned pats', async () => {
+  const { playLikeNoelle } = await load();
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const { action, state, helpers } = world();
+  // v1qUI1 began here and chased a lead away before Mushroom accepted a single pat.
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 1037,
+    position: { x: 16.5, y: 78, z: -47.5 } };
+  let detours = 0;
+  const follow = createScentFollower({
+    now: () => 10_000,
+    readNotice: async () => ({ at: 9_900, target: 'structure.mushroom_yorkie.mineshaft' }),
+    action: async () => ({ entities: [{ uuid: UUID, health: 12, pos: [20.83, 78, -45.17],
+      sitting: false, sleeping: false }] }),
+    followMoving: async () => { detours++; return { player, fallback: false }; },
+    report: () => {},
+  });
+  const pet = helpers.pet;
+  helpers.pet = async () => {
+    await follow(player, UUID);
+    return pet();
+  };
+  await playLikeNoelle(action, UUID, [16, 78, -48], 'pet-marathon', helpers);
+  assert.equal(detours, 0);
+  assert.equal(state.pets, 20);
+});
+
 test('stay-wander walks 40 blocks out and fails when Mushroom leaves his stay spot', async () => {
   const { playLikeNoelle } = await load();
   const ok = world();
