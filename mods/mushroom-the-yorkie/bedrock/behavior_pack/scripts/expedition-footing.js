@@ -69,7 +69,8 @@ export function dryTrailRecovery(dimension, location, handlerLocation) {
   if (!blockAt(dimension, { x, y: y - 1, z })?.isLiquid) return undefined;
   const neighbors = STEPS.map(([dx, dz]) => ({ x: x + dx + 0.5, y, z: z + dz + 0.5 }));
   return neighbors.filter(spot => dryCampFooting(dimension, spot))
-    .sort((a, b) => distanceSquared(a, handlerLocation) - distanceSquared(b, handlerLocation))[0];
+    .sort((a, b) => distanceSquared(a, location) - distanceSquared(b, location)
+      || distanceSquared(a, handlerLocation) - distanceSquared(b, handlerLocation))[0];
 }
 
 export function dryCausewayEntrance(dimension, location, handler, { dx, dz }) {

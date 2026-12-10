@@ -35,6 +35,7 @@ EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-ves
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 CLIENT_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-camp.js")
 EXPEDITION_TRAIL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail.js")
+EXPEDITION_EASTBOUND_EDGE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail-eastbound-edge.js")
 EXPEDITION_SHOULDER_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail-shoulder.js")
 EXPEDITION_DRAGON_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-dragon.js")
 EXPEDITION_VICTORY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-victory.js")
@@ -309,6 +310,8 @@ def main():
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_PASS")
                 shutil.copyfile(EXPEDITION_SHOULDER_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_SHOULDER_PASS")
+                shutil.copyfile(EXPEDITION_EASTBOUND_EDGE_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_EASTBOUND_WATER_EDGE_PASS")
             if args.verify_expedition_dragon:
                 shutil.copyfile(EXPEDITION_DRAGON_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT", timeout=135)
