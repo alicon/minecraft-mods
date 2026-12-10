@@ -24,7 +24,7 @@ DEFAULT_LOCK = Path.home() / 'Library/Application Support/MushroomQA/mushroom-vi
 RECEIPTS = DEFAULT_LOCK.with_suffix('.json')
 SWEEP_STATE = DEFAULT_LOCK.with_name('mushroom-violation-sweep.json')
 RUNS = DEFAULT_LOCK.parent / 'bench/runs'
-# Creative (Noelle) lane: bench/creative/<revision>/<scenario>/<seed>/<run>, one level shallower than runs.
+# Creative (Noelle) lane: bench/creative/<revision>/<scenario>/<seed>/<run>/expedition-survival.<id>.
 CREATIVE = DEFAULT_LOCK.parent / 'bench/creative'
 GH_BINARY = Path.home() / 'Documents/Codex/2026-11-24/yo/work/github-cli/gh_2.105.0_macOS_arm64/bin/gh'
 # Keep recurring issues readable and under GitHub's body limit; later sightings only count as unchanged.

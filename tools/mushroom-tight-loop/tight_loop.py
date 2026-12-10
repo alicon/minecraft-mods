@@ -28,6 +28,13 @@ from pathlib import Path
 HOME = Path.home()
 QA = Path(os.environ.get('TIGHT_LOOP_HOME', HOME / 'Library/Application Support/MushroomQA'))
 RUNS = QA / 'bench/runs'
+# #875: the Noelle (creative) lane writes the same layout under bench/creative; the scenario plays the rung's role.
+CREATIVE = QA / 'bench/creative'
+
+
+def root_of(trial):
+    trial = Path(trial)
+    return CREATIVE if trial.is_relative_to(CREATIVE) else RUNS
 STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
 # launchd runs Python in isolated mode. Use the installed sibling or its source location.
@@ -63,7 +70,7 @@ def trial_parts(trial: Path):
     """(revision, rung, id) from .../runs/<revision>/<rung>/<seed>/<stamp>/expedition-survival.<id>."""
     parts = trial.parts
     try:
-        at = parts.index('runs')
+        at = parts.index('creative') if Path(trial).is_relative_to(CREATIVE) else parts.index('runs')
         return parts[at + 1], parts[at + 2], trial.name.rsplit('.', 1)[-1]
     except (ValueError, IndexError):
         return None, None, trial.name
@@ -232,11 +239,11 @@ class Loop:
     def scan(self):
         now = time.time()
         self.scan_measurements(now)
-        for trial in RUNS.glob('*/*/*/*/expedition-survival.*'):
+        for trial in [*RUNS.glob('*/*/*/*/expedition-survival.*'), *CREATIVE.glob('*/*/*/*/expedition-survival.*')]:
             key = str(trial)
             if key in self.seen:
                 continue
-            if not public_trial(RUNS, trial):
+            if not public_trial(root_of(trial), trial):
                 self.mark(trial)
                 continue
             if claim_id(key) in self.jobs:
@@ -257,7 +264,7 @@ class Loop:
                 why = worth_a_look(status, review)
                 revision, rung, ident = trial_parts(trial)
                 if (not why and int(claim_id(key), 16) % 16 == 0
-                        and opportunity(RUNS, trial)):
+                        and opportunity(root_of(trial), trial)):
                     why = 'sampled pass'
                 if why:
                     self.put(dict(claim=claim_id(key), state='pending', trial=key, id=ident, rung=rung,
@@ -308,7 +315,7 @@ class Loop:
             self.launch(item, allowed=True)
 
     def launch(self, job, allowed):
-        if not public_trial(RUNS, Path(job['trial'])):
+        if not public_trial(root_of(job['trial']), Path(job['trial'])):
             self.put(job, state='excluded', reason='outside public media scope')
             return
         folder = STATE / 'workers' / job['claim']
@@ -363,7 +370,7 @@ class Loop:
 
 def worker(job, folder, lock_fd):
     trial = Path(job['trial'])
-    if not public_trial(RUNS, trial):
+    if not public_trial(root_of(trial), trial):
         return
     target = job.get('measurement')
     marker = 'mushroom-review-' + job['claim']
@@ -460,7 +467,7 @@ def worker(job, folder, lock_fd):
             if not tmp.read_text().strip():
                 raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)
-    if not public_trial(RUNS, trial) or (target and not opportunity(RUNS, trial)):
+    if not public_trial(root_of(trial), trial) or (target and not opportunity(root_of(trial), trial)):
         return
     disposition = answer.read_text().strip()
     if target:
