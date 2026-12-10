@@ -255,6 +255,93 @@
     {"id": "creative-archipelago", "title": "Archipelago crossing", "player_goal": "Reach resources on another island by swimming or sailing", "checks": ["Start on a screened archipelago seed.", "Record the native biome, Survival stone outcome and original Mushroom's safety."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["archipelago"]}}, "creative": {"capability": "water traversal", "failure_kind": "resource-poor-start", "world_group": "archipelago"}, "suite": "creative", "variations": [{"id": "archipelago", "terrain": "Generated islands and ocean", "equipment": "empty hands", "training": "survival"}]},
     {"id": "creative-mushroom-fields-crossing", "title": "Mushroom fields coast", "player_goal": "Scout beyond a coast near mushroom fields for usable resources", "checks": ["Start on a screened seed with nearby mushroom fields.", "Record the native biome, Survival stone outcome and original Mushroom's safety."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mushroom-fields-crossing"]}}, "creative": {"capability": "water traversal", "failure_kind": "resource-poor-start", "world_group": "near-mushroom-fields"}, "suite": "creative", "variations": [{"id": "mushroom-fields-crossing", "terrain": "Generated coast with nearby mushroom fields", "equipment": "empty hands", "training": "survival"}]},
     {"id": "creative-ravine", "title": "Ravine escape", "player_goal": "Climb out of a prepared ravine using Survival movement", "checks": ["Confirm the ravine setup in the native log.", "Record whether the player gets out, whether Mushroom can follow, and whether S1 stone completes."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["ravine"]}}, "creative": {"capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain"}, "suite": "creative", "variations": [{"id": "ravine", "terrain": "Prepared uneven ravine with raised banks", "equipment": "empty hands", "training": "survival"}]},
-    {"id": "creative-stony-peaks", "title": "Stony peaks", "player_goal": "Traverse steep rock toward resources", "checks": ["Record the native starting biome and S1 stone outcome.", "Record unsafe falls and whether Mushroom follows."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["stony-peaks"]}}, "creative": {"kits": ["deep-miner", "explorer"], "capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain", "world_group": "stony-peaks"}, "suite": "creative", "variations": [{"id": "stony-peaks", "terrain": "Natural seed screened for stony peaks", "equipment": "empty hands", "training": "survival"}]}
+    {"id": "creative-stony-peaks", "title": "Stony peaks", "player_goal": "Traverse steep rock toward resources", "checks": ["Record the native starting biome and S1 stone outcome.", "Record unsafe falls and whether Mushroom follows."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["stony-peaks"]}}, "creative": {"kits": ["deep-miner", "explorer"], "capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain", "world_group": "stony-peaks"}, "suite": "creative", "variations": [{"id": "stony-peaks", "terrain": "Natural seed screened for stony peaks", "equipment": "empty hands", "training": "survival"}]},
+    {
+      "id": "noelle-command-spam",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-command-spam"
+      },
+      "title": "Noelle spams sit and stand",
+      "player_goal": "Click sit/stand on Mushroom ten times fast, then run off together.",
+      "checks": [
+        "The original Mushroom ends standing, follows to the next spot, and nobody gets hurt."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "command-spam"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "command-spam",
+          "terrain": "sunny meadow with a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-stay-wander",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-stay-wander"
+      },
+      "title": "Noelle says stay and wanders off",
+      "player_goal": "Tell Mushroom to stay, wander 40 blocks away and back, then call him along.",
+      "checks": [
+        "Mushroom keeps his stay spot until released, then follows."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "stay-wander"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "stay-wander",
+          "terrain": "sunny meadow with a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
+      "id": "noelle-feed-spam",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-feed-spam"
+      },
+      "title": "Noelle overfeeds and pets Mushroom",
+      "player_goal": "Feed and pet Mushroom three times in a row, then run off together.",
+      "checks": [
+        "Overfeeding never breaks him; he follows to the next spot and the pet sheep is unharmed."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "feed-spam"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "feed-spam",
+          "terrain": "sunny meadow with a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    }
   ]
 }

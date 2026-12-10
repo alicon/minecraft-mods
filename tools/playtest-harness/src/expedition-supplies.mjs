@@ -58,7 +58,8 @@ import {
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   askCompanionToStay, prepareCompanionGear, prepareShelteredCampMat, recallNearbySeatedCompanion,
-  wakeQuarryCompanion } from './expedition-gear.mjs';
+  useEmptyHandOnCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { playLikeNoelle } from './expedition-noelle-play.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
@@ -267,6 +268,7 @@ async function narrate(kind, message, interval = 0) {
 const milestoneObjectives = {
   defense: 'Protect Mushroom before continuing the errand.',
   feeding: 'Call Mushroom back from the sheep and give him a meal at camp.',
+  'noelle-play': 'Play with Mushroom the way Noelle does, then run off to the next thing together.',
   reunion: 'Get through the night, earn a meal, and find the original injured Mushroom.',
   portal: 'Find supplies, repair the Nether portal, and come home with Mushroom.',
   'portal-cast': 'Cast and light a Nether portal with one bucket, then cross with Mushroom.',
@@ -1103,6 +1105,21 @@ try {
     await waitForDaylightRecovery(action, [Math.floor(x) + 18, Math.floor(y), Math.floor(z)],
       message => narrate('Decision', message));
     await withCompanion(action, OVERWORLD, companion);
+  }
+  else if (stage === 'noelle-play') {
+    companion = (await readFile(join(dirname(statusFile), 'noelle-companion'), 'utf8')).trim();
+    assert.ok(/^[\da-f-]{36}$/i.test(companion));
+    const home = [start.position.x, start.position.y, start.position.z];
+    await playLikeNoelle(action, companion, home, process.env.MUSHROOM_EXPEDITION_NOELLE_PROFILE || 'command-spam', {
+      pet: () => useEmptyHandOnCompanion(action, companion, { inPlace: true }).catch(() => false),
+      stay: () => askCompanionToStay(action, companion),
+      feed: async () => {
+        const here = (await action('observe'))?.position;
+        const at = here ? [here.x, here.y, here.z].map(Math.floor) : home.map(Math.floor);
+        return feedMushroom(companion, at, 6, { inPlace: true }).catch(() => false);
+      },
+      log: message => narrate('Decision', message),
+    });
   }
   else if (stage === 'feeding') {
     companion = (await readFile(join(dirname(statusFile), 'feeding-companion'), 'utf8')).trim();
