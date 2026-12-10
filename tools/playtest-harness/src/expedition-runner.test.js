@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
@@ -551,6 +552,77 @@ test('assisted benchmark restores enter their native campaign phases', { timeout
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('the adoption scout moves on to wool when it already has enough wood for a bed', { timeout: 10_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-bed-planks-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const report = join(root, 'report');
+  const authToken = 'loopback-test';
+  const player = {
+    name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    gameTime: 12453, timeOfDay: 12453, health: 20, food: 6, position: { x: 176.56, y: 72, z: 486.13 },
+  };
+  const starterItems = ['crafting_table', 'wooden_pickaxe', 'wooden_sword', 'stick']
+    .map(item => ({ id: `minecraft:${item}`, count: 1 }));
+  let planks = 1;
+  let timberSweeps = 0;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const data of request) body += data;
+    const message = JSON.parse(body);
+    const reply = { jsonrpc: '2.0', id: message.id };
+    const { name, arguments: args } = message.params;
+    const log = await readFile(join(report, 'playtest.log'), 'utf8').catch(() => '');
+    if (message.method === 'initialize') reply.result = {};
+    else if (log.includes('Find a sheltered bed, or gather wool to make one.')) {
+      reply.error = { code: -32603, message: 'Reached wool scouting' };
+    } else {
+      let result = {};
+      if (name === 'observe') result = player;
+      if (name === 'get_inventory') {
+        result = { slots: [...starterItems, { id: 'minecraft:oak_planks', count: planks }] };
+      }
+      if (name === 'get_blocks') result = { cells: [] };
+      if (name === 'get_entities') result = { entities: [] };
+      if (name === 'scan_blocks') {
+        result = { matches: [] };
+        if (args.radius === 16) {
+          if (++timberSweeps > 1) reply.error = { code: -32603, message: 'Continued scouting with five planks' };
+          // FIFflc's watcher converted one log while the timber scout was running.
+          planks = 5;
+        }
+      }
+      if (!reply.error) reply.result = { structuredContent: result };
+    }
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await mkdir(report);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken, port: server.address().port,
+  }));
+  const status = join(report, 'status');
+  await writeFile(status, 'held');
+  await writeFile(join(report, 'controller-checkpoint.json'), JSON.stringify({
+    owner: player.name, gameTime: player.gameTime, stage: 'adoption', phase: 'starter',
+    bridgeFingerprint: createHash('sha256').update(authToken).digest('hex'),
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => /Reached wool scouting/.test(error.stderr));
+  assert.equal(timberSweeps, 1);
 });
 
 test('a prepared trial records its chosen brain settings before opening the watcher bridge', { timeout: 10_000 }, async () => {

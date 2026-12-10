@@ -20,7 +20,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  aimAtBlock, approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -2068,13 +2068,14 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     const { x, y, z } = (await action('observe')).position;
     checkpoint.timberSite = [x, y, z].map(Math.floor);
     // Take the bed materials before leaving the timber area for sheep.
-    if (!await ensurePlanks(action, craft, 3, undefined, { camp: checkpoint.timberSite })) {
+    const bedPlanks = 3;
+    if (!await ensurePlanks(action, craft, bedPlanks, undefined, { camp: checkpoint.timberSite })) {
       const grove = observedTimberAnchor(await recentActions(), checkpoint.timberSite);
       await narrate('Decision', grove
         ? 'The first tree is spent. Return toward the timber seen while scouting before looking for wool.'
         : 'The first tree is spent. Find more timber before looking for wool.');
-      await collectStarterLogs(await action('observe'), grove, policy.chooseTimberRoute);
-      await ensurePlanks(action, craft, 3);
+      await collectStarterLogs(await action('observe'), grove, policy.chooseTimberRoute, bedPlanks);
+      await ensurePlanks(action, craft, bedPlanks);
       const { x, y, z } = (await action('observe')).position;
       checkpoint.timberSite = [x, y, z].map(Math.floor);
     }
@@ -3203,7 +3204,7 @@ async function waitForCoaching(context) {
   return resumed;
 }
 
-async function collectStarterLogs(start, toward, chooseTimberRoute) {
+async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded) {
   const scanArgs = {
     blocks: WOOD_LOGS,
     radius: 16,
@@ -3227,7 +3228,11 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     if (!column || column.stats?.unloadedChunks) return;
     return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
   };
-  for (let step = 0; step < 110; step++) {
+  const maxScoutSteps = 110;
+  for (let step = 0; step <= maxScoutSteps; step++) {
+    // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
+    if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
+    if (step === maxScoutSteps) break;
     // The walker can reach the horizontal target before stepping down lands.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
       && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
@@ -3406,7 +3411,7 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
   if (!planks) return;
 
   const hasWood = stock.slots.some(stack => /_(?:log|planks)$/.test(stack.id));
-  if (!hasWood) await collectStarterLogs(start, timberToward, chooseTimberRoute);
+  if (!hasWood) await collectStarterLogs(start, timberToward, chooseTimberRoute, planks);
   else await recoverLooseLogs();
 
   let player = await action('observe');
