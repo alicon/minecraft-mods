@@ -19,15 +19,17 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
-for (const missedFirstAim of [false, true]) test(missedFirstAim
-  ? 'the Nether camp steps closer on verified dry footing if the stay click cannot reach'
-  : 'the Nether camp uses the brief moment Mushroom is within interaction reach', async () => {
+for (const [name, missedFirstAim, distantPiglin] of [
+  ['the Nether camp uses the brief moment Mushroom is within interaction reach', false, false],
+  ['the Nether camp steps closer on verified dry footing if the stay click cannot reach', true, false],
+  ['a distant zombified piglin does not block a Nether camp stay', false, true],
+]) test(name, async () => {
   const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
   const { createScentFollower } = await import('./expedition-scent-follow.mjs');
   const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
   const dog = { id: 63, uuid: original, health: 12, sleeping: false,
-    distance: missedFirstAim ? 4.1 : 3.51,
-    pos: missedFirstAim ? [-2.11, 68, 21.58] : [-1.25, 68, 20.73] };
+    distance: distantPiglin ? 3.04 : missedFirstAim ? 4.1 : 3.51,
+    pos: distantPiglin ? [-2.56, 68, 20.54] : missedFirstAim ? [-2.11, 68, 21.58] : [-1.25, 68, 20.73] };
   const followFortressScent = createScentFollower({
     action: async () => ({ entities: [{ ...dog, sitting: false }] }),
     readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.nether_fortress' }),
@@ -42,7 +44,8 @@ for (const missedFirstAim of [false, true]) test(missedFirstAim
   const action = async (name, args) => {
     if (name === 'observe') {
       const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_nether', health: 20,
-        position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {} };
+        position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {},
+        threats: distantPiglin ? [{ id: 147, type: 'minecraft:zombified_piglin', distance: 6.3, health: 20 }] : [] };
       return marked ? followFortressScent(player, original) : player;
     }
     if (name === 'get_inventory') return { selectedSlot: 2, slots: placed ? [] : [mat] };

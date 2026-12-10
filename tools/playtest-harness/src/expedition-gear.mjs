@@ -180,7 +180,9 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
 }
 
 export const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
-  && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
+  && player.health >= 14 && !player.threats?.some(threat =>
+    // Leave room for a zombified piglin's melee swing. It cannot attack at range.
+    threat.distance <= (threat.type === 'minecraft:zombified_piglin' ? 4 : 8));
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
   const stock = await action('get_inventory');
