@@ -2265,6 +2265,87 @@ test('the emergency dugout clears the short grass that hides its first dirt bloc
   assert.deepEqual(attempted, [surface, floor]);
 });
 
+test('a watcher request after the first dugout landing cannot interrupt the shelter (vTQ2gz)', async t => {
+  const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const { requestName, watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'dugout-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const request = join(report, requestName);
+  const clock = Date.parse('2026-12-10T10:50:54.830Z');
+  const ask = id => writeFile(request, JSON.stringify({ id, at: new Date(clock).toISOString() }));
+  let position = { x: -92.46736583217441, y: 68, z: -103.50016948035379 };
+  const player = { inWorld: true, onGround: true, health: 20, food: 10, timeOfDay: 10_741, position };
+  const yieldWheel = watcherWheel(report, {
+    now: () => clock, log: () => {}, wait: async () => {
+      position = { x: -83.30000001192093, y: 68, z: -92.30000001192093 };
+      await rm(request);
+    },
+  });
+  const terrain = new Map();
+  const put = (x, y, z, type) => terrain.set(String([x, y, z]), cell(x, y, z, type));
+  for (let x = -97; x <= -89; x++) {
+    for (let z = -108; z <= -100; z++) {
+      for (let y = 63; y <= 67; y++) put(x, y, z, y === 67 ? 'grass_block' : 'dirt');
+    }
+  }
+  put(-93, 68, -104, 'leaf_litter');
+  const dirt = { id: 'minecraft:dirt', count: 3, slot: 2 };
+  let aim;
+  let requested = false;
+  let capped = false;
+  const action = async (name, args) => {
+    await yieldWheel();
+    switch (name) {
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'get_inventory': return { slots: [dirt], mainHand: dirt };
+      case 'select_slot': return { mainHand: dirt };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        if (position.y === 67 && !requested) {
+          requested = true;
+          await ask('scout-southeast');
+        }
+        const block = terrain.get(String(aim));
+        const visible = block && Math.hypot(position.x - block.x - 0.5, position.z - block.z - 0.5) < 4;
+        return { ...player, position,
+          crosshair: visible ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block': {
+        assert.ok(terrain.delete(String(args.pos)));
+        const [x, y, z] = args.pos;
+        if (!capped && x === -93 && z === -104 && y === position.y - 1) {
+          position = y === 67
+            ? { x: -92.28798607825378, y: 68, z: -103.50126992916736 }
+            : { ...position, y };
+        }
+        return { broken: true };
+      }
+      case 'move':
+        position = { x: -92.69999998807907, y: 67, z: -103.49839480520838 };
+        return {};
+      case 'place_block':
+        assert.equal(position.y, 65);
+        assert.deepEqual(args.pos, [-93, 67, -104]);
+        put(...args.pos, 'dirt');
+        capped = true;
+        return { blockAtPos: dirt.id };
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.ok(requested && capped);
+  assert.equal(position.y, 68);
+  assert.equal(await yieldWheel(), false, 'Discard the scouting request based on the old position');
+  await ask('new-plan');
+  assert.equal(await yieldWheel(), true, 'A fresh plan can take over after the shelter exit');
+});
+
 test('a dugout stair still works after snow falls away with its support', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-29, 70, -29];
