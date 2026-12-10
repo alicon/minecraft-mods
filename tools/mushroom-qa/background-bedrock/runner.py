@@ -29,6 +29,16 @@ MIXED_TITLE = "Survival companion expedition circuit"
 PLAY_TITLES = {**dict(CASES), "creative-feed": "Creative feeding", "sleep-flight": "Sleep and dawn flight"}
 MIXED_CASES = set(PLAY_TITLES)
 PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|RESULT|PASS) (.+)$", re.M)
+FEED_RESULT = "health {healthBefore:g} to {healthAfter:g}, treats {treatsBefore:g} to {treatsAfter:g}"
+WALK_RESULT = "dog advanced {dogAdvance:.1f} blocks on {walkerRole} lead, ownership retained, lead recovered"
+PLAY_SUMMARIES = {
+    "survival-feed": FEED_RESULT,
+    "creative-feed": FEED_RESULT,
+    "owner-walk": WALK_RESULT,
+    "guest-walk": WALK_RESULT,
+    "fetch": "tagged toy left hand, {returned:g} original returned with no loose copy",
+    "sleep-flight": "slept across {sleepSamples:g} samples, flew at dawn and landed",
+}
 
 
 def read_json(path):
@@ -122,6 +132,17 @@ def verified_play(log, case, seed):
     if case == MIXED and "bystander" not in summaries["guest-walk"]["sample"]["observation"]:
         return None
     return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries}
+
+
+def play_reason(proof):
+    summaries = []
+    for name, details in proof["cases"].items():
+        observation = details["sample"]["observation"]
+        outcome = PLAY_SUMMARIES[name].format(**observation)
+        if "bystander" in observation:
+            outcome += ", bystander stayed seated and unhurt"
+        summaries.append(f"{PLAY_TITLES[name]} ({details['rounds']}) showed {outcome}")
+    return f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s. " + ". ".join(summaries) + "."
 
 
 def run_remote(home, bundle, case, seed, log):
@@ -298,8 +319,7 @@ def tick(home):
         output = log.read_text(errors="replace")
         proof = verified_play(output, case, seed) if not code else None
         if proof:
-            labels = ", ".join(f"{PLAY_TITLES[name]} ({details['rounds']})" for name, details in proof["cases"].items())
-            reason = f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s across {labels}."
+            reason = play_reason(proof)
             receipt["gameplay_evidence"] = proof
             status = "passed"
         else:

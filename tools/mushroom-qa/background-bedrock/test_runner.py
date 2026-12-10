@@ -10,7 +10,7 @@ from unittest.mock import patch
 import gameplay
 from install import REPO, stage_gameplay_tools
 import rejoin
-from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
+from runner import LABEL, MIXED, MIXED_CASES, play_reason, read_json, tick, verified_play, write_json
 
 FEED = dict(healthBefore=14, healthAfter=17, maxHealth=20, treatsBefore=2, treatsAfter=1, orderedSit=False)
 WALK = dict(walkerRole="owner", walkerAdvance=8.3, dogAdvance=3.1, leadsAfterAttach=0,
@@ -50,6 +50,10 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertEqual(set(proof["cases"]), MIXED_CASES)
         self.assertEqual(proof["rounds"], 6)
         self.assertEqual(proof["cases"]["guest-walk"]["sample"]["observation"]["bystander"]["healthAfter"], 20)
+        reason = play_reason(proof)
+        self.assertIn("health 14 to 17, treats 2 to 1", reason)
+        self.assertIn("bystander stayed seated and unhurt", reason)
+        self.assertIn("1 original returned", reason)
         for name in MIXED_CASES:
             with self.subTest(missing=name):
                 remaining = {key: value for key, value in OBSERVATIONS.items() if key != name}
