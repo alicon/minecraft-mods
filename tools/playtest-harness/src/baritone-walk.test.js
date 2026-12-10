@@ -83,7 +83,7 @@ test('live follow updates the UUID target and releases movement when close', asy
   const { followMovingEntity } = await import('./baritone-walk.mjs');
   let clock = 0;
   const positions = [2, 4, 7];
-  const targets = [[8, 60, .5], [10, 60, .5], [10, 60, .5]];
+  const targets = [[6, 60, .5], [8, 60, .5], [10, 60, .5], [10, 60, .5]];
   const calls = [];
   const events = [];
   const uuid = 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770';
@@ -104,6 +104,40 @@ test('live follow updates the UUID target and releases movement when close', asy
   assert.equal(followed.player.position.x, 7);
   assert.deepEqual(calls, ['/follow_entity', '/path_status', '/path_status', '/follow_stop']);
   assert.equal(events.at(-1)[1].reason, 'caught up');
+});
+
+test('live follow hands off to surveyed travel before following a dog below the shelf', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  const shelf = (x, z) => ({ ...ready, position: { x, y: 89, z } });
+  const start = shelf(446.3, 45.5);
+  const poses = [shelf(452.72, 40.18), shelf(453.13, 39.31), shelf(453.86, 38.14)];
+  const targets = [[459.61, 87, 29.84], [456.84, 86.02, 35.75], [456.79, 85.23, 35.48]];
+  const calls = [];
+  let clock = 0;
+  const followed = await followMovingEntity(async action => {
+    if (action === 'observe') return poses.shift();
+    assert.equal(action, 'stop');
+  }, async route => {
+    calls.push(route);
+    return route === '/follow_stop' ? { state: 'idle', inputsHeld: false }
+      : { state: 'pathing', inputsHeld: true };
+  }, () => {}, 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770', start, () => targets.shift(), {
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, true);
+  assert.equal(followed.reason, 'target below standing ground');
+  assert.deepEqual(followed.player.position, { x: 453.13, y: 89, z: 39.31 });
+  assert.deepEqual(calls, ['/follow_entity', '/path_status', '/follow_stop']);
+});
+
+test('live follow leaves an already lower target to surveyed travel without starting a path', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  const followed = await followMovingEntity(async () => ready, async route => {
+    assert.fail(`Unexpected movement request ${route}`);
+  }, () => {}, 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770', ready, async () => [8, 56, 0.5]);
+  assert.equal(followed.fallback, true);
+  assert.equal(followed.reason, 'target below standing ground');
 });
 
 test('live follow releases movement and offers ordinary walking after no progress', async () => {

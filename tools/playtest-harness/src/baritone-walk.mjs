@@ -86,12 +86,22 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
   };
 }
 
+// A larger drop needs a surveyed landing before pursuit can continue.
+const MAX_UNSURVEYED_DESCENT = 3;
+const belowStandingGround = (target, standingY) => standingY - target[1] > MAX_UNSURVEYED_DESCENT;
+
 /** Hold the path lease while Baritone updates its target from the live entity. */
 export async function followMovingEntity(action, bridge, record, uuid, player, sampleTarget,
   { radius = 3, linger = 0, maxTicks = 300, pollMs = 200, leaseMs = Math.max(18_000, maxTicks * 60),
     now = () => performance.now(), wait = sleep } = {}) {
   const dimension = player?.dimension;
   if (!safe(player, dimension) || !player.onGround || player.screen || !player.position) return { player, fallback: false };
+  let standingY = player.position.y;
+  const initialTarget = await sampleTarget();
+  if (!initialTarget) return { player, fallback: false, reason: 'target stopped' };
+  if (belowStandingGround(initialTarget, standingY)) {
+    return { player, fallback: true, reason: 'target below standing ground' };
+  }
   await action('stop');
   let status;
   let reason = 'follow deadline';
@@ -123,6 +133,11 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
         reason = 'target stopped';
         return { player, fallback: false, progressBlocks };
       }
+      if (belowStandingGround(target, standingY)) {
+        reason = 'target below standing ground';
+        return { player, fallback: true, progressBlocks, reason };
+      }
+      if (player.onGround) standingY = player.position.y;
       const current = [player.position.x, player.position.y, player.position.z];
       const gap = Math.hypot(...current.map((value, axis) => value - target[axis]));
       lastGap = gap;
