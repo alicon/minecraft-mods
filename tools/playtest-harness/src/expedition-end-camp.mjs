@@ -63,7 +63,9 @@ export function planEndCamp(cells, dogPosition, player) {
         for (const entrance of outside) {
           if (close(mat, entrance) > 3.5) continue;
           if ([...placements, ...threshold].some(pos => close(pos, entrance) > 4.1)) continue;
-          plans.push({ mat, entrance, placements, threshold });
+          // Keep the walk-in side open until the far edge is built (WnHsXv).
+          const sillOrder = [...threshold].sort((a, b) => close(b, entrance) - close(a, entrance));
+          plans.push({ mat, entrance, placements, threshold: sillOrder });
         }
       }
     }
@@ -158,7 +160,11 @@ export async function shelterAtEndArrival(action, uuid, report) {
     await buildCover(plan.placements, plan.entrance);
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
-    await buildCover(plan.threshold);
+    await buildCover(plan.threshold.slice(0, -1));
+    if (plan.threshold.length) {
+      await reachEntrance();
+      await buildCover(plan.threshold.slice(-1));
+    }
     const parked = await observeDog();
     if (!parked || !(close(parked.pos, dog.pos) < 0.75)) {
       throw await companionPrerequisiteError(uuid, 'Mushroom left the covered End camp', ['M1-exists', 'M5-stuck', 'M7-stay']);

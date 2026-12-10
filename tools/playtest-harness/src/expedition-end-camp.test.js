@@ -57,6 +57,16 @@ test('an End camp on the landing terrace keeps ground-level runoff outside the d
   }), 'Mushroom can step over a low lip when recalled');
 });
 
+test('the End camp leaves its closest threshold open until the far side is built', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = Array.from({ length: 49 }, (_, i) =>
+    ({ x: 56 + i % 7, y: 60, z: 3 + Math.floor(i / 7), b: 'minecraft:end_stone' }));
+  const plan = planEndCamp(cells, [59.45, 61, 6.44], [58, 61, 6]);
+  const distances = plan.threshold.map(pos => Math.hypot(...pos.map((axis, i) => axis - plan.entrance[i])));
+  assert.ok(distances.length > 1);
+  assert.deepEqual(distances, [...distances].sort((a, b) => b - a));
+});
+
 async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
