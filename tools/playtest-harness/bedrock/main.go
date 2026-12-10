@@ -20,7 +20,11 @@ func run() error {
 	port := flag.Int("bds-port", 0, "port of a disposable loopback Bedrock dedicated server")
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
+	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	flag.Parse()
+	if *walk && *port <= 0 {
+		return errors.New("-walk-forward requires a disposable loopback BDS")
+	}
 	if *setup && *port == 0 && *realm == 0 && flag.NArg() == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
@@ -49,6 +53,9 @@ func run() error {
 		}
 	}
 	observation, err := observe(ctx, conn, route)
+	if err == nil && *walk {
+		err = walkForward(ctx, conn)
+	}
 	closeErr := conn.Close()
 	if err != nil {
 		return err

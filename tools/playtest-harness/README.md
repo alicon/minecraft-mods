@@ -796,7 +796,7 @@ momentum separately from actual displacement; it does not itself prove movement.
 
 ### Headless Bedrock join and rejoin
 
-`bedrock-rejoin` starts two independent visits with the same player. On each visit the Bedrock protocol client waits for spawn, reads a terrain chunk, closes the connection and exits. The harness writes a separate case for each visit in `artifacts/bedrock-rejoin-*/report.json`, including failures. A passing report covers connectivity and terrain delivery. Player movement, add-on behavior and rendered controls need their own scenarios.
+`bedrock-rejoin` starts two independent visits with the same player. On each visit the Bedrock protocol client waits for spawn, reads a terrain chunk, closes the connection and exits. The harness writes a separate case for each visit in `artifacts/bedrock-rejoin-*/report.json`, including failures. A passing report covers connectivity and terrain delivery. The separate avatar walk smoke sends forward input from PicklesBot and requires independent server proof of movement on flat ground.
 
 On macOS, run `tools/playtest-harness/bedrock/install-mac.sh` from the repository with the Go version in `bedrock/go.mod` and an Apple Development signing identity. Set `PICKLES_SIGN_IDENTITY` to select a specific signer. The installer keeps the client's Keychain identity stable. On Linux, build the module with `go build -o /path/to/bedrock-visit .` inside the module directory and set `BEDROCK_VISIT_BIN` to that absolute path.
 
@@ -809,6 +809,6 @@ BEDROCK_TEST_REALM_ID="$QA_REALM_ID" make harness-run HARNESS_SCENARIO=bedrock-r
 
 The BDS route requires a loopback NetherNet server with offline login. The macOS Realm route uses the saved Xbox account from the PicklesBot Bedrock Realm Keychain item. For first-time setup, run `"$HOME/Library/Application Support/MushroomQA/bin/bedrock-visit" -setup-realm-login` and sign in as a test account invited to the test Realm. Normal runs disable Keychain prompts. Supply exactly one target for every run.
 
-The Linux smoke runner creates a disposable world on Mojang's 26.70.3 dedicated server and checks both spawn/disconnect pairs in the server log. With the built client on disk, run `python3 scripts/smoke-bedrock-headless.py /path/to/bedrock-server.zip --artifacts-dir build/headless-bedrock` with `BEDROCK_VISIT_BIN` set.
+The Linux smoke runner creates a disposable world on Mojang's 26.70.3 dedicated server and checks both spawn/disconnect pairs in the server log. With the built client on disk, run `python3 scripts/smoke-bedrock-headless.py /path/to/bedrock-server.zip --artifacts-dir build/headless-bedrock` with `BEDROCK_VISIT_BIN` set. Add `--avatar-walk` for the forward-input smoke. It uses loopback BDS and saves the server's starting and ending coordinates in `avatar-report.json`.
 
 The fleet's existing background Bedrock scheduler runs this check every six hours on Dad's Beast Linux, with a one-hour retry after a blocked run. It uses loopback BDS and writes its scheduler receipt, CLI report, and server log under `MushroomQA/background-bedrock/evidence/bedrock-server-*/` on the Mac. To install from the merged checkout on the Mac, put the Go version from `bedrock/go.mod` on PATH and run `python3 tools/mushroom-qa/background-bedrock/install.py --rejoin-archive /path/to/bedrock-server-1.26.70.3.zip`.
