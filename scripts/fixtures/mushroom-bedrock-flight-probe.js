@@ -26,37 +26,66 @@ async function waitFor(predicate, message, ticks = 120) {
 async function checkInterruptedFetch(dimension, owner, pet, interruptAfterPickup) {
   const hovering = { x: 5.5, y: FLOOR + 12, z: 5.5 };
   const bank = { x: 3.5, y: FLOOR + 1, z: 10.5 };
-  const shelf = { x: 12, y: FLOOR + 3, z: 6 };
-  dimension.setBlockType(shelf, "minecraft:stone");
-  owner.getComponent("minecraft:inventory").container.clearAll();
+  const shelf = { x: 11.5, y: FLOOR + 4, z: 6.5 };
+  const inventory = owner.getComponent("minecraft:inventory").container;
+  dimension.fillBlocks(new BlockVolume({ x: 9, y: FLOOR + 3, z: 4 },
+    { x: 14, y: FLOOR + 3, z: 9 }), "minecraft:stone");
+  inventory.clearAll();
   owner.fly();
   owner.teleport(hovering);
   await waitFor(() => owner.isFlying && pet.getProperty(FLIGHT) === "flying"
     && Math.abs(pet.location.y - hovering.y) < 1, "The pet must settle in flight before the toss");
 
-  // Stage a real dropped ball out of the player's pickup reach. This case
-  // checks movement and cargo, independently of the controller's throw binding.
-  const toy = dimension.spawnItem(new ItemStack(BALL), { x: shelf.x + .5, y: shelf.y + 1.2, z: shelf.z + .5 });
-  toy.setDynamicProperty("mushroom_yorkie:fetch_thrower", owner.id);
-  toy.setDynamicProperty("mushroom_yorkie:fetch_drop_amount", 1);
-  toy.addTag("mushroom_fetch_toy");
+  // Drop through the native player action so the add-on records ownership
+  // and the original stack in its own behavior pack's dynamic properties.
+  const ball = new ItemStack(BALL);
+  ball.nameTag = interruptAfterPickup ? "Airborne carry ball" : "Airborne pursuit ball";
+  owner.setItem(ball, 0, true);
+  owner.teleport(shelf);
+  owner.setRotation({ x: 75, y: -90 });
+  const dropped = owner.dropSelectedItem();
+  owner.teleport(hovering);
+  let toy;
+  await waitFor(() => {
+    toy = dimension.getEntities({ type: "minecraft:item", tags: ["mushroom_fetch_toy"],
+      location: shelf, maxDistance: 5 }).find((entity) => entity.getComponent("minecraft:item")?.itemStack.nameTag === ball.nameTag);
+    return toy;
+  }, "The native Drop Item action did not produce one tagged ball (" + dropped + ")", 40);
+
   const cargo = pet.getComponent("minecraft:inventory").container;
+  const observations = [];
+  let nextObservation = system.currentTick;
+  const observe = () => {
+    if (system.currentTick < nextObservation) return;
+    nextObservation = system.currentTick + 20;
+    const activeToy = toy.isValid;
+    observations.push({
+      dog: pet.location, mode: pet.getProperty(FLIGHT), busy: pet.getProperty(FETCH_BUSY),
+      owner: owner.location, ownerFlying: owner.isFlying,
+      toy: activeToy ? toy.location : null, cargo: cargo.getItem(0)?.nameTag,
+    });
+  };
   if (interruptAfterPickup) {
-    await waitFor(() => cargo.getItem(0)?.typeId === BALL && pet.location.y > FLOOR + 3
-      && pet.getProperty(FLIGHT) === "flying", "The dog did not pick up the real toy in flight");
+    await waitFor(() => {
+      observe();
+      return cargo.getItem(0)?.nameTag === ball.nameTag && pet.location.y > FLOOR + 3
+        && pet.getProperty(FLIGHT) === "flying";
+    }, () => "The dog did not pick up the real toy in flight " + JSON.stringify(observations));
   } else {
-    await waitFor(() => pet.getProperty(FETCH_BUSY) && pet.location.y < hovering.y - 1.5
-      && cargo.getItem(0) === undefined && toy.isValid, "The dog did not pursue the toy before landing");
+    await waitFor(() => {
+      observe();
+      return pet.getProperty(FETCH_BUSY) && pet.location.y < hovering.y - 1.5
+        && cargo.getItem(0) === undefined && toy.isValid;
+    }, () => "The dog did not pursue the toy before landing " + JSON.stringify(observations));
   }
 
   owner.stopFlying();
   owner.teleport(bank);
-  const inventory = owner.getComponent("minecraft:inventory").container;
   const ballCount = () => {
     let count = 0;
     for (let slot = 0; slot < inventory.size; ++slot) {
       const stack = inventory.getItem(slot);
-      if (stack?.typeId === BALL) count += stack.amount;
+      if (stack?.typeId === BALL && stack.nameTag === ball.nameTag) count += stack.amount;
     }
     return count;
   };
