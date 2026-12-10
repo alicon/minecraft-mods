@@ -139,14 +139,16 @@ export async function startPair(dimension, x, tag) {
 async function food(pair, creative, injured) {
   const { actor, pet } = pair;
   const health = pet.getComponent("minecraft:health");
-  const before = injured ? 14 : health.effectiveMax;
-  health.setCurrentValue(before);
+  health.setCurrentValue(injured ? 14 : health.effectiveMax);
+  const before = health.currentValue;
   actor.setGameMode(creative ? GameMode.Creative : GameMode.Survival);
   const used = await interact(actor, pet, TREAT, 2);
   const expected = Math.min(before + 3, health.effectiveMax);
   await until(() => health.currentValue === expected && itemCount(actor, TREAT) === (creative ? 2 : 1),
     `treat outcome differed from health ${expected} and ${creative ? 2 : 1} treats left (interaction ${used})`);
   check(!prop(pet, "ordered_sit"), "feeding toggled the sit order");
+  return { healthBefore: before, healthAfter: health.currentValue, maxHealth: health.effectiveMax,
+    treatsBefore: 2, treatsAfter: itemCount(actor, TREAT), orderedSit: prop(pet, "ordered_sit") };
 }
 
 async function leashWalk(pair, walker, guest, blocker) {
@@ -165,10 +167,12 @@ async function leashWalk(pair, walker, guest, blocker) {
       leadCount: itemCount(walker, LEAD), view: walker.getViewDirection(),
     }));
   });
-  check(itemCount(walker, LEAD) === 0, "attaching the lead left " + itemCount(walker, LEAD) + " Survival leads");
+  const leadsAfterAttach = itemCount(walker, LEAD);
+  check(leadsAfterAttach === 0, "attaching the lead left " + leadsAfterAttach + " Survival leads");
   const walkStart = walker.location;
   walker.moveToLocation({ ...walkStart, z: walkStart.z + 9 });
   await until(() => walker.location.z >= walkStart.z + 8, "input: walker did not reach the marked path");
+  const walkerAdvance = walker.location.z - walkStart.z;
   walker.stopMoving();
   await until(() => pet.location.z > initialZ + 0.8, "dog stayed behind while its walker moved away");
   check(holderOf(pet) === walker.id && ownerOf(pet) === actor.id, "lead or owner changed during the walk");
@@ -176,6 +180,7 @@ async function leashWalk(pair, walker, guest, blocker) {
   walker.teleport({ x: dogPosition.x, y: origin.y, z: dogPosition.z + 1.8 });
   const health = pet.getComponent("minecraft:health");
   health.setCurrentValue(health.effectiveMax - 3);
+  const healthBefore = health.currentValue;
   let blockerHealth;
   if (blocker) {
     // Recreate the guest's own dog occupying the sightline before the meal.
@@ -207,6 +212,17 @@ async function leashWalk(pair, walker, guest, blocker) {
   }
   check(holderOf(pet) === walker.id && ownerOf(pet) === actor.id && prop(pet, "wearing_harness"),
     "feeding changed the lead holder, harness or owner");
+  const observation = {
+    walkerRole: guest ? "guest" : "owner", walkerAdvance,
+    dogAdvance: dogPosition.z - initialZ, leadsAfterAttach, healthBefore,
+    healthAfter: health.currentValue, maxHealth: health.effectiveMax, treatsAfter: itemCount(walker, TREAT),
+    walkerHeldLead: holderOf(pet) === walker.id, ownerRetained: ownerOf(pet) === actor.id,
+    harnessRetained: prop(pet, "wearing_harness"),
+  };
+  if (blocker) {
+    observation.bystander = { healthBefore: blockerHealth,
+      healthAfter: blocker.getComponent("minecraft:health").currentValue, orderedSit: prop(blocker, "ordered_sit") };
+  }
   // Release the actual leash through native entity interaction. The attach
   // above already verifies the first-person ray and checks its native outcome.
   const released = await interact(walker, pet);
@@ -226,6 +242,8 @@ async function leashWalk(pair, walker, guest, blocker) {
     if (dropped) walker.teleport(dropped.location);
     return itemCount(walker, LEAD) === 1 || (guest && itemCount(actor, LEAD) === 1);
   }, "input: released lead was not recovered by either nearby player");
+  return { ...observation, leadReleased: !pet.getComponent("minecraft:leashable").isLeashed,
+    leadsRecovered: Math.max(itemCount(walker, LEAD), guest ? itemCount(actor, LEAD) : 0) };
 }
 
 async function fetchToy(pair, chew, label) {
@@ -237,11 +255,14 @@ async function fetchToy(pair, chew, label) {
   actor.setRotation({ x: 10, y: -90 });
   const used = actor.useItemInSlot(0);
   await until(() => itemCount(actor, item, label) === 0, `toy did not leave hand (interaction ${used})`);
+  const afterThrow = itemCount(actor, item, label);
   await until(() => itemCount(actor, item, label) === 1, "the dog did not return one original toy", 220);
-  check(!pet.getComponent("minecraft:inventory").container.getItem(0), "toy remained in both inventories");
+  const dogHasToy = !!pet.getComponent("minecraft:inventory").container.getItem(0);
+  check(!dogHasToy, "toy remained in both inventories");
   const loose = pet.dimension.getEntities({ type: "minecraft:item", location: actor.location, maxDistance: 18 })
     .some((entity) => entity.getComponent("minecraft:item")?.itemStack.nameTag === label);
   check(!loose, "an extra copy of the returned toy remained on the ground");
+  return { item, label, afterThrow, returned: itemCount(actor, item, label), dogHasToy, loose };
 }
 
 async function flightDuringSleep(pair, far) {
@@ -258,6 +279,7 @@ async function flightDuringSleep(pair, far) {
     actor.fly();
     actor.teleport({ ...origin, y: origin.y + (far ? 32 : 11) });
     await until(() => actor.isFlying, "the Creative actor did not enter flight");
+    let sleepSamples = 0;
     for (let tick = 0; tick < 24; tick += 2) {
       const asleep = prop(pet, "home_goal") === "sleep" && prop(pet, "flight_mode") === "ground"
         && Math.hypot(pet.location.x - settled.x, pet.location.y - settled.y, pet.location.z - settled.z) < 0.05
@@ -271,14 +293,17 @@ async function flightDuringSleep(pair, far) {
           monsters: pet.dimension.getEntities({ families: ["monster"], location: pet.location, maxDistance: 8 }).map(e => e.typeId),
         }));
       }
+      ++sleepSamples;
       await pause(2);
     }
     world.setTimeOfDay(1000);
     actor.teleport({ ...origin, y: origin.y + 11 });
     await until(() => prop(pet, "flight_mode") === "flying", "the dog did not resume flight follow at dawn");
+    const dawnFlight = prop(pet, "flight_mode");
     actor.stopFlying();
     actor.teleport(origin);
     await until(() => prop(pet, "flight_mode") === "ground" && pet.isOnGround, "the dog did not land");
+    return { sleepSamples, dawnFlight, landed: pet.isOnGround };
   } finally {
     world.setTimeOfDay(1000);
     pet.dimension.setBlockType(bed, "minecraft:air");
@@ -325,7 +350,7 @@ export function startAutoplay(seconds, seed, onlyCase) {
         if (!cycle.length) cycle = [...cases];
         const [name, run] = cycle.splice(Math.floor(random() * cycle.length), 1)[0];
         const index = Math.floor(random() * pairs.length);
-        const variant = random() < 0.5;
+        const variant = random() < 0.5 || (!onlyCase && name === "guest-walk" && !counts[name]);
         const pair = pairs[index];
         const other = pairs[1 - index];
         active = { case: name, phase: "setup", round: ++round, index, variant, tick: system.currentTick };
@@ -333,14 +358,14 @@ export function startAutoplay(seconds, seed, onlyCase) {
         await placePair(other);
         await placePair(pair);
         active.phase = "gameplay";
-        await run(pair, other, variant);
+        const observation = await run(pair, other, variant);
         for (const { actor, pet } of pairs) {
           check(pet.isValid && ownerOf(pet) === actor.id, "a dog disappeared or changed owners");
           check(!(prop(pet, "ordered_sit") && prop(pet, "flight_mode") === "flying"), "a sitting dog flew");
           check(!(prop(pet, "home_goal") === "sleep" && prop(pet, "flight_mode") !== "ground"), "a sleeping dog left the ground");
         }
         counts[name] = (counts[name] ?? 0) + 1;
-        console.warn("MUSHROOM_PLAY_RESULT " + JSON.stringify({ round, case: name, tick: system.currentTick }));
+        console.warn("MUSHROOM_PLAY_RESULT " + JSON.stringify({ round, case: name, tick: system.currentTick, observation }));
       } while (Date.now() - start < seconds * 1000 || cycle.length);
       console.warn("MUSHROOM_PLAY_PASS " + JSON.stringify({
         seed, rounds: round, elapsedSeconds: (Date.now() - start) / 1000, tick: system.currentTick, counts,
