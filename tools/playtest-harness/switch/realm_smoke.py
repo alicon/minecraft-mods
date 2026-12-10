@@ -136,6 +136,12 @@ def switch_home(screen):
     return contains(screen, "Close Software") and contains(screen, "Minecraft for Nintendo Switch")
 
 
+def browsing_switch_home(screen):
+    clock = re.search(r"(?m)^\s*(?:[01]?\d|2[0-3]):[0-5]\d\b", screen)
+    toolbar = contains(screen, "System Settings") or contains(screen, "Nintendo Switch Online")
+    return bool(clock) and (toolbar or (matches_world(screen, "Online") and contains(screen, "Playing")))
+
+
 def local_worlds(screen):
     return all(contains(screen, label) for label in ("Play", "Worlds")) and (
         contains(screen, "Create new world") or (has_tabs(screen) and contains(screen, "LAN world"))
@@ -195,6 +201,8 @@ def classify_screen(screen, name=""):
         return "play"
     if has_hud(screen) or inventory_open(screen) or container_inventory_open(screen) or contains(screen, "All recipes"):
         return "in_game"
+    if browsing_switch_home(screen):
+        return "home_browse"
     return "unverified"
 
 

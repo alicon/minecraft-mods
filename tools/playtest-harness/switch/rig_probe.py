@@ -81,6 +81,23 @@ class RigProbe(Smoke):
         return self.until_visible(lambda response: self.black or classify_screen(response) != "unverified",
                                   "a recognized Switch or Minecraft screen", 10)
 
+    def focus_minecraft_on_home(self, response):
+        wait_for_controller(self.args.controller_host)
+        self.record("switch-home-browsing", response)
+        # From the toolbar, Up enters the recent software row. Read the
+        # focused software name before sending A, even at the end of the row.
+        route = () if contains(response, "Options") else ("up",)
+        for button in route + ("left",) * 7:
+            self.control.press(button)
+            response = self.screen()
+            phase = classify_screen(response)
+            if phase in {"home", "minecraft_closed"}:
+                return response
+            if phase != "home_browse":
+                break
+        self.record("switch-home-focus-blocked", response)
+        raise Blocked("Use the Switch HOME menu to focus the Minecraft tile. HDMI could not verify it.")
+
     def recover(self, response):
         if self.black:
             # Require two fresh black frames before trying HOME. Unreadable text
@@ -92,6 +109,8 @@ class RigProbe(Smoke):
             if self.black:
                 self.record("hdmi-black-after-home", response)
                 raise Blocked("HDMI remained black after two HOME attempts")
+        if classify_screen(response) == "home_browse":
+            response = self.focus_minecraft_on_home(response)
         if switch_home(response):
             self.record("minecraft-selected-on-home", response)
             self.control.press("a")
@@ -107,7 +126,7 @@ class RigProbe(Smoke):
                 if not self.wakes_left or classify_screen(response) != "controller":
                     raise
                 response = self.home_wake(response)
-                if switch_home(response):
+                if classify_screen(response) in {"home", "home_browse"}:
                     return self.recover(response)
                 if classify_screen(response) == "controller":
                     return self.recover_controller(response)
@@ -141,7 +160,7 @@ class RigProbe(Smoke):
 
     def observe_menu(self):
         response = self.screen()
-        if classify_screen(response) in {"controller", "home"} or self.black:
+        if classify_screen(response) in {"controller", "home", "home_browse"} or self.black:
             self.recover(response)
             self.prove_input()
             response = self.screen()

@@ -54,6 +54,7 @@ def close_is_focused(path):
 # Central samples avoid comparing the round HOME clip with the square tile border.
 _USER_CENTERS = tuple(range(115, 1166, 150))
 _FACE_POINTS = [(x, y) for x in range(16) for y in range(16) if (x - 7.5)**2 + (y - 7.5)**2 < 7.5**2]
+_QA_PROFILE_REQUIRED = "Nintendo is waiting for the QA profile. Resume Minecraft on that profile."
 
 
 def avatar(frame, x, y, radius):
@@ -212,7 +213,9 @@ def resume_relaunch(runner, screen):
         with Image.open(profile) as image:
             previous = image.convert("RGB")
     except FileNotFoundError as error:
-        raise RigBlocked("Nintendo is waiting for the QA profile. Resume Minecraft on that profile.") from error
+        if user_picker(screen):
+            raise RigBlocked(_QA_PROFILE_REQUIRED) from error
+        previous = None
     wait_for_controller(runner.args.controller_host, stable_samples=3)
     runner.record("expired-host-resume-relaunch", screen)
     return launch_minecraft(runner, screen, previous)
@@ -227,6 +230,8 @@ def launch_minecraft(runner, screen, previous):
             or classify_screen(s) in {"controller", "eshop_unavailable"}, 25,
         )
     if user_picker(screen):
+        if previous is None:
+            raise RigBlocked(_QA_PROFILE_REQUIRED)
         screen = select_previous_profile(runner, previous)
     if classify_screen(screen) == "controller":
         screen = runner.recover_controller(screen)

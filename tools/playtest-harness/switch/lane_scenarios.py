@@ -75,11 +75,9 @@ def assert_idle(runner, *, stopped_lan_join=False):
     screen = runner.observable_console()
     # Controller reassignment can reveal a game already open. Never play or
     # save an unknown world, even if the harness owns the hardware lock.
-    if user_picker(screen) or closed_minecraft_home(screen):
-        return resume_relaunch(runner, screen)
     if has_hud(screen) or paused(screen) or container_inventory_open(screen):
         raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
-    if not expired_host(screen):
+    if not (expired_host(screen) or user_picker(screen) or closed_minecraft_home(screen)):
         screen = runner.recover(screen)
     deadline = time.monotonic() + 9
     reassigned = False
@@ -89,6 +87,8 @@ def assert_idle(runner, *, stopped_lan_join=False):
     eshop_attempts = 0
     while True:
         phase = classify_screen(screen)
+        if phase in {"user_picker", "minecraft_closed"}:
+            return resume_relaunch(runner, screen)
         if phase == "eshop_unavailable":
             if eshop_attempts >= (2 if dismissed_disconnect else 1):
                 raise RigBlocked("Nintendo eShop error 2622-1502 returned before Minecraft reached its menu.")
