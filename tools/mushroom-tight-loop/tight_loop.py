@@ -507,11 +507,10 @@ class Loop:
                     rows.append(json.loads(line))
                 except json.JSONDecodeError:
                     continue
-            day = (now - __import__('datetime').timedelta(days=1)).strftime('%Y-%m-%d')
-            listing = lambda *args: json.loads(gh(*args, '-R', PROJECT, '--limit', '100', '--json', 'number,title'))
-            merged = listing('pr', 'list', '--state', 'merged', '--search', f'merged:>={day}')
-            opened = listing('issue', 'list', '--label', 'mushroom-bug', '--state', 'all', '--search', f'created:>={day}')
-            closed = listing('issue', 'list', '--label', 'mushroom-bug', '--state', 'closed', '--search', f'closed:>={day}')
+            def listing(*args):
+                return json.loads(gh(*args, '-R', PROJECT, '--limit', '500'))
+
+            merged, opened, closed = digest.github_activity(listing, now)
             plateaus = sorted(json.loads((STATE / 'plateaus.json').read_text())) if (STATE / 'plateaus.json').exists() else []
             body = STATE / 'digest.md'
             body.write_text(digest.compose(digest.since(rows, cutoff), merged, opened, closed, plateaus, now))

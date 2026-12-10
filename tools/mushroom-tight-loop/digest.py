@@ -2,9 +2,7 @@
 
 Posted by the tight loop once a day after DIGEST_HOUR local time. GitHub notifies the owner; no new channel (#211).
 """
-import json
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 DIGEST_HOUR = 8
 NOELLE_TARGET = 0.65
@@ -12,6 +10,24 @@ NOELLE_TARGET = 0.65
 
 def since(rows, cutoff):
     return [r for r in rows if r.get('at', '') >= cutoff]
+
+
+def github_activity(listing, now):
+    end = now.astimezone(timezone.utc)
+    start = end - timedelta(days=1)
+    cutoff = start.strftime('%Y-%m-%dT%H:%M:%SZ')
+    through = end.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def recent(resource, state, event, field, *args):
+        rows = listing(resource, 'list', '--state', state, '--search', f'{event}:>={start:%Y-%m-%d}',
+                       '--json', f'number,title,{field}', *args)
+        return [row for row in rows if cutoff <= (row.get(event + 'At') or '') <= through]
+
+    bugs = ('--label', 'mushroom-bug')
+    merged = recent('pr', 'merged', 'merged', 'mergedAt')
+    opened = recent('issue', 'all', 'created', 'createdAt', *bugs)
+    closed = recent('issue', 'closed', 'closed', 'closedAt,stateReason', *bugs)
+    return merged, opened, [row for row in closed if row.get('stateReason') == 'COMPLETED']
 
 
 def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now):
@@ -43,4 +59,5 @@ def due(last_posted, now):
 
 
 def cutoff_iso(now):
-    return (now - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%S')
+    local_cutoff = (now.astimezone(timezone.utc) - timedelta(days=1)).astimezone()
+    return local_cutoff.strftime('%Y-%m-%dT%H:%M:%S')
