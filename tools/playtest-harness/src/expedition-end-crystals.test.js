@@ -17,6 +17,24 @@ test('a cage approach uses a dry column outside the spike and a clear adjacent d
   assert.deepEqual(plan.bars.filter(([, , z]) => z === 0), [[2, 84, 0], [2, 85, 0], [2, 86, 0]]);
 });
 
+test('an already open firing window needs no climb kit', async () => {
+  const { openCrystalCage } = await import('./expedition-end-cage.mjs');
+  const player = { position: { x: 30.5, y: 60, z: 0.5 } };
+  const crystal = { pos: [0.5, 80, 0.5] };
+  const terrain = Array.from({ length: 32 }, (_, i) => ({
+    x: i + 4, y: 59, z: 0, b: 'minecraft:end_stone',
+  }));
+  const remainingBar = { x: 2, y: 80, z: 1, b: 'minecraft:iron_bars' };
+  const action = async (name, args) => {
+    assert.equal(name, 'get_blocks', 'the existing opening should be used before checking climb supplies');
+    assert.equal(args.format, 'json');
+    return { cells: [...terrain, remainingBar], stats: { unloadedChunks: 0 } };
+  };
+  const firing = await openCrystalCage(action, player, crystal, () => false);
+  assert.deepEqual(firing.line, [30, 60, 0]);
+  assert.ok(firing.heights.length > 0);
+});
+
 test('a full draw crosses the target height between flight ticks', async () => {
   const { bowAim } = await import('./expedition-ballistics.mjs');
   const player = { position: { x: 0.5, y: 60, z: 0.5 } };
