@@ -71,13 +71,13 @@ export function endCampHazard([x, , z], height) {
   return { pos: [x + 0.5, height, z + 0.5], radius: 12 };
 }
 
-export async function moveAwayFromEndCamp(action, player, shelter, clouds = []) {
+export async function moveAwayFromEndCamp(action, player, shelter, routeHazards = []) {
   if (!shelter || (!player.onGround && !player.inWater)) return false;
   const { x: px, y: py, z: pz } = player.position;
   const camp = endCampHazard(shelter, py);
   if (hazardClearance(camp, [px, py, pz]) >= 0) return false;
   // Dragon fireballs follow the fighter and their clouds can reach Mushroom through the shelter.
-  const hazards = [camp, ...clouds];
+  const hazards = [camp, ...routeHazards];
   if (player.inWater) return swimAwayFromHazards(action, player, hazards);
   const away = [Math.floor(px) + 8 * Math.sign(px - camp.pos[0]), Math.floor(py),
     Math.floor(pz) + 8 * Math.sign(pz - camp.pos[2])];

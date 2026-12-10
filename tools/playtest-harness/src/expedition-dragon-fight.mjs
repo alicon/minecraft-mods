@@ -359,6 +359,7 @@ export async function fightEndDragon(action, report, progress = {},
   const outwardX = bearingLength ? bearingX / bearingLength : 1;
   const outwardZ = bearingLength ? bearingZ / bearingLength : 0;
   const archerRadius = shootWhileFlying ? 13 : 8;
+  const fountainApproach = { pos: [fx + 0.5, fountain[1], fz + 0.5], radius: archerRadius, halfHeight: Infinity };
   const readyFlanks = dragonReadyFlanks(fountain, start, archerRadius, campShelter);
   let flankIndex = 0;
   let ready = readyFlanks[0];
@@ -532,8 +533,10 @@ export async function fightEndDragon(action, report, progress = {},
         continue;
       }
     }
-    // Resolve an active pursuit before trying to leave Mushroom's shelter radius.
-    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, approachClouds)) continue;
+    // Walk around the fountain on the way out of camp when we can fight from range.
+    // Active breath and water refuge recoveries keep their usual exits.
+    const campExitHazards = shots > 0 && !player.inWater ? [...approachClouds, fountainApproach] : approachClouds;
+    if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, campExitHazards)) continue;
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
       const activeThreat = player.threats?.some(threat => threat.distance < 6 && threat.type !== ENDERMAN);

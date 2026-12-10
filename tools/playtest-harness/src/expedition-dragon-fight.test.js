@@ -639,6 +639,36 @@ test('the archer chooses a firing position on the side of the fountain clear of 
     error => error === pathObserved);
 });
 
+test('the first dry camp exit keeps the bow fighter outside the fountain', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const camp = [20, 60, 3];
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 300, position: { x: 18.5, y: 60, z: 0.5 } };
+  const ground = Array.from({ length: 23 }, (_, x) => Array.from({ length: 23 }, (_, z) =>
+    ({ x: x + 7, y: 59, z: z - 11, b: 'minecraft:end_stone' }))).flat();
+  const firstStep = new Error('Started leaving camp');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:diamond_sword', slot: 0 },
+      { id: 'minecraft:bow', slot: 1 }, { id: 'minecraft:arrow', slot: 2, count: 32 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'scan_blocks') return { matches: [
+      { name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] },
+    ] };
+    if (name === 'go_to') {
+      const [x, , z] = args.pos;
+      assert.ok(Math.hypot(x, z) >= 13, `The route entered the fountain at ${args.pos}`);
+      assert.ok(Math.hypot(x - camp[0], z - camp[2]) > Math.hypot(2, 3), 'Moved away from Mushroom');
+      throw firstStep;
+    }
+    assert.fail(`Unexpected ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true, campShelter: camp }),
+    error => error === firstStep);
+});
+
 test('leaving an Enderman refuge keeps the full bucket out of the working slot', async () => {
   const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
   const full = { id: 'minecraft:water_bucket', slot: 1 };
