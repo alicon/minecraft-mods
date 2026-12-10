@@ -2781,6 +2781,51 @@ test('adoption tries the other observed bed half when Use leaves the player stan
   assert.deepEqual(clicks, [bed, foot]);
 });
 
+test('xnuGEQ: a daytime interruption returns to the field bed and declares the safe wait', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-396, 63, -236];
+  const ground = Array.from({ length: 77 }, (_, i) => cell(-399 + i % 11, 62, -239 + Math.floor(i / 11)));
+  let position = { x: -390.5, y: 63, z: -235.5 };
+  let timeOfDay = 2009;
+  let waiting = false;
+  let slept = false;
+  const nearBed = () => Math.hypot(position.x + 395.5, position.y - 63, position.z + 235.5) <= 3;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay, gameTime: timeOfDay,
+        dimension: 'minecraft:overworld', position };
+      case 'get_entities': return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      case 'interact_block':
+        assert.ok(nearBed());
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.reportStationary = (activity, tick) => {
+    assert.equal(activity, 'before-bed');
+    assert.equal(tick, 2009);
+    assert.ok(nearBed());
+    waiting = true;
+  };
+  action.idlePulse = async () => {
+    assert.ok(nearBed(), 'Return to the field bed before waiting');
+    assert.ok(waiting, 'Let the watcher know the player is waiting for night');
+    timeOfDay = 12_625;
+    return true;
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
+});
+
 test('night cover requires headroom, a solid roof, and a way out', async () => {
   const { nearestCover } = await import('./expedition-navigation.mjs');
   const alcove = [
