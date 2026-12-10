@@ -106,6 +106,13 @@ def worlds_menu(frame):
                and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
 
 
+def title_play_button(frame):
+    play = exact_label(frame, "Play")
+    # The anchored title-button reader supplies a focus witness. The Worlds
+    # header also says Play, but it never has a keyboard focus witness.
+    return play if play and isinstance(play.get("selected"), bool) else None
+
+
 def position(frame):
     for row in frame:
         if match := POSITION.search(row["text"]):
@@ -381,7 +388,7 @@ class Session:
             self.out = Path(folder)
             try:
                 frame = self.frame()
-                return bool(worlds_menu(frame) or exact_label(frame, "Play"))
+                return bool(worlds_menu(frame) or title_play_button(frame))
             finally:
                 self.close_ocr()
                 self.out = None
@@ -405,29 +412,31 @@ class Session:
 
     def enter(self, *, expect_position=True):
         def world_row():
-            frame = self.frame()
-            return self.fixture_row(frame)
+            return self.fixture_row(self.frame())
 
-        def title_play():
+        def ready_menu():
             frame = self.frame()
-            return exact_label(frame, "Play") if not worlds_menu(frame) else None
+            row = self.fixture_row(frame)
+            play = title_play_button(frame)
+            return (row, play) if row or play else None
 
-        row = world_row()
+        frame = self.frame()
+        row = self.fixture_row(frame)
         if not row:
-            if worlds_menu(self.frame()):
+            if worlds_menu(frame):
                 # Back out to clear a scrolled list before seeking the named row.
                 self.ui("key", "escape")
-            play = self.waits_for(title_play, "Minecraft must be on its main menu or local Worlds list.")
+            row, play = self.waits_for(ready_menu, "Minecraft must be on its main menu or local Worlds list.")
             for _ in range(4):
-                if (play or {}).get("selected"):
+                if row or play["selected"]:
                     break
                 self.ui("key", "up")
-                play = title_play()
-            if not (play or {}).get("selected"):
-                raise Blocked("Keyboard navigation could not verify focus on Play.")
-            self.ui("key", "enter")
-            self.waits_for(lambda: worlds_menu(self.frame()), "Targeted Play input did not open Worlds.", seconds=12)
-            row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
+                row, play = self.waits_for(ready_menu, "Minecraft lost its verified Play button or local Worlds list.")
+            if not row:
+                if not play["selected"]:
+                    raise Blocked("Keyboard navigation could not verify focus on Play.")
+                self.ui("key", "enter")
+                row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
         if self.attached():
             raise Blocked("Another world opened before the test started.")
         # Bedrock's focus advances across both the play and edit buttons for
@@ -472,7 +481,7 @@ class Session:
         self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
         def at_menu():
             frame = self.frame()
-            return exact_label(frame, "Play") or worlds_menu(frame)
+            return title_play_button(frame) or worlds_menu(frame)
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
@@ -487,7 +496,7 @@ class Session:
             if worlds:
                 return True
             frame = self.frame()
-            return worlds_menu(frame) or exact_label(frame, "Play")
+            return worlds_menu(frame) or title_play_button(frame)
 
         self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
         if self.in_fixture():
