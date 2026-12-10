@@ -87,6 +87,17 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertIn("Round 1 showed health 14 to 17, treats 2 to 1", report["reason"])
         self.assertIn("the treat count stayed unchanged each time", report["reason"])
 
+    def test_a_feeding_pass_requires_an_observed_heal_in_each_mode(self):
+        for case in ("survival-feed", "creative-feed"):
+            with self.subTest(case=case):
+                full_health = dict(OBSERVATIONS[case], healthBefore=20, healthAfter=20)
+                self.assertIsNone(verified_play(play_log(case, observations={case: full_health}), case, 119))
+                mixed = dict(OBSERVATIONS, **{case: full_health})
+                self.assertIsNone(verified_play(play_log(MIXED, observations=mixed), MIXED, 119))
+                both = [(case, full_health), (case, OBSERVATIONS[case])]
+                proof = verified_play(play_log(case, observations=both), case, 119)
+                self.assertEqual(proof["cases"][case]["healed_rounds"], 1)
+
     def test_generated_circuit_requires_every_goal_and_longer_active_play(self):
         output = play_log(MIXED, 33)
         proof = verified_play(output, MIXED, 33)
