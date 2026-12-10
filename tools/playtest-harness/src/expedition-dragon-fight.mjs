@@ -607,9 +607,8 @@ export async function fightEndDragon(action, report, progress = {},
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
       const activeThreat = player.threats?.some(threat => threat.distance < 6 && threat.type !== ENDERMAN);
-      if (player.inWater && !activeThreat) {
-        await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
-      }
+      if (player.inWater && !activeThreat
+          && await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true })) continue;
     }
     if (player.health < 8) recovering = true;
     if (recovering && player.health >= 14) {
