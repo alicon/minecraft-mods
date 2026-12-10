@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+import { eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
   regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
@@ -90,6 +90,14 @@ async function gatherGearSupplies(action, uuid, equipped) {
     if (awakeAndSeated(dog)) {
       assert.ok(await releaseSeatedCompanion(action, uuid, findOriginal),
         'Could not safely release Mushroom from his stay order before gathering gear');
+      continue;
+    }
+    // Feed Mushroom before gathering gear. In expedition-survival.ZeAPon the player
+    // walked past food while Mushroom had 6 HP, and he starved during the search.
+    if (dog.health <= 8) {
+      const { outcome: care } = await feedFieldCompanion(action, dog);
+      assert.equal(care, 'fed', `Could not feed injured Mushroom before continuing the gear search (${care})`);
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_meal_consumed', dog: uuid }));
       continue;
     }
     const area = await action('get_entities', { radius: 32, max: 96 });
