@@ -26,10 +26,10 @@ from bench import DEFINITIONS
 from bench_mix import waiting
 from fixtures import add_practice_fixtures, practice_cases, unpack
 from ladders import load_practice_catalog
-from linux_benchmark import LinuxBenchmark, launch_budget
+from linux_benchmark import LinuxBenchmark
 from linux_worker import collect_linux_trial, inspect_linux_trial, launch_linux_trial
 from mac_retention import make_room_for_mac_trial
-from worker import mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot
+from worker import admit_workers, mac_trial_disk_has_room, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
 
 
@@ -217,34 +217,36 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
     if not runtime:
         raise RuntimeError(f'Exact Linux comparison runtime missing for {revision}')
     pool = home / 'dads-beast'
-    with (pool / 'bench-linux-10.lock').open('a') as lease:
-        with pool_lock(pool):
-            if not launch_budget(worker.worker('capacity'), 10, 0, settings):
-                return None
+    root = work / key
+    launched = release.load(root / 'linux-job.json')
+    if launched and inspect_linux_trial(worker, launched['job'])['state'] == 'missing':
+        # Preserve a missing job's local evidence before retrying the same frozen start.
+        recovery = work / 'recovery'
+        recovery.mkdir(exist_ok=True)
+        archive = Path(tempfile.mkdtemp(prefix=f'{key}-', dir=recovery))
+        root.rename(archive / root.name)
+        print(f"Retrying missing Linux comparison job {launched['job']} for {key}", flush=True)
+        launched = None
+    if launched:
+        # Reclaim the original slot for a job already submitted to the worker.
+        with (pool / f"bench-linux-{launched['slot']}.lock").open('a') as lease:
             try:
                 fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return None
-        root = work / key
-        launched = release.load(root / 'linux-job.json')
-        if launched and inspect_linux_trial(worker, launched['job'])['state'] == 'missing':
-            # A refused launch or an expired remote job can leave a local
-            # identity behind. Preserve any local evidence before retrying
-            # the same comparison arm and its frozen fixture.
-            recovery = work / 'recovery'
-            recovery.mkdir(exist_ok=True)
-            archive = Path(tempfile.mkdtemp(prefix=f'{key}-', dir=recovery))
-            root.rename(archive / root.name)
-            print(f"Retrying missing Linux comparison job {launched['job']} for {key}", flush=True)
-            launched = None
-        if launched:
             result = collect_linux_trial(worker, launched['job'], launched['request'], root, Event(),
                                          home / 'bench/linux-live')
-        else:
+    else:
+        try:
+            (slot, lease), = admit_workers(pool, 1, 0, 'linux', defer_to_gate=True,
+                                          work_type='exam', gate_priority=True)
+        except TimeoutError:
+            return None
+        with lease:
             result = launch_linux_trial(pool, runtime['archive_sha256'], runtime['bridge_sha256'], revision,
-                                        root, segment, case, 10, 20, Event(), settings=settings)
-        release.save(receipt, result)
-        return result
+                                        root, segment, case, slot, 20, Event(), settings=settings)
+    release.save(receipt, result)
+    return result
 
 
 def compare(home, work, candidate, evidence, *, priority=False):
@@ -258,8 +260,6 @@ def compare(home, work, candidate, evidence, *, priority=False):
         print(f'Fresh-start comparison: {previous[:8]} -> {current[:8]}', flush=True)
     scope = catalog(home)
     settings = release.load(release.pool_config(home))['linux_benchmark']
-    # Leave the paused standing pool alone. This scoped post-release check uses one admitted extra seat.
-    settings = {**settings, 'reserve_gib': 6.5 if settings.get('reserve_gib', 0) >= 1024 else settings.get('reserve_gib', 6.5)}
     worker = LinuxBenchmark(settings)
     base_runtime = worker.worker('runtime', previous)
     if not base_runtime:
