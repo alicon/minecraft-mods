@@ -224,6 +224,34 @@ test('the sheep chase fails if Cupcake was never seen or no chase waypoint was r
   await assert.rejects(playLikeNoelle(blockedPath, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
 });
 
+test('a blocked next play spot uses a surveyed dry route with Mushroom', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const destination = [12, 64, -6];
+  const cells = [];
+  for (let x = 0; x <= 6; x++) {
+    for (let z = -2; z <= 2; z++) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  let surveys = 0;
+  const skill = async (name, args) => {
+    if (name === 'go_to' && String(args.pos) === String(destination)) {
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: state.player[0] + 0.5, y: state.player[1], z: state.player[2] + 0.5 } };
+    if (name === 'get_blocks') {
+      surveys++;
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(skill, UUID, [0, 64, 0], 'feed-spam', helpers), true);
+  assert.equal(surveys, 1);
+  assert.ok(state.walks.every(([x, y, z]) => x >= 0 && x <= 6 && y === 64 && Math.abs(z) <= 2));
+  assert.ok(Math.hypot(state.player[0], state.player[2]) >= 3);
+  assert.ok(Math.hypot(...state.dog.map((v, i) => v - state.player[i])) <= 8);
+});
+
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   const { playLikeNoelle } = await load();
   const pond = world();

@@ -4,6 +4,7 @@
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
+import { dryWaypoint } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -36,13 +37,33 @@ export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
   });
 }
 
-async function walk(action, pos) {
-  const waypoint = { pos, stopDistance: 1, maxTicks: 400 };
+async function walk(action, pos, stopDistance = 1) {
+  const waypoint = { pos, stopDistance, maxTicks: 400 };
   let result = await action('go_to', waypoint);
   if (result?.reason === 'interrupted: regrouped with Mushroom') {
     result = await action('go_to', waypoint);
   }
   return result?.arrived === true;
+}
+
+// After a blocked play destination, pick another spot on the dry ground we can reach together.
+async function reachPlayDestination(action, uuid, destination) {
+  if (await walk(action, destination)) return true;
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire) return false;
+  const dog = await findMushroom(action, uuid, 12);
+  if (!dog) return false;
+  const { x, y, z } = player.position;
+  const start = [x, y, z].map(Math.floor);
+  const survey = await action('get_blocks', { center: start, size: [17, 9, 17], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
+  let route = [];
+  dryWaypoint(survey.cells, start, [], destination, 'grass', undefined, undefined, undefined, {
+    minimumRange: 3, searchSteps: 8, stayNear: { pos: dog.pos, radius: 8 },
+    plannedRoute: path => { route = path; },
+  });
+  for (const step of route) if (!await walk(action, step, 0.4)) return false;
+  return route.length > 0;
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
@@ -187,9 +208,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
   const onStall = regroup && (async position => {
     log('Going back for Mushroom before trying the next spot again');
-    return await regroup(position) && await walk(action, next);
+    return await regroup(position) && await reachPlayDestination(action, uuid, next);
   });
-  if (!await walk(action, next) || !await cameAlong(action, uuid, { wait, onStall })) {
+  if (!await reachPlayDestination(action, uuid, next) || !await cameAlong(action, uuid, { wait, onStall })) {
     throw new Error('Mushroom did not follow Noelle to the next spot');
   }
   return true;
