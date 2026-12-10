@@ -193,6 +193,12 @@ public final class FetchPersistenceGameTests {
 				(dog, damage) -> dog.hurt(damage, 2.8F));
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 80)
+	public void expeditionMeleeKnockbackStopsAboveLava(GameTestHelper helper) {
+		ExpeditionFootingScenarios.meleeKnockbackStopsAboveLava(helper,
+				(dog, damage) -> dog.hurt(damage, 5.6F));
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
 	public void expeditionChecksLandingBelowOverhang(GameTestHelper helper) {
 		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
