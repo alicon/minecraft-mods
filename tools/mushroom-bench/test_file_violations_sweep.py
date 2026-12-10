@@ -87,6 +87,19 @@ class SweepTests(unittest.TestCase):
                 self.assertEqual(sweep(selected, 0, github, root / 'state.json', root / 'receipts.json'), [])
             self.assertEqual(github.writes, [])
 
+    def test_creative_lane_files_with_scenario_as_fixture(self):
+        with tempfile.TemporaryDirectory() as location:
+            creative = Path(location) / 'creative'
+            run = creative / REV / 'companion-feed' / 'seed-1' / '20261209T000000Z-standing-mac' / 'expedition-survival.A1'
+            run.mkdir(parents=True)
+            (run / 'status').write_text('failed\n')
+            (run / 'mushroom-deaths.jsonl').write_text('{"cause": "Mushroom starved to death"}\n')
+            github = FakeGithub()
+            results = sweep(creative, 0, github, Path(location) / 's.json', Path(location) / 'r.json',
+                            prefix='creative/')
+            self.assertEqual(results, [('created', 123)])
+            self.assertIn('companion-feed', github.records[0]['body'])
+
 
 if __name__ == '__main__':
     unittest.main()

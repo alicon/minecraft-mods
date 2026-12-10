@@ -24,6 +24,8 @@ DEFAULT_LOCK = Path.home() / 'Library/Application Support/MushroomQA/mushroom-vi
 RECEIPTS = DEFAULT_LOCK.with_suffix('.json')
 SWEEP_STATE = DEFAULT_LOCK.with_name('mushroom-violation-sweep.json')
 RUNS = DEFAULT_LOCK.parent / 'bench/runs'
+# Creative (Noelle) lane: bench/creative/<revision>/<scenario>/<seed>/<run>, one level shallower than runs.
+CREATIVE = DEFAULT_LOCK.parent / 'bench/creative'
 GH_BINARY = Path.home() / 'Documents/Codex/2026-11-24/yo/work/github-cli/gh_2.105.0_macOS_arm64/bin/gh'
 # Keep recurring issues readable and under GitHub's body limit; later sightings only count as unchanged.
 EVIDENCE_CAP = 20
@@ -252,13 +254,13 @@ def finished_trials(runs, since):
     return [trial for _, trial in sorted(found)]
 
 
-def sweep(runs, since, github, state_path=SWEEP_STATE, receipt_path=RECEIPTS):
+def sweep(runs, since, github, state_path=SWEEP_STATE, receipt_path=RECEIPTS, prefix=''):
     """File every finished trial once. State lists trials already filed, so reruns are cheap."""
     state = read_json(state_path) if state_path.exists() else {'done': []}
     done = set(state['done'])
     results = []
     for trial in finished_trials(runs, since):
-        key = str(trial.relative_to(runs))
+        key = prefix + str(trial.relative_to(runs))
         if key in done:
             continue
         revision, _, fixture = trial.relative_to(runs).parts[:3]
@@ -315,7 +317,11 @@ def sweep_main():
         if not token:
             raise ValueError('No GitHub token (GH_TOKEN, GITHUB_TOKEN or gh auth token)')
         with filing_lock(DEFAULT_LOCK):
-            for action, number in sweep(args.runs, since, Github(args.repo, token)):
+            github = Github(args.repo, token)
+            results = sweep(args.runs, since, github)
+            if args.runs == RUNS and CREATIVE.is_dir():
+                results += sweep(CREATIVE, since, github, prefix='creative/')
+            for action, number in results:
                 if action != 'unchanged':
                     print(f'{action} #{number}')
     except (OSError, ValueError, TimeoutError) as error:
