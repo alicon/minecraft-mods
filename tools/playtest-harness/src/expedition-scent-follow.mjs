@@ -71,7 +71,7 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
     if (goals && toGoal(lead.pos) >= toGoal(ownerPos) - 1) return player;
     // A fresh notice for the same stationary lead must not pull the player back after catching up.
     if (reachedLead?.uuid === uuid && reachedLead.target === target
-        && Math.hypot(...lead.pos.map((value, axis) => value - reachedLead.pos[axis])) < 2) return player;
+        && Math.hypot(...lead.pos.map((value, axis) => value - reachedLead.pos[axis])) < 1.5) return player;
 
     return followPhase.run(true, async () => {
       const start = performance.now();
@@ -93,7 +93,7 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
             if (!sample) return undefined;
             tracked = sample.pos;
             return tracked;
-          }, { linger: 2_000 });
+          }, { radius: 2, linger: 1_500, maxTicks: 500, pollMs: 200 });
           current = followed.player ?? current;
           progressBlocks += followed.progressBlocks ?? 0;
           if (followed.reason === 'caught up') {
@@ -158,7 +158,7 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
       } finally {
         // A follow that gained nothing yields to our own route for a while: he waits across water we won't wade, or he
         // potters just outside reach so every follow 'catches up' without a step (IcfbId lost two minutes that way).
-        nextSample = now() + (progressBlocks < 1 && reason !== 'opened wall' ? STALLED_FOLLOW_BACKOFF_MS : 1_000);
+        nextSample = now() + (progressBlocks < 1 && reason !== 'opened wall' ? STALLED_FOLLOW_BACKOFF_MS : 350);
         report('following_scent', { state: 'finished', dog: uuid, reason, steps, target, progressBlocks,
           elapsedMs: Math.round(performance.now() - start) });
       }

@@ -88,7 +88,8 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
 
 /** Hold the path lease while Baritone updates its target from the live entity. */
 export async function followMovingEntity(action, bridge, record, uuid, player, sampleTarget,
-  { radius = 3, linger = 0, now = () => performance.now(), wait = sleep } = {}) {
+  { radius = 3, linger = 0, maxTicks = 300, pollMs = 200, leaseMs = Math.max(18_000, maxTicks * 60),
+    now = () => performance.now(), wait = sleep } = {}) {
   const dimension = player?.dimension;
   if (!safe(player, dimension) || !player.onGround || player.screen || !player.position) return { player, fallback: false };
   await action('stop');
@@ -97,20 +98,21 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
   let progressBlocks = 0;
   let closestGap;
   let widestGap = 0;
+  let lastGap;
   try {
     try {
-      status = await bridge('/follow_entity', { uuid, radius, maxTicks: 300 });
+      status = await bridge('/follow_entity', { uuid, radius, maxTicks });
     } catch (error) {
       reason = String(error);
       return { player, fallback: true };
     }
     record('path-started', { mode: 'follow_entity', dog: uuid, radius, status });
-    const deadline = now() + 18_000;
+    const deadline = now() + leaseMs;
     let progressAt = now();
     let closeAt;
     let last = [player.position.x, player.position.y, player.position.z];
     while (status.state === 'pathing' && now() < deadline) {
-      await wait(350);
+      await wait(pollMs);
       player = await action('observe');
       if (!safe(player, dimension) || player.screen || !player.position) {
         reason = 'unsafe';
@@ -123,6 +125,7 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
       }
       const current = [player.position.x, player.position.y, player.position.z];
       const gap = Math.hypot(...current.map((value, axis) => value - target[axis]));
+      lastGap = gap;
       closestGap = Math.min(closestGap ?? gap, gap);
       widestGap = Math.max(widestGap, gap);
       if (gap <= radius) {
@@ -148,7 +151,11 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
       status = await bridge('/path_status', {});
     }
     if (status.state !== 'pathing') reason = status.reason ?? 'path ended';
-    return { player, fallback: true, progressBlocks };
+    // When a lease ends while still keeping pace close to a moving target, re-acquire live follow
+    // rather than falling back to stale fixed waypoints that lose ground on ice (#541).
+    const keepingPace = (reason === 'follow deadline' || reason === 'tick_timeout')
+      && progressBlocks >= 1 && lastGap !== undefined && lastGap <= 6;
+    return { player, fallback: !keepingPace, progressBlocks, reason };
   } finally {
     if (!status || status.inputsHeld || status.state === 'pathing') {
       // Cancellation is also required if the start request reached the bridge but its response was lost.
