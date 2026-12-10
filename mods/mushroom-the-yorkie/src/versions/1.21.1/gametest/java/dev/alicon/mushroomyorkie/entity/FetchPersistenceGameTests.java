@@ -117,6 +117,16 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionRetreatsTowardOwnerWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsTowardOwnerWithoutMat(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionRetreatsWhenOwnerSideIsUnsafe(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsWhenOwnerSideIsUnsafe(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
 	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
 		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
 	}

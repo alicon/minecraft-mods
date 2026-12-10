@@ -26,7 +26,7 @@ import net.minecraft.world.phys.Vec3;
 final class MushroomCampRetreatGoal extends Goal {
 	private static final int CAMP_RANGE = 24;
 	private static final int SEARCH_RANGE = 5;
-	private static final int MAX_FALLBACK_PATHS = 8;
+	private static final int MAX_FALLBACK_PATHS = 12;
 	private static final int REPLAN_TICKS = 12;
 	private static final double HOSTILE_CLEARANCE_SQR = 25;
 	private static final double HOSTILE_DESTINATION_CLEARANCE_SQR = 36;
@@ -151,15 +151,25 @@ final class MushroomCampRetreatGoal extends Goal {
 				banks.add(pos.immutable());
 			}
 		}
-		if (!this.reachClosest(level, alternatives, attacker)) {
+		if (!this.reachClosest(level, alternatives, attacker, true)) {
 			// A closing hostile can rule out every fully safe destination.
 			// Leave the water on a dry step away from it, then keep retreating on land.
-			this.headingToBank = this.reachClosest(level, banks, attacker);
+			this.headingToBank = this.reachClosest(level, banks, attacker, false);
 		}
 	}
 
-	private boolean reachClosest(ServerLevel level, List<BlockPos> destinations, LivingEntity attacker) {
-		destinations.sort(Comparator.comparingDouble(pos -> this.dog.distanceToSqr(Vec3.atBottomCenterOf(pos))));
+	private boolean reachClosest(ServerLevel level, List<BlockPos> destinations, LivingEntity attacker, boolean preferOwner) {
+		Player owner = preferOwner && this.dog.getOwner() instanceof Player player && player.level() == level && player.isAlive()
+				? player : null;
+		if (owner != null && !isPrimedCreeper(attacker)) {
+			// Prefer cover near the owner. When the threat is between them, the dog can still move away to safety.
+			destinations.sort(Comparator.comparingDouble(pos -> {
+				Vec3 center = Vec3.atBottomCenterOf(pos);
+				return owner.distanceToSqr(center) + 0.25D * this.dog.distanceToSqr(center);
+			}));
+		} else {
+			destinations.sort(Comparator.comparingDouble(pos -> this.dog.distanceToSqr(Vec3.atBottomCenterOf(pos))));
+		}
 		for (int i = 0; i < Math.min(MAX_FALLBACK_PATHS, destinations.size()); i++) {
 			if (this.moveTo(level, destinations.get(i), attacker)) {
 				return true;
