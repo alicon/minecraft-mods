@@ -139,6 +139,8 @@ def verified_play(log, case, seed):
     rounds = len(records) - 2
     if goals != counts.keys() or finished.get("counts") != counts or finished.get("rounds") != rounds:
         return None
+    if any(summaries[name]["healed_rounds"] == 0 for name in FEED_CASES & goals):
+        return None
     if case == MIXED and "bystander" not in summaries["guest-walk"]["sample"]["observation"]:
         return None
     return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries}
