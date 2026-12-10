@@ -41,6 +41,43 @@ export function leadDragonShot(player, previous, current, drawTicksLeft) {
   return null;
 }
 
+export function isDragonDescendingToPerch(previous, current, fountain) {
+  if (!previous || !current || previous.dragon.uuid !== current.dragon.uuid
+      || previous.dragon.perched || current.dragon.perched) return false;
+  const elapsed = current.tick - previous.tick;
+  if (elapsed < 2 || elapsed > 24) return false;
+  const from = partCenter(previous.dragon, 'head') ?? partCenter(previous.dragon, 'body');
+  const now = partCenter(current.dragon, 'head') ?? partCenter(current.dragon, 'body');
+  if (!from || !now) return false;
+  const [fx, fy, fz] = fountain;
+  const prevDist = Math.hypot(from[0] - fx - 0.5, from[2] - fz - 0.5);
+  const currDist = Math.hypot(now[0] - fx - 0.5, now[2] - fz - 0.5);
+  const dy = (now[1] - from[1]) / elapsed;
+  const dr = (currDist - prevDist) / elapsed;
+  return currDist <= 24 && now[1] <= fy + 26 && dy < -0.1 && dr < -0.15;
+}
+
+export function dragonReadyFlanks(fountain, start, radius, campShelter) {
+  const [fx, , fz] = fountain;
+  const bearingX = start.position.x - fx - 0.5;
+  const bearingZ = start.position.z - fz - 0.5;
+  const bearingLength = Math.hypot(bearingX, bearingZ);
+  const outwardX = bearingLength ? bearingX / bearingLength : 1;
+  const outwardZ = bearingLength ? bearingZ / bearingLength : 0;
+  const firingHeight = Math.floor(start.position.y);
+  const at = (x, z) => [Math.floor(fx + 0.5 + radius * x), firingHeight, Math.floor(fz + 0.5 + radius * z)];
+  // Check horizontal camp clearance unconditionally so slope height differences
+  // never put a staging point inside moveAwayFromEndCamp's radius (#814).
+  const clearOfCamp = ([x, , z]) => !campShelter
+    || Math.hypot(x + 0.5 - (campShelter[0] + 0.5), z + 0.5 - (campShelter[2] + 0.5)) >= 14;
+  const bearing = Math.atan2(outwardZ, outwardX);
+  const candidates = [at(outwardX, outwardZ), ...[1, -1, 2, -2, 3, -3, 4].map(offset => {
+    const angle = bearing + offset * Math.PI / 4;
+    return at(Math.cos(angle), Math.sin(angle));
+  })];
+  return candidates.filter(clearOfCamp);
+}
+
 export function dragonSweepDodge(player, previous, current, fountain) {
   if (!previous || !current || previous.dragon.uuid !== current.dragon.uuid
       || previous.dragon.perched || current.dragon.perched) return null;
@@ -347,22 +384,19 @@ export async function fightEndDragon(action, report, progress = {},
   const outwardX = bearingLength ? bearingX / bearingLength : 1;
   const outwardZ = bearingLength ? bearingZ / bearingLength : 0;
   const archerRadius = shootWhileFlying ? 13 : 8;
-  const firingHeight = Math.floor(start.position.y);
-  const firingPosition = (x, z) => [Math.floor(fx + 0.5 + archerRadius * x), firingHeight,
-    Math.floor(fz + 0.5 + archerRadius * z)];
-  const firstPosition = firingPosition(outwardX, outwardZ);
-  const campAtStart = campShelter && endCampHazard(campShelter, firingHeight);
-  const clearOfCamp = ([x, y, z]) => !campAtStart || hazardClearance(campAtStart, [x + 0.5, y, z + 0.5]) >= 0;
-  const bearing = Math.atan2(outwardZ, outwardX);
-  // If the usual firing position overlaps camp, look around the fountain for another flank.
-  const ready = clearOfCamp(firstPosition) ? firstPosition : [1, -1, 2, -2, 3, -3, 4].map(offset => {
-    const angle = bearing + offset * Math.PI / 4;
-    return firingPosition(Math.cos(angle), Math.sin(angle));
-  }).find(clearOfCamp);
+  const readyFlanks = dragonReadyFlanks(fountain, start, archerRadius, campShelter);
+  let flankIndex = 0;
+  let ready = readyFlanks[0];
+  let readyStalls = 0;
+  let idleLoops = 0;
+  const recentTiles = [];
   const footing = { hazardsUseBlockCenters: true, stayOutsideHazards: true };
-  const fallback = bearingLength >= 20 ? feet(start) : [
+  const fallbackFlanks = dragonReadyFlanks(fountain, start, 24, campShelter);
+  const startClearOfCamp = !campShelter
+    || Math.hypot(start.position.x - (campShelter[0] + 0.5), start.position.z - (campShelter[2] + 0.5)) >= 14;
+  const fallback = bearingLength >= 20 && startClearOfCamp ? feet(start) : (fallbackFlanks[0] ?? [
     Math.floor(fx + 0.5 + 24 * outwardX), Math.floor(start.position.y), Math.floor(fz + 0.5 + 24 * outwardZ),
-  ];
+  ]);
   const needsLandingBucket = nativeWaterLanding && stock.slots.some(stack => [BUCKET, WATER_BUCKET].includes(stack.id));
   const visited = [];
   const rejected = new Set();
@@ -391,6 +425,8 @@ export async function fightEndDragon(action, report, progress = {},
   const recentBreath = new Map();
   const retreatTrail = [];
   let rearming = false;
+  let rearmPauseUntil = 0;
+  let waterSearchMisses = 0;
   let recovering = false;
   for (let attempt = 0; attempt < 1_200; attempt++) {
     const player = await action('observe');
@@ -482,7 +518,7 @@ export async function fightEndDragon(action, report, progress = {},
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    const camp = campShelter ? [endCampHazard(campShelter, groundY)] : undefined;
+    const camp = campShelter ? [endCampHazard(campShelter, player.position.y)] : undefined;
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,
       { camp: camp?.[0], clouds: approachClouds });
     if (sheltered) {
@@ -544,7 +580,7 @@ export async function fightEndDragon(action, report, progress = {},
     }
     // The bridge lists neutral Endermen alongside active threats. The water
     // route looks down, so only an Enderman that attacked interrupts it.
-    if (needsLandingBucket) {
+    if (needsLandingBucket && player.gameTime >= rearmPauseUntil) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
         if (rearming || player.gameTime >= nextWaterSearch) {
@@ -552,11 +588,13 @@ export async function fightEndDragon(action, report, progress = {},
           nextWaterSearch = player.gameTime + 180;
         }
         rearming = false;
+        waterSearchMisses = 0;
         waterTarget = undefined;
       } else {
         if (!rearming) {
           rearming = true;
           nextWaterSearch = 0;
+          waterSearchMisses = 0;
           triedWater.clear();
           retreatTrail.length = 0;
           await report('rearming', { position: feet(player) });
@@ -576,6 +614,7 @@ export async function fightEndDragon(action, report, progress = {},
           ] }, player, fountain, triedWater, options);
           waterSteps = 0;
           nextWaterSearch = player.gameTime + 80;
+          if (!waterTarget) waterSearchMisses++;
         }
         if (!waterThreat && waterTarget && !breathBlocksWalk(player, waterTarget, approachClouds)
             && (clearInnerApproach || endWaterInReach(waterTarget, player)
@@ -594,22 +633,29 @@ export async function fightEndDragon(action, report, progress = {},
           triedWater.add(String(water));
         }
         waterTarget = undefined;
-        if (player.onGround && Math.hypot(player.position.x - fallback[0] - 0.5, player.position.z - fallback[2] - 0.5) > 2
-            && !breathBlocksWalk(player, fallback, clouds)) {
-          retreatTrail.push(feet(player));
-          if (await stepOut(action, player, retreatTrail.slice(-24), fallback, 'surface', rejected, undefined, camp, 32, footing)) continue;
+        // If no reachable water remains, resume fighting instead of idling at fallback (#823).
+        if (waterSearchMisses >= 2) {
+          rearming = false;
+          rearmPauseUntil = player.gameTime + 300;
+        } else {
+          if (player.onGround && Math.hypot(player.position.x - fallback[0] - 0.5, player.position.z - fallback[2] - 0.5) > 2
+              && !breathBlocksWalk(player, fallback, clouds)) {
+            retreatTrail.push(feet(player));
+            if (await stepOut(action, player, retreatTrail.slice(-24), fallback, 'surface', rejected, undefined, camp, 32, footing)) continue;
+          }
+          await setTimeout(300);
+          continue;
         }
-        await setTimeout(300);
-        continue;
       }
     }
     const endermanNearby = player.threats?.some(threat => threat.type === ENDERMAN && threat.distance < 4);
     const head = dragon?.perched && dragon.parts.find(part => part.name === 'head');
-    // Use the opening before a new breath cloud forms while approaching from range.
-    const minimum = head?.inReach ? 16 : 18;
+    // Match the 16 HP meal threshold so 16-18 HP never stalls outside melee (#454).
+    const minimum = 16;
     const readyForPerch = player.onGround && !player.inWater && player.health >= minimum
       && player.food >= minimum && !endermanNearby;
     if (dragon?.perched && (!shootWhileFlying || !shots || dragon.health <= 65 || readyForPerch)) {
+      idleLoops = 0;
       const hit = await strikePerchedDragon(action, player, dragon, weapon);
       if (hit) {
         pendingShot = null;
@@ -639,17 +685,36 @@ export async function fightEndDragon(action, report, progress = {},
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
     }
+    // Stage toward a camp-clear inner flank with sword ready when the dragon descends to perch (#454).
+    if (dragon && !dragon.perched && readyForPerch
+        && isDragonDescendingToPerch(previousDragonFrame, dragonFrame, fountain)) {
+      const innerFlanks = dragonReadyFlanks(fountain, player, 8, campShelter)
+        .filter(spot => !breathBlocksWalk(player, spot, approachClouds));
+      const stageTarget = innerFlanks[0];
+      if (stageTarget && Math.hypot(player.position.x - stageTarget[0] - 0.5, player.position.z - stageTarget[2] - 0.5) > 2) {
+        if (player.mainHand?.id !== weapon) await hold(action, weapon);
+        visited.push(feet(player));
+        const moved = await stepOut(action, player, visited.slice(-24), stageTarget, 'surface', rejected, undefined, camp, 28, footing);
+        if (moved) {
+          idleLoops = 0;
+          await report('perch_stage', { target: stageTarget });
+          continue;
+        }
+      }
+    }
     // After a melee opening, get clear of the fountain before committing to a full bow draw.
     const fountainRange = Math.hypot(player.position.x - fx - 0.5, player.position.z - fz - 0.5);
-    if (dragon && !dragon.perched && shots && fountainRange >= archerRadius - 3
+    if (dragon && !dragon.perched && shots && fountainRange >= Math.min(archerRadius - 3, 7)
         && player.health >= 14 && player.gameTime >= nextShot
-        && dragon.distance >= 12 && dragon.distance <= 58
+        && dragon.distance >= 12 && dragon.distance <= 68
         && !endermanNearby) {
       const shot = await shootFlyingDragon(action, player, dragon, previousDragonFrame);
       const ammunition = await action('get_inventory');
       if (ammunition?.slots) shots = arrowCount(ammunition);
       nextShot = player.gameTime + 55;
       if (shot) {
+        idleLoops = 0;
+        readyStalls = 0;
         pendingShot = shot;
         await report('bow_release', { ...shot, dragon: dragon.uuid, shotsRemaining: shots });
       }
@@ -657,8 +722,35 @@ export async function fightEndDragon(action, report, progress = {},
     }
     if (ready && Math.hypot(player.position.x - ready[0] - 0.5, player.position.z - ready[2] - 0.5) > 2
         && !breathBlocksWalk(player, ready, approachClouds)) {
-      visited.push(feet(player));
-      await stepOut(action, player, visited.slice(-24), ready, 'surface', rejected, undefined, camp, 44, footing);
+      const tile = feet(player);
+      const tileKey = tile.join(',');
+      const oscillating = recentTiles.slice(-3).includes(tileKey);
+      recentTiles.push(tileKey);
+      if (recentTiles.length > 6) recentTiles.shift();
+      visited.push(tile);
+      const moved = await stepOut(action, player, visited.slice(-24), ready, 'surface', rejected, undefined, camp, 44, footing);
+      if (!moved || oscillating) {
+        readyStalls++;
+        if (readyStalls >= 2 && readyFlanks.length > 1) {
+          flankIndex = (flankIndex + 1) % readyFlanks.length;
+          ready = readyFlanks[flankIndex];
+          readyStalls = 0;
+          rejected.clear();
+          await report('flank_rotated', { target: ready, reason: oscillating ? 'cycle' : 'blocked' });
+        }
+      } else {
+        readyStalls = 0;
+        idleLoops = 0;
+      }
+      continue;
+    }
+    idleLoops++;
+    if (idleLoops >= 3 && readyFlanks.length > 1 && dragon && !dragon.perched) {
+      flankIndex = (flankIndex + 1) % readyFlanks.length;
+      ready = readyFlanks[flankIndex];
+      idleLoops = 0;
+      rejected.clear();
+      await report('flank_rotated', { target: ready, reason: 'idle' });
       continue;
     }
     if (player.pitch < 30) await action('look', { pitch: 50 });
