@@ -349,7 +349,7 @@ async function lightAtWaypoint() {
   const stock = await playerAction('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
   try {
-    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 8, smelt: false });
+    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
     if (spot) {
       const [x, y, z] = spot;
       lastPassageTorch = { dimension: sample.dimension, x, y, z };
