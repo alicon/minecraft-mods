@@ -111,29 +111,40 @@ test('fortress scouting reports a deliberate wait for the original companion', a
   assert.deepEqual(waits, [['companion', 618]]);
 });
 
-test('a stay click that slides toward the portal is corrected at the marked camp', async () => {
+for (const followsScent of [false, true]) test(followsScent
+  ? 'the original dog is recalled from a scent before the Nether camp is marked'
+  : 'a stay click that slides toward the portal is corrected at the marked camp', async () => {
   const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
   const mat = { id: 'mushroom_yorkie:camp_mat', count: 1, slot: 2 };
   const guide = { id: 'mushroom_yorkie:field_guide', count: 1, slot: 3 };
+  const meat = { id: 'minecraft:cooked_beef', count: 24, slot: 4 };
   const opening = [5, 80, -5];
   const shelter = [2, 80, 1];
   const matPos = [3, 80, 0];
-  const dog = { id: 24, uuid: original, health: 12, sleeping: false, sitting: false, pos: [2.49, 80, -0.45] };
+  const dog = { id: 24, uuid: original, health: 12, sleeping: false, sitting: false,
+    pos: followsScent ? [-3.59, 82, -6.72] : [2.49, 80, -0.45] };
   let owner = [2.49, 80, 1.50];
   let slot = 2;
   let aim = false;
   let placed = false;
   let clicks = 0;
+  let recalls = 0;
+  const currentHand = () => slot === guide.slot ? guide : slot === meat.slot ? meat : slot === mat.slot && !placed ? mat : undefined;
   const action = async (name, args) => {
     switch (name) {
       case 'observe':
         return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether', health: 20,
           position: { x: owner[0], y: owner[1], z: owner[2] }, crosshair: aim ? { id: dog.id } : {} };
       case 'get_inventory':
-        return { selectedSlot: slot, mainHand: slot === 3 ? guide : undefined, slots: placed ? [guide] : [mat, guide] };
+        return { selectedSlot: slot, mainHand: currentHand(),
+          slots: [guide, ...placed ? [] : [mat], ...followsScent ? [meat] : []] };
       case 'select_slot':
         slot = args.slot;
-        return { mainHand: slot === 3 ? guide : placed ? undefined : mat };
+        if (slot === meat.slot) {
+          recalls++;
+          dog.pos = [2.49, 80, -0.45];
+        }
+        return { mainHand: currentHand() };
       case 'get_blocks':
         return { cells: [[3, 0], [2, 1], [2, 0], [2, -1], [2, -2], [2, -3]]
           .map(([x, z]) => ({ x, y: 79, z, b: 'minecraft:cobblestone' })) };
@@ -168,6 +179,7 @@ test('a stay click that slides toward the portal is corrected at the marked camp
   assert.equal(parked.dog.uuid, original);
   assert.equal(parked.dog.sitting, true);
   assert.deepEqual(parked.dog.pos, [3.5, 80, 0.5]);
+  assert.equal(recalls, followsScent ? 2 : 0);
 });
 
 for (const status of ['blocked', 'ok', 'closed-during-draw']) {

@@ -138,6 +138,10 @@ export function dogMealCount(inventory) {
   return inventory.slots.reduce((total, stack) => total + (DOG_FOOD.includes(stack.id) ? stack.count : 0), 0);
 }
 
+export function companionRecallFood(inventory) {
+  return inventory?.slots && RECALL_FOOD.find(food => count(inventory, food));
+}
+
 export function spareExpeditionMeal(inventory) {
   if (dogMealCount(inventory) <= 1) return;
   return [...COOKED_FOOD, BREAD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
@@ -4706,7 +4710,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       triedRecallFood = true;
       // Holding meat or fish can interrupt a chase without spending the meal.
       const inventory = await action('get_inventory');
-      const item = RECALL_FOOD.find(food => count(inventory, food));
+      const item = companionRecallFood(inventory);
       if (item) {
         if (inventory.mainHand?.id === item || await hold(action, item, { allowConsumed: true })) {
           await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3 });
