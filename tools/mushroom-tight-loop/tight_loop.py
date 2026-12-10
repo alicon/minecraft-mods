@@ -60,6 +60,8 @@ SLOW_SPAN_S = 300
 DONE = {'finished', 'failed', 'passed', 'interrupted', 'blocked'}
 FAILED = {'failed', 'blocked', 'interrupted'}
 SLOW_FINDINGS = {'hollow-arrival'}
+# #879: camera snaps per 10 minutes (sweep.py jit) at or above this look robotic; ~top 5% of trials on 2026-12-09.
+JITTER_LIMIT = 120
 # #873: file Mushroom invariant violations and deaths from every finished trial as mushroom-bug issues.
 FILER = Path(os.environ.get('TIGHT_LOOP_FILER',
                             QA / 'release-autopilot/source/tools/mushroom-bench/file_violations.py'))
@@ -82,7 +84,7 @@ def trial_parts(trial: Path):
 def parse_review(line: str):
     """Numbers out of review_trial.sh's line: span, trap and circ seconds, the findings and the error."""
     out = {}
-    for key in ('span', 'trap', 'circ'):
+    for key in ('span', 'trap', 'circ', 'jit'):
         found = re.search(rf'\b{key}\s+(\d+)', line)
         out[key] = int(found.group(1)) if found else 0
     findings = re.search(r'fr\s+\d+\s+([^|]*)\|', line)
@@ -104,6 +106,8 @@ def worth_a_look(status: str, review: dict):
         return 'stuck'
     if SLOW_FINDINGS & set(review.get('findings', [])):
         return 'hollow'
+    if review.get('jit', 0) >= JITTER_LIMIT:
+        return 'jittery'
     return None
 
 
@@ -149,8 +153,14 @@ Find the ONE shared root cause. Fix it at the root if you can. Otherwise file on
 
 def worker_prompt(item, worktree: Path):
     trial = item['trial']
-    deep = DEEP.format(count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
-        if item.get('plateau') else ''
+    if item.get('why') == 'jittery':
+        deep_hint = ('\nThis trial is JITTERY: the camera swung 120+ degrees within 1.5 s many times (review line jit = '
+                     'snaps per 10 min). Find in actions.jsonl which actions flip yaw back and forth and make the '
+                     'bot turn the way a person would: once, smoothly, and only when the target really changed.\n')
+    else:
+        deep_hint = ''
+    deep = deep_hint + DEEP.format(count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
+        if item.get('plateau') else deep_hint
     return f"""You are a tight-loop worker for the Mushroom QA project (epic #191, repo alicon/minecraft-mods).
 Operating stance: AGENTS.md "Operating mode for #191". Full authority in scope; fix, don't ask.
 

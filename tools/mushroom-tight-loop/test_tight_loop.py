@@ -60,7 +60,8 @@ class RestartTest(unittest.TestCase):
             trial = runs / 'rev/rung/seed/stamp/expedition-survival.sample'
             trial.mkdir(parents=True)
             (trial / 'status').write_text('failed')
-            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'CREATIVE', root / 'creative'):
                 loop = tl.Loop()
                 with patch.object(loop, 'review', return_value=FAILED_LINE):
                     loop.scan()
@@ -115,6 +116,19 @@ class PlateauTest(unittest.TestCase):
                 self.assertEqual(len(deep), 1)
                 self.assertEqual(len(deep[0]['plateau']), 5)
                 self.assertIn('PLATEAU', tl.worker_prompt(deep[0], Path('/w')))
+
+
+class JitterTest(unittest.TestCase):
+    def test_jittery_passes_get_a_worker(self):
+        line = 'REVIEW ab1 locate-stronghold finished span 40 trap 0 circ 0 brk 5 watch 0 jit 190 eyes- fr 27 | no error | sheet: none'
+        review = tl.parse_review(line)
+        self.assertEqual(review['jit'], 190)
+        self.assertEqual(tl.worth_a_look('finished', review), 'jittery')
+        self.assertIsNone(tl.worth_a_look('finished', {**review, 'jit': 20}))
+
+    def test_jittery_prompt_explains_the_snaps(self):
+        job = dict(trial='/t', why='jittery', rung='r', revision='a' * 40, review_line='', claim='c')
+        self.assertIn('JITTERY', tl.worker_prompt(job, Path('/w')))
 
 
 if __name__ == '__main__':
