@@ -126,9 +126,10 @@ def read_frame(frame):
         if (resume in {"resume game", "fiesume game"}
                 and button((.20, .666, .395, .710), 170) == "save & quit"):
             return [marked(label, .294, y, .14) for label, y in (("Resume Game", .36), ("Save & Quit", .689))]
-        if ((button((.65, .245, .756, .285), 140, invert=False) == "crafting"
-             or button((.65, .245, .756, .285), 180, invert=False) == "crafting")
-                and button((.325, .247, .465, .286)).rstrip(" |") == "all recipes"):
+        if (any(button((.65, .245, .756, .285), cutoff, invert=False) == "crafting"
+                for cutoff in (140, 180))
+                and any(button((.325, .247, .465, .286), cutoff, invert=False).rstrip(" |") == "all recipes"
+                        for cutoff in (None, 140))):
             return [{"text": "Crafting", "x": .70, "y": .264}]
         hud = button((.0025, .213, .182, .25), 150, .6)
         # This pinned GUI scale renders the slashed zero as @ in the stable crop.
