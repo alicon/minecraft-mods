@@ -59,6 +59,7 @@ public final class MushroomCampInteractions {
 			return false;
 		}
 		dog.expeditionCamp.setHolding(false);
+		if (dog.isOrderedToSit()) dog.setMushroomOrderedToSit(false);
 		dog.getNavigation().stop();
 		notice(owner, "camp_recalled");
 		return true;

@@ -56,9 +56,21 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		var camp = this.dog.expeditionCamp;
 		boolean onMagma = this.dog.onGround() && level.getBlockState(this.dog.getOnPos()).is(Blocks.MAGMA_BLOCK);
-		boolean unsafeGround = onMagma || inBreath(this.breathAt(level), this.dog.position());
+		var breath = this.breathAt(level);
+		boolean unsafeGround = onMagma || inBreath(breath, this.dog.position());
 		// WrHPmN: a stay order still lets Mushroom step clear when his seat becomes dangerous.
-		if (this.dog.isOrderedToSit()) return unsafeGround;
+		if (this.dog.isOrderedToSit()) {
+			if (camp.holding()) {
+				BlockPos mat = markedMat(level, this.dog);
+				if (mat == null || this.at(level, mat) && this.dog.hurtTime == 0) {
+					camp.setHolding(false);
+				} else if (this.dog.onGround() && !this.at(level, mat)
+						&& this.isSafe(level, mat, breath, this.hostileAttacker(level))) {
+					return true;
+				}
+			}
+			return unsafeGround;
+		}
 		var attacker = this.hostileAttacker(level);
 		boolean attackerNearby = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR;
 		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
@@ -118,7 +130,7 @@ final class MushroomCampRetreatGoal extends Goal {
 			this.destination = null;
 			return;
 		}
-		BlockPos camp = this.dog.isOrderedToSit() ? null : markedMat(level, this.dog);
+		BlockPos camp = this.dog.expeditionCamp.holding() ? markedMat(level, this.dog) : null;
 		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
 				&& (this.isSafe(level, this.destination, breath, attacker)
 						|| this.headingAway && this.canKeepMovingAway(level, this.destination, breath, attacker))) {
@@ -138,6 +150,10 @@ final class MushroomCampRetreatGoal extends Goal {
 		if (camp != null && this.tryReach(level, camp, breath, attacker)) {
 			this.headingToCamp = true;
 			return;
+		}
+		// A blocked return ends at safe footing with the original sit order intact.
+		if (camp != null && this.dog.isOrderedToSit() && this.isSafe(level, this.dog.blockPosition(), breath, attacker)) {
+			this.dog.expeditionCamp.setHolding(false);
 		}
 		this.headingToCamp = false;
 		this.holdAtSafeFooting(level, breath, attacker);
@@ -242,6 +258,15 @@ final class MushroomCampRetreatGoal extends Goal {
 			previous = step;
 		}
 		return true;
+	}
+
+	// 5zTfRT: the dragon hit Mushroom beside his marked mat and threw him eight blocks out of cover.
+	static void rememberCampHit(ServerLevel level, MushroomYorkieEntity dog) {
+		if (!dog.isOrderedToSit() || !canRetreat(dog)) return;
+		BlockPos mat = markedMat(level, dog);
+		if (mat != null && dog.distanceToSqr(Vec3.atBottomCenterOf(mat)) <= 4) {
+			dog.expeditionCamp.setHolding(true);
+		}
 	}
 
 	static boolean canRetreat(MushroomYorkieEntity dog) {
