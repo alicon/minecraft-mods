@@ -1,12 +1,13 @@
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from application import Application, set_enabled
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, apply_command
-from install import application_plist, install_job
+from install import application_plist, bootstrap_job, install_job
 from supervisor import write_json
 
 
@@ -124,6 +125,15 @@ class ApplicationTest(unittest.TestCase):
         self.app.children['strategy_research'].code = 0
         self.app.tick(149)
         self.assertEqual(self.started.count('strategy_research'), 2)
+
+    def test_bootstrap_retries_after_launchd_reports_a_transient_reload_error(self):
+        plist = self.home / 'qa.plist'
+        error = subprocess.CalledProcessError(5, 'launchctl', stderr='Bootstrap failed: 5: Input/output error')
+        with (patch('install.subprocess.run', side_effect=[error, None]) as launch,
+              patch('install.time.sleep') as pause):
+            bootstrap_job('gui/501', plist)
+        self.assertEqual(launch.call_count, 2)
+        pause.assert_called_once_with(1)
 
     def test_installer_preserves_the_retired_strategy_launch_agent(self):
         agents = self.home / 'LaunchAgents'

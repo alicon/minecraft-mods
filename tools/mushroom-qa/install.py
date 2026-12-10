@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 
 from application import LABEL
 from supervisor import QA_HOME, inspect_job, write_json
@@ -34,6 +35,20 @@ def application_plist(home):
     })
 
 
+def bootstrap_job(domain, plist):
+    command = ['/bin/launchctl', 'bootstrap', domain, str(plist)]
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            subprocess.run(command, timeout=15, check=True, capture_output=True, text=True)
+            return
+        except subprocess.CalledProcessError as error:
+            # A booted-out service can still be retiring when the installer requests another bootstrap.
+            if error.returncode != 5 or time.monotonic() >= deadline:
+                raise RuntimeError((error.stderr or "").strip() or str(error)) from error
+            time.sleep(1)
+
+
 def install_job(agents, home):
     domain = f'gui/{os.getuid()}'
     plist = agents / f'{LABEL}.plist'
@@ -48,7 +63,7 @@ def install_job(agents, home):
     legacy_loaded = any(previous is not None for _, _, previous in old_jobs[1:])
     if app_matches and plist.is_file() and plist.read_bytes() == installed and not legacy_loaded:
         if old_jobs[0][2] is None:
-            subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
+            bootstrap_job(domain, plist)
     else:
         paths = [app_path, *(path for _, path, _ in old_jobs)]
         prior = {path: path.read_bytes() for path in paths if path.is_file()}
@@ -60,8 +75,8 @@ def install_job(agents, home):
                     unloaded.append((label, path))
             install_file(app_path, app_source)
             install_file(plist, installed)
-            subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
-        except (OSError, subprocess.SubprocessError):
+            bootstrap_job(domain, plist)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             for path, content in prior.items():
                 install_file(path, content)
             for path in (app_path, plist):
@@ -69,7 +84,7 @@ def install_job(agents, home):
                     path.unlink(missing_ok=True)
             for _, path in unloaded:
                 if path.is_file():
-                    subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(path)], timeout=15, check=True)
+                    bootstrap_job(domain, path)
             raise
     for label, backup in LEGACY_JOBS.items():
         legacy = agents / f'{label}.plist'
