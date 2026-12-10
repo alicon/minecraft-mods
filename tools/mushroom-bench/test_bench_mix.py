@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work, seat_order
+from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work, seat_order, waiting
 from bet_selection import exact_java_canary
 from dojo_jobs import DRILLS, SCHEDULES, portfolio_profiles, profiles_for, store_portfolio
 from dojo_order import FIRST_DRILLS, FOUNDATIONS, wave
@@ -56,14 +56,24 @@ class WorkMixTest(unittest.TestCase):
             bridge.write_bytes(b'bridge')
             gate = {'base': 'control', 'bridge_sha256': sha256(bridge)}
             seats = partition(11, TRAINING_FIRST)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'linux': 11}, 'linux_benchmark': {},
+                                                 'bench_work_mix': TRAINING_FIRST})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'linux': 11}})
 
             def admit(*args, **kwargs):
                 self.assertNotIn(9, seat_order(pool, 'linux', seats, 'exam'))
                 self.assertNotIn(10, seat_order(pool, 'linux', seats, 'exam'))
+                with self.assertRaisesRegex(TimeoutError, 'Linux release smoke'):
+                    for _, lease in admit_workers(pool, 1, 0, 'linux', defer_to_gate=True):
+                        lease.close()
+                (_, release_lease), = admit_workers(*args, **kwargs)
+                release_lease.close()
                 raise TimeoutError('No release seat became available')
 
             with patch('bet_selection.snapshot', return_value=(qa / 'source.zip', 'digest')), \
                  patch('gate_runtime.prepare_linux_revisions'), \
+                 patch('worker.LinuxBenchmark'), \
+                 patch('worker.linux_gate_budget', return_value=1), \
                  patch('bet_selection.admit_workers', side_effect=admit), \
                  self.assertRaisesRegex(TimeoutError, 'No release seat'):
                 exact_java_canary(qa, qa / 'run', 'linux', 'candidate', gate, {},
@@ -71,6 +81,7 @@ class WorkMixTest(unittest.TestCase):
 
             self.assertIn(9, seat_order(pool, 'linux', seats, 'exam'))
             self.assertIn(10, seat_order(pool, 'linux', seats, 'exam'))
+            self.assertFalse(waiting(pool, 'linux', 'release'))
 
     def test_targets_and_movement_curriculum_order(self):
         self.assertEqual(Counter(partition(8, TRAINING_FIRST)), {'dojo': 5, 'exam': 2, 'exploration': 1})
