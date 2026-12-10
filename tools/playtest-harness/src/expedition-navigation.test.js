@@ -6773,6 +6773,38 @@ test('a feeding ray that misses downhill prompts a verified two-block step into 
   }
 });
 
+test('an escape step while feeding keeps the wounded dog close when the ground permits it', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 33, uuid: 'original', pos: [0.52, 72, -18.44], distance: 6.14, health: 6.4 };
+  const piglin = { id: 61, type: 'minecraft:piglin', pos: [-4.45, 72.84, -15.42], distance: 3.44, hostile: true };
+  const player = { inWorld: true, onGround: true, health: 15.17, dimension: 'minecraft:the_nether',
+    position: { x: -5.53, y: 73, z: -18.68 }, threats: [piglin] };
+  const meal = { id: 'minecraft:cooked_beef', count: 24, slot: 8 };
+  const cells = Array.from({ length: 17 }, (_, i) => Array.from({ length: 17 }, (_, j) =>
+    cell(i - 14, 72, j - 27, 'crimson_nylium'))).flat();
+  cells.push(cell(-5, 73, -19, 'crimson_stem'), cell(-5, 74, -19, 'crimson_stem'));
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand: meal, slots: [meal] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' ? [dog] : [piglin] };
+      case 'set_reflexes': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        steps.push(args.pos);
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await feedAdoptedDog(action, dog.uuid, [-6, 73, -19], 1);
+  assert.equal(steps.length, 1);
+  const [[x, y, z]] = steps;
+  assert.ok(Math.hypot(x + 0.5 - dog.pos[0], y - dog.pos[1], z + 0.5 - dog.pos[2]) <= 8,
+    `Retreated to ${steps[0]}, leaving the dog out of range`);
+  assert.ok(Math.hypot(x + 0.5 - piglin.pos[0], y - piglin.pos[1], z + 0.5 - piglin.pos[2]) > piglin.distance);
+});
+
 test('a feeding approach that times out after moving does not backtrack from stale footing', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   let approached = false;

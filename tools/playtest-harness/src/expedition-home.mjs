@@ -89,6 +89,7 @@ const PLAYER_FOOD = [
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
 const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...RAW_FISH];
 const FEEDING_SEARCH_RADIUS = 24;
+const FEEDING_NEARBY_RADIUS = 8;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
   white: ['minecraft:lily_of_the_valley', 'minecraft:bone_meal'],
@@ -825,7 +826,7 @@ export async function cutCobweb(action, pos) {
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
+    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, preferNear, longDryRoute,
     preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, escapeHazards = false, rejectedClimbs,
   } = {}) {
@@ -882,6 +883,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
+  if (!pos && preferNear) {
+    pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
+      { ...footing, stayNear: preferNear });
+  }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
@@ -1048,7 +1053,7 @@ async function engageMountedThreat(action, player, target) {
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
-  warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance) {
+  warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance, preferNear) {
   // A scouting walk can cover ten blocks before the next observation.
   let danger;
   let pursuit;
@@ -1101,7 +1106,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   try {
     let interruptedByCombat = false;
     const moved = await stepOut(action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90, { onBlocked: reason => {
+      pursuit ? 40 : 90, { preferNear, onBlocked: reason => {
         interruptedByCombat = reason.includes('took damage') || reason.includes('committed to');
       } });
     // A hit or reflex interruption can change health and footing even when the retreat barely moved.
@@ -2212,10 +2217,14 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     let player = await action('observe');
     if (!player || player.dead) return false;
     if (inPlace && (!player.onGround || player.inWater || player.threats?.some(threat => threat.distance < 7))) return false;
-    if (!inPlace && await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
-    if (player.health < 8 || player.threats?.some(threat => threat.distance <= 3)) return false;
     const observed = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const dog = observed?.entities.find(entity => entity.uuid === uuid && entity.health !== 0);
+    // expedition-survival.Xtop0f: while feeding a wounded dog, prefer escape steps that keep him nearby.
+    const preferNear = dog?.pos && (dog.recentlyHurt || dog.health <= 9)
+      ? { pos: dog.pos, distance: Math.max(dog.distance, FEEDING_NEARBY_RADIUS) } : undefined;
+    if (!inPlace && await retreatFromNearbyMob(action, player, visited, rejectedSteps,
+      undefined, undefined, undefined, preferNear)) continue;
+    if (player.health < 8 || player.threats?.some(threat => threat.distance <= 3)) return false;
     if (dog?.distance <= 4.4) {
       const inventory = await readFeedingInventory(action);
       const meal = DOG_FOOD.find(item => count(inventory, item));
@@ -2258,7 +2267,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
       }
     }
     if (inPlace) {
-      if (!dog || dog.distance > 8) return false;
+      if (!dog || dog.distance > FEEDING_NEARBY_RADIUS) return false;
       if (attempt + 1 < attempts) await setTimeout(350);
       continue;
     }
