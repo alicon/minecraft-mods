@@ -11,6 +11,43 @@ import release
 
 
 class MainQualificationTest(unittest.TestCase):
+    def test_finished_mac_qualification_keeps_the_report_and_reclaims_its_input_copy(self):
+        revision, base = 'a' * 40, 'b' * 40
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            directory = home / 'releases/main-qualification' / revision
+            directory.mkdir(parents=True)
+            release.save(home / 'releases/production-mac-java.json', {'revision': base})
+
+            def smoke(home, attempt, lane, base, revision, files, checks):
+                root = attempt / 'run'
+                copy = root / 'fixture-world'
+                copy.mkdir(parents=True)
+                (copy / 'level.dat').write_bytes(b'input')
+                report = root / 'expedition-survival.mac'
+                report.mkdir()
+                log = report / 'playtest.log'
+                log.write_text('native pass')
+                release.save(root / 'restore.json', {'source': str(copy.resolve())})
+                release.save(root / 'launch.json', {'pid': 99})
+                return {'smoke': {'exit_code': 0, 'log': str(log), 'fixture_sha256': 'f' * 64}}
+
+            def register(home, candidate, proof):
+                self.assertTrue(proof.is_file())
+                self.assertTrue((proof.parent / 'run/fixture-world/level.dat').is_file())
+
+            with (patch.object(main, 'advancing', return_value=True),
+                  patch.object(release, 'submit'),
+                  patch.object(release, 'git', return_value=''),
+                  patch.object(main, 'qualify_native', side_effect=smoke),
+                  patch('mac_retention.mac_launcher_alive', return_value=False)):
+                main.qualify_lane(home, register, 'mac', revision, directory, {})
+
+            proof = Path(release.load(directory / 'mac.json')['receipt'])
+            self.assertTrue(proof.is_file())
+            self.assertTrue((proof.parent / 'run/expedition-survival.mac/playtest.log').is_file())
+            self.assertFalse((proof.parent / 'run/fixture-world').exists())
+
     def test_mac_can_register_while_linux_native_smoke_is_still_waiting(self):
         revision, base = 'a' * 40, 'b' * 40
         mac_registered = Event()
