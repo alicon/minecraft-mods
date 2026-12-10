@@ -73,6 +73,39 @@ final class StructureScentDigCueScenarios {
 				});
 	}
 
+	static void rejoinsStationaryOwnerAfterLosingScentLead(GameTestHelper helper) {
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 8; z++) {
+				helper.setBlock(x, 0, z, Blocks.SANDSTONE);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(2.5, 1, 5.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 1, 1, 6);
+		dog.claimFor(owner);
+		var portal = helper.absolutePos(new BlockPos(-90, 1, 7));
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.RUINED_PORTAL, portal));
+
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue("leading".equals(dog.structureScent.state()),
+						"Mushroom never started the ruined portal scent"))
+				.thenExecute(() -> {
+					// MJw18E: reproduce the 32.02-block gap on stable footing with the scent already active.
+					dog.setPos(helper.absoluteVec(new Vec3(0.25, 1, 7.25)));
+					owner.setPos(helper.absoluteVec(new Vec3(31.66, 1, 1.0)));
+					helper.assertTrue(Math.abs(dog.distanceTo(owner) - 32.02) < 0.02,
+							"The fixture did not reproduce the recorded separation");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.distanceToSqr(owner) <= 36,
+						"Mushroom did not rejoin his stationary owner: distance=" + dog.distanceTo(owner)
+								+ ", scent=" + dog.structureScent.state()))
+				.thenExecute(() -> {
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	private static void buildCorridor(GameTestHelper helper, boolean sealed) {
 		for (int x = 1; x <= 13; x++) {
 			for (int z = 1; z <= 7; z++) {

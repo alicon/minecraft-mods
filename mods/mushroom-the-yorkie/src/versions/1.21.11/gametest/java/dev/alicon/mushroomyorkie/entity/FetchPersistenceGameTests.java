@@ -439,6 +439,11 @@ public final class FetchPersistenceGameTests {
 		StructureScentDigCueScenarios.cuesSealedWallAndResumesAfterMining(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
+	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);

@@ -125,6 +125,14 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
+		// MJw18E: at the limit of walking return range, yield to ordinary owner follow.
+		if (this.yorkie.distanceToSqr(owner) >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
+			this.debugState("rejoining", "message.mushroom_yorkie.scent_debug_rejoining", true);
+			this.message("message.mushroom_yorkie.scent_rejoining", true);
+			this.completed = true;
+			return;
+		}
+
 		if (this.celebrateTicks > 0) {
 			this.yorkie.structureScent.update("celebrating", this.scent, null);
 			this.debugState("celebrating", "message.mushroom_yorkie.scent_debug_celebrating", false);
@@ -172,15 +180,6 @@ final class StructureScentGoal extends Goal {
 		}
 
 		if (StructureScentPolicy.shouldWaitForOwner(this.yorkie.distanceToSqr(owner), this.config.leadAheadBlocks())) {
-			if (StructureScentPolicy.shouldReturnToOwner(this.yorkie.distanceToSqr(owner), this.config.leadAheadBlocks())) {
-				this.debugState("rejoining", "message.mushroom_yorkie.scent_debug_rejoining", false);
-				this.message("message.mushroom_yorkie.scent_rejoining", false);
-				this.circleBackTicks = Math.max(this.circleBackTicks, this.config.circleBackTicks());
-				this.nextCircleBackTick = this.config.circleBackIntervalTicks();
-				this.circleBackTicks = this.movement.circleBackToOwner(level, owner, this.scent, this.config, this.circleBackTicks);
-				return;
-			}
-
 			this.debugState("waiting", "message.mushroom_yorkie.scent_debug_waiting", false);
 			this.waitForOwner(owner);
 			return;

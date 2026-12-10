@@ -304,6 +304,11 @@ public final class FetchPersistenceGameTests {
 		StructureScentDigCueScenarios.cuesSealedWallAndResumesAfterMining(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
+	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		CompoundTag data = yorkie.saveWithoutId(new CompoundTag());
 		yorkie.discard();
