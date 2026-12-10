@@ -155,9 +155,18 @@ final class ExpeditionPortalRoomScentClientScenario {
 			}
 			for (int tick = 0; tick < 160; tick++) {
 				boolean inRoom = server.computeOnServer(minecraft -> {
-					var dog = (MushroomYorkieEntity) minecraft.overworld().getEntity(fixture.dogId());
-					return dog != null && dog.isAlive() && dog.getHealth() >= fixture.health()
-							&& fixture.room().room().isInside(dog.blockPosition());
+					var level = minecraft.overworld();
+					var dog = (MushroomYorkieEntity) level.getEntity(fixture.dogId());
+					if (dog == null || !dog.isAlive() || dog.getHealth() < fixture.health()) return false;
+					var owner = minecraft.getPlayerList().getPlayers().getFirst();
+					if (dog.distanceTo(owner) > 6.0D) throw new AssertionError("Mushroom outran the owner on the portal-room lead");
+					if (fixture.room().room().isInside(dog.blockPosition())) return true;
+					if (dog.onGround() && dog.distanceTo(owner) > 3.0D) {
+						// In this smoke fixture the owner follows the dog's open route up to the room boundary.
+						Vec3 step = dog.position();
+						owner.teleportTo(level, step.x, step.y, step.z, Set.of(), 0, 0, false);
+					}
+					return false;
 				});
 				if (inRoom) {
 					if (arrived.get()) throw new AssertionError("Mushroom announced arrival while his owner was still outside");
