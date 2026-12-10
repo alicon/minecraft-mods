@@ -114,23 +114,29 @@ test('a dog that is still closing the gap keeps the ordinary wait budget', async
   assert.deepEqual(calls.map(({ name, time }) => [name, time]), [['stop', 0], ['regroup', 10_000]]);
 });
 
-test('after regrouping on the snowy slope, another waypoint cannot leave the stationary dog behind', async () => {
+test('repeated regrouping on the snowy slope prompts one shorter departure from that spot', async () => {
   const { sample, calls } = await rig();
   const dogPosition = [-1314.4, 70, -1699.57];
   await sample(owner(120, -1305.5, 74, -1711.5), dog(9, dogPosition));
   await sample(owner(151, -1301.75, 69, -1699.51), dog(12.69, dogPosition));
   assert.equal(calls.at(-1).name, 'regroup');
 
-  const together = owner(280, -1311.6, 70, -1699.5);
   const near = dog(2.8, dogPosition);
+  const longWaypoint = [-1302, 69, -1700];
+  assert.equal(await sample(owner(180, -1311.6, 70, -1699.5), near, longWaypoint), undefined);
+  await sample(owner(217, -1301.75, 69, -1699.51), dog(12.69, dogPosition));
+  const together = owner(280, -1311.6, 70, -1699.5);
   assert.equal(await sample(together, near, [-1310, 70, -1697]), undefined);
   // A second route request can arrive before the ordinary sighting timer fires.
-  const separated = await sample({ ...together, gameTime: 281 }, near, [-1302, 69, -1700]);
+  const separated = await sample({ ...together, gameTime: 281 }, near, longWaypoint);
   assert.deepEqual(separated, { arrived: false, reason: 'interrupted: waypoint would leave Mushroom behind',
     position: [-1311.6, 70, -1699.5] });
-  assert.equal(await sample({ ...together, gameTime: 289 }, dog(0.7, [-1311, 70, -1699.5]),
+  assert.equal(await sample({ ...together, gameTime: 289 }, near, [-1303, 69, -1698]), undefined);
+  await sample(owner(330, -1301.75, 69, -1699.51), dog(12.69, dogPosition));
+  assert.equal(await sample({ ...together, gameTime: 350 }, near, longWaypoint), undefined);
+  assert.equal(await sample({ ...together, gameTime: 359 }, dog(0.7, [-1311, 70, -1699.5]),
     [-1308, 70, -1699]), undefined);
-  assert.equal(calls.filter(call => call.name === 'regroup').length, 1);
+  assert.equal(calls.filter(call => call.name === 'regroup').length, 3);
 });
 
 test('repeated returns to a dog pacing near the same spot allow a bounded approach', async () => {

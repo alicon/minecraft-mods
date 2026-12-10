@@ -80,7 +80,9 @@ export function createCompanionTether(action, regroup, report, {
     if (context?.uuid !== uuid || context.dimension !== player.dimension || context.tick > player.gameTime) {
       context = { uuid, dimension: player.dimension, tick: -Infinity, sightings: [], trail: [] };
     }
-    if (player.gameTime - context.tick < 6 && !(context.lastRegroup && destination)) return;
+    const waitingOnShorterDeparture = destination && context.lastRegroup?.count >= 2
+      && !context.lastRegroup.rejectedDeparture;
+    if (player.gameTime - context.tick < 6 && !waitingOnShorterDeparture) return;
     context.tick = player.gameTime;
     const dog = await findDog(uuid);
     if (!following(dog)) {
@@ -108,10 +110,10 @@ export function createCompanionTether(action, regroup, report, {
     // Repeated backtracking to the same safe spot cannot bring the dog through
     // an unfinished passage. Finish a short known route, then regroup.
     const finishingShortRoute = context.lastRegroup?.count >= 2 && dog.health > 8 && knownGoals()?.length;
-    if (context.lastRegroup && destination && !knownGoals()?.length && player.onGround
+    if (context.lastRegroup && waitingOnShorterDeparture && !knownGoals()?.length && player.onGround
         && dog.distance <= DEPARTURE_GAP && distanceTo(destination, dog) > DEPARTURE_GAP) {
       // On the snowy slope, each return led straight back into the same long
-      // waypoint. Let the terrain planner try another step while the dog is close.
+      // waypoint. Give the terrain planner one chance to take a shorter step.
       return { dog, rejectDeparture: true };
     }
     const limit = finishingShortRoute ? SHORT_ROUTE_GAP : MAX_GAP;
@@ -134,6 +136,7 @@ export function createCompanionTether(action, regroup, report, {
     if (!decision) return;
     const { dog } = decision;
     if (decision.rejectDeparture) {
+      context.lastRegroup.rejectedDeparture = true;
       const { x, y, z } = player.position;
       report('companion_tether', { state: 'rejected_departure', dog: uuid, gap: dog.distance, destination,
         projectedGap: distanceTo(destination, dog) });
@@ -164,7 +167,7 @@ export function createCompanionTether(action, regroup, report, {
       // The original spot stays fixed so pacing within it does not erase the
       // returns or let later returns gradually shift the reference position.
       context.lastRegroup = nearRegroupSpot(previous, dog.pos)
-        ? { position: previous.position, count: previous.count + 1 }
+        ? { ...previous, count: previous.count + 1 }
         : { position: dog.pos, count: 1 };
     }
     report('companion_tether', { state: 'regrouped', dog: uuid, gap: dog?.distance,
