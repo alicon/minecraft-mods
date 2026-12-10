@@ -24,6 +24,17 @@ final class StructureScentDigCueScenarios {
 		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.STRONGHOLD_PORTAL_ROOM, portalGoal, room));
 
 		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) > 4.5D && dog.getNavigation().isDone(),
+						"Mushroom did not stop to wait for his owner in the open corridor: pos=" + dog.position()))
+				.thenIdle(10)
+				.thenExecute(() -> {
+					helper.assertTrue(dog.distanceTo(owner) <= 6.0D && dog.getNavigation().isDone(),
+							"Mushroom moved beyond the owner while waiting: distance=" + dog.distanceTo(owner));
+					helper.assertTrue(dog.structureScent.digSpot() == null,
+							"Mushroom cued through the wall while waiting in an open corridor");
+					// The owner follows to the open side of the partition.
+					owner.setPos(helper.absoluteVec(new Vec3(6.5, 1, 5.5)));
+				})
 				.thenWaitUntil(() -> {
 					helper.assertTrue(dog.structureScent.digSpot() == null,
 							"Mushroom cued through a wall even though an open corridor existed: " + dog.structureScent.digSpot());

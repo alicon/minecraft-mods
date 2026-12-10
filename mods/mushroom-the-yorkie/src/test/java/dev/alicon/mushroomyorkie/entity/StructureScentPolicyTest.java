@@ -49,4 +49,12 @@ final class StructureScentPolicyTest {
 		assertTrue(StructureScentPolicy.shouldWaitForOwner(30.0D * 30.0D, 18));
 		assertFalse(StructureScentPolicy.shouldWaitForOwner(12.0D * 12.0D, 18));
 	}
+
+	@Test
+	void portalLeadWaitsBeforeSixBlocksAndResumesOnlyAfterTheOwnerCatchesUp() {
+		assertFalse(StructureScentPolicy.shouldWaitOnPortalLead(4.4D * 4.4D, false));
+		assertTrue(StructureScentPolicy.shouldWaitOnPortalLead(4.6D * 4.6D, false));
+		assertTrue(StructureScentPolicy.shouldWaitOnPortalLead(4.0D * 4.0D, true));
+		assertFalse(StructureScentPolicy.shouldWaitOnPortalLead(3.0D * 3.0D, true));
+	}
 }
