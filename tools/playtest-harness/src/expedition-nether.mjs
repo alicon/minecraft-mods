@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
-import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
+import { createScoutingBearing, dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
   feedFieldCompanion, forageExpeditionMeal,
   isBedtime, joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
@@ -280,10 +280,7 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
   let nextDugoutCheck = 0;
   let lastCompanion;
   let scoutStart;
-  let explorationSector = 0;
-  let sectorStart;
-  let mostDistant = 0;
-  let stagnant = 0;
+  const bearing = createScoutingBearing();
   let terrainRegroups = 0;
   let parkedScout = null;
   let escortedPortalTarget;
@@ -424,14 +421,11 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
       if (parkedScout) await retraceToParkedCompanion(undefined);
       preferNaturalCasting = !preferNaturalCasting;
       rulesPreferNaturalCasting = preferNaturalCasting;
-      explorationSector++;
-      sectorStart = undefined;
-      mostDistant = 0;
-      stagnant = 0;
+      bearing.turn();
       const current = await action('observe');
       assert.ok(current?.inWorld && !current.dead && current.dimension === OVERWORLD, 'Portal scout could not resume in the Overworld');
       const strategy = preferNaturalCasting ? 'search-lava' : 'search-ruins';
-      await onScoutReplan({ from: feet(current), tick: current.gameTime, strategy, explorationSector });
+      await onScoutReplan({ from: feet(current), tick: current.gameTime, strategy, explorationSector: bearing.sector });
       continue;
     }
     await expireFieldAdvice(player);
@@ -577,7 +571,7 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
       const review = reviewDeparture ? 'portal scout departure'
         : daylightWaits ? 'time lost waiting on the Overworld route'
           : player.health < 14 && canRecoverDaylightFood(player) ? 'injured scout needs food before field work'
-            : terrainRegroups >= 2 || explorationSector > 0 || stagnant >= 8 ? 'repeated scouting detours' : '';
+            : terrainRegroups >= 2 || bearing.sector > 0 || bearing.stagnant >= 8 ? 'repeated scouting detours' : '';
       if (adviceEnabled) await considerScoutAdvice(player, dog, review, attempt);
       if (occupiedFieldShelter && player.timeOfDay < 9_800) {
         const site = occupiedFieldShelter;
@@ -935,21 +929,11 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
       if (remaining > 8 && remaining <= 80) destination = [rememberedScent[0], here[1], rememberedScent[2]];
     }
     visited.push(here);
-    if (!destination) {
-      sectorStart ??= here;
-      const distanceFromStart = Math.hypot(here[0] - sectorStart[0], here[2] - sectorStart[2]);
-      if (distanceFromStart >= mostDistant + 4) {
-        mostDistant = distanceFromStart;
-        stagnant = 0;
-      } else if (++stagnant >= 14) {
-        explorationSector++;
-        sectorStart = here;
-        mostDistant = 0;
-        stagnant = 0;
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_turn',
-          from: here, explorationSector }));
-      }
+    if (!destination && bearing.observe(here)) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_turn',
+        from: here, explorationSector: bearing.sector }));
     }
+    const explorationSector = bearing.sector;
     const options = dog && !parkedScout ? {
       volume: area,
       stayNear: { pos: dog.pos, distance: scentDestination ? 16 : 10, avoidWaterShortcut: true },

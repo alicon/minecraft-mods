@@ -9397,6 +9397,23 @@ test('a timber scout leaves the low shore for an unexplored rise', async () => {
   assert.deepEqual(route('timber', [start, ...rise.map(({ x, y, z }) => [x, y + 1, z])]), [10, 63, 0]);
 });
 
+test('a resource scout holds its bearing across new ground and turns after a loop', async () => {
+  const { createScoutingBearing } = await import('./expedition-navigation.mjs');
+  const scout = createScoutingBearing();
+  for (let x = 0; x <= 80; x += 2) {
+    assert.equal(scout.observe([x, 70, 0]), false);
+    assert.equal(scout.sector, 0);
+  }
+  for (let step = 0; step < 13; step++) {
+    assert.equal(scout.observe([79 - step % 3, 65 + step % 2, 0]), false);
+  }
+  assert.equal(scout.observe([79, 70, 0]), true);
+  assert.equal(scout.sector, 1);
+  assert.equal(scout.stagnant, 0);
+  assert.equal(scout.observe([79, 70, -4]), false);
+  assert.equal(scout.sector, 1);
+});
+
 test('an uphill timber backtrack chooses the observed higher ground beyond the loop', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upperTrail = [-58, 63, 34];
