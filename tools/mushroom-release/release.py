@@ -417,18 +417,18 @@ def stage_candidate(candidate, work, qa_home, production):
     packaged = git('archive', '--format=zip', revision)
     if candidate['target'] in ('mac-java', 'linux-java'):
         verify_java_content(BytesIO(packaged))
-    source = work / 'source'
-    if source.exists():
-        shutil.rmtree(source)
-    source.mkdir()
     archive = work / f'expedition-{revision[:8]}.zip'
     stage_archive(archive, packaged, qa_home / 'bench/snapshots', revision)
-    with zipfile.ZipFile(archive) as zipped:
-        zipped.extractall(source)
     candidate['based_on'] = base
     candidate['artifact'] = archive.name
     candidate['sha256'] = sha(archive)
     if candidate['target'] == 'web':
+        source = work / 'source'
+        if source.exists():
+            shutil.rmtree(source)
+        source.mkdir()
+        with zipfile.ZipFile(archive) as zipped:
+            zipped.extractall(source)
         web = source / SOURCE
         bundle_dojo_curriculum(source, web)
         files = sorted(set(deployment_files(web)) | set(production.get('files', {})))

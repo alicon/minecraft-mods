@@ -63,6 +63,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.source / 'server.py').read_text(), 'candidate')
         self.assertNotIn('status', candidate)
 
+    def test_java_stages_the_verified_archive_without_extracting_a_second_copy(self):
+        archive = self.work / 'candidate.zip'
+        self.write_java_archive(archive)
+        packaged = archive.read_bytes()
+        for lane in ('mac', 'linux'):
+            with self.subTest(lane=lane):
+                work = self.home / lane
+                work.mkdir()
+                candidate = {'revision': 'a' * 40, 'target': f'{lane}-java'}
+                with patch.object(release, 'git', return_value=packaged):
+                    release.stage_candidate(candidate, work, self.home, {})
+                self.assertEqual((work / candidate['artifact']).read_bytes(), packaged)
+                self.assertEqual(candidate['status'], 'awaiting-native-canary')
+                self.assertFalse((work / 'source').exists())
+
     def test_web_startup_retries_socket_read_timeout(self):
         with patch.object(release, 'request_check', side_effect=[socket.timeout('timed out'), None]) as request, \
                 patch.object(release.time, 'sleep'):
