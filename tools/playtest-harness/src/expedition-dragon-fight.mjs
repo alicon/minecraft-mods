@@ -141,25 +141,30 @@ export function findEndFountain(positions) {
 }
 
 export async function strikePerchedDragon(action, player, dragon, weapon) {
-  const head = dragon.perched && dragon.parts?.find(part => part.name === 'head' && part.inReach);
-  if (!head || player.attackStrength < 0.95) return null;
+  if (!dragon.perched || player.attackStrength < 0.95) return null;
+  const targets = (dragon.parts ?? []).filter(part => part.inReach);
+  if (!targets.length) return null;
+  targets.sort((first, second) => Number(second.name === 'head') - Number(first.name === 'head'));
   if (player.mainHand?.id !== weapon) await hold(action, weapon);
-  const [x, y, z] = head.center;
-  const dx = x - player.position.x;
-  const dy = y - player.position.y - 1.62;
-  const dz = z - player.position.z;
-  const horizontal = Math.hypot(dx, dz) || 1;
-  // The neck can occlude the head center even though part of it is in reach.
-  for (const [side, rise] of [[0, 0], [0, 0.35], [0.38, 0], [-0.38, 0]]) {
-    const offsetX = dx - side * dz / horizontal;
-    const offsetZ = dz + side * dx / horizontal;
-    await action('look', {
-      yaw: Math.atan2(-offsetX, offsetZ) * 180 / Math.PI,
-      pitch: -Math.atan2(dy + rise, Math.hypot(offsetX, offsetZ)) * 180 / Math.PI,
-    });
-    const aimed = await action('observe');
-    if (!aimed?.onGround || aimed.attackStrength < 0.95) return null;
-    if (aimed.crosshair?.id === head.id) return action('attack_entity', { entityId: head.id });
+  for (const target of targets) {
+    const [x, y, z] = target.center;
+    const dx = x - player.position.x;
+    const dy = y - player.position.y - 1.62;
+    const dz = z - player.position.z;
+    const horizontal = Math.hypot(dx, dz) || 1;
+    // The neck can occlude the center of the head while an edge still has a sightline.
+    const offsets = target.name === 'head' ? [[0, 0], [0, 0.35], [0.38, 0], [-0.38, 0]] : [[0, 0]];
+    for (const [side, rise] of offsets) {
+      const offsetX = dx - side * dz / horizontal;
+      const offsetZ = dz + side * dx / horizontal;
+      await action('look', {
+        yaw: Math.atan2(-offsetX, offsetZ) * 180 / Math.PI,
+        pitch: -Math.atan2(dy + rise, Math.hypot(offsetX, offsetZ)) * 180 / Math.PI,
+      });
+      const aimed = await action('observe');
+      if (!aimed?.onGround || aimed.attackStrength < 0.95) return null;
+      if (aimed.crosshair?.id === target.id) return action('attack_entity', { entityId: target.id });
+    }
   }
   return null;
 }
