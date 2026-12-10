@@ -1347,6 +1347,18 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
 });
 
 test('a sheltered wool scout waits out a close skeleton and resumes near a distant daylight spider', async () => {
+  await assertWoolScoutResumesAtDawn([{ type: 'minecraft:spider', distance: 14.2 }]);
+});
+
+test('Q1VXqi: a sheltered wool scout resumes at dawn near hidden creepers beyond immediate range', async () => {
+  await assertWoolScoutResumesAtDawn([
+    { type: 'minecraft:creeper', distance: 9.3, lineOfSight: false },
+    { type: 'minecraft:creeper', distance: 11, lineOfSight: false },
+    { type: 'minecraft:spider', distance: 11.9, lineOfSight: false },
+  ]);
+});
+
+async function assertWoolScoutResumesAtDawn(dawnThreats) {
   const { gatherWool } = await import('./expedition-home.mjs');
   let position = { x: 0.5, y: 64, z: 0.5 };
   let searches = 0;
@@ -1367,11 +1379,11 @@ test('a sheltered wool scout waits out a close skeleton and resumes near a dista
         const timeOfDay = sealed ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
           : dawn ? 1_000 : searches >= 397 ? 11_000 : 9_000;
         if (sealed && String(aim) !== String(cap)) {
-          assert.ok(shelteredPolls <= 3, 'The distant daylight spider kept the owner inside the dugout');
+          assert.ok(shelteredPolls <= 3, 'Distant dawn threats kept the owner inside the dugout');
         }
         const threats = !sealed ? [] : shelteredPolls === 2
-          ? [{ type: 'minecraft:skeleton', distance: 6.4 }]
-          : [{ type: 'minecraft:spider', distance: 14.2 }];
+          ? [{ type: 'minecraft:skeleton', distance: 6.4, lineOfSight: false }]
+          : dawnThreats;
         return { inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld',
           position, timeOfDay, threats, gameTime: dawn ? 25_000 : timeOfDay,
           crosshair: aim && { pos: aim, block: 'minecraft:dirt' } };
@@ -1421,7 +1433,7 @@ test('a sheltered wool scout waits out a close skeleton and resumes near a dista
   assert.equal(await gatherWool(action, () => assert.fail('This scout remains on dry ground')), 'white');
   assert.ok(shelteredPolls >= 2);
   assert.equal(dawnSearches, 8);
-});
+}
 
 test('a wool scout without a flock leaves a high ridge on a supported slope', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
