@@ -59,7 +59,25 @@ def prepare(revision, lane=LANE, qa=QA, checkout=None):
             temp = config_path.with_suffix('.tmp')
             temp.write_text(json.dumps(config, indent=2) + '\n')
             temp.replace(config_path)
+    sync_catalog(revision, qa, checkout or HERE.parents[1])
     return folder
+
+
+def sync_catalog(revision, qa=QA, checkout=HERE.parents[1]):
+    """The scout picks creative cases from meta-supervisor/scenarios.json. Copy it from the exact revision under
+    test, so new cases (like the noelle-* ones) start when their stage ships and never run ahead of it."""
+    shown = subprocess.run(['git', '-C', str(checkout), 'show', f'{revision}:tools/mushroom-multiverse/scenarios.json'],
+                           capture_output=True, text=True)
+    if shown.returncode:
+        return False
+    json.loads(shown.stdout)
+    target = qa / 'meta-supervisor/scenarios.json'
+    if not target.parent.is_dir() or (target.exists() and target.read_text() == shown.stdout):
+        return False
+    temp = target.with_suffix('.tmp')
+    temp.write_text(shown.stdout)
+    temp.replace(target)
+    return True
 
 
 def start(folder):

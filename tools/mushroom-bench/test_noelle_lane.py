@@ -38,3 +38,21 @@ class NoelleLaneTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SyncCatalogTest(unittest.TestCase):
+    def test_copies_the_catalog_from_the_revision_under_test(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, qa = Path(tmp) / 'repo', Path(tmp) / 'qa'
+            (repo / 'tools/mushroom-multiverse').mkdir(parents=True)
+            (qa / 'meta-supervisor').mkdir(parents=True)
+            run = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True)
+            run('init', '-q'); run('config', 'user.email', 't@t'); run('config', 'user.name', 't')
+            (repo / 'tools/mushroom-multiverse/scenarios.json').write_text('{"version": 5, "cases": []}\n')
+            run('add', '-A'); run('commit', '-qm', 'c')
+            revision = run('rev-parse', 'HEAD').stdout.strip()
+            self.assertTrue(noelle_lane.sync_catalog(revision, qa, repo))
+            self.assertIn('"version": 5', (qa / 'meta-supervisor/scenarios.json').read_text())
+            self.assertFalse(noelle_lane.sync_catalog(revision, qa, repo))
+            self.assertFalse(noelle_lane.sync_catalog('0' * 40, qa, repo))
