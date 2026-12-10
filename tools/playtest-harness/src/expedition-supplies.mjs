@@ -3278,7 +3278,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
           pos => walk(pos, 2.8, alternate));
         if (approach !== 'routed') {
-          if (approach !== 'unreachable' && await chopStarterTrunk(action, trunk.logs, visited, rejected)) {
+          if (approach !== 'unreachable' && await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs)) {
             harvestedFromDryRoute = approach === 'in-reach';
             chopped = true;
             break;
@@ -3378,7 +3378,6 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     positionAtStart = next;
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
-  await recoverLooseLogs();
   async function logCount() {
     const inventory = await action('get_inventory');
     return inventory.slots.filter(stack => stack.id === trunk.name)
