@@ -464,6 +464,39 @@ test('a recovered player opens a dry exit through its own temporary cover', asyn
   assert.deepEqual(broken, [[20, 74, 25], [20, 73, 25]]);
 });
 
+test('diagonal cover stops the exposed recovery loop at the fortress ledge', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const continued = new Error('cover recorded before the next recovery observation');
+  const shooter = { type: 'minecraft:blaze', health: 12, pos: [2.73, 81.2, 8.08] };
+  const cobble = { slot: 1, id: 'minecraft:cobblestone', count: 2 };
+  const footing = [[9, 79, 11], [8, 79, 10]].map(([x, y, z]) => ({ x, y, z, b: 'minecraft:cobblestone' }));
+  const placed = [];
+  let surveyed = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return {};
+      case 'observe':
+        if (placed.length === 2) throw continued;
+        return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true, onFire: true, health: 5.43,
+          food: 20, position: { x: 9.558, y: 80, z: 11.508 } };
+      case 'get_entities': return { entities: [shooter] };
+      case 'get_blocks':
+        assert.equal(++surveyed, 1, 'the player repeated the same exposed survey');
+        return { cells: footing };
+      case 'get_inventory': return { slots: [cobble], mainHand: cobble, selectedSlot: cobble.slot };
+      case 'select_slot':
+        assert.equal(args.slot, cobble.slot);
+        return { mainHand: cobble };
+      case 'place_block':
+        placed.push(args.pos);
+        return { blockAtPos: cobble.id };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(restAtShelter(action, [2, 80, 1]), error => error === continued);
+  assert.deepEqual(placed, [[8, 80, 10], [8, 81, 10]]);
+});
+
 test('restAtShelter disables chargeRanged during retreat and retries instead of rejecting an interrupted cover step (#842)', async () => {
   const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
   const reflexCalls = [];

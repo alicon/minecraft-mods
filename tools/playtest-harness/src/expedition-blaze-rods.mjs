@@ -21,6 +21,7 @@ const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
 const FIREBALL_COVER = /^minecraft:(?:netherrack|nether_(?:bricks|quartz_ore|gold_ore)|red_nether_bricks|cobblestone|obsidian|bedrock|blackstone|basalt|smooth_basalt|(?:polished_|gilded_)blackstone|(?:cracked_)?polished_blackstone_bricks)$/;
 const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+const NEARBY_COVER = [...SIDES, [-1, -1], [-1, 1], [1, -1], [1, 1]];
 const CARE_HEALTH = 11.5;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
@@ -96,8 +97,8 @@ async function buildBlazeCover(action, cells, cover, shooters, player, blocked, 
   const [x, y, z] = feet(player);
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const pose = [player.position.x, player.position.y, player.position.z];
-  // Only build a pillar that would block the shots from the current footing.
-  for (const [dx, dz] of SIDES) {
+  // Use the shooter's angle, including diagonals, to cover the current footing.
+  for (const [dx, dz] of NEARBY_COVER) {
     const base = [x + dx, y, z + dz];
     const top = [x + dx, y + 1, z + dz];
     if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))
