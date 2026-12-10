@@ -21,7 +21,12 @@ world.afterEvents.worldLoad.subscribe(() => {
 function aimAt(point) {
   const { player } = scene;
   const eye = player.getHeadLocation();
-  player.setRotation({ x: Math.atan2(eye.y - point.y, point.x - eye.x) * 180 / Math.PI, y: -90 });
+  const dx = point.x - eye.x;
+  const dz = point.z - eye.z;
+  player.setRotation({
+    x: Math.atan2(eye.y - point.y, Math.hypot(dx, dz)) * 180 / Math.PI,
+    y: Math.atan2(dz, dx) * 180 / Math.PI - 90,
+  });
 }
 
 function mounted() {
@@ -47,10 +52,9 @@ function prepareStay() {
   cart.remove();
   scene.cart = undefined;
   dog.teleport(point(0.5, 2.5));
+  dog.addEffect("slowness", 200, { amplifier: 255, showParticles: false });
   player.teleport(point(-1.75, 2.5), { rotation: { x: 22, y: -90 } });
-  aimAt({ ...dog.location, y: dog.location.y + 0.25 });
-  scene.stage = "set-stay";
-  display("TEST SET STAY", { dog: dog.id });
+  scene.stage = "aim-stay";
 }
 
 function begin(player) {
@@ -134,7 +138,14 @@ system.runInterval(() => {
       inspectDismount();
     } else if (scene.stage === "order" && elapsed >= 35) {
       prepareStay();
+    } else if (scene.stage === "aim-stay") {
+      aimAt({ ...dog.location, y: dog.location.y + 0.25 });
+      if (player.getEntitiesFromViewDirection({ maxDistance: 3 }).some(({ entity }) => entity.id === dog.id)) {
+        scene.stage = "set-stay";
+        display("TEST SET STAY", { dog: dog.id });
+      }
     } else if (scene.stage === "set-stay" && dog.getProperty(SIT)) {
+      dog.removeEffect("slowness");
       stageCart(true);
     }
   } catch (error) {
