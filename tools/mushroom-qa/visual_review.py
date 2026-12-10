@@ -114,9 +114,9 @@ def opportunity(runs, trial):
         if not public_trial(runs, trial):
             return None
         revision, rung, seed, _, _ = trial.relative_to(runs).parts
-        if not re.fullmatch(SHA, revision) or not re.fullmatch(SLUG, rung):
+        if not re.fullmatch(SHA, revision) or not re.fullmatch(r'(?:S[0-9]+-)?' + SLUG, rung):
             return None
-        seed_key = re.fullmatch(r'seed-(-?[0-9]+)-[0-9a-f]+', seed)
+        seed_key = re.fullmatch(r'seed-(?P<seed>-?[0-9]+)(?:-(?P<archive>[0-9a-f]+))?', seed)
         if not seed_key:
             return None
         for filename in ('source-build.txt', 'status', 'campaign-launch', 'playtest.log', 'start'):
@@ -133,11 +133,13 @@ def opportunity(runs, trial):
         with (trial / 'playtest.log').open(errors='replace') as log:
             started = re.search(r'Started the Survival controller\. Stage ([\w-]+), policy ([\w-]+)\.',
                                 log.read(16_384))
-        if (context['mode'] not in {'fresh', 'restore'} or not context['walk_driver']
+        # Fresh natural trials use the plain seed name. Restores require the archive suffix.
+        if (context['mode'] not in {'fresh', 'restore'}
+                or (context['mode'] == 'restore' and not seed_key['archive']) or not context['walk_driver']
                 or not started or started[1] != context['stage']):
             return None
         context['policy'] = started[2]
-        return {'trial': str(trial), 'revision': revision, 'rung': rung, 'seed': seed_key[1], 'context': context,
+        return {'trial': str(trial), 'revision': revision, 'rung': rung, 'seed': seed_key['seed'], 'context': context,
                 'started': (trial / 'start').stat().st_mtime, 'at': status.stat().st_mtime}
     except (OSError, ValueError, RuntimeError):
         return None

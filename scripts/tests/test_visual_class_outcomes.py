@@ -120,6 +120,20 @@ class OutcomesTest(unittest.TestCase):
         step(self.home, {'incident': item} if item else {}, now, github_factory=self.factory)
         return json.loads(self.path.read_text())
 
+    def test_public_natural_seed_without_archive_suffix_is_a_fresh_opportunity(self):
+        def unsuffixed(number, mode):
+            trial = self.trial(BASE, number, 120 + number, stage='stone', rung='S1-stone')
+            seed_dir = trial.parents[1]
+            natural_dir = seed_dir.with_name(f'seed-{number}')
+            seed_dir.rename(natural_dir)
+            trial = natural_dir / trial.parent.name / trial.name
+            (trial / 'campaign-launch').write_text(f'mode={mode}\nstage=stone\nwalk_driver=baritone\n')
+            return trial
+
+        natural = unsuffixed(-42, 'fresh')
+        self.assertEqual(opportunity(self.runs, natural)['seed'], '-42')
+        self.assertIsNone(opportunity(self.runs, unsuffixed(42, 'restore')))
+
     def test_files_three_public_proofs_once_and_recovers_after_local_acknowledgment_loss(self):
         trials = [self.trial(BASE, n, 100 + n) for n in range(4)]
         (trials[0] / '.mushroom-private-benchmark').touch()
