@@ -60,3 +60,20 @@ test('a Mushroom who does not follow fails the run', async () => {
   const { action, helpers } = world({ follows: false });
   await assert.rejects(playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), /did not follow/);
 });
+
+test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
+  const { playLikeNoelle } = await load();
+  const pond = world();
+  await playLikeNoelle(pond.action, UUID, [0, 64, 0], 'pond-swim', pond.helpers);
+  assert.ok(pond.state.walks.some(([x]) => x === 21));
+  const zig = world();
+  await playLikeNoelle(zig.action, UUID, [0, 64, 0], 'zigzag-run', zig.helpers);
+  assert.ok(zig.state.walks.some(([, , z]) => z === 7) && zig.state.walks.some(([, , z]) => z === -7));
+});
+
+test('circle points loop back to where they started', async () => {
+  const { circlePoints } = await load();
+  const points = circlePoints([0, 64, 0], 6, 8, 2);
+  assert.equal(points.length, 17);
+  assert.deepEqual(points[0], points.at(-1));
+});
