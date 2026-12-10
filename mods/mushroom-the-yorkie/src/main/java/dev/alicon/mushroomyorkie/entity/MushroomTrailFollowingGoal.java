@@ -13,7 +13,7 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 	private static final double NEARBY_OWNER_SHELF_MARGIN = 0.75D;
 	// FollowOwnerGoal teleports at 12 blocks (TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ).
 	private static final double TELEPORT_DISTANCE_SQR = 144.0D;
-	private static final double SURVIVAL_WALK_RETURN_RANGE_SQR = 24.0D * 24.0D;
+	static final double SURVIVAL_WALK_RETURN_RANGE_SQR = 24.0D * 24.0D;
 	private static final double CREATIVE_WALK_RETURN_RANGE_SQR = 32.0D * 32.0D;
 	private final MushroomYorkieEntity dog;
 	private BlockPos blockedStep;
