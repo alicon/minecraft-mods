@@ -63,7 +63,7 @@ import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
-import { collectCreativeKit } from './expedition-creative-kit.mjs';
+import { assertFreshInventory, collectCreativeKit } from './expedition-creative-kit.mjs';
 import { runDeepDive } from './expedition-deep-dive.mjs';
 import { runForestFire } from './expedition-forest-fire.mjs';
 import { runCaveExpedition } from './expedition-cave.mjs';
@@ -811,11 +811,9 @@ try {
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
-  if (!resume) {
-    await enableRestoredReflexes(dirname(statusFile), playerAction);
-    const kit = await collectCreativeKit(playerAction, dirname(statusFile));
-    if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
-  }
+  if (!resume) await enableRestoredReflexes(dirname(statusFile), playerAction);
+  const kit = resume ? null : await collectCreativeKit(playerAction, dirname(statusFile));
+  if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (defenseCreeperEvade) await runCreeperEvade();
   else if (defenseRanged) await runDefenseRanged(start);
@@ -1374,7 +1372,7 @@ try {
     }
   } else if (stage === 'quarry-care') {
     await runQuarryCare();
-  } else await runExpedition(start, stage);
+  } else await runExpedition(start, stage, kit);
   await publishQuestTiming(performance.now(), true);
   await narrate('Result', 'The controller finished its stage. The game test is checking the outcome.');
   await reportStatus('finished');
@@ -1547,13 +1545,13 @@ async function runReunion(start) {
   await narrate('Result', 'Reunited with the original Mushroom and fed him.');
 }
 
-async function runExpedition(start, stage) {
+async function runExpedition(start, stage, kit) {
   let continued;
   const takeover = stage === 'expedition' && launchOwner && createSurvivalSupervisor(dirname(statusFile), async () =>
     await readFile(ownerFile, 'utf8') === launchOwner && await readFile(statusFile, 'utf8') === 'ready');
   for (;;) {
     try {
-      return await playExpedition(start, stage, continued, takeover);
+      return await playExpedition(start, stage, continued, takeover, kit);
     } catch (error) {
       const checkpoint = expeditionCheckpoint;
       if (!(error instanceof ExpeditionCompanionDeath)) {
@@ -1635,7 +1633,7 @@ async function planFieldRecovery(error, checkpoint, stage) {
   return { start, continued: next };
 }
 
-async function playExpedition(start, stage, continued, takeover) {
+async function playExpedition(start, stage, continued, takeover, kit) {
   const full = stage === 'expedition';
   const findStronghold = stage === 'stronghold' || full;
   const huntBlazes = stage === 'nether-powder' || findStronghold;
@@ -1967,7 +1965,7 @@ async function playExpedition(start, stage, continued, takeover) {
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
       dog: checkpoint.dog, phase: checkpoint.phase }));
   } else {
-    assert.equal(inventory.slots.length, 0, 'Expected an empty expedition inventory');
+    assertFreshInventory(inventory.slots, kit);
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
