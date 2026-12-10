@@ -210,6 +210,20 @@ class PostmortemTests(unittest.TestCase):
         self.assertIn('pacing', kinds(report))
         self.assertGreaterEqual(report['dumb_seconds'], 30)
 
+    def test_planned_waypoints_break_pacing_only_while_the_objective_advances(self):
+        waypoints = [(6, 0), (4, 4), (0, 6), (-4, 4), (-6, 0), (-4, -4), (0, -6), (4, -4)]
+        rows = []
+        for index, (x, z) in enumerate(waypoints * 3, start=1):
+            rows.append({'at': at(index * 2), 'action': 'go_to', 'args': {'pos': [x, 64, z]},
+                         'observation': {'arrived': True, 'position': [x, 64, z]}})
+            rows.append({'at': at(index * 2 + 0.1), 'action': 'objective_progress',
+                         'objective': 'circle-run', 'completed': index})
+        self.assertNotIn('pacing', kinds(run(rows)))
+        for row in rows:
+            if row['action'] == 'objective_progress':
+                row['completed'] = 1
+        self.assertIn('pacing', kinds(run(rows)))
+
     def test_walk_goal_sample_stall_reports_walk_stall_and_trapped_share(self):
         rows = [
             {'at': at(0), 'action': 'walk_goal_sample', 'route': 'portal-room', 'revision': 1,

@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 4
+VERSION = 5
 
 
 def instant(value):
@@ -191,6 +191,16 @@ def idle_stretches(rows, threshold=IDLE_SECONDS, productive=False):
     return found
 
 
+def advancing_objective_progress(row, progress):
+    if row['action'] != 'objective_progress':
+        return None
+    objective, completed = row.get('objective'), row.get('completed')
+    if isinstance(objective, str) and type(completed) is int and completed > progress.get(objective, 0):
+        progress[objective] = completed
+        return objective, completed
+    return None
+
+
 def cycles(rows):
     """Find action sequences that repeat without a change to the player or the objective."""
     active = []
@@ -205,12 +215,9 @@ def cycles(rows):
             health = observation['health']
         if row['action'] in ACTIVE:
             active.append((row, signature(row), (inventory, health)))
-        elif row['action'] == 'objective_progress':
-            objective, completed = row.get('objective'), row.get('completed')
-            if isinstance(objective, str) and type(completed) is int and completed > progress.get(objective, 0):
-                progress[objective] = completed
-                # An advancing counter separates repetitions even when no inventory or health changed.
-                active.append((row, ('objective_progress', (objective, completed)), (inventory, health)))
+        elif checkpoint := advancing_objective_progress(row, progress):
+            # An advancing counter separates repetitions even when no inventory or health changed.
+            active.append((row, ('objective_progress', checkpoint), (inventory, health)))
     found = []
     i = 0
     while i < len(active):
@@ -354,6 +361,7 @@ def box_pacing(rows):
     walks = 0
     baseline = None  # (inventory, health)
     inventory = None
+    progress = {}
     health = None
 
     def flush():
@@ -384,7 +392,7 @@ def box_pacing(rows):
         if isinstance(actor.get('health'), (int, float)):
             health = actor['health']
         sleeping = actor.get('sleeping') is True or actor.get('screen') == 'InBedChatScreen'
-        if sleeping or productive_idle_action(row):
+        if sleeping or productive_idle_action(row) or advancing_objective_progress(row, progress):
             flush()
             continue
         if baseline is not None and (inventory, health) != baseline:
