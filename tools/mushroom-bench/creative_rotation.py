@@ -10,6 +10,7 @@ PLATFORM = 'Mac · Java'
 KIT_IDS = frozenset(('explorer', 'deep-miner', 'adventurer', 'random-loot', 'pyro', 'diver-shell', 'diver-respiration'))
 NATIVE_PROOF = {
     'feeding': 'Expedition native feeding passed:',
+    'noelle-play': 'Expedition native Noelle play passed:',
     'portal': 'Expedition Nether round trip passed:',
     'quarry-care': 'Expedition native quarry care passed:',
     'defense': 'Expedition companion defense passed:',
@@ -98,6 +99,8 @@ class CreativeRotation:
             environment['MUSHROOM_EXPEDITION_FIRE_PATTERN'] = self.variants[scenario]
         if stage == 'cave-expedition':
             environment['MUSHROOM_EXPEDITION_CAVE_PROFILE'] = self.variants[scenario]
+        if stage == 'noelle-play':
+            environment['MUSHROOM_EXPEDITION_NOELLE_PROFILE'] = self.variants[scenario]
         if stage == 'strip-mining':
             environment['MUSHROOM_EXPEDITION_STRIP_PROFILE'] = self.variants[scenario]
         if preset:
