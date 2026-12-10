@@ -733,9 +733,10 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
         + (threat ? ` Nearby: ${threat.type.split(':').at(-1).replaceAll('_', ' ')} at ${Math.round(threat.distance)} blocks.` : ''), 20_000);
     }
   }
-  if (name === 'craft' && result.isError && recoverCraft) {
-    return withControllerWheel('put away an item before crafting', () => recoverBlockedCraft(
+  if (name === 'craft' && (result.isError || observation?.success === false) && recoverCraft) {
+    const recovered = await withControllerWheel('finish the interrupted craft', () => recoverBlockedCraft(
       (tool, input) => sendPlayerAction(tool, input, { recoverCraft: false }), args, observation));
+    if (recovered) return recovered;
   }
   return bridgeActionObservation(name, result, observation);
 }

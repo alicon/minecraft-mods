@@ -5,6 +5,9 @@ const PLAYER_STORAGE_START = new Map([
 const PLAYER_STORAGE_SLOTS = 36;
 
 export async function recoverBlockedCraft(action, args, failure) {
+  if (failure?.reason === 'crafting menu was closed') {
+    return resumeInterruptedCraft(action, args, failure);
+  }
   // lobirZ: put the held stack back into inventory when it blocks crafting, then retry the recipe once.
   if (failure?.error !== 'an item is on the cursor; put it down with click_slot first') return null;
   const menu = await action('get_container');
@@ -21,4 +24,18 @@ export async function recoverBlockedCraft(action, args, failure) {
     return action('craft', args);
   }
   return null;
+}
+
+async function resumeInterruptedCraft(action, args, failure) {
+  const remaining = args.count - failure.crafted;
+  if (!Number.isInteger(failure.crafted) || failure.crafted < 0 || !(remaining > 0)) return null;
+
+  // fOjE0w: release the held Use before continuing the recipe in a confirmed workbench menu.
+  if (!await action('stop', { closeScreen: false })) return null;
+  const menu = await action('get_container');
+  if (menu?.type !== 'minecraft:crafting' || !menu.open || menu.carried) return null;
+
+  const retry = await action('craft', { ...args, count: remaining });
+  if (!retry) return null;
+  return { ...retry, crafted: failure.crafted + retry.crafted, requested: args.count };
 }
