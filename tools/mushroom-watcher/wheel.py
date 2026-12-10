@@ -21,6 +21,7 @@ GRANT = 'watcher-wheel-granted.json'
 BRIDGE = 'bridge.json'
 GRANT_WAIT = 45  # the controller yields between actions; a long walk can take a while to finish
 NUDGE_TICKS = 6  # keep raw steps within the two blocks of footing checked by drop_refusal
+LOCAL_WALK_BLOCKS = 16
 
 DRIVE_PROMPT = """You are the player in a live Minecraft survival game, and you have the controls right now. The
 scripted autopilot (muscle memory) is paused while you drive. Mushroom is the player's Yorkie companion. A kid
@@ -37,11 +38,11 @@ on, call hand_back with a short reason. A move result marked "felt" means you pu
 see: don't repeat it, go another way or break through. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
 (batch is good for that) rather than one small step at a time.
 
-Walking is muscle memory, not something to think about. To travel anywhere, pick the destination and call go_to on it
-once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
-and ledges. Use move on its own for a small nudge of at most six ticks, like a hop or a step back. Spend your thinking on where to go and what to
-do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
-and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
+Use go_to for nearby ground within {walk_blocks} blocks. It can walk straight into a drop.
+Give Rules the controls for longer travel so it can choose a route across the terrain.
+Use move on its own for a small nudge of at most six ticks, like a hop or a step back.
+After throwing an Eye of Ender, let Rules follow the bearing before throwing another.
+For a shot or throw use the shoot_at or throw skill, or pass the target to
 use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
 when a target is blocked. If Mushroom has been told to stay, let the autopilot decide when to call him back."""
 
@@ -79,14 +80,14 @@ def route_knowledge(actions):
                 and isinstance(row.get('value'), dict) and 'x' in row['value']), None)
     if fix:
         return (f"The Eyes thrown so far cross near x={fix['x']:.0f}, z={fix['z']:.0f}: the stronghold is there. "
-                'Go toward that point with go_to; only throw another Eye once you are within about 40 blocks of it.')
+                'Hand back to let Rules travel toward that point; only throw another Eye once you are within about 40 blocks of it.')
     bearing = next((row['value'] for row in reversed(rows) if row.get('kind') == 'bearing'
                     and isinstance(row.get('value'), dict) and row['value'].get('bearing')), None)
     if bearing:
         origin, heading = bearing['origin'], bearing['bearing']
         target = (origin['x'] + heading['x'] * 150, origin['z'] + heading['z'] * 150)
         return (f"The last Eye flew from x={origin['x']:.0f}, z={origin['z']:.0f} toward x={target[0]:.0f}, "
-                f"z={target[1]:.0f} (150 blocks along its bearing). Head that way.")
+                f"z={target[1]:.0f} (150 blocks along its bearing). Hand back to let Rules follow it.")
     return ''
 
 
@@ -296,15 +297,15 @@ def eye_throw_refusal(name, held, here, last_throw, *, active_fix=None, reserve=
         to_fix = ((here[0] - active_fix['x']) ** 2 + (here[2] - active_fix['z']) ** 2) ** 0.5
         if to_fix > EYE_FIX_APPROACH:
             return (f"Refused: Eyes already cross at x={active_fix['x']:.0f}, z={active_fix['z']:.0f} "
-                    f'({to_fix:.0f} blocks away). Walk within {EYE_FIX_APPROACH} blocks of that fix with go_to '
-                    'before throwing another Eye.')
+                    f'({to_fix:.0f} blocks away). Hand back so Rules can approach within {EYE_FIX_APPROACH} '
+                    'blocks before throwing another Eye.')
     if last_throw is None or here is None:
         return None
     moved = ((here[0] - last_throw[0]) ** 2 + (here[2] - last_throw[2]) ** 2) ** 0.5
     if moved >= EYE_SPACING:
         return None
-    return (f'Refused: you threw an Eye of Ender only {moved:.0f} blocks from here. Follow its bearing with go_to at '
-            f'least {EYE_SPACING} blocks before throwing another, or hand_back and let the autopilot track Eyes.')
+    return (f'Refused: you threw an Eye of Ender only {moved:.0f} blocks from here. '
+            f'Use hand_back so Rules can follow the bearing at least {EYE_SPACING} blocks before throwing another.')
 
 
 SOFT = ('air', 'water', 'lava', 'fire', 'vine', 'grass', 'snow', 'torch', 'flower', 'fern')
@@ -339,12 +340,17 @@ def drop_refusal(args, here, yaw, cells):
     return None
 
 
-def lava_destination_refusal(bridge, args):
+def walk_destination_refusal(bridge, args):
     pos = args.get('pos')
     if not isinstance(pos, list) or len(pos) != 3 or not all(
         type(value) in (int, float) and math.isfinite(value) for value in pos
     ):
         return None
+    seen = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}).get('structuredContent')
+    here = where(seen)
+    if here is None or math.dist(here, pos) > LOCAL_WALK_BLOCKS:
+        return (f'Refused: go_to needs a position within {LOCAL_WALK_BLOCKS} blocks. '
+                'Choose nearby ground or hand_back to Rules for a longer route.')
     target = [math.floor(value) for value in pos]
     reply = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
         'center': target, 'size': [1, 3, 1], 'format': 'json',
@@ -648,7 +654,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
         last_seen = where(player)
         first = frame()
-        system = DRIVE_PROMPT.format(intent=intent)
+        system = DRIVE_PROMPT.format(intent=intent, walk_blocks=LOCAL_WALK_BLOCKS)
         if plan:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
@@ -746,7 +752,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                                 step.get('args', {}) for step in steps if step.get('tool') == 'go_to'
                             ]
                             for walk in walks:
-                                if isinstance(walk, dict) and (refusal := lava_destination_refusal(bridge, walk)):
+                                if isinstance(walk, dict) and (refusal := walk_destination_refusal(bridge, walk)):
                                     raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
