@@ -22,6 +22,7 @@ REPO = HERE.parents[2]
 RUNNER_FILES = ("gameplay.py", "rejoin.py", "runner.py")
 REJOIN_FILES = ("scripts/bedrock_smoke.py", "scripts/smoke-bedrock-headless.py",
                 "tools/playtest-harness/src", "tools/playtest-harness/bedrock")
+GAMEPLAY_TOOLS = ("tools/mushroom-bench", "tools/mushroom-pool")
 
 
 def make_bundle(path, addon):
@@ -111,6 +112,21 @@ def install_rejoin(archive):
     print(home)
 
 
+def stage_gameplay_tools(home, revision):
+    """Give launchd a pinned helper tree it can read from Application Support."""
+    root = home / "source"
+    root.mkdir(mode=0o700, exist_ok=True)
+    ready = root / revision
+    if ready.is_symlink():
+        raise ValueError("The installed Linux gameplay source must be a local directory")
+    if not ready.is_dir():
+        with tempfile.TemporaryDirectory(dir=root, prefix=".gameplay-") as directory:
+            contents = subprocess.check_output(["git", "archive", revision, *GAMEPLAY_TOOLS], cwd=REPO)
+            subprocess.run(["tar", "-xf", "-", "-C", directory], input=contents, check=True)
+            Path(directory).replace(ready)
+    return ready
+
+
 def install(addon, *, linux_gameplay=False):
     qa = Path.home() / "Library/Application Support/MushroomQA"
     home = qa / "background-bedrock"
@@ -131,7 +147,8 @@ def install(addon, *, linux_gameplay=False):
             checksum = f"{rejoin.ARCHIVE_SHA256}  {server}\n".encode()
             worker.command("sha256sum", "--check", "--status", payload=checksum)
             revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
-            config["linux_gameplay"] = dict(revision=revision, source_root=str(REPO),
+            source = stage_gameplay_tools(home, revision)
+            config["linux_gameplay"] = dict(revision=revision, source_root=str(source),
                                             addon_sha256=hashlib.sha256(staged_addon.read_bytes()).hexdigest())
             archive.replace(home / f"bundle-{digest}.zip")
         else:
