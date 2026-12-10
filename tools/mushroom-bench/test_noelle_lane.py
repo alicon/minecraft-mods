@@ -30,6 +30,11 @@ class NoelleLaneTests(unittest.TestCase):
             noelle_lane.prepare(REV, lane=qa / 'lane', qa=qa, checkout=Path('/src'))
             self.assertEqual(json.loads((folder / 'plan.json').read_text()), {'kept': True})
 
+    def test_switches_pins_only_after_the_minimum_stay(self):
+        self.assertFalse(noelle_lane.should_switch('a', 'b', started=0, now=600))
+        self.assertTrue(noelle_lane.should_switch('a', 'b', started=0, now=2 * 3600))
+        self.assertFalse(noelle_lane.should_switch('a', 'a', started=0, now=10 ** 6))
+
 
 if __name__ == '__main__':
     unittest.main()
