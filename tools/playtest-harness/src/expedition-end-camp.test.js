@@ -30,7 +30,7 @@ test('End camp chooses a reachable lower terrace across supported steps', async 
   const cells = [];
   for (let x = 0; x < 17; x++) {
     for (let z = 0; z < 13; z++) {
-      cells.push({ x, y: Math.min(55, 51 + Math.max(0, x - 4)), z, b: 'minecraft:end_stone' });
+      cells.push({ x, y: Math.min(55, 51 + Math.floor(Math.max(0, x - 3) / 2)), z, b: 'minecraft:end_stone' });
     }
   }
   const area = { origin: [0, 48, 0], size: [17, 15, 13], cells };
@@ -46,6 +46,8 @@ test('End camp chooses a reachable lower terrace across supported steps', async 
       && cells.some(block => block.x === step[0] && block.y === step[1] - 1 && block.z === step[2]);
   }));
   assert.deepEqual(planLowerEndCamp({ ...area, cells: cells.filter(block => block.x !== 6) }, start, dog), []);
+  const narrow = cells.map(block => ({ ...block, y: Math.min(55, 51 + Math.max(0, block.x - 4)) }));
+  assert.deepEqual(planLowerEndCamp({ ...area, cells: narrow }, start, dog), []);
 });
 
 test('an End camp on the landing terrace keeps ground-level runoff outside the dog and mat', async () => {

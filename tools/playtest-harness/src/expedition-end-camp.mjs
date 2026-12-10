@@ -4,13 +4,14 @@ import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
 import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold, settleOnDryStep } from './expedition-home.mjs';
-import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
+import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
 
 const END = 'minecraft:the_end';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const COBBLE = 'minecraft:cobblestone';
+const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const tile = pos => pos.map(Math.floor);
 const offset = ([x, y, z], dx, dy, dz) => [x + dx, y + dy, z + dz];
@@ -18,7 +19,7 @@ const close = (a, b) => Math.hypot(...a.map((n, i) => n - b[i]));
 
 export function planEndCamp(cells, dogPosition, player) {
   const dog = tile(dogPosition);
-  const blocks = new Map(cells.filter(({ b }) => !/^minecraft:(?:air|cave_air|void_air)$/.test(b))
+  const blocks = new Map(cells.filter(({ b }) => !AIR.test(b))
     .map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const at = pos => blocks.get(String(pos));
   const above = (pos, y) => offset(pos, 0, y, 0);
@@ -76,6 +77,21 @@ export function planEndCamp(cells, dogPosition, player) {
 
 export function planLowerEndCamp(area, owner, dogPosition) {
   if (!area?.cells || !area.origin || !area.size || area.stats?.unloadedChunks) return [];
+  const blocks = new Map(area.cells.filter(({ b }) => !AIR.test(b)).map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const open = pos => !blocks.has(String(pos)) && !blocks.has(String(offset(pos, 0, 1, 0)))
+    && hasDrySupport(blocks.get(String(offset(pos, 0, -1, 0))));
+  const narrowDrops = new Set();
+  for (const { x, y, z, b } of area.cells) {
+    if (!hasDrySupport(b)) continue;
+    for (const [dx, dz] of SIDES) {
+      const landing = [x + dx, y, z + dz];
+      // Native forward input can carry the player past a one-tile landing.
+      // Descend only where the next block ahead still supports the same floor.
+      if (open(landing) && !open([x + 2 * dx, y, z + 2 * dz])) {
+        narrowDrops.add(dryStepKey([x, y + 1, z], landing));
+      }
+    }
+  }
   // An obsidian roof protects against incidental threats, but the dragon flew
   // through the landing shelf at Mushroom's height. Look for a lower terrace
   // away from the shelf that is reachable on ordinary supported steps.
@@ -92,7 +108,7 @@ export function planLowerEndCamp(area, owner, dogPosition) {
     }
     if (!sites.size) continue;
     let route = [];
-    dryWaypoint(area.cells, owner, [], undefined, 'surface', new Set(), undefined, [...sites.values()].map(({ site }) => site), {
+    dryWaypoint(area.cells, owner, [], undefined, 'surface', narrowDrops, undefined, [...sites.values()].map(({ site }) => site), {
       survey: area, plannedRoute: steps => { route = steps; },
     });
     if (route.length && route.length <= 24) return [...route, sites.get(String(route.at(-1))).step];
