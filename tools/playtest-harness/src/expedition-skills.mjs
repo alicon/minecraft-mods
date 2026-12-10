@@ -172,7 +172,16 @@ export const expeditionSkills = {
     if (!Number.isInteger(height) || height < 1 || height > 12) throw new Error('Choose a height from one to twelve blocks');
     const player = await action('observe');
     if (footingCondition(player)) throw new Error('Need safe dry footing to pillar up');
-    const top = Math.floor(player.position.y) + height;
+    const [x, y, z] = targetPosition(player.position);
+    const top = y + height;
+    const summit = [x, top, z];
+    // aFLruZ: before spending blocks on a climb, check for a dry step off onto higher ground.
+    const survey = await action('get_blocks', { center: summit, size: [3, 7, 3], format: 'json' });
+    if (!survey?.cells || survey.stats?.unloadedChunks
+        || !dryWaypoint(survey.cells, summit, [], summit, 'elevation', undefined, undefined, undefined,
+          { survey, searchSteps: 1, acceptEndpoint: step => step[1] > y })) {
+      throw new Error('No dry step off the pillar. Choose a climb with a nearby landing.');
+    }
     await buildingMaterial(action, height);
     const end = await pillarUp(action, player, top, footingCondition);
     if (!end.onGround || Math.floor(end.position.y) !== top) throw new Error('Pillar was blocked or became unsafe');
