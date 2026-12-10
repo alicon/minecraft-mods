@@ -7,10 +7,12 @@ import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -23,6 +25,19 @@ import net.minecraft.world.phys.Vec3;
  */
 final class ExpeditionNoellePlayClientScenario {
 	private static final double CLOSE_ENOUGH = 10;
+	private static final String PLAYMATE_TAG = "expedition-noelle-playmate";
+
+	static {
+		// A wild predator must not kill the fixture's pet before companion play can be tested.
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
+			if (victim.getTags().contains(PLAYMATE_TAG)
+					&& source.getEntity() instanceof Wolf wolf && !wolf.isTame()) {
+				System.out.println("Expedition Noelle playmate protected from a wild wolf");
+				return false;
+			}
+			return true;
+		});
+	}
 
 	private ExpeditionNoellePlayClientScenario() {
 	}
@@ -53,6 +68,7 @@ final class ExpeditionNoellePlayClientScenario {
 			level.addFreshEntity(dog);
 			var sheep = Objects.requireNonNull(EntityType.SHEEP.create(level, EntitySpawnReason.TRIGGERED));
 			sheep.setCustomName(Component.literal("Cupcake"));
+			sheep.addTag(PLAYMATE_TAG);
 			sheep.setPos(Vec3.atBottomCenterOf(home.west(5).north(4)));
 			level.addFreshEntity(sheep);
 			return new Fixture(home, dog.getUUID(), dog.getId(), sheep.getUUID());
