@@ -147,6 +147,12 @@ jobs:
           mkdir -p build
           ./gradlew ${{ matrix.gradle-tasks }} -Ptarget_minecraft_version=${{ matrix.minecraft-version }} --no-daemon \
             --console=plain 2>&1 | tee build/fabric-gametest.log
+      - name: Compile the native client GameTests
+        if: matrix.minecraft-version == '1.21.11'
+        run: |
+          set -o pipefail
+          ./gradlew :mushroom-the-yorkie:compileGametestJava -Ptarget_minecraft_version=1.21.11 \
+            -Pclient_game_tests --no-daemon --console=plain 2>&1 | tee -a build/fabric-gametest.log
       - name: Keep Fabric gameplay evidence
         if: always()
         uses: actions/upload-artifact@v7
