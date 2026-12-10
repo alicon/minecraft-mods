@@ -116,6 +116,10 @@ function isDistantDaylightSpider(player, threat) {
   return threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3;
 }
 
+function isImmediateShelterThreat(threat) {
+  return threat.distance <= 7 || threat.lineOfSight !== false;
+}
+
 export function careReturnNeedsCover(player, bed) {
   if (player.dimension !== 'minecraft:overworld' || !Number.isFinite(player.timeOfDay)
       || player.timeOfDay >= 23_500) return false;
@@ -1565,7 +1569,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       nextDugoutSurvey = player.gameTime + 200;
       // A mob below the hillside cannot stop a scout from sheltering before dark.
       const threats = Array.isArray(player.threats)
-        ? player.threats.filter(threat => threat.distance <= 7 || threat.lineOfSight !== false)
+        ? player.threats.filter(isImmediateShelterThreat)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
       // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
       if (threats && !threats.length
@@ -4507,8 +4511,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
     coveredHealth ??= hidden.health;
     if (hidden.timeOfDay >= 12_000) sawNight = true;
+    // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
     if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat =>
-      threat.distance <= 16 && !isDistantDaylightSpider(hidden, threat))) {
+      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat))) {
       safeToLeave = true;
       break;
     }
