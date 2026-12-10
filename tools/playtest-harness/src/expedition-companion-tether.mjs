@@ -12,6 +12,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const MAX_GAP = 12;
 const SHORT_ROUTE_GAP = 24;
 const RESUME_GAP = 8;
+const DEPARTURE_GAP = 6;
 const REGROUP_SPOT_RADIUS = 3;
 const WAIT_MS = 10_000;
 const MOVING_FOLLOW_WAIT_MS = 2_000;
@@ -79,7 +80,7 @@ export function createCompanionTether(action, regroup, report, {
     if (context?.uuid !== uuid || context.dimension !== player.dimension || context.tick > player.gameTime) {
       context = { uuid, dimension: player.dimension, tick: -Infinity, sightings: [], trail: [] };
     }
-    if (player.gameTime - context.tick < 6) return;
+    if (player.gameTime - context.tick < 6 && !(context.lastRegroup && destination)) return;
     context.tick = player.gameTime;
     const dog = await findDog(uuid);
     if (!following(dog)) {
@@ -98,7 +99,7 @@ export function createCompanionTether(action, regroup, report, {
     // farther from a dog already past the gap turn into going back to him.
     if (!safeToWait(player)) {
       return calm(player) && dog.distance > MAX_GAP && destination
-        && distanceTo(destination, dog) > dog.distance ? dog : undefined;
+        && distanceTo(destination, dog) > dog.distance ? { dog } : undefined;
     }
     const point = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     if (player.onGround && String(point) !== String(context.trail.at(-1))) {
@@ -107,11 +108,17 @@ export function createCompanionTether(action, regroup, report, {
     // Repeated backtracking to the same safe spot cannot bring the dog through
     // an unfinished passage. Finish a short known route, then regroup.
     const finishingShortRoute = context.lastRegroup?.count >= 2 && dog.health > 8 && knownGoals()?.length;
+    if (context.lastRegroup && destination && !knownGoals()?.length && player.onGround
+        && dog.distance <= DEPARTURE_GAP && distanceTo(destination, dog) > DEPARTURE_GAP) {
+      // On the snowy slope, each return led straight back into the same long
+      // waypoint. Let the terrain planner try another step while the dog is close.
+      return { dog, rejectDeparture: true };
+    }
     const limit = finishingShortRoute ? SHORT_ROUTE_GAP : MAX_GAP;
     const nearLimit = dog.distance >= limit - 2;
     const farther = destination && nearLimit ? distanceTo(destination, dog) : dog.distance;
     const wouldSeparate = farther > limit && farther - dog.distance >= 2;
-    if (wouldSeparate || (dog.distance > limit && (growing || finishingShortRoute))) return dog;
+    if (wouldSeparate || (dog.distance > limit && (growing || finishingShortRoute))) return { dog };
   }
 
   async function pausePath(player, uuid) {
@@ -121,10 +128,17 @@ export function createCompanionTether(action, regroup, report, {
 
   async function beforeTravel(player, uuid, destination) {
     if (!calm(player)) return;
-    const dog = pausedPath?.uuid === uuid && context?.dimension === player.dimension
+    const decision = pausedPath?.dog.uuid === uuid && context?.dimension === player.dimension
       ? pausedPath : await separation(player, uuid, destination);
     pausedPath = undefined;
-    if (!dog) return;
+    if (!decision) return;
+    const { dog } = decision;
+    if (decision.rejectDeparture) {
+      const { x, y, z } = player.position;
+      report('companion_tether', { state: 'rejected_departure', dog: uuid, gap: dog.distance, destination,
+        projectedGap: distanceTo(destination, dog) });
+      return { arrived: false, reason: 'interrupted: waypoint would leave Mushroom behind', position: [x, y, z] };
+    }
 
     recovering = true;
     try {
