@@ -210,6 +210,22 @@ class RunnerTest(unittest.TestCase):
                 session.enter()
         self.assertNotIn(("key", "enter"), [call.args for call in keyboard.call_args_list])
 
+    def test_worlds_header_does_not_start_title_keyboard_navigation(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            header = [{"text": "PLAY", "x": .50, "y": .073}]
+            worlds = [*header, {"text": "Worlds (3)", "x": .18, "y": .176},
+                      {"text": runner.TITLE, "x": .10, "y": .677, "selected": True}]
+            with patch.object(session, "frame", side_effect=[header] * 3 + [worlds] * 10), \
+                    patch.object(session, "attached", return_value=set()), \
+                    patch.object(session, "in_fixture", return_value=True), \
+                    patch.object(session, "ui") as keyboard, patch("runner.time.sleep"):
+                session.enter(expect_position=False)
+            keyboard.assert_called_once_with("key", "enter")
+
     def test_native_capture_and_ocr_are_independently_bounded(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
@@ -301,7 +317,7 @@ class RunnerTest(unittest.TestCase):
             guard = {"witness": "visible-window", "client": [10, "original launch", "Retail"]}
             with patch("runner.client_pid", return_value=10), patch("runner.executable", return_value="original launch"), \
                     patch.object(session, "attached", side_effect=[{home / "other-world"}, set(), set()]), \
-                    patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                    patch.object(session, "frame", side_effect=[[], [{"text": "Play", "selected": False}]]) as capture, \
                     patch.object(session, "start_keys") as keys:
                 self.assertFalse(session.recovery_witness(guard))
                 capture.assert_not_called()
@@ -342,7 +358,7 @@ class RunnerTest(unittest.TestCase):
             with patch("runner.client_pid", side_effect=[None, None, 42]), \
                     patch("runner.executable", side_effect=["true true", "", "first launch"]) as command, \
                     patch.object(runner.Session, "attached", return_value=set()), \
-                    patch.object(runner.Session, "frame", return_value=[{"text": "Play"}]), \
+                    patch.object(runner.Session, "frame", return_value=[{"text": "Play", "selected": False}]), \
                     patch.object(runner.Session, "exercise", autospec=True, side_effect=play_fixture):
                 runner.tick(home)
 
@@ -370,7 +386,7 @@ class RunnerTest(unittest.TestCase):
         session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
                                         "fixture": str(archive)})
         with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
-                patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                patch.object(session, "frame", side_effect=[[], [{"text": "Play", "selected": False}]]) as capture, \
                 patch("runner.time.sleep"), patch("runner.stage_world") as reset, \
                 patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
             with self.assertRaisesRegex(runner.Blocked, "end of setup check"):
