@@ -349,6 +349,25 @@ export async function openCastPortalForm(action, site, form) {
   }
 }
 
+export async function waitForCastingPark(action, uuid, [x, y, z], wait = setTimeout) {
+  let nearest = Infinity;
+  let lastSample = 12;
+  for (let sample = 0; sample <= lastSample; sample++) {
+    const dog = (await action('get_entities', { type: DOG, radius: 16 }))?.entities
+      .find(entity => entity.uuid === uuid && entity.health >= 9 && Math.floor(entity.pos[1]) === y);
+    const distance = dog ? Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) : Infinity;
+    if (distance <= 1.5) return dog;
+    // Give a dog still coming onto the bank time to finish instead of
+    // walking away and committing both of us to another casting site.
+    if (distance + 0.5 < nearest) {
+      nearest = distance;
+      lastSample = Math.min(32, sample + 12);
+    }
+    if (sample < lastSample) await wait(250);
+  }
+  return undefined;
+}
+
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
   const departure = at(-7, 0, 1);
@@ -404,12 +423,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   if (companionUuid) {
     await route(parking);
     const [x, y, z] = parking.at(-1);
-    const companion = async () => (await action('get_entities', { type: DOG, radius: 6 }))?.entities
-      .find(entity => entity.uuid === companionUuid && entity.health >= 9
-        && Math.floor(entity.pos[1]) === y
-        && Math.hypot(entity.pos[0] - x - 0.5, entity.pos[2] - z - 0.5) <= 1.5);
-    for (let wait = 0; wait < 12 && !await companion(); wait++) await setTimeout(250);
-    const dog = await companion();
+    const dog = await waitForCastingPark(action, companionUuid, [x, y, z]);
     if (!dog || typeof dog.sitting !== 'boolean' || dog.sleeping
         || !dog.sitting && !await useEmptyHandOnCompanion(action, companionUuid, { inPlace: true })) {
       return null;
