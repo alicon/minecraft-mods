@@ -84,7 +84,7 @@ export function dryCausewayEntrance(dimension, location, handler, { dx, dz }) {
   const remaining = (target[along] - start[along]) * direction;
   if (start.y !== target.y || remaining < 2 || remaining > 12
     || !dryCampFooting(dimension, start) || !dryCampFooting(dimension, target)) return [];
-  if (!isWaterStep(dimension, { ...start, [along]: start[along] + direction })) return [];
+  if (!isCausewayGap(dimension, { ...start, [along]: start[along] + direction })) return [];
   const lateral = Math.sign(target[across] - start[across]);
   const path = [];
   const width = Math.min(4, Math.abs(target[across] - start[across]));
@@ -104,9 +104,12 @@ export function dryCausewayEntrance(dimension, location, handler, { dx, dz }) {
   return [];
 }
 
-function isWaterStep(dimension, point) {
+function isCausewayGap(dimension, point) {
+  const block = blockAt(dimension, point);
+  const support = blockAt(dimension, { ...point, y: point.y - 1 });
   const isWater = block => block?.typeId === "minecraft:water" || block?.typeId === "minecraft:flowing_water";
-  return isWater(blockAt(dimension, point)) || isWater(blockAt(dimension, { ...point, y: point.y - 1 }));
+  return isWater(block) || isWater(support)
+    || (block?.isAir && support?.isAir && exposedFooting(dimension, block.location, true));
 }
 
 export function findRetreat(dimension, location, camp, clouds, attacker) {
