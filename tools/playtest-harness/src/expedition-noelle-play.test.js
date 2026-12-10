@@ -283,6 +283,26 @@ test('circle run records only waypoints reached on its planned laps', async () =
   assert.deepEqual(events, Array.from({ length: circlePoints(home).length - 1 }, (_, i) => ['circle-run', i + 1]));
 });
 
+test('Noelle waits for two close readings with Mushroom after the last lap', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers } = world();
+  const destination = [12, 64, -6];
+  const gaps = [9.2, 7.92, 9.2, 6, 3.5];
+  let atDestination = false;
+  let samples = 0;
+  const observed = async (name, args) => {
+    if (name === 'go_to') atDestination = String(args.pos) === String(destination);
+    if (name === 'get_entities' && atDestination) {
+      const distance = gaps[samples++];
+      assert.ok(Number.isFinite(distance), 'The two close samples should complete the run');
+      return { entities: [{ uuid: UUID, distance, health: 12 }] };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(observed, UUID, [0, 64, 0], 'circle-run', helpers), true);
+  assert.equal(samples, gaps.length);
+});
+
 test('circle points loop back to where they started', async () => {
   const { circlePoints } = await load();
   const points = circlePoints([0, 64, 0], 6, 8, 2);
