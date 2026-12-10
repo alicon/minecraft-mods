@@ -7,7 +7,8 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, call, patch
 
-from linux_worker import collect_linux_trial, fetch_report, recover_linux_trial
+from linux_worker import collect_linux_trial, fetch_report, inspect_linux_trial, recover_linux_trial
+from linux_benchmark import LinuxBenchmark, RemoteCommandError
 
 
 class LinuxCollectionTests(unittest.TestCase):
@@ -33,6 +34,64 @@ class LinuxCollectionTests(unittest.TestCase):
             self.assertEqual((root / 'playtest.log').read_bytes(), content)
         self.assertEqual(worker.command.call_count, 2)
         wait.assert_called_once_with(1)
+
+    def test_report_transfer_retries_truncated_tar_stream(self):
+        worker = Mock(root=Path('/qa'))
+        content = b'verified report\n'
+        archive = BytesIO()
+        with tarfile.open(fileobj=archive, mode='w') as report:
+            entry = tarfile.TarInfo('scored.json')
+            entry.size = len(content)
+            report.addfile(entry, BytesIO(content))
+
+        def transfer(*args, stdout, **kwargs):
+            if worker.command.call_count == 1:
+                stdout.write(archive.getvalue()[:120])  # truncated tar header/stream
+                return
+            stdout.write(archive.getvalue())
+
+        worker.command.side_effect = transfer
+        with TemporaryDirectory() as temp, patch('linux_worker.time.sleep') as wait:
+            root = Path(temp)
+            fetch_report(worker, 'linux-fixture', root)
+            self.assertEqual((root / 'scored.json').read_bytes(), content)
+        self.assertEqual(worker.command.call_count, 2)
+        self.assertIn('--exclude=reports/fixture-world', worker.command.call_args.args)
+        wait.assert_called_once_with(1)
+
+    def test_inspect_retries_transient_called_process_error(self):
+        worker = Mock()
+        worker.worker.side_effect = [CalledProcessError(255, ['ssh'], stderr=b'Connection reset'), {'state': 'scored'}]
+        with patch('linux_worker.time.sleep') as wait:
+            self.assertEqual(inspect_linux_trial(worker, 'linux-fixture'), {'state': 'scored'})
+        self.assertEqual(worker.worker.call_count, 2)
+        wait.assert_called_once_with(1)
+
+    def test_remote_command_error_retains_sanitized_stderr_diagnostic(self):
+        bench = LinuxBenchmark({
+            'bench_root': '/qa/bench', 'host': '10.0.0.2', 'user': 'qa',
+            'host_key_alias': 'qa-linux', 'known_hosts': '/tmp/kh', 'identity': '/tmp/id',
+        })
+        self.assertIn('ServerAliveInterval=15', bench.ssh)
+        err = CalledProcessError(1, ['ssh'], stderr=b'tar: .: file changed as we read it\n')
+        with patch('linux_benchmark.subprocess.run', side_effect=err):
+            with self.assertRaises(RemoteCommandError) as ctx:
+                bench.command('tar', '-cf', '-', '.')
+        self.assertIsInstance(ctx.exception, CalledProcessError)
+        self.assertEqual(ctx.exception.returncode, 1)
+        self.assertIn('file changed as we read it', str(ctx.exception))
+
+    def test_mismatched_receipt_is_not_recorded_for_release(self):
+        worker = Mock()
+        worker.worker.return_value = {'state': 'scored', 'receipt': {'job': 'linux-fixture', 'outcome': 'pass'}}
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'scored.json').write_text('{"job": "other", "outcome": "pass"}')
+            with patch('linux_worker.fetch_report'), patch('linux_worker.record_collected') as record:
+                with self.assertRaises(ValueError):
+                    collect_linux_trial(worker, 'linux-fixture', {'max_ticks': 600, 'tick_rate': 20},
+                                        root, Event(), root / 'live')
+            record.assert_not_called()
 
     def collect(self, worker, stop):
         with TemporaryDirectory() as temp:
