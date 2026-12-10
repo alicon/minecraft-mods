@@ -2811,6 +2811,38 @@ test('quarry pickup waits for inventory after reaching a freshly mined drop', as
   assert.equal(pickupChecks, 2);
 });
 
+test('a mining pickup retries a timed-out approach only when the drop is still closer and the player is safe', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [-17, 70, -44];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 320, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [-16.6, 70.14, -43.26], distance: 3.31 };
+  for (const situation of ['closer', 'same distance', 'near a threat']) {
+    let walks = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: walks ? { x: -15.7, y: 69, z: -43.1 } : { x: -13.5, y: 69, z: -43.5 },
+          threats: walks && situation === 'near a threat' ? [{ distance: 2 }] : [],
+          crosshair: { pos: stone, block: 'minecraft:stone' } };
+        case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+        case 'get_inventory': return { mainHand: pick, slots: walks === 2 ? [pick, drop.item] : [pick] };
+        case 'look': return {};
+        case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+        case 'get_entities': return { entities: [{ ...drop, distance: walks && situation !== 'same distance' ? 1.56 : 3.31 }] };
+        case 'go_to':
+          assert.equal(args.entityId, drop.id);
+          if (++walks === 1) return { arrived: false, reason: 'timed out 1.56 blocks away',
+            position: [-15.7, 69.12, -43.1], player: { onGround: false } };
+          return { arrived: false, reason: 'target entity is gone' };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await mineVisible(action, [-14, 69, -42], new Set(),
+      new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), situation === 'closer');
+    assert.equal(walks, situation === 'closer' ? 2 : 1);
+  }
+});
+
 test('pickup steps down from a ledge only when the drop still has safe footing', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [113, 73, 129];
