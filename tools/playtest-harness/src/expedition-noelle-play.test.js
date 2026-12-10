@@ -119,14 +119,17 @@ test('0igC8q: closing the gap after a missed stay cue lets Noelle retry it once'
   state.player = [0, 118, 0];
   state.dog = position;
   let cueCount = 0;
-  let regrouped;
-  const stay = helpers.stay;
-  helpers.stay = async () => ++cueCount === 1 ? false : stay();
-  helpers.regroup = async point => {
-    assert.equal(cueCount, 1);
-    regrouped = point;
-    state.player = point;
-    return true;
+  let approached;
+  helpers.stay = async () => { cueCount++; return false; };
+  const pet = helpers.pet;
+  helpers.pet = async options => {
+    if (!state.sitting) {
+      assert.equal(cueCount, 1);
+      assert.deepEqual(options, { inPlace: false, confirmSitChange: true });
+      approached = state.dog;
+      state.player = approached;
+    }
+    return pet();
   };
   const withVitals = async (name, args) => {
     const result = await action(name, args);
@@ -136,8 +139,8 @@ test('0igC8q: closing the gap after a missed stay cue lets Noelle retry it once'
     return result;
   };
   assert.equal(await playLikeNoelle(withVitals, UUID, [0, 118, 0], 'stay-wander', helpers), true);
-  assert.deepEqual(regrouped, position);
-  assert.equal(cueCount, 2);
+  assert.deepEqual(approached, position);
+  assert.equal(cueCount, 1);
 });
 
 test('a Mushroom who does not follow fails the run', async () => {

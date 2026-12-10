@@ -108,8 +108,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   } else if (profile === 'stay-wander') {
     if (!await stay()) {
       const dog = await findMushroom(action, uuid);
-      if (!regroup || !(dog?.health >= 9) || dog.sitting || dog.sleeping || dog.recentlyHurt
-          || !await regroup(dog.pos) || !await stay()) throw new Error('Mushroom did not take the stay cue');
+      // A missed cue needs another real interaction from reach, like a confirmed pat.
+      if (!(dog?.health >= 9) || dog.sitting !== false || dog.sleeping || dog.recentlyHurt
+          || !await pet({ inPlace: false, confirmSitChange: true })) {
+        throw new Error('Mushroom did not take the stay cue');
+      }
     }
     const parked = await findMushroom(action, uuid, 12);
     for (const pos of wanderLegs(home, 40)) await walk(action, pos);
