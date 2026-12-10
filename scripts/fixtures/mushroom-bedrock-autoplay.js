@@ -151,6 +151,37 @@ async function food(pair, creative, injured) {
     treatsBefore: 2, treatsAfter: itemCount(actor, TREAT), orderedSit: prop(pet, "ordered_sit") };
 }
 
+async function followOwnerAfterRelease({ actor, pet, origin }, guest) {
+  // Start the owner close to Mushroom, then walk across the platform away from the stationary guest.
+  const nearDog = pet.location;
+  actor.teleport({ ...nearDog, x: nearDog.x + 1, y: origin.y });
+  await pause(2);
+  const ownerStart = actor.location;
+  const dogStart = pet.location;
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  let observation;
+  actor.moveToLocation({ ...ownerStart, x: ownerStart.x + 10 });
+  try {
+    await until(() => {
+      const dog = pet.location;
+      const owner = actor.location;
+      const unleashed = pet.getComponent("minecraft:leashable")?.isLeashed === false;
+      check(unleashed && ownerOf(pet) === actor.id && prop(pet, "wearing_harness"),
+        "lead, owner or harness changed during owner follow");
+      observation = { ownerAdvance: owner.x - ownerStart.x, dogAdvance: dog.x - dogStart.x,
+        ownerDistance: distance(dog, owner), unleashed };
+      if (guest) observation.guestDistance = distance(dog, guest.location);
+      return observation.ownerAdvance >= 8 && observation.dogAdvance >= 4.5 && observation.ownerDistance <= 3
+        && (!guest || observation.guestDistance >= 4);
+    }, "dog did not catch up to its owner after lead release", 160);
+  } catch (error) {
+    throw new Error(error.message + " " + JSON.stringify(observation));
+  } finally {
+    actor.stopMoving();
+  }
+  return observation;
+}
+
 async function leashWalk(pair, walker, guest, blocker) {
   const { actor, pet, origin } = pair;
   if (guest) {
@@ -242,8 +273,9 @@ async function leashWalk(pair, walker, guest, blocker) {
     if (dropped) walker.teleport(dropped.location);
     return itemCount(walker, LEAD) === 1 || (guest && itemCount(actor, LEAD) === 1);
   }, "input: released lead was not recovered by either nearby player");
+  const ownerFollow = await followOwnerAfterRelease(pair, guest ? walker : undefined);
   return { ...observation, leadReleased: !pet.getComponent("minecraft:leashable").isLeashed,
-    leadsRecovered: Math.max(itemCount(walker, LEAD), guest ? itemCount(actor, LEAD) : 0) };
+    leadsRecovered: Math.max(itemCount(walker, LEAD), guest ? itemCount(actor, LEAD) : 0), ownerFollow };
 }
 
 async function fetchToy(pair, chew, label) {
