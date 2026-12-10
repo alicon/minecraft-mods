@@ -61,6 +61,16 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(len(sweep(runs, 0, github, state, receipts)), 1)
             self.assertEqual(sweep(runs, 0, github, state, receipts), [])
 
+    def test_sweep_finds_exported_linux_reports(self):
+        with tempfile.TemporaryDirectory() as location:
+            root = Path(location)
+            runs = root / 'runs'
+            report = trial(runs, 'reports/expedition-survival.Lqlmoo', status='failed')
+            (report / 'mushroom-deaths.jsonl').write_text('{"cause": "Mushroom drowned"}\n')
+            github = FakeGithub()
+            self.assertEqual(sweep(runs, 0, github, root / 'state.json', root / 'receipts.json'), [('created', 123)])
+            self.assertIn('Fixture `seed-1`', github.records[0]['body'])
+
     def test_sweep_skips_held_out_reports(self):
         with tempfile.TemporaryDirectory() as location:
             root = Path(location)

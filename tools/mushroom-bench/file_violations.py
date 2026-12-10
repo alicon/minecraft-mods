@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -226,13 +227,14 @@ def github_token():
 
 
 def finished_trials(runs, since):
-    """Completed public runs/<revision>/<rung>/<fixture>/<stamp>/<trial> folders, oldest first."""
+    """Completed public reports, including worker exports nested under reports/, oldest first."""
     root = runs.resolve()
     private_parts = {'held-out', 'sealed'}
     if private_parts.intersection(root.parts):
         return []
     found = []
-    for trial in runs.glob('*/*/*/*/*'):
+    reports = chain(runs.glob('*/*/*/*/*'), runs.glob('*/*/*/*/reports/*'))
+    for trial in reports:
         revision = trial.relative_to(runs).parts[0]
         if not trial.is_dir() or not re.fullmatch(r'[0-9a-f]{40}', revision):
             continue
@@ -259,7 +261,7 @@ def sweep(runs, since, github, state_path=SWEEP_STATE, receipt_path=RECEIPTS):
         key = str(trial.relative_to(runs))
         if key in done:
             continue
-        revision, _, fixture, _, _ = trial.relative_to(runs).parts
+        revision, _, fixture = trial.relative_to(runs).parts[:3]
         items = list(observations(trial, fixture, revision))
         results += reconcile(github, items, receipt_path)
         done.add(key)
