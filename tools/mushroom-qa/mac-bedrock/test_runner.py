@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -55,6 +56,20 @@ class RunnerTest(unittest.TestCase):
                 retail_scenarios.exercise_adoption(session, assignment)
             session.prepare_fixture.assert_not_called()
             session.ui.assert_not_called()
+
+    def test_open_files_retries_a_transient_inspection_timeout(self):
+        command = ("/usr/sbin/lsof", "-nP", "-p", "35561", "-Fn")
+        timeout = subprocess.TimeoutExpired(command, 8)
+        world = Path("/qa/minecraftWorlds/MushroomMacQAAutomation")
+        opened = f"p35561\nn{world / 'db/LOCK'}\n"
+        with patch.object(runner, "executable", side_effect=[timeout, opened]) as inspect:
+            self.assertEqual(runner.open_worlds(runner.open_files(35561)), {world})
+            self.assertEqual([call.args for call in inspect.call_args_list], [command, command])
+
+        with patch.object(runner, "executable", side_effect=timeout) as inspect:
+            with self.assertRaisesRegex(runner.Blocked, "file inspection timed out twice"):
+                runner.open_files(35561)
+            self.assertEqual(inspect.call_count, 2)
 
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:

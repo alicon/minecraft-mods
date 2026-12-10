@@ -82,8 +82,15 @@ def client_pid():
 
 
 def open_files(pid):
-    return [Path(line[1:]) for line in executable("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn").splitlines()
-            if line.startswith("n/")]
+    command = ("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn")
+    for attempt in range(2):
+        try:
+            listing = executable(*command)
+            break
+        except subprocess.TimeoutExpired as error:
+            if attempt:
+                raise Blocked("The retail client file inspection timed out twice.") from error
+    return [Path(line[1:]) for line in listing.splitlines() if line.startswith("n/")]
 
 
 def open_worlds(paths):
