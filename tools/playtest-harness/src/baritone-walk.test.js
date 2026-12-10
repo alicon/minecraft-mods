@@ -122,6 +122,35 @@ test('live follow releases movement and offers ordinary walking after no progres
   assert.ok(clock >= 5_000 && clock < 5_500);
 });
 
+test('live follow keeps live tracking when lease expires while still keeping pace (#541)', async () => {
+  const { followMovingEntity } = await import('./baritone-walk.mjs');
+  let clock = 0;
+  let x = 0;
+  const pose = px => ({ ...ready, position: { ...ready.position, x: px } });
+  const followed = await followMovingEntity(async name => {
+    if (name === 'observe') {
+      x += 2;
+      return pose(x);
+    }
+  }, async (route, input) => {
+    if (route === '/follow_entity') {
+      assert.equal(input.radius, 2);
+      assert.equal(input.maxTicks, 500);
+      return { state: 'pathing', inputsHeld: true };
+    }
+    if (route === '/follow_stop') return { state: 'idle', inputsHeld: false };
+    return { state: 'failed', reason: 'tick_timeout', inputsHeld: false };
+  }, () => {}, 'ec2d9a68-58a3-4010-9a0d-d89bdc5b9770', pose(0), () => [x + 3.5, 60, 0.5], {
+    radius: 2,
+    maxTicks: 500,
+    now: () => clock,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(followed.fallback, false);
+  assert.equal(followed.reason, 'tick_timeout');
+  assert.ok(followed.progressBlocks >= 1);
+});
+
 test('when Baritone times out, the named block is broken and the step retried (kQMCZc)', async () => {
   const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
   const dug = [];
