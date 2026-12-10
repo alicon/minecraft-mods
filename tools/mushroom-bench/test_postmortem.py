@@ -74,6 +74,26 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(kinds(report), ['idle'])
         self.assertEqual(report['dumb_seconds'], 25)
 
+    def test_a_clock_wait_requires_repeated_advancing_native_ticks(self):
+        def trace(activity, advances):
+            rows = []
+            for t in range(0, 41, 2):
+                rows.append(observe(t, 5.0))
+                if t % 4 == 0:
+                    rows.append({'at': at(t), 'action': 'stationary_activity', 'activity': activity,
+                                 'gameTime': 4000 + (20 * t if advances else 0), 'ok': True})
+            return rows
+
+        for activity in ('before-bed', 'daylight', 'shelter'):
+            report = run(trace(activity, True))
+            self.assertEqual(kinds(report), [])
+            self.assertEqual(report['idle_seconds'], 0)
+
+        self.assertIn('idle', kinds(run(trace('before-bed', False))))
+        self.assertIn('idle', kinds(run(trace('companion', True))))
+        after = trace('before-bed', True) + [observe(t, 5.0) for t in range(42, 70, 2)]
+        self.assertEqual(run(after)['findings'][0]['seconds'], 26)
+
     def test_following_scent_is_a_separate_phase(self):
         rows = [dict(go_to(t, (10, 64, 0), t / 2), phase='following_scent') for t in (0, 8, 16, 24)]
         self.assertIn('hollow-arrival', kinds(run([{**row, 'phase': None} for row in rows])))
