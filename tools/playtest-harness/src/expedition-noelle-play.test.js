@@ -319,7 +319,26 @@ test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   assert.ok(pond.state.walks.some(([x]) => x === 21));
   const zig = world();
   await playLikeNoelle(zig.action, UUID, [0, 64, 0], 'zigzag-run', zig.helpers);
-  assert.ok(zig.state.walks.some(([, , z]) => z === 7) && zig.state.walks.some(([, , z]) => z === -7));
+  assert.deepEqual(zig.state.walks, [
+    [5, 64, 7], [10, 64, -7], [15, 64, 7], [20, 64, -7], [25, 64, 7], [30, 64, -7], [0, 64, 0],
+    [12, 64, -6],
+  ]);
+});
+
+test('hide and seek cannot pass after skipping an unfinished zigzag leg', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const attempted = [];
+  const blockedSecondLeg = (name, args) => {
+    if (name === 'go_to') {
+      attempted.push(args.pos);
+      if (attempted.length === 2) return { arrived: false, reason: 'timed out' };
+    }
+    return action(name, args);
+  };
+  await assert.rejects(playLikeNoelle(blockedSecondLeg, UUID, [0, 64, 0], 'zigzag-run', helpers), /zigzag leg 2/);
+  assert.deepEqual(attempted, [[5, 64, 7], [10, 64, -7]]);
+  assert.deepEqual(state.player, [5, 64, 7]);
 });
 
 test('circle run records only waypoints reached on its planned laps', async () => {
