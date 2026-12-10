@@ -78,3 +78,20 @@ async function buildCamp(startsSeated) {
 
 test('a prepared camp adds side cover without releasing the original seated dog', () => buildCamp(true));
 test('End camp waits for a delayed sit and builds around the new footing', () => buildCamp(false));
+
+test('the generated dragon arena puts the mat beside Mushroom under the existing roof', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = [];
+  for (let x = 16; x <= 23; x++) {
+    for (let z = -2; z <= 6; z++) {
+      cells.push({ x, y: 62, z, b: 'minecraft:end_stone' });
+      if (x >= 19 && x <= 22 && z >= 2 && z <= 5) cells.push({ x, y: 65, z, b: 'minecraft:obsidian' });
+    }
+  }
+  const camp = planEndCamp(cells, [20.5, 63, 3.5], [18, 63, 1]);
+  assert.ok(camp);
+  const [x, y, z] = camp.mat;
+  assert.equal(Math.abs(x - 20) + Math.abs(z - 3), 1);
+  assert.ok(cells.some(block => block.x === x && block.z === z && block.y === y + 2));
+  assert.ok(camp.placements.some(pos => pos[1] === 63));
+});
