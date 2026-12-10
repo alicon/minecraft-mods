@@ -107,6 +107,41 @@ final class FireEscapeScenarios {
 				});
 	}
 
+	static void escapesFireOnDryLedgeAfterBlast(GameTestHelper helper) {
+		// expedition-survival.QeSXaX: replay the second blast's 6.25 HP, fractional positions, and ledge.
+		// The fire stands in for the blast aftermath and stays lit for the full survival check.
+		for (int x = 5; x <= 17; x++) {
+			for (int z = 4; z <= 13; z++) {
+				helper.setBlock(x, 0, z, Blocks.COBBLESTONE);
+				helper.setBlock(x, 1, z, x <= 12 ? Blocks.COBBLESTONE : Blocks.AIR);
+			}
+		}
+		BlockPos fire = new BlockPos(9, 2, 9);
+		helper.setBlock(fire.below(), Blocks.NETHERRACK);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(13.7338D, 1.0D, 9.3D)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 9, 2, 9);
+		dog.claimFor(owner);
+		dog.setPos(helper.absoluteVec(new Vec3(9.30349D, 2.0D, 9.33229D)));
+		dog.setHealth(6.25F);
+		BlockPos absFire = helper.absolutePos(fire);
+
+		helper.startSequence()
+				.thenExecute(() -> helper.setBlock(fire, Blocks.FIRE))
+				.thenExecuteAfter(70, () -> helper.assertTrue(dog.isAlive()
+						&& horizontalDistance(dog.position(), absFire) >= 1.6D,
+						"Mushroom did not escape the blast fire before the recorded death tick: pos="
+								+ dog.position() + ", health=" + dog.getHealth()))
+				.thenExecuteAfter(110, () -> {
+					helper.assertTrue(level.getBlockState(absFire).is(Blocks.FIRE), "The blast fire went out during the test");
+					helper.assertTrue(dog.isAlive() && !dog.isOnFire(), "Mushroom burned after leaving the blast fire");
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	private static void buildClearing(GameTestHelper helper) {
 		for (int x = 1; x <= 19; x++) {
 			for (int z = 1; z <= 19; z++) {
