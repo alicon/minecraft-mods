@@ -2049,6 +2049,28 @@ test('a wool scout checks for a dugout at dusk despite mobs below the hillside',
   await assert.rejects(gatherWool(action, async () => false), error => error === surveyed);
 });
 
+test('a wool scout steps onto nearby solid ground before digging at dusk', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const terrain = [];
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      for (let y = 60; y <= 63; y++) terrain.push(cell(x, y, z, x === 1 && y === 61 && z === 0 ? 'water' : 'stone'));
+    }
+  }
+  const player = { inWorld: true, onGround: true, health: 20, food: 15, dimension: 'minecraft:overworld',
+    position: { x: 0.5, y: 64, z: 0.5 }, gameTime: 10_957, timeOfDay: 10_957, threats: [] };
+  const checkedMove = new Error('Walked toward the nearby dugout site');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:dirt', count: 1 }] };
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells: terrain };
+    assert.equal(name, 'go_to', 'The scout should choose dry ground before resuming the sheep search');
+    assert.deepEqual(args.pos, [-1, 64, 0]);
+    throw checkedMove;
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === checkedMove);
+});
+
 test('an unshielded owner checks for a dugout before pursuing Mushroom under nighttime arrows', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 31, type: 'minecraft:skeleton', distance: 13, pos: [47.5, 70, 606.5] };
