@@ -1,7 +1,9 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import java.util.HashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -167,6 +169,16 @@ final class StructureScentDigCueScenarios {
 	}
 
 	static void rejoinsOwnerFromShallowCurrentDuringScentLead(GameTestHelper helper) {
+		var level = helper.getLevel();
+		var firstChunk = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+		var lastChunk = new ChunkPos(helper.absolutePos(new BlockPos(15, 0, 19)));
+		var forcedChunks = new HashSet<ChunkPos>();
+		// The route crosses a chunk boundary at some arena origins. Keep the dog ticking throughout the route.
+		for (int x = Math.min(firstChunk.x, lastChunk.x); x <= Math.max(firstChunk.x, lastChunk.x); x++) {
+			for (int z = Math.min(firstChunk.z, lastChunk.z); z <= Math.max(firstChunk.z, lastChunk.z); z++) {
+				if (level.setChunkForced(x, z, true)) forcedChunks.add(new ChunkPos(x, z));
+			}
+		}
 		for (int x = 0; x < 16; x++) {
 			for (int z = 0; z < 20; z++) {
 				helper.setBlock(x, 1, z, Blocks.MOSS_BLOCK);
@@ -218,8 +230,9 @@ final class StructureScentDigCueScenarios {
 				})
 				.thenExecute(() -> {
 					dog.discard();
-					helper.getLevel().getServer().getPlayerList().remove(owner);
+					level.getServer().getPlayerList().remove(owner);
 					owner.discard();
+					forcedChunks.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
 					helper.succeed();
 				});
 	}
