@@ -218,8 +218,15 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Going back for Mushroom before trying the next spot again');
     return await regroup(position) && await reachPlayDestination(action, uuid, next);
   });
-  if (!await reachPlayDestination(action, uuid, next) || !await cameAlong(action, uuid, { wait, onStall, confirmations: 2 })) {
-    throw new Error('Mushroom did not follow Noelle to the next spot');
+  const close = { wait, confirmations: 2 };
+  if (await reachPlayDestination(action, uuid, next)) {
+    if (await cameAlong(action, uuid, { ...close, onStall })) return true;
+    const dog = regroup && await findMushroom(action, uuid);
+    if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
+        && await cameAlong(action, uuid, close)) {
+      log('Finished playing together after going back for Mushroom');
+      return true;
+    }
   }
-  return true;
+  throw new Error('Mushroom did not follow Noelle to the next spot');
 }

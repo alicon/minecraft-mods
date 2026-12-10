@@ -303,6 +303,34 @@ test('Noelle waits for two close readings with Mushroom after the last lap', asy
   assert.equal(samples, gaps.length);
 });
 
+test('Noelle meets Mushroom when retrying the last spot still separates them', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const next = [12, 64, -6];
+  const meeting = [12, 64, 3];
+  const regroups = [];
+  let visits = 0;
+  let reunited = false;
+  helpers.regroup = async position => {
+    regroups.push(position);
+    reunited = visits === 2;
+    state.player = meeting;
+    return true;
+  };
+  const observed = async (name, args) => {
+    if (name === 'go_to' && String(args.pos) === String(next)) visits++;
+    if (name === 'get_entities' && visits) {
+      return { entities: [{ uuid: UUID, pos: meeting, distance: reunited ? 1.2 : 9.3,
+        health: 12, sitting: false, sleeping: false }] };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(observed, UUID, [0, 64, 0], 'circle-run', helpers), true);
+  assert.equal(visits, 2);
+  assert.deepEqual(regroups, [meeting, meeting]);
+  assert.deepEqual(state.player, meeting);
+});
+
 test('circle points loop back to where they started', async () => {
   const { circlePoints } = await load();
   const points = circlePoints([0, 64, 0], 6, 8, 2);
