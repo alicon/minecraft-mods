@@ -9457,6 +9457,68 @@ test('starter stone scouting cuts a dry exit from a two-tile camp ledge', async 
   assert.deepEqual(at, exit);
 });
 
+test('a watcher takeover waits until the stone quarry stops producing (yAcm0E)', async t => {
+  const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'stone-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const at = '2026-12-10T12:19:20.022Z';
+  const request = join(report, requestName);
+  const ask = id => writeFile(request, JSON.stringify({ id, at, intent: id }));
+  const rows = [];
+  const yieldWheel = watcherWheel(report, {
+    now: () => Date.parse(at), wait: () => rm(request), log: row => rows.push(row),
+  });
+  const camp = { table: [-312, 69, 175], bed: [-313, 69, 178] };
+  const stone = 'minecraft:stone';
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59, damage: 3 };
+  const first = [-312, 65, 189];
+  const next = [-312, 65, 190];
+  const other = [-310, 65, 189];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 7090, threats: [],
+    position: { x: -310.7, y: 65, z: 189.677316 } };
+  let cobblestone = 2;
+  let aimed;
+  const scouting = new Error('Reached scouting after the quarry stopped producing');
+  const action = async (name, args) => {
+    const yielded = await yieldWheel();
+    if (cobblestone === 4 && yielded) throw scouting;
+    assert.equal(yielded, false, 'A live mining streak keeps the wheel');
+    switch (name) {
+      case 'get_inventory': return { slots: [pickaxe, { id: 'minecraft:cobblestone', count: cobblestone }],
+        mainHand: pickaxe };
+      case 'observe': return { ...player, crosshair: aimed && { pos: aimed, block: stone } };
+      case 'get_blocks':
+        if (cobblestone === 4) {
+          await ask('fresh scouting request');
+          return { cells: [] };
+        }
+        return { cells: (cobblestone === 2 ? [first] : [next, other]).map(pos => cell(...pos, 'stone')) };
+      case 'look':
+        aimed = args.at;
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, cobblestone === 2 ? first : next);
+        cobblestone++;
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('The kit needs eleven cobblestone'), camp,
+    { beforeNight: true, chooseMiningTarget: async (_, candidates) => {
+      assert.equal(cobblestone, 3);
+      await ask('dig stairs for Mushroom');
+      return candidates.find(({ pos }) => String(pos) === String(next));
+    } }), error => error === scouting);
+  assert.deepEqual(rows.map(({ state, intent }) => [state, intent]), [
+    ['declined', undefined], ['yielded', 'fresh scouting request'], ['resumed', undefined],
+  ]);
+});
+
 test('a restored iron pickaxe needs only a furnace for the iron phase', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 10 };

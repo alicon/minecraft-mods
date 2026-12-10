@@ -5326,9 +5326,14 @@ export function usablePortalPickaxe(inventory) {
     && durability(stack) >= 40);
 }
 
-export async function earnStoneKit(action, craft, { table, bed },
+export async function earnStoneKit(playerAction, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting } = {}) {
+  // yAcm0E: Keep working after a confirmed pickup or quarry step. Let the watcher help once the route stops advancing.
+  let progressing = false;
+  const action = Object.assign((...args) => progressing
+    ? withControllerWheel('continuing a productive quarry route', () => playerAction(...args))
+    : playerAction(...args), playerAction);
   const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
@@ -5353,12 +5358,14 @@ export async function earnStoneKit(action, craft, { table, bed },
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
     if (surfaceOnly && player.threats?.some(threat => threat.distance <= 8)) break;
     if (!beforeNight && !stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
+      progressing = false;
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
     }
     const miningPick = (forIron && usableQuarryPickaxe(inventory))
       || inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 5);
     if (!miningPick) {
+      progressing = false;
       const needsSticks = count(inventory, 'minecraft:stick') < 2;
       await ensurePlanks(action, craft, needsSticks ? 9 : 7);
       if (needsSticks) await craft('minecraft:stick', 4);
@@ -5374,6 +5381,7 @@ export async function earnStoneKit(action, craft, { table, bed },
       await hold(action, miningPick.id);
     }
     if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true, chooseMiningTarget })) {
+      progressing = true;
       missedStone = 0;
       continue;
     }
@@ -5387,7 +5395,11 @@ export async function earnStoneKit(action, craft, { table, bed },
       const descent = stairs.length < 14
         ? await descendQuarry(action, player, bed, stairs, protectedGround)
         : 'unavailable';
-      if (Array.isArray(descent)) continue;
+      if (Array.isArray(descent)) {
+        progressing = true;
+        continue;
+      }
+      progressing = false;
       if (descent === 'blocked' || stairs.length) {
         await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
         stairs.length = 0;
@@ -5395,6 +5407,7 @@ export async function earnStoneKit(action, craft, { table, bed },
         if (++abandonedQuarries >= 3) break;
       }
     }
+    progressing = false;
     const scout = await action('observe');
     const position = feet(scout);
     // A backed-up ledge can keep offering an apparently successful walk
@@ -5408,6 +5421,7 @@ export async function earnStoneKit(action, craft, { table, bed },
       undefined, undefined, 90, { stayNear: shelterRange });
     if (shelterRange && !moved) break;
   }
+  progressing = false;
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');
   const furnace = count(materials, FURNACE);
