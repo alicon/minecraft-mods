@@ -122,8 +122,27 @@ class FollowLivePinTest(unittest.TestCase):
             self.assertTrue(java_autopilot.follow_live_pin(self.home))
         self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.second)
 
-    def test_waits_while_the_hosts_disagree(self):
+    def test_waits_when_the_slower_pin_still_matches_the_checkout(self):
         self.pin(self.second, self.first)
+        with patch.object(release, 'REPO', self.repo):
+            self.assertFalse(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
+
+    def test_moves_to_the_slower_live_pin_while_the_other_host_is_ahead(self):
+        git(self.repo, 'checkout', '-q', '--detach', self.second)
+        git(self.repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'three')
+        newest = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'checkout', '-q', '--detach', self.first)
+        self.pin(self.second, newest)
+        with patch.object(release, 'REPO', self.repo):
+            self.assertTrue(java_autopilot.follow_live_pin(self.home))
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.second)
+
+    def test_keeps_the_checkout_when_neither_pin_contains_the_other(self):
+        git(self.repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'other')
+        other = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'checkout', '-q', '--detach', self.first)
+        self.pin(self.second, other)
         with patch.object(release, 'REPO', self.repo):
             self.assertFalse(java_autopilot.follow_live_pin(self.home))
         self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
