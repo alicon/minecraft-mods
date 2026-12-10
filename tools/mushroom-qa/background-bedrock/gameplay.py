@@ -51,7 +51,7 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
     source = Path(settings["source_root"])
     sys.path.insert(0, str(source / "tools/mushroom-bench"))
     try:
-        from bench_mix import mix
+        from bench_mix import mix, waiting
         from worker import admit_workers, queue_gate_trials
     except ImportError as error:
         raise WorkerUnavailable("The launchd runner cannot load its installed Linux benchmark helpers") from error
@@ -78,7 +78,7 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
                                                "linux", defer_to_gate=True, work_type="exam")
                 except TimeoutError:
                     remaining = deadline - time.monotonic()
-                    if remaining <= 0:
+                    if remaining <= 0 or waiting(pool, "linux", "release"):
                         raise
                     time.sleep(min(5, remaining))
                 else:

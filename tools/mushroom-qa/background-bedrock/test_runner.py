@@ -282,7 +282,8 @@ class BackgroundBedrockTest(unittest.TestCase):
                 clock[0] += timeout
                 raise TimeoutError("No reserved linux benchmark slot")
 
-            modules = {"bench_mix": SimpleNamespace(mix=lambda config, host: config["bench_work_mix"]),
+            modules = {"bench_mix": SimpleNamespace(mix=lambda config, host: config["bench_work_mix"],
+                                                    waiting=lambda *_: False),
                        "worker": SimpleNamespace(admit_workers=unavailable, queue_gate_trials=queue_gate_trials)}
             with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules, modules), \
                     patch("rejoin.linux_worker", return_value=SimpleNamespace(root=home)), \
@@ -298,6 +299,37 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(read_json(request)["seed"], 3872)
             self.assertFalse(read_json(request).get("finished"))
             self.assertFalse((home / "evidence" / report["run"] / "result.json").exists())
+
+    def test_linux_gameplay_releases_exam_demand_when_a_release_is_waiting(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder) / "background-bedrock"
+            pool = home.parent / "dads-beast"
+            pool.mkdir()
+            write_json(pool / "pool-config.json", {"bench_work_mix": {"dojo": 1, "exam": 34, "exploration": 65}})
+            demand = []
+
+            @contextmanager
+            def queue_gate_trials(*_):
+                demand.append("reserved")
+                try:
+                    yield
+                finally:
+                    demand.append("released")
+
+            def admit(*_, **_options):
+                self.assertEqual(demand, ["reserved"])
+                raise TimeoutError("Release smoke has first claim")
+
+            modules = {"bench_mix": SimpleNamespace(mix=lambda *_: True, waiting=lambda *_: True),
+                       "worker": SimpleNamespace(admit_workers=admit, queue_gate_trials=queue_gate_trials)}
+            with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules, modules), \
+                    patch("rejoin.linux_worker", return_value=SimpleNamespace(root=home)), \
+                    patch("gameplay.time.sleep") as sleep:
+                with self.assertRaises(gameplay.CapacityUnavailable):
+                    gameplay.run_linux(home, {"source_root": folder}, "a" * 64,
+                                       "guest-walk", 3872, 45, home / "server.log")
+            self.assertEqual(demand, ["reserved", "released"])
+            sleep.assert_not_called()
 
     def test_ssh_unavailable_defers_the_same_directed_request(self):
         with TemporaryDirectory() as folder:
