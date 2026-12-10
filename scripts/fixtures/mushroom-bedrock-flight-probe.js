@@ -3,6 +3,8 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const FLIGHT = "mushroom_yorkie:flight_mode";
+const TRICK = "mushroom_yorkie:flight_trick";
+const TRICK_PROGRESS = "mushroom_yorkie:flight_trick_progress";
 const SIT = "mushroom_yorkie:ordered_sit";
 const HOME_GOAL = "mushroom_yorkie:home_goal";
 const FLOOR = 230;
@@ -69,13 +71,36 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await waitFor(() => pet.location.x > air.x + 3, "The flying pet did not follow horizontally");
     console.warn("MUSHROOM_FLIGHT_FOLLOWED");
 
+    const tricks = new Set();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await waitFor(() => ["roll", "loop"].includes(pet.getProperty(TRICK)),
+        "Mushroom did not begin a trick while flying nearby", 145);
+      const trick = pet.getProperty(TRICK);
+      let highest = 0;
+      for (let tick = 0; tick < 40 && pet.getProperty(TRICK) === trick; tick += 1) {
+        highest = Math.max(highest, pet.getProperty(TRICK_PROGRESS));
+        await system.waitTicks(1);
+      }
+      if (highest < 34 || pet.getProperty(TRICK) !== "none" || pet.getProperty(TRICK_PROGRESS) !== 0
+        || pet.getProperty(FLIGHT) !== "flying" || pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id) {
+        throw new Error(`Mushroom did not finish ${trick} upright while following its original owner`);
+      }
+      tricks.add(trick);
+      console.warn("MUSHROOM_FLIGHT_TRICK_COMPLETE " + JSON.stringify({ trick, highest }));
+    }
+    if (tricks.size !== 2) throw new Error("Both flight tricks did not complete");
+
+    await waitFor(() => pet.getProperty(TRICK_PROGRESS) >= 12, "Mushroom did not start an interruptible trick", 145);
     owner.setGameMode(GameMode.Survival);
     owner.teleport(ground);
+    await waitFor(() => pet.getProperty(FLIGHT) === "landing" && pet.getProperty(TRICK) === "none"
+      && pet.getProperty(TRICK_PROGRESS) === 0, "The landing left Mushroom in a trick pose", 20);
     await waitFor(() => pet.getProperty(FLIGHT) === "ground" && pet.isOnGround
       && Math.abs(pet.location.y - ground.y) < 0.5, "The pet did not land after the owner left Creative mode");
     if (pet.getComponent("minecraft:health")?.currentValue !== 20) {
       throw new Error("The pet took damage while landing");
     }
+    console.warn("MUSHROOM_FLIGHT_TRICK_INTERRUPTED");
 
     const bed = { ...ground, x: 8.5 };
     dimension.setBlockType({ x: 8, y: FLOOR + 1, z: 6 }, "mushroom_yorkie:dog_bed");

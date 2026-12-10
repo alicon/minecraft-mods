@@ -197,6 +197,18 @@
         }
       }
     },
+    "animation.mushroom_yorkie.flight_trick": {
+      "loop": true,
+      "bones": {
+        "flight_root": {
+          "rotation": [
+            "query.property('mushroom_yorkie:flight_trick') == 'loop' ? -360 * query.property('mushroom_yorkie:flight_trick_progress') / 36 : 0",
+            0,
+            "query.property('mushroom_yorkie:flight_trick') == 'roll' ? 360 * query.property('mushroom_yorkie:flight_trick_progress') / 36 : 0"
+          ]
+        }
+      }
+    },
     "animation.mushroom_yorkie.flight": {
       "loop": true,
       "bones": {

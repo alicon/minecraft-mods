@@ -31,7 +31,7 @@ Use **right-click** on Windows, the touch layout's **Interact/Use** action on iP
 6. Set a dog bed or doghouse on solid ground. A following Mushroom seeks a clear, dry spot at night and prefers the doghouse. Keep the entrance open so he can reach the mattress.
 7. Craft a Yorkie Ball with white wool, lime dye, and string, or use yellow dye for a Yorkie Chew Toy. Use either toy to throw it. You can also use Minecraft's Drop Item action to toss a bone. Play while Mushroom is following on safe terrain.
 
-In Creative, take off while Mushroom is following and nearby. He trails behind you in the air and comes down when you leave flight. He stays put when sitting or asleep and can follow again after waking. Fetch resumes on the ground.
+In Creative, take off while Mushroom is following and nearby. He trails behind you and can do a barrel roll or loop-the-loop when there is room. He comes down upright when you leave flight. He stays put when sitting or asleep and can follow again after waking. Fetch resumes on the ground.
 
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
@@ -76,7 +76,7 @@ Players can also adopt Mushroom by sleeping through a full night in an Overworld
 
 ## Edition differences
 
-Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow, and squirrel tree climbing. Airborne fetch, flight tricks, structure scenting, vehicle and portal behavior, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
+Java Mushroom can scent nearby generated structures. On Bedrock 26.66.1, the stable scripting surface has no bounded way to locate a nearby generated structure and get its coordinates. The Bedrock build covers adoption, care, ground fetch, Creative flight follow and tricks, and squirrel tree climbing. Bedrock flight tricks use nearby clear space and time in flight. Airborne fetch, structure scenting, vehicle and portal behavior, and squirrel canopy hops still need parity work. [Structure scenting](https://github.com/alicon/minecraft-mods/issues/133) · [Travel and recovery](https://github.com/alicon/minecraft-mods/issues/131) · [Squirrels](https://github.com/alicon/minecraft-mods/issues/132)
 
 ## Preview the model on the Mac
 
@@ -128,7 +128,7 @@ Use `--export-client-squirrel Squirrel-Tree-QA.mcworld` to place a retail player
 beside the test oak on first join. Save during the perch and reopen to observe
 the same squirrel. The action bar marks the climb, perch, descent and landing.
 
-Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks the sit order, landing after a switch to Survival, staying asleep as the owner flies away, and flight follow at dawn.
+Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick, the sit order, sleep, and flight follow at dawn. Use a rendered Bedrock client to verify the full rotations.
 
 [Importing Add-Ons](https://learn.microsoft.com/en-us/minecraft/creator/documents/gettingstarted?view=minecraft-bedrock-stable) · [Activating Add-Ons on a Realm](https://help.minecraft.net/hc/en-us/articles/24120525083533-How-to-activate-Minecraft-Add-On)
 
