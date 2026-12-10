@@ -507,6 +507,51 @@ test('casting abandons the parking attempt after Mushroom stops approaching', as
   assert.equal(samples, 13);
 });
 
+test('the caster recalls a scenting dog and parks him one dry step behind the player', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const beef = { id: 'minecraft:cooked_beef', count: 1, slot: 6 };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: -6.5, y: 64, z: 1.5 } };
+  const parking = [-6.5, 64, 3.5];
+  const original = { id: 24, uuid: 'original', health: 12, sleeping: false, sitting: false };
+  const confirmedCamp = new Error('the original dog is seated on the dry bank');
+  let selectedSlot = 0;
+  let recalled = false;
+  const inventory = () => ({ slots: [beef], selectedSlot, mainHand: selectedSlot === beef.slot ? beef : undefined });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'go_to': {
+        if (original.sitting) throw confirmedCamp;
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_inventory': return inventory();
+      case 'select_slot':
+        selectedSlot = args.slot;
+        if (selectedSlot === beef.slot) recalled = true;
+        return inventory();
+      case 'get_entities': {
+        const pos = recalled ? parking : [-14.5, 64, 7.5];
+        const { x, y, z } = player.position;
+        return { entities: [{ ...original, pos, distance: Math.hypot(pos[0] - x, pos[1] - y, pos[2] - z) }] };
+      }
+      case 'get_blocks': return { cells: [{ x: -7, y: 63, z: 3, b: 'minecraft:stone' }] };
+      case 'look': player.crosshair = { id: original.id }; return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        assert.equal(inventory().mainHand, undefined);
+        assert.equal(player.position.z, 4.5);
+        original.sitting = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, { origin: [0, 64, 0], front: [0, 1], path: [] },
+    { companionUuid: original.uuid }), error => error === confirmedCamp);
+});
+
 test('casting can park Mushroom on supported ground he actually reaches, clear of the mold', async () => {
   const { safeNearbyCastingPark, waitForCastingPark } = await import('./expedition-portal-cast.mjs');
   const site = { origin: [2, 113, 10], front: [0, 1] };
