@@ -327,6 +327,40 @@ test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   }), error => error === protectedByWater);
 });
 
+test('an Enderman hit interrupts the camp detour when no water refuge is available', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const attacker = { id: 1435, type: 'minecraft:enderman', distance: 2.5 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    position: { x: 23.7, y: 61, z: -5.25 }, health: 8, food: 20, gameTime: 19_000,
+    mainHand: sword, attackStrength: 1 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 17 }, (_, x) => Array.from({ length: 9 }, (_, z) =>
+    ({ x: x + 15, y: 60, z: z - 9, b: 'minecraft:end_stone' }))).flat();
+  const defended = new Error('Defended against the pursuer before walking away from camp');
+  let started = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (!started) { started = true; return player; }
+      return { ...player, health: 4.5, threats: [attacker], crosshair: { id: attacker.id },
+        events: ['took damage from minecraft:enderman #1435'] };
+    }
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return {};
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, attacker.id);
+      throw defended;
+    }
+    assert.fail(`Unexpected ${name} before addressing the pursuer`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { campShelter: [12, 61, -5] }),
+    error => error === defended);
+});
+
 test('a player with the head already in reach uses a clear perch while arrows remain', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };
