@@ -359,6 +359,14 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
 
+    def test_baritone_port_configuration_failure_is_not_gameplay(self):
+        message = 'AssertionError [ERR_ASSERTION]: Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port'
+        (self.report / 'status').write_text('failed')
+        (self.report / 'controller.log').write_text(message + '\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', message))
+        (self.report / 'actions.jsonl').write_text('{"action":"observe"}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', message))
+
     def test_ready_fixture_outside_the_controller_start_dimension_is_invalid_setup(self):
         message = 'AssertionError [ERR_ASSERTION]: The controller was not in its expected starting dimension'
         self.write(status='failed', controller_log=message + '\n')

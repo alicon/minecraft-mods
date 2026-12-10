@@ -42,6 +42,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 if not (HERE / 'visual_review.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-qa'))
+if not (HERE / 'native_trial_startup.py').is_file():
+    sys.path.insert(0, str(HERE.parent / 'mushroom-bench'))
+from native_trial_startup import startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
 from replay_receipts import completed_time, discover_replays
@@ -143,6 +146,25 @@ def read_strategy(path=STRATEGY_FILE):
     return name, STRATEGIES[name]
 
 
+def trial_outcome(trial, status):
+    if status in FAILED and startup_failure(trial):
+        return 'fail-harness'
+    if len(trial.parents) < 5:
+        return None
+    root = trial.parents[4]
+    revision = trial.parents[3].name
+    receipt = trial.parent / 'creative-result.json' if root.name == 'creative' else (
+        root.parent / 'results' / revision / f'{trial.parent.name}.json')
+    try:
+        record = json.loads(receipt.read_text())
+        if record['revision'] != revision:
+            return None
+        return next((run['outcome'] for segment in record['segments'].values() for run in segment['runs']
+                     if run.get('report') == str(trial)), None)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def plateaus(rows, run=PLATEAU_RUN):
     """{rung: [last `run` failed trial paths]} for every rung whose last `run` reviewed trials all failed."""
     history = {}
@@ -151,15 +173,21 @@ def plateaus(rows, run=PLATEAU_RUN):
         if not row.get('rung'):
             continue
         if row.get('event') == 'trial':
-            history.setdefault(row['rung'], []).append(row)
+            history.setdefault(row['rung'], {})[row['trial']] = row
         elif row.get('event') == 'native-replay-pass':
             replays.setdefault(row['rung'], []).append(row)
     current = {}
-    for rung, trials in history.items():
+    for rung, known in history.items():
+        trials = []
+        for row in known.values():
+            outcome = row.get('outcome') or trial_outcome(Path(row['trial']), row.get('status'))
+            if outcome != 'fail-harness':
+                trials.append({**row, 'outcome': outcome})
         if all(completed_time(row) for row in trials):
             trials = sorted(trials, key=completed_time)
         tail = trials[-run:]
-        if len(tail) < run or any(row.get('status') not in FAILED for row in tail):
+        if len(tail) < run or any(row['outcome'] == 'pass' or (not row['outcome'] and row.get('status') not in FAILED)
+                                  for row in tail):
             continue
         failures = {row['trial']: completed_time(row) for row in tail}
         cutoff = min(failures.values())
@@ -372,16 +400,18 @@ class Loop:
             else:
                 line = self.review(trial)
                 review = parse_review(line)
-                why = worth_a_look(status, review)
+                outcome = trial_outcome(trial, status)
+                why = None if outcome == 'fail-harness' else worth_a_look(status, review)
                 revision, rung, ident = trial_parts(trial)
-                if (not why and int(claim_id(key), 16) % 16 == 0
+                if (not why and outcome != 'fail-harness' and int(claim_id(key), 16) % 16 == 0
                         and opportunity(root_of(trial), trial)):
                     why = 'sampled pass'
                 if why:
                     self.put(dict(claim=claim_id(key), state='pending', trial=key, id=ident, rung=rung,
                                   revision=revision, why=why, review_line=line, sheet=review['sheet'], queued=now))
                 self.log(event='trial', trial=key, id=ident, rung=rung, revision=revision, status=status,
-                         why=why, reason=why or 'quick pass', review=line, completed_at=completed_at)
+                         outcome=outcome, why=why, reason=why or ('launcher failure' if outcome == 'fail-harness' else 'quick pass'),
+                         review=line, completed_at=completed_at)
             self.mark(trial)
 
     def scan_measurements(self, now):
