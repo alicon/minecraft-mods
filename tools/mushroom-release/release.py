@@ -350,7 +350,7 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             live_archive = qa_home / 'mac-runtime' / archive.name
             if live_archive.exists() and sha(live_archive) != candidate['sha256']:
                 raise RuntimeError('A different archive already uses the candidate name.')
-            if not live_archive.exists():
+            if not live_archive.exists() and not clone_verified_archive(archive, live_archive, candidate['sha256']):
                 atomic(live_archive, archive.read_bytes())
         else:
             runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', candidate['revision'])
@@ -391,21 +391,28 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *,
             raise
 
 
+def clone_verified_archive(source, destination, digest):
+    if sys.platform != 'darwin' or source.is_symlink() or not source.is_file():
+        return False
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # APFS clones remain independently writable after the source is replaced or evicted.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        clone = Path(directory) / destination.name
+        copied = subprocess.run(['/bin/cp', '-c', str(source), str(clone)], capture_output=True)
+        if copied.returncode or sha(clone) != digest:
+            return False
+        clone.chmod(0o600)
+        with clone.open('rb') as stream:
+            os.fsync(stream.fileno())
+        clone.replace(destination)
+        return True
+
+
 def stage_archive(archive, packaged, snapshots, revision):
     digest = hashlib.sha256(packaged).hexdigest()
     snapshot = snapshots / f'{revision}-{digest}.zip'
-    if sys.platform == 'darwin' and snapshot.is_file() and not snapshot.is_symlink():
-        # An APFS clone remains independently writable and survives cache eviction.
-        with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
-            clone = Path(directory) / archive.name
-            copied = subprocess.run(['/bin/cp', '-c', str(snapshot), str(clone)], capture_output=True)
-            if copied.returncode == 0 and sha(clone) == digest:
-                clone.chmod(0o600)
-                with clone.open('rb') as stream:
-                    os.fsync(stream.fileno())
-                clone.replace(archive)
-                return
-    atomic(archive, packaged)
+    if not clone_verified_archive(snapshot, archive, digest):
+        atomic(archive, packaged)
 
 
 def stage_candidate(candidate, work, qa_home, production):
