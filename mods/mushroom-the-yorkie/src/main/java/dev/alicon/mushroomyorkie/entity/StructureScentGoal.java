@@ -13,6 +13,7 @@ final class StructureScentGoal extends Goal {
 	private static final int NEARBY_SEARCH_INTERVAL_TICKS = 40;
 	private static final int ROOM_PATH_FAILURE_LIMIT = 5;
 	private static final double SEARCH_OWNER_DISTANCE_SQR = 16 * 16;
+	private static final double CLOSE_LEAD_RETURN_DISTANCE_SQR = 8 * 8;
 
 	private final MushroomYorkieEntity yorkie;
 	private final StructureScentNotifier notifier;
@@ -66,6 +67,10 @@ final class StructureScentGoal extends Goal {
 				|| !this.canSniff(level, owner)
 				|| this.yorkie.distanceToSqr(owner) > SEARCH_OWNER_DISTANCE_SQR) return false;
 
+		boolean ownerBehind = StructureScentPolicy.shouldWaitOnCloseLead(this.yorkie.distanceToSqr(owner), false);
+		if (this.deferSearchUntilOwnerIsClose && ownerBehind) return false;
+		this.deferSearchUntilOwnerIsClose = false;
+
 		long time = level.getGameTime();
 		if (time >= this.nextRoomSearchGameTime && this.config.targets().contains("stronghold_portal_room")) {
 			this.nextRoomSearchGameTime = time + NEARBY_SEARCH_INTERVAL_TICKS;
@@ -75,10 +80,6 @@ final class StructureScentGoal extends Goal {
 			if (this.scent != null && !this.hasArrived(level, owner)) return true;
 		}
 		if (time < this.nextSearchGameTime) return false;
-		boolean ownerBehind = StructureScentPolicy.shouldWaitOnCloseLead(this.yorkie.distanceToSqr(owner), false);
-		if (this.deferSearchUntilOwnerIsClose && ownerBehind) return false;
-
-		this.deferSearchUntilOwnerIsClose = false;
 		this.nextSearchGameTime = time + this.config.cooldownTicks();
 		this.scent = StructureScentLocator.findNearest(level, this.yorkie.blockPosition(), this.config).orElse(null);
 		if (this.scent == null || this.hasArrived(level, owner)) return false;
@@ -148,8 +149,12 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
-		// MJw18E: at the limit of walking return range, yield to ordinary owner follow.
-		if (this.yorkie.distanceToSqr(owner) >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
+		// A close lead waits for a trailing owner, then yields to ordinary follow if the owner leaves.
+		double ownerDistanceSqr = this.yorkie.distanceToSqr(owner);
+		boolean ownerLeftCloseLead = this.scent.target().keepsOwnerClose()
+				&& ownerDistanceSqr >= CLOSE_LEAD_RETURN_DISTANCE_SQR;
+		if (ownerLeftCloseLead || ownerDistanceSqr >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
+			this.deferSearchUntilOwnerIsClose |= ownerLeftCloseLead;
 			this.debugState("rejoining", "message.mushroom_yorkie.scent_debug_rejoining", true);
 			this.message("message.mushroom_yorkie.scent_rejoining", true);
 			this.completed = true;
