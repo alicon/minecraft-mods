@@ -2,6 +2,7 @@ package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -31,7 +32,8 @@ import net.minecraft.world.level.storage.LevelResource;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
-		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt, ExpeditionBenchmarkStart benchmarkStart) {
+		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt, ExpeditionBenchmarkStart benchmarkStart,
+		boolean generatedPractice) {
 	private boolean requiresCompanion() {
 		return continuation == null || !continuation.has("companion_optional")
 				|| !continuation.get("companion_optional").getAsBoolean();
@@ -71,7 +73,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 
 	static TestSingleplayerContext openWorld(TestWorldBuilder builder, ExpeditionSaveRecovery recovery) {
 		try {
-			return recovery == null ? builder.create() : recovery.openCopy(builder);
+			return recovery == null ? builder.create() : recovery.openCopy(builder, recovery.generatedPractice());
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
@@ -90,6 +92,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		ChunkPos dogChunk = dogPosition == null ? null : new ChunkPos(new BlockPos(
 				dogPosition.get(0).getAsInt(), dogPosition.get(1).getAsInt(), dogPosition.get(2).getAsInt()));
 		var benchmarkStart = ExpeditionBenchmarkStart.read(json);
+		var practice = json.getAsJsonObject("practice");
+		boolean generatedPractice = practice != null && new JsonPrimitive("generated").equals(practice.get("kind"));
 		boolean noDog = provision != null || benchmarkStart != null && benchmarkStart.beforeAdoption();
 		return new ExpeditionSaveRecovery(source, json.get("seed").getAsLong(),
 				UUID.fromString(json.get("owner").getAsString()),
@@ -97,10 +101,14 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
 				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
 				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null,
-				benchmarkStart);
+				benchmarkStart, generatedPractice);
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
+		return openCopy(builder, false);
+	}
+
+	private TestSingleplayerContext openCopy(TestWorldBuilder builder, boolean holdGeneratedStart) throws IOException {
 		TestWorldSave destination;
 		try (var empty = builder.create()) {
 			destination = empty.getWorldSave();
@@ -108,7 +116,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		var target = destination.getSaveDirectory();
 		Files.move(target, target.resolveSibling(target.getFileName() + "-empty"));
 		copyWorld(source, target);
-		if (holdCampaignWhileOpening()) {
+		if (holdGeneratedStart || holdCampaignWhileOpening()) {
 			Path opening = target.toAbsolutePath().normalize();
 			ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 				if (server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().equals(opening)) {
@@ -193,8 +201,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		}
 		copyAvatar(source, status.getParent());
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
-		if (holdCampaignWhileOpening()) {
-			// The checkpoint's enemies get their normal ticks once the saved state is attested.
+		if (generatedPractice || holdCampaignWhileOpening()) {
+			// The archived world resumes after its original companion has been checked.
 			server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(false));
 		}
 	}
@@ -294,6 +302,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						throw new AssertionError("Expected normal block drops when the assisted benchmark reopens");
 					}
 					benchmarkStart.verify(player, mushroom);
+					if (generatedPractice && mushroom.isInWall()) {
+						var buried = mushroom.blockPosition();
+						ExpeditionFixtureFooting.placeBeside(mushroom, player.blockPosition());
+						System.out.printf("Placed original fixture dog %s on clear footing: %s -> %s%n",
+								dog, buried, mushroom.blockPosition());
+					}
 					ExpeditionBenchmarkSetup.topUp(player, benchmarkStart);
 				}
 				return;

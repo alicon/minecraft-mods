@@ -1,8 +1,10 @@
 package dev.alicon.mushroomyorkie.gametest;
 
+import dev.alicon.mushroomyorkie.entity.ExpeditionFixtureFooting;
 import dev.alicon.mushroomyorkie.entity.ModEntities;
 import dev.alicon.mushroomyorkie.entity.SquirrelEntity;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
 
@@ -14,6 +16,27 @@ public final class MushroomYorkieGameTests {
 		helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 2, 2);
 		helper.assertEntityPresent(ModEntities.MUSHROOM_YORKIE);
 		helper.succeed();
+	}
+
+	/** Replays the one-block rise east of the player in expedition-survival.OmFsC0. */
+	@GameTest(maxTicks = 120)
+	public void expeditionCompanionStartsClearOfGrassStep(GameTestHelper helper) {
+		var landing = new BlockPos(3, 2, 3);
+		// The player's Y was 95, and the grass at X+1 filled the dog's proposed feet block at Y=95.
+		helper.setBlock(landing.below(), Blocks.GRASS_BLOCK);
+		helper.setBlock(landing.east().below(), Blocks.DIRT);
+		helper.setBlock(landing.east(), Blocks.GRASS_BLOCK);
+		helper.setBlock(landing.west().below(), Blocks.GRASS_BLOCK);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 2, 3);
+		dog.setNoAi(true);
+		float health = dog.getHealth();
+		ExpeditionFixtureFooting.placeBeside(dog, helper.absolutePos(landing));
+		helper.assertTrue(!dog.isInWall(), "The assisted start placed Mushroom inside the grass step");
+		helper.runAfterDelay(100, () -> {
+			helper.assertTrue(dog.isAlive() && dog.getHealth() == health && !dog.isInWall(),
+					"Mushroom took damage or entered a block at " + dog.position() + " (health " + dog.getHealth() + ")");
+			helper.succeed();
+		});
 	}
 
 	/** Verifies a squirrel approaches a trunk and climbs to its selected safe height. */

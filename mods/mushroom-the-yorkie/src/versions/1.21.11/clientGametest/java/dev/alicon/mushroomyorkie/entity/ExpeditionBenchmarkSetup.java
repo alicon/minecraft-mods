@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import static dev.alicon.mushroomyorkie.entity.ExpeditionFixtureFooting.hasDryFooting;
+
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -72,16 +74,6 @@ final class ExpeditionBenchmarkSetup {
 			else return false;
 		}
 		return true;
-	}
-
-	private static boolean hasDryFooting(ServerLevel level, BlockPos feet) {
-		var floor = feet.below();
-		var ground = level.getBlockState(floor);
-		var feetState = level.getBlockState(feet);
-		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty() && !ground.is(Blocks.MAGMA_BLOCK)
-				&& feetState.getCollisionShape(level, feet).isEmpty() && !feetState.is(Blocks.FIRE) && !feetState.is(Blocks.SOUL_FIRE)
-				&& level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()
-				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty();
 	}
 
 	static void prepareCamp(ServerLevel level, BlockPos center) {

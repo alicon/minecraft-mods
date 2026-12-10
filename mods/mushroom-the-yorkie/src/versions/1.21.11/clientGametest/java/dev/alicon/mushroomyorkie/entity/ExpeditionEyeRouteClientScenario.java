@@ -58,7 +58,7 @@ final class ExpeditionEyeRouteClientScenario {
 			}
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
-			dog.setPos(start.getX() + 1.5, start.getY(), start.getZ() + 0.5);
+			ExpeditionFixtureFooting.placeBeside(dog, start);
 			level.addFreshEntity(dog);
 			return new Fixture(start, stronghold.immutable(), dog.getUUID(), dog.getId());
 		});
