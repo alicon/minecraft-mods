@@ -57,6 +57,25 @@ test('a visible edge can expose the head when the neck blocks a center strike', 
   assert.equal(looks, 2);
 });
 
+test('a clear strike at the neck is used when the head has no sightline', async () => {
+  const { strikePerchedDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = 'minecraft:diamond_sword';
+  const player = { position: { x: 4.5, y: 62, z: -1.5 }, mainHand: { id: sword }, attackStrength: 1 };
+  const head = { id: 84, name: 'head', inReach: true, center: [5.31, 63.35, -4.28] };
+  const neck = { id: 85, name: 'neck', inReach: true, center: [4.69, 64.35, -3.49] };
+  const dragon = { perched: true, parts: [head, neck] };
+  const action = async (name, args) => {
+    if (name === 'look') return {};
+    if (name === 'observe') return { ...player, onGround: true, crosshair: { type: 'entity', id: neck.id } };
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, neck.id);
+      return { attackStrength: 1 };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await strikePerchedDragon(action, player, dragon, sword));
+});
+
 test('a still-visible breath cloud blocks a walk back in from safe ground', async () => {
   const { breathBlocksWalk } = await import('./expedition-dragon-fight.mjs');
   const player = { position: { x: -13.67, y: 61, z: -0.48 } };
