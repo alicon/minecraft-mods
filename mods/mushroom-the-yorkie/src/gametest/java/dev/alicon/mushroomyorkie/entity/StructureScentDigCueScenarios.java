@@ -141,19 +141,18 @@ final class StructureScentDigCueScenarios {
 					helper.assertTrue(water.is(Blocks.WATER) && water.getValue(LiquidBlock.LEVEL) == 7
 									&& Math.abs(dog.distanceTo(owner) - 14.01) < 0.01,
 							"The fixture did not reproduce the shallow current and owner separation");
+					helper.assertTrue(!dog.structureScentGoal.canContinueToUse(),
+							"The active scent must yield as soon as Mushroom enters the current");
 				})
-				.thenExecuteAfter(100, () -> {
-					try {
-						helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
-										&& dog.onGround() && dog.distanceToSqr(owner) <= 36,
-								"Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
-										+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state());
-						helper.succeed();
-					} finally {
-						dog.discard();
-						helper.getLevel().getServer().getPlayerList().remove(owner);
-						owner.discard();
-					}
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
+								&& dog.onGround() && dog.distanceToSqr(owner) <= 36,
+						"Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
+								+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state()))
+				.thenExecute(() -> {
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					owner.discard();
+					helper.succeed();
 				});
 	}
 

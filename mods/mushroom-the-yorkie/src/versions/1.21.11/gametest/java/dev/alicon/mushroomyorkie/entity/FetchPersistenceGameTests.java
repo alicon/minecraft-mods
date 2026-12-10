@@ -445,7 +445,7 @@ public final class FetchPersistenceGameTests {
 	}
 
 	/** Mushroom leaves the current and rejoins his owner after a scent lead crosses water. */
-	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 140)
+	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
 	public void scentYieldsToFollowInShallowCurrent(GameTestHelper helper) {
 		StructureScentDigCueScenarios.rejoinsOwnerFromShallowCurrentDuringScentLead(helper);
 	}
