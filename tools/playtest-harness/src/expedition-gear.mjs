@@ -411,7 +411,14 @@ export async function markExpeditionCamp(action, target) {
   const pos = target ?? await placeBeside(action, MAT);
   if (target) {
     await hold(action, MAT);
-    assert.equal((await action('place_block', { pos }))?.blockAtPos, MAT, 'Could not place the End camp mat under cover');
+    let block = (await action('place_block', { pos }))?.blockAtPos;
+    if (block !== MAT) {
+      // Recheck the tile after the placement settles before giving up (EV92dI).
+      await setTimeout(300);
+      const view = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+      block = view?.cells?.[0]?.b;
+    }
+    assert.equal(block, MAT, 'Could not place the End camp mat under cover');
   }
   await selectEmptyHand(action);
   await setTimeout(180);
