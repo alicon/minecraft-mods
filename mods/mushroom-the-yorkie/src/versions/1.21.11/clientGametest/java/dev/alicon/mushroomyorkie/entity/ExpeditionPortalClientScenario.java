@@ -317,7 +317,8 @@ final class ExpeditionPortalClientScenario {
 	}
 
 	private static void stageBlaze(TestServerContext server, UUID ownerId, Fixture fixture, List<UUID> blazes) {
-		if (blazes.size() >= 6) return;
+		// The scenario's tick budget bounds the hunt. Keep offering one blaze at a time
+		// while the player still needs a rod, since a vanilla kill can drop none.
 		var spawned = server.computeOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var nether = minecraft.getLevel(Level.NETHER);
