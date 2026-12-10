@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -30,11 +31,12 @@ OBSERVATIONS = {
 def play_log(case="owner-walk", seed=119, observations=None):
     if observations is None:
         observations = OBSERVATIONS if case == MIXED else {case: OBSERVATIONS[case]}
+    rounds = list(observations.items()) if isinstance(observations, dict) else list(observations)
     records = ["MUSHROOM_PLAY_BUILD " + json.dumps(dict(case=None if case == MIXED else case, seed=seed))]
-    for index, (name, observation) in enumerate(observations.items(), 1):
+    for index, (name, observation) in enumerate(rounds, 1):
         payload = {"case": name, "round": index, "tick": index * 50, "observation": observation}
         records.append("[server] MUSHROOM_PLAY_RESULT " + json.dumps(payload))
-    finished = dict(seed=seed, rounds=len(observations), counts=dict.fromkeys(observations, 1))
+    finished = dict(seed=seed, rounds=len(rounds), counts=Counter(name for name, _ in rounds))
     records.append("[server] MUSHROOM_PLAY_PASS " + json.dumps(finished))
     records.extend((f"MUSHROOM_PLAY_OBSERVED_SECONDS {150 if case == MIXED else 46.0}", "Quit correctly"))
     return "\n".join(records)
@@ -44,6 +46,30 @@ PROOF = play_log()
 
 
 class BackgroundBedrockTest(unittest.TestCase):
+    def test_mixed_run_names_both_modes_and_reports_verified_feeding_rounds(self):
+        full_health = dict(FEED, healthBefore=20, healthAfter=20)
+        observations = [*OBSERVATIONS.items(), ("survival-feed", full_health)]
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            write_json(home / "config.json", {"bundle_sha256": "a" * 64})
+            write_json(home / "rotation.json", {"next": 2})
+
+            def run(_home, _bundle, case, seed, log):
+                self.assertEqual(case, MIXED)
+                log.write_text(play_log(case, seed, observations))
+                return 0
+
+            with patch("runner.run_remote", side_effect=run):
+                tick(home)
+            report = read_json(home / "status.json")
+        self.assertEqual(report["scenario"], "Mixed Survival and Creative companion expedition circuit")
+        self.assertEqual(report["status"], "passed")
+        feed = report["gameplay_evidence"]["cases"]["survival-feed"]
+        self.assertEqual((feed["rounds"], feed["healed_rounds"]), (2, 1))
+        self.assertIn("Health increased in 1 of 2 rounds and one treat was consumed each time", report["reason"])
+        self.assertIn("Round 1 showed health 14 to 17, treats 2 to 1", report["reason"])
+        self.assertIn("the treat count stayed unchanged each time", report["reason"])
+
     def test_generated_circuit_requires_every_goal_and_longer_active_play(self):
         output = play_log(MIXED, 33)
         proof = verified_play(output, MIXED, 33)

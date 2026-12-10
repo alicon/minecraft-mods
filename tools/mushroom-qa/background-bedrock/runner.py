@@ -25,11 +25,12 @@ LABEL = "Windows · Bedrock server"
 SECONDS = 45
 MIXED = "mixed"
 MIXED_PLAY_SECONDS = 150
-MIXED_TITLE = "Survival companion expedition circuit"
+MIXED_TITLE = "Mixed Survival and Creative companion expedition circuit"
 PLAY_TITLES = {**dict(CASES), "creative-feed": "Creative feeding", "sleep-flight": "Sleep and dawn flight"}
 MIXED_CASES = set(PLAY_TITLES)
 PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|RESULT|PASS) (.+)$", re.M)
 FEED_RESULT = "health {healthBefore:g} to {healthAfter:g}, treats {treatsBefore:g} to {treatsAfter:g}"
+FEED_CASES = {"survival-feed", "creative-feed"}
 WALK_RESULT = "dog advanced {dogAdvance:.1f} blocks on {walkerRole} lead, ownership retained, lead recovered"
 PLAY_SUMMARIES = {
     "survival-feed": FEED_RESULT,
@@ -60,7 +61,7 @@ def verified_observation(case, evidence):
         value = evidence.get(name)
         return value if type(value) in (int, float) else float('nan')
 
-    if case in {"survival-feed", "creative-feed"}:
+    if case in FEED_CASES:
         before, after, maximum = (number(key) for key in ("healthBefore", "healthAfter", "maxHealth"))
         remaining = 1 if case == "survival-feed" else 2
         return (0 < before <= maximum and after == min(before + 3, maximum)
@@ -122,8 +123,10 @@ def verified_play(log, case, seed):
         summary = summaries.setdefault(name, {"rounds": 0})
         summary["rounds"] += 1
         previous = summary.get("sample", {}).get("observation")
-        if (previous is None or "bystander" in observation
-                or (name.endswith("-feed") and observation["healthAfter"] > observation["healthBefore"])):
+        healed = name in FEED_CASES and observation["healthAfter"] > observation["healthBefore"]
+        if name in FEED_CASES:
+            summary["healed_rounds"] = summary.get("healed_rounds", 0) + int(healed)
+        if previous is None or "bystander" in observation or healed:
             summary["sample"] = {"round": round_number, "tick": tick, "observation": observation}
     counts = {name: summary["rounds"] for name, summary in summaries.items()}
     rounds = len(records) - 2
@@ -137,11 +140,20 @@ def verified_play(log, case, seed):
 def play_reason(proof):
     summaries = []
     for name, details in proof["cases"].items():
-        observation = details["sample"]["observation"]
+        sample = details["sample"]
+        observation = sample["observation"]
+        rounds = details["rounds"]
         outcome = PLAY_SUMMARIES[name].format(**observation)
+        if name in FEED_CASES:
+            inventory = ("one treat was consumed each time" if name == "survival-feed"
+                         else "the treat count stayed unchanged each time")
+            summaries.append(f"{PLAY_TITLES[name]} verified {rounds} feeding actions. "
+                             f"Health increased in {details['healed_rounds']} of {rounds} rounds and {inventory}. "
+                             f"Round {sample['round']} showed {outcome}")
+            continue
         if "bystander" in observation:
             outcome += ", bystander stayed seated and unhurt"
-        summaries.append(f"{PLAY_TITLES[name]} ({details['rounds']}) showed {outcome}")
+        summaries.append(f"{PLAY_TITLES[name]} ({rounds}) showed {outcome}")
     return f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s. " + ". ".join(summaries) + "."
 
 
