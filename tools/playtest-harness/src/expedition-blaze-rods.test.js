@@ -19,10 +19,11 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
-for (const [name, missedFirstAim, distantPiglin] of [
+for (const [name, missedFirstAim, distantPiglin, nearbyBlaze] of [
   ['the Nether camp uses the brief moment Mushroom is within interaction reach', false, false],
   ['the Nether camp steps closer on verified dry footing if the stay click cannot reach', true, false],
   ['a distant zombified piglin does not block a Nether camp stay', false, true],
+  ['the Nether camp steps out of hostile range before asking Mushroom to stay', true, false, true],
 ]) test(name, async () => {
   const { parkCompanion } = await import('./expedition-blaze-rods.mjs');
   const { createScentFollower } = await import('./expedition-scent-follow.mjs');
@@ -43,9 +44,11 @@ for (const [name, missedFirstAim, distantPiglin] of [
   let z = 17.46;
   const action = async (name, args) => {
     if (name === 'observe') {
+      const threats = distantPiglin ? [{ id: 147, type: 'minecraft:zombified_piglin', distance: 6.3, health: 20 }]
+        : nearbyBlaze && marked ? [{ id: 233, type: 'minecraft:blaze', distance: z - 9.9, health: 20 }] : [];
       const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_nether', health: 20,
         position: { x: -2.49, y: 68, z }, crosshair: aiming && (!missedFirstAim || z > 18) ? { id: dog.id } : {},
-        threats: distantPiglin ? [{ id: 147, type: 'minecraft:zombified_piglin', distance: 6.3, health: 20 }] : [] };
+        threats };
       return marked ? followFortressScent(player, original) : player;
     }
     if (name === 'get_inventory') return { selectedSlot: 2, slots: placed ? [] : [mat] };
@@ -61,6 +64,7 @@ for (const [name, missedFirstAim, distantPiglin] of [
       return { success: true };
     }
     if (name === 'get_entities') {
+      if (nearbyBlaze && !args.type) return { entities: [{ id: 233, pos: [-2.5, 68, 9.9] }] };
       const missed = args.radius === 12 && sampled && !sitting;
       if (args.radius === 12) sampled = true;
       const distance = !marked ? 2 : z > 18 ? 2.51 : missed ? 4.81 : dog.distance;
@@ -77,7 +81,7 @@ for (const [name, missedFirstAim, distantPiglin] of [
       return { success: true };
     }
     if (name === 'go_to') {
-      assert.ok(missedFirstAim && aiming);
+      assert.ok(missedFirstAim && (nearbyBlaze || aiming));
       assert.deepEqual(args.pos, [-3, 68, 18]);
       z = 18.5;
       return { arrived: true };
