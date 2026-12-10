@@ -65,10 +65,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
           + JSON.stringify({ exited, aboard: aboard(dog, cart), sit: dog.getProperty(SIT), expectedSit: sitting }));
       }
       await system.waitTicks(80);
-      if (dog.getComponent("minecraft:riding") || dog.id !== original || dog.isInWater
-        || !dog.isOnGround || health.currentValue !== 20 || dog.getProperty(SIT) !== sitting
-        || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id) {
-        throw new Error("The original dog did not stay safely on foot with the same order and owner");
+      const ending = { riderOf: dog.getComponent("minecraft:riding")?.entityRidingOn?.typeId ?? null,
+        id: dog.id, location: dog.location, cart: cart.location, owner: owner.location, inWater: dog.isInWater,
+        grounded: dog.isOnGround, health: health.currentValue, sitting: dog.getProperty(SIT),
+        owned: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id };
+      if (ending.riderOf || ending.id !== original || ending.inWater || !ending.grounded
+        || ending.health !== 20 || ending.sitting !== sitting || !ending.owned) {
+        throw new Error("The original dog did not stay safely on foot with the same order and owner " + JSON.stringify(ending));
       }
       console.warn("MUSHROOM_MINECART_OWNER_EXIT " + tag);
       cart.remove();
