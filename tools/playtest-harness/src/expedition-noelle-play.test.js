@@ -46,17 +46,35 @@ test('command spam presses ten times and stands Mushroom back up', async () => {
   assert.equal(state.pets, 10);
 });
 
-test('the pet marathon reports only accepted interactions toward its objective', async () => {
+test('the pet marathon approaches Mushroom, and retries only unconfirmed pats', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const events = [];
+  const presses = [];
+  action.reportObjectiveProgress = (...event) => events.push(event);
+  const pet = helpers.pet;
+  helpers.pet = async (options) => {
+    presses.push(options);
+    return presses.length === 3 ? false : pet();
+  };
+  await playLikeNoelle(action, UUID, [0, 64, 0], 'pet-marathon', helpers);
+  assert.deepEqual(presses.slice(0, 5).map(press => press.inPlace), [false, true, true, false, true]);
+  assert.ok(presses.every(press => press.confirmSitChange));
+  assert.deepEqual(events, Array.from({ length: 20 }, (_, i) => ['pet-marathon', i + 1]));
+  assert.equal(state.sitting, false);
+});
+
+test('the pet marathon fails before walking on when Mushroom accepts zero pats', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
   const events = [];
   action.reportObjectiveProgress = (...event) => events.push(event);
-  const pet = helpers.pet;
   let presses = 0;
-  helpers.pet = async () => ++presses === 3 ? false : pet();
-  await playLikeNoelle(action, UUID, [0, 64, 0], 'pet-marathon', helpers);
-  assert.deepEqual(events, Array.from({ length: 19 }, (_, i) => ['pet-marathon', i + 1]));
-  assert.equal(state.sitting, false);
+  helpers.pet = async () => { presses++; return false; };
+  await assert.rejects(playLikeNoelle(action, UUID, [0, 64, 0], 'pet-marathon', helpers), /0 of 20 pats/);
+  assert.equal(presses, 5);
+  assert.deepEqual(events, []);
+  assert.deepEqual(state.walks, []);
 });
 
 test('a fresh mineshaft scent cannot take the player away from planned pats', async () => {

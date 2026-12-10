@@ -525,6 +525,34 @@ test('an in-place stay command retargets Mushroom as he moves past the owner', a
   assert.deepEqual(used, [dog.id]);
 });
 
+test('a confirmed pat requires the same dog to change pose after the click', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const dog = { id: 63, uuid: 'original', health: 12, distance: 2, sitting: false, sleeping: false };
+  const otherDog = { ...dog, id: 64, uuid: 'other' };
+  const owner = { inWorld: true, onGround: true, health: 20, crosshair: { id: dog.id } };
+  let responds = false;
+  let clicks = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [], selectedSlot: 2 };
+    if (name === 'get_entities') return { entities: [otherDog, dog].map(entity => ({ ...entity })) };
+    if (name === 'look') return {};
+    if (name === 'observe') return owner;
+    if (name === 'interact_entity') {
+      assert.equal(args.entityId, dog.id);
+      clicks++;
+      otherDog.sitting = !otherDog.sitting;
+      if (responds) dog.sitting = !dog.sitting;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  const options = { inPlace: true, confirmSitChange: true };
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, options), false);
+  responds = true;
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, options), true);
+  assert.equal(clicks, 2);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [

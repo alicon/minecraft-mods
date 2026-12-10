@@ -1114,7 +1114,8 @@ try {
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
     const home = [start.position.x, start.position.y, start.position.z];
     await playLikeNoelle(action, companion, home, process.env.MUSHROOM_EXPEDITION_NOELLE_PROFILE || 'command-spam', {
-      pet: () => useEmptyHandOnCompanion(action, companion, { inPlace: true }).catch(() => false),
+      pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
+        useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
       stay: () => askCompanionToStay(action, companion),
       feed: async () => {
         const here = (await action('observe'))?.position;
