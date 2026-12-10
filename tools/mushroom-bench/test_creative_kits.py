@@ -1,13 +1,35 @@
+import os
 from pathlib import Path
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from creative_rotation import CreativeRotation
+from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import write_json
 from results import record_creative_kit
 
 
 class CreativeKitTest(unittest.TestCase):
+    def test_native_launcher_accepts_every_creative_stage(self):
+        launcher = Path(__file__).resolve().parents[2] / 'scripts/run-mushroom-java-survival.sh'
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            script = workspace / 'scripts' / launcher.name
+            script.parent.mkdir()
+            shutil.copyfile(launcher, script)
+            bridge = workspace / 'bridge.jar'
+            bridge.touch()
+            # Stop at the report-path check, before the launcher starts Minecraft.
+            environment = {'PATH': os.defpath, 'HOME': str(Path.home()), 'MUSHROOM_EXPEDITION_NODE': 'true',
+                           'MUSHROOM_EXPEDITION_REPORT_ROOT': 'relative-report'}
+            for stage in NATIVE_PROOF:
+                with self.subTest(stage=stage):
+                    result = subprocess.run(['/bin/sh', script, bridge], capture_output=True, text=True,
+                                            env={**environment, 'MUSHROOM_EXPEDITION_STAGE': stage}, timeout=10)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn('The expedition report root must be an absolute path.', result.stderr)
+
     def test_repeats_a_named_kit_and_varies_specialist_and_random_loadouts(self):
         with TemporaryDirectory() as directory:
             rotation = CreativeRotation(Path(directory), {'revision': 'a' * 40, 'seed': 14721})
