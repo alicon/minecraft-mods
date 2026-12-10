@@ -118,6 +118,13 @@ class PlateauTest(unittest.TestCase):
                 self.assertIn('PLATEAU', tl.worker_prompt(deep[0], Path('/w')))
 
 
+class WellbeingTest(unittest.TestCase):
+    def test_mushroom_death_or_left_behind_fails_a_passing_run(self):
+        line = 'REVIEW ab1 defeat-ender-dragon finished span 40 trap 0 circ 0 brk 5 watch 0 mhp 0 far 0 dead 1 eyes- fr 27 | no error | sheet: none'
+        review = tl.parse_review(line)
+        self.assertEqual(tl.worth_a_look('finished', review), 'mushroom-died')
+        self.assertEqual(tl.worth_a_look('finished', {**review, 'dead': 0, 'far': 200}), 'left-behind')
+        self.assertIsNone(tl.worth_a_look('finished', {**review, 'dead': 0, 'far': 30}))
 class BugTest(unittest.TestCase):
     def issue(self, number, title, reports):
         body = ''.join(f'<!-- mushroom-evidence:{i} -->\n- Report `{r}`\n' for i, r in enumerate(reports))

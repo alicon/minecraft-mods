@@ -23,6 +23,18 @@ def circling(pts):
     for v in w.values():
         if len(v)>1 and sum(math.dist(x,y) for x,y in zip(v,v[1:]))>40 and math.dist(v[0],v[-1])<15: c+=30
     return c
+def wellbeing(d):
+    # #880: Mushroom's lowest HP, seconds he spent over 32 blocks from the player, and deaths in this run.
+    rows=[]
+    try: rows=[json.loads(l) for l in open(d+'/mushroom-wellbeing.jsonl',errors='replace') if l.strip()]
+    except Exception: pass
+    hp=[r['health'] for r in rows if isinstance(r.get('health'),(int,float))]
+    far=0
+    for a,b in zip(rows,rows[1:]):
+        if isinstance(a.get('distance'),(int,float)) and a['distance']>32: far+=max(0,t(b['at'])-t(a['at']))
+    try: dead=sum(1 for l in open(d+'/mushroom-deaths.jsonl',errors='replace') if l.strip())
+    except Exception: dead=0
+    return (min(hp) if hp else -1), far, dead
 def jitter(rows):
     # #879: camera snaps per 10 minutes. A snap is a yaw swing of 120+ degrees within 1.5 s between observations;
     # a player turns that fast only now and then, the bot flipping back and forth looks robotic.
@@ -53,5 +65,6 @@ for d in sys.argv[1:]:
     try: fnd=';'.join(f.get('kind','') for f in json.load(open(d+'/postmortem.json')).get('findings',[]))[:60]
     except Exception: fnd=''
     stage=next((d.split(f'/{k}/')[1].split('/')[1] for k in ('runs','creative') if f'/{k}/' in d),'?')
+    wb=wellbeing(d)
     brk=sum(1 for r in rows if r.get('action')=='break_block')
-    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circling(pts):4.0f} brk{brk:3} watch{drive:5.0f} jit{jitter(rows):4.0f} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")
+    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circling(pts):4.0f} brk{brk:3} watch{drive:5.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")

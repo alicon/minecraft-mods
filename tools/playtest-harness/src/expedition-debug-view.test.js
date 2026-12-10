@@ -208,3 +208,11 @@ test('native companion vitals update independently of task-specific entity scans
   assert.ok(pending.lines.some(line => line.includes('Mushroom adoption pending')));
   assert.deepEqual(pending.context.mushroom, { status: 'pending' });
 });
+
+test('wellbeing rows record Mushroom health, distance and hurt for scoring (#880)', async () => {
+  const { wellbeingRow } = await import('./expedition-debug-view.mjs');
+  assert.deepEqual(wellbeingRow({ health: 12, distance: 21, recentlyHurt: true }, { health: 17.5 }, 0),
+    { at: '1970-01-01T00:00:00.000Z', health: 12, distance: 21, hurt: true, playerHealth: 17.5 });
+  assert.equal(wellbeingRow({ status: 'unavailable' }, null, 0), null);
+  assert.equal(wellbeingRow({ health: 8, distance: null, sitting: true }, null, 0).distance, null);
+});
