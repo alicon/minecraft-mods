@@ -44,7 +44,7 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
 
         prepare_linux_revisions(home, gate['base'], [revision])
     with request_work(pool, lane, 'exploration', enabled=release_smoke), \
-         request_work(pool, lane, 'release', enabled=release_smoke and lane == 'mac'):
+         request_work(pool, lane, 'release', enabled=release_smoke):
         (slot, lease), = admit_workers(pool, 1, slot_wait, lane, defer_to_gate=True,
                                        gate_priority=release_smoke, release_smoke=release_smoke)
     with lease:

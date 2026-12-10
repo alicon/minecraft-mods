@@ -119,8 +119,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             config = read_json(pool / 'pool-config.json')
             allocation = mix(config, host)
-            if host == 'mac' and defer_to_gate and not release_smoke and waiting(pool, host, 'release'):
-                raise TimeoutError('The Mac release smoke has first claim on the next benchmark slot')
+            if defer_to_gate and not release_smoke and waiting(pool, host, 'release'):
+                raise TimeoutError(f'The {host.capitalize()} release smoke has first claim on the next benchmark slot')
             if defer_to_gate and allocation is None:
                 yield_to_gate(pool, host)
             if host == 'mac' and not mac_trial_disk_has_room(pool.parent):
