@@ -3195,6 +3195,8 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
   await action('look', { pitch: 4 });
 
   const idleJobs = new Set();
+  const bedApproach = [];
+  const rejectedBedSteps = new Set();
   for (let attempt = 0; attempt < 180; attempt++) {
     const player = await action('observe');
     if (!player || player.screen === 'InBedChatScreen') {
@@ -3214,9 +3216,16 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;
     }
-    if (!player.screen && isBedtime(player) && await useNativeBed(action, bed)) {
-      await setTimeout(500);
-      continue;
+    if (!player.screen && isBedtime(player)) {
+      const { x, y, z } = player.position;
+      // pTfRiv: walk back within reach of the field bed before trying to sleep.
+      if (!door && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) > 3) {
+        bedApproach.push(feet(player));
+        if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
+      } else if (await useNativeBed(action, bed)) {
+        await setTimeout(500);
+        continue;
+      }
     }
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),

@@ -2599,6 +2599,45 @@ test('18BaSe: use the exposed side of the camp bed from the lower ground', async
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
 });
 
+test('pTfRiv: adoption walks back to the field bed before trying to sleep', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [123, 74, 172];
+  const ground = [cell(132, 72, 167), cell(...bed, 'yellow_bed'), cell(124, 74, 172, 'yellow_bed')];
+  for (let z = 168; z <= 172; z++) {
+    for (let x = 123; x <= (z === 172 ? 129 : 132); x++) {
+      const highGround = z === 172 || x <= (z === 171 ? 125 : 124);
+      ground.push(cell(x, highGround ? 73 : 72, z));
+    }
+  }
+  let position = { x: 132.081959, y: 73, z: 167.067847 };
+  let walked = false;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: slept ? 20 : 12_625,
+        dimension: 'minecraft:overworld', position };
+      case 'get_entities': return { entities: slept ? [{ uuid: 'mushroom', health: 20 }] : [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        walked = true;
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      case 'interact_block':
+        assert.ok(walked, 'Walk back before the first sleep click');
+        assert.deepEqual(args.pos, bed);
+        assert.ok(Math.hypot(position.x - 123.5, position.y - 74, position.z - 172.5) <= 3);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
+});
+
 test('adoption tries the other observed bed half when Use leaves the player standing', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-20, 65, 56];
