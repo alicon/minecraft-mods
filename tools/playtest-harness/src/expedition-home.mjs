@@ -2130,7 +2130,8 @@ async function clearFeedingObstruction(action, pos, owner, dog) {
 async function tryDownhillFeedingStep(action, player, dog, rejectedSteps) {
   const canDescend = owner => owner?.inWorld && owner.onGround && !owner.dead && !owner.inWater && !owner.onFire
     && owner.health >= 12 && !owner.threats?.some(threat => threat.distance <= 9);
-  if (!canDescend(player) || player.position.y - dog.pos[1] < 2) return false;
+  const drop = player ? player.position.y - dog.pos[1] : 0;
+  if (!canDescend(player) || drop < 0.75) return false;
 
   const start = feet(player);
   const [x, y, z] = start;
@@ -2138,13 +2139,17 @@ async function tryDownhillFeedingStep(action, player, dog, rejectedSteps) {
   if (!survey?.cells || survey.stats?.unloadedChunks || !survey.cells.some(cell =>
     cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) return false;
 
-  const landings = [[x - 1, y - 2, z], [x + 1, y - 2, z], [x, y - 2, z - 1], [x, y - 2, z + 1]];
+  const drops = drop >= 1.75 ? [2, 1] : [1];
+  const landings = drops.flatMap(stepDrop => [
+    [x - 1, y - stepDrop, z], [x + 1, y - stepDrop, z],
+    [x, y - stepDrop, z - 1], [x, y - stepDrop, z + 1],
+  ]);
   const landing = landings.find(spot => {
     const [tx, ty, tz] = spot;
     // Foot distance can be within range while the ray from the player's eyes still misses.
     const reach = Math.hypot(tx + 0.5 - dog.pos[0], ty + 1.62 - (dog.pos[1] + 0.45), tz + 0.5 - dog.pos[2]);
     return reach < 2.8 && String(dryWaypoint(survey.cells, start, [], undefined,
-      'elevation', rejectedSteps, undefined, [spot], { allowTwoBlockDrop: true, survey })) === String(spot);
+      'elevation', rejectedSteps, undefined, [spot], { allowTwoBlockDrop: y - ty >= 2, survey })) === String(spot);
   });
   if (!landing) return false;
 
@@ -2194,6 +2199,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
   if (startingStock.mainHand?.id !== offered) await hold(action, offered);
   const visited = [];
   const rejectedSteps = new Set();
+  const approachVisits = new Map();
   let clearedObstacles = 0;
   let previousDistance = Infinity;
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -2225,8 +2231,8 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
           return Number.isFinite(dog.health) && original?.health > dog.health;
         }
         assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
-      } else if (!inPlace && hit?.type === 'miss' && attempt + 1 < attempts
-          && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
+      } else if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
+          && attempt + 1 < attempts && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
         continue;
       } else if (!inPlace && hit?.pos && /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/.test(hit.block) && clearedObstacles < 6
           && !aimed.threats?.some(threat => threat.distance < 6)) {
@@ -2263,15 +2269,29 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
       if (nearCamp && fromCamp < FEEDING_SEARCH_RADIUS) {
         const vertical = Math.abs(dog.pos[1] - player.position.y);
         const feedingDistance = 2.2;
-        // An approach that is already within its stopping distance cannot change the sightline.
-        if (dog.distance > feedingDistance && dog.distance <= 12 && vertical <= 1.25) {
+        const tileKey = tile.join(',');
+        const tileCount = (approachVisits.get(tileKey) ?? 0) + 1;
+        approachVisits.set(tileKey, tileCount);
+        // An approach that is already within its stopping distance or repeating the same
+        // zero-interaction rim cells cannot change the sightline (#358).
+        if (dog.distance > feedingDistance && dog.distance <= 12 && vertical <= 1.25 && tileCount <= 2) {
           const approach = await action('go_to', { entityId: dog.id, stopDistance: feedingDistance, maxTicks: 45 });
-          if (approach?.arrived && approach.ticks !== 0) continue;
-          // A timeout can still move the player several blocks. Plan any
-          // detour from there and let the next observation check for a meal.
           const after = await action('observe');
           if (!after?.inWorld || after.dead) return false;
-          if (feet(after).join(',') !== tile.join(',')) continue;
+          const afterTile = feet(after);
+          const afterKey = afterTile.join(',');
+          const cycled = (approachVisits.get(afterKey) ?? 0) >= 2;
+          if (!cycled && approach?.arrived && approach.ticks !== 0) {
+            approachVisits.set(afterKey, (approachVisits.get(afterKey) ?? 0) + 1);
+            continue;
+          }
+          // A timeout can still move the player several blocks. Plan any
+          // detour from there and let the next observation check for a meal.
+          if (!cycled && afterKey !== tileKey) {
+            approachVisits.set(afterKey, (approachVisits.get(afterKey) ?? 0) + 1);
+            continue;
+          }
+          if (cycled) rejectedSteps.add(dryStepKey(tile, afterTile));
           player = after;
           const obstruction = approach?.reason?.match(/blocked by (minecraft:\w+) at (-?\d+),(-?\d+),(-?\d+)/);
           if (obstruction && FEEDING_OBSTRUCTION.test(obstruction[1]) && clearedObstacles < 6) {
@@ -2284,7 +2304,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
             }
           }
         }
-        await stepOut(action, player, visited, dog.pos, vertical > 2 ? 'elevation' : undefined, rejectedSteps);
+        await stepOut(action, player, visited, dog.pos, vertical >= 0.75 ? 'elevation' : undefined, rejectedSteps);
       } else if (fromCamp > 3) {
         await stepOut(action, player, visited, bed, false, rejectedSteps);
       }

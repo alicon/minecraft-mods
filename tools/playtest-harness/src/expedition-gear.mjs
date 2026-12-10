@@ -274,6 +274,7 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
 async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
   const triedStances = new Set();
   const rejectedSteps = new Set();
+  const approachVisits = new Map();
   const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
   const searchRadius = inPlace ? Math.ceil(useRange) : sleeping ? 8 : 24;
   for (let attempt = 0; attempt < (inPlace ? 3 : sleeping ? 4 : 16); attempt++) {
@@ -305,13 +306,22 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
             return hasDrySupport(b) && reach >= 1.3 && reach <= (sleeping ? 2.7 : 3.4)
               && !triedStances.has(String([x, y + 1, z]));
           }).map(({ x, y, z }) => [x, y + 1, z]);
-          if (exactTargets.length) await stepOut(action, player, [], dog.pos, sleeping ? 'elevation' : 'surface',
+          const preferElevation = sleeping || Math.abs(player.position.y - dy) >= 0.75;
+          if (exactTargets.length) await stepOut(action, player, [], dog.pos, preferElevation ? 'elevation' : 'surface',
             rejectedSteps, undefined, undefined, 32, { volume, exactTargets });
         }
       }
     }
     if (!sleeping && dog?.distance > useRange && dog.distance < 12) {
-      await action('go_to', { entityId: dog.id, stopDistance: 2.2, maxTicks: 40 });
+      const before = await action('observe');
+      const hereKey = before?.position ? feet(before).join(',') : undefined;
+      const visits = hereKey ? (approachVisits.get(hereKey) ?? 0) + 1 : 1;
+      if (hereKey) approachVisits.set(hereKey, visits);
+      if (visits <= 2) {
+        await action('go_to', { entityId: dog.id, stopDistance: 2.2, maxTicks: 40 });
+      } else if (before?.onGround && !before.inWater) {
+        await stepOut(action, before, [], dog.pos, 'elevation', rejectedSteps, undefined, undefined, 32);
+      }
     }
     await setTimeout(325);
   }

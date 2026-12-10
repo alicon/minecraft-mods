@@ -6695,6 +6695,88 @@ test('a feeding approach that times out after moving does not backtrack from sta
   assert.equal(meals, 0);
 });
 
+test('a one-block pit rim obstruction steps down one level to feed Mushroom (#358)', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', pos: [201.5, 65, 81.5], health: 7 };
+  const start = [201, 66, 79];
+  const landing = [201, 65, 80];
+  const meat = 'minecraft:rotten_flesh';
+  let descended = false;
+  let meals = 1;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 18,
+        position: descended ? { x: 201.5, y: 65, z: 80.5 } : { x: 201.5, y: 66, z: 79.5 },
+        crosshair: descended ? { id: dog.id } : { type: 'block', block: 'minecraft:bedrock', pos: [201, 65, 80] },
+      };
+      case 'get_entities': return { entities: [{ ...dog, distance: descended ? 1.0 : 2.3 }] };
+      case 'get_inventory': return { mainHand: { id: meat }, slots: [{ id: meat, count: meals }] };
+      case 'look': return {};
+      case 'get_blocks': return { cells: [cell(201, 65, 79, 'dirt'), cell(201, 64, 80, 'stone')] };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        descended = true;
+        return { arrived: true, position: [201.5, 65, 80.5] };
+      case 'interact_entity':
+        assert.ok(descended);
+        meals--;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, start, 3), true);
+  assert.equal(descended, true);
+  assert.equal(meals, 0);
+});
+
+test('repeated zero-interaction go_to rim arrivals break out to an elevation step (#358)', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', pos: [4.5, 63, 0.5], health: 8 };
+  const meat = 'minecraft:mutton';
+  let pos = [0.5, 64, 0.5];
+  let entityMoves = 0;
+  let stepped = false;
+  let meals = 1;
+  const cells = [
+    cell(0, 63, 0, 'stone'), cell(1, 63, 0, 'stone'), cell(2, 63, 0, 'stone'),
+    cell(0, 62, 1, 'stone'), cell(1, 62, 1, 'stone'), cell(2, 62, 1, 'stone'),
+    cell(3, 62, 1, 'stone'), cell(3, 62, 0, 'stone'), cell(4, 62, 0, 'stone'),
+  ];
+  const dist = () => Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]);
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20,
+        position: { x: pos[0], y: pos[1], z: pos[2] },
+        crosshair: pos[1] <= 63.1 ? { id: dog.id } : { type: 'miss' },
+      };
+      case 'get_entities': return { entities: [{ ...dog, distance: dist() }] };
+      case 'get_inventory': return { mainHand: { id: meat }, slots: [{ id: meat, count: meals }] };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (args.entityId) {
+          entityMoves++;
+          // Simulate jjHVQN: go_to reports arrived while ping-ponging between two rim tiles.
+          pos = entityMoves % 2 === 1 ? [1.5, 64, 0.5] : [0.5, 64, 0.5];
+          return { arrived: true, ticks: 10 };
+        }
+        stepped = true;
+        pos = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true, ticks: 10 };
+      case 'interact_entity':
+        meals--;
+        return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 24), true);
+  assert.equal(stepped, true, 'Should switch to stepOut after repeated zero-interaction go_to arrivals');
+  assert.ok(entityMoves <= 4, `Expected bounded entity go_to calls before switching, saw ${entityMoves}`);
+  assert.equal(meals, 0);
+});
+
 test('a nearby dog behind a ledge gets fed after walking around the obstruction', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const meat = 'minecraft:mutton';
