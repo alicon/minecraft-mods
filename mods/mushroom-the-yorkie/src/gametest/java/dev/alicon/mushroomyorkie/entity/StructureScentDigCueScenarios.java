@@ -3,6 +3,7 @@ package dev.alicon.mushroomyorkie.entity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 
@@ -103,6 +104,56 @@ final class StructureScentDigCueScenarios {
 					dog.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);
 					helper.succeed();
+				});
+	}
+
+	static void rejoinsOwnerFromShallowCurrentDuringScentLead(GameTestHelper helper) {
+		for (int x = 0; x < 16; x++) {
+			for (int z = 0; z < 20; z++) {
+				helper.setBlock(x, 1, z, Blocks.MOSS_BLOCK);
+				boolean stream = x >= 7 && x <= 14 && z >= 2 && z <= 4;
+				helper.setBlock(x, 2, z, stream
+						? Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 14 - x)
+						: Blocks.STONE.defaultBlockState());
+				helper.setBlock(x, 3, z, z >= 10 ? Blocks.STONE : Blocks.AIR);
+				helper.setBlock(x, 4, z, z >= 11 ? Blocks.STONE : Blocks.AIR);
+				helper.setBlock(x, 5, z, Blocks.AIR);
+				helper.setBlock(x, 6, z, Blocks.AIR);
+			}
+		}
+		helper.setBlock(6, 2, 3, Blocks.AIR);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 3, 7.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 5, 3, 7);
+		GameTestSeeds.apply(dog, "shallow-current-scent-lead");
+		dog.claimFor(owner);
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.MINESHAFT,
+				helper.absolutePos(new BlockPos(8, 2, -90))));
+
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue("leading".equals(dog.structureScent.state()),
+						"Mushroom never started the mineshaft scent"))
+				.thenExecute(() -> {
+					// qfP8YL: a breathing swimmer at level 7, with the owner 14.01 blocks away on dry ground.
+					dog.setPos(helper.absoluteVec(new Vec3(7.228, 2.058, 3.029)));
+					owner.setPos(helper.absoluteVec(new Vec3(5.431, 5, 16.604)));
+					var water = helper.getLevel().getBlockState(dog.blockPosition());
+					helper.assertTrue(water.is(Blocks.WATER) && water.getValue(LiquidBlock.LEVEL) == 7
+									&& Math.abs(dog.distanceTo(owner) - 14.01) < 0.01,
+							"The fixture did not reproduce the shallow current and owner separation");
+				})
+				.thenExecuteAfter(100, () -> {
+					try {
+						helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
+										&& dog.onGround() && dog.distanceToSqr(owner) <= 36,
+								"Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
+										+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state());
+						helper.succeed();
+					} finally {
+						dog.discard();
+						helper.getLevel().getServer().getPlayerList().remove(owner);
+						owner.discard();
+					}
 				});
 	}
 

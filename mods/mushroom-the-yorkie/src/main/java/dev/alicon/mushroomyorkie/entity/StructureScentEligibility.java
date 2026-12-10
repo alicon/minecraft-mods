@@ -23,6 +23,8 @@ final class StructureScentEligibility {
 				&& !player.isCreative()
 				&& !player.isSpectator()
 				&& !MushroomFoodPolicy.isHoldingPeacefulMobCalmingItem(player)
+				// qfP8YL: give normal following the movement goal while Mushroom is in water.
+				&& !MushroomYorkieStateQueries.isWetForSitting(yorkie)
 				&& !yorkie.isOrderedToSit()
 				&& !yorkie.isMushroomSleeping()
 				&& !MushroomNightBehavior.shouldAskToGoOutside(yorkie, level)
