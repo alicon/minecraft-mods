@@ -2528,6 +2528,57 @@ test('a stocked camp stays beside the bed instead of starting another timber tri
   assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No more crafting needed')), 'original');
 });
 
+test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [125, 80, 120] };
+  const oldBed = camp.bed;
+  const replacement = [125, 80, 119];
+  const bedItem = { id: 'minecraft:white_bed', count: 1, slot: 3 };
+  const position = { x: 124.90214752342052, y: 80, z: 121.43013712523489 };
+  let timeOfDay = 9155;
+  let placed = false;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, position, timeOfDay, gameTime: timeOfDay };
+      case 'get_inventory': return { slots: [
+        { id: 'minecraft:dark_oak_log', count: 21 }, { id: 'minecraft:mutton', count: 2 },
+        ...(!placed ? [bedItem] : []),
+        ...(slept ? [{ id: 'mushroom_yorkie:field_guide', count: 1 }] : []),
+      ] };
+      case 'get_entities': return { entities: slept ? [{ name: 'Mushroom', uuid: 'adopted' }] : [] };
+      case 'get_blocks':
+        if (String(args.center) === String(oldBed)) return { cells: [] };
+        if (placed) return { cells: [cell(...replacement, 'white_bed'), cell(125, 80, 118, 'white_bed')] };
+        return { cells: [cell(125, 79, 119), cell(125, 79, 118)] };
+      case 'select_slot':
+        assert.equal(args.slot, bedItem.slot);
+        return { mainHand: bedItem };
+      case 'look': return {};
+      case 'place_block':
+        assert.deepEqual(args.pos, replacement);
+        placed = true;
+        return { placed: true, blockAtPos: bedItem.id };
+      case 'interact_block':
+        assert.deepEqual(args.pos, replacement);
+        assert.ok(placed);
+        slept = true;
+        timeOfDay = 20;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async (_scope, _player, { anchor }) => {
+    assert.ok(placed, 'Place the carried bed before waiting for night');
+    assert.deepEqual(anchor, [125.5, 80, 119.5]);
+    timeOfDay = 12_596;
+    return { job: 'survey' };
+  };
+  assert.equal(await adoptAtNight(action, camp, () => assert.fail('The bed is already in the hotbar')), 'adopted');
+  assert.deepEqual(camp.bed, replacement);
+});
+
 test('after adoption the player can sleep in a nearby vanilla bed at night', async () => {
   const { sleepNearby } = await import('./expedition-home.mjs');
   const player = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 15_000,
