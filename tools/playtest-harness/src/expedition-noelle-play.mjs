@@ -67,12 +67,20 @@ async function reachPlayDestination(action, uuid, destination) {
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
-export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout, onStall } = {}) {
+export async function cameAlong(action, uuid, { seconds = 20, near = 8, confirmations = 1, wait = setTimeout, onStall } = {}) {
+  let closeSamples = 0;
   let closestGap = Infinity;
   let lastProgress = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
-    if (dog && dog.distance <= near) return true;
+    if (dog && dog.distance <= near) {
+      if (++closeSamples >= confirmations) return true;
+      closestGap = dog.distance;
+      lastProgress = second;
+      await wait(1000);
+      continue;
+    }
+    closeSamples = 0;
     // skZuTs: go back when Mushroom stops closing the gap, then retry the destination once.
     if (onStall && dog?.health > 0 && !dog.sitting && !dog.sleeping) {
       if (dog.distance <= closestGap - CATCH_UP_PROGRESS) {
@@ -210,8 +218,15 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Going back for Mushroom before trying the next spot again');
     return await regroup(position) && await reachPlayDestination(action, uuid, next);
   });
-  if (!await reachPlayDestination(action, uuid, next) || !await cameAlong(action, uuid, { wait, onStall })) {
-    throw new Error('Mushroom did not follow Noelle to the next spot');
+  const close = { wait, confirmations: 2 };
+  if (await reachPlayDestination(action, uuid, next)) {
+    if (await cameAlong(action, uuid, { ...close, onStall })) return true;
+    const dog = regroup && await findMushroom(action, uuid);
+    if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
+        && await cameAlong(action, uuid, close)) {
+      log('Finished playing together after going back for Mushroom');
+      return true;
+    }
   }
-  return true;
+  throw new Error('Mushroom did not follow Noelle to the next spot');
 }
