@@ -198,6 +198,37 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(launch.call_count, 2)
         pause.assert_called_once_with(1)
 
+    def test_application_runs_one_watcher_lesson_pass_each_half_hour(self):
+        script = self.home / 'release-autopilot/source/tools/mushroom-watcher/sleep.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        passes = []
+
+        def spawn(command, **options):
+            child = Child(len(passes) + 1)
+            if command[2] == str(script):
+                self.assertEqual(command[2:], [str(script)])
+                self.assertEqual(options['env']['MUSHROOM_QA_HOME'], str(self.home))
+                passes.append(child)
+            else:
+                child.code = 0
+            return child
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        self.assertFalse(passes)
+        app.tick(102)
+        self.assertEqual(len(passes), 1)
+        app.tick(1902)
+        self.assertEqual(len(passes), 1)
+        passes[0].code = 0
+        set_enabled(self.home, False)
+        app.tick(1904)
+        self.assertEqual(len(passes), 1)
+        set_enabled(self.home, True)
+        app.tick(1906)
+        self.assertEqual(len(passes), 2)
+
     def test_installer_preserves_the_retired_strategy_launch_agent(self):
         agents = self.home / 'LaunchAgents'
         agents.mkdir()
