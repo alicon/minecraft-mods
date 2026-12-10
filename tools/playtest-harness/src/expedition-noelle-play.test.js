@@ -197,8 +197,10 @@ test('a companion who stops closing the gap is regrouped before retrying the sam
 
 test('739cGU: the chase follows the original Cupcake as she moves and counts successful legs', async () => {
   const { playLikeNoelle } = await load();
-  const { action, helpers } = world();
+  const { action, state, helpers } = world();
   const home = [240, 80, 512];
+  state.player = home;
+  state.dog = [242, 80, 512];
   const route = [];
   const events = [];
   let sightings = 0;
@@ -233,6 +235,26 @@ test('the sheep chase fails if Cupcake was never seen or no chase waypoint was r
   const blockedPath = (name, args) => name === 'go_to' ? { arrived: false } : action(name, args);
   await assert.rejects(playLikeNoelle(lostSheep, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
   await assert.rejects(playLikeNoelle(blockedPath, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
+});
+
+test('an elevated chase waypoint outside the survey does not send Noelle off the ledge', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  state.player = [458, 87, 33];
+  state.dog = [458, 87, 33];
+  const scored = [];
+  const skill = async (name, args) => {
+    if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+      return { entities: [{ uuid: 'cupcake', name: 'Cupcake', pos: [442, 89, 43] }] };
+    }
+    if (name === 'get_blocks') return { cells: [{ x: 458, y: 86, z: 33, b: 'minecraft:jungle_leaves' }],
+      origin: [450, 83, 25], size: [17, 9, 17], stats: { unloadedChunks: 0 } };
+    return action(name, args);
+  };
+  skill.reportObjectiveProgress = (...event) => scored.push(event);
+  await assert.rejects(playLikeNoelle(skill, UUID, [448, 89, 48], 'sheep-chase', helpers), /no waypoint/);
+  assert.deepEqual(state.walks, []);
+  assert.deepEqual(scored, []);
 });
 
 test('a blocked next play spot uses a surveyed dry route with Mushroom', async () => {

@@ -46,14 +46,19 @@ async function walk(action, pos, stopDistance = 1) {
   return result?.arrived === true;
 }
 
-// Survey a change of level before moving. A blocked same-level spot also needs a reachable alternative.
-async function reachPlayDestination(action, uuid, destination) {
+const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
+  && player.onGround && !player.inWater && !player.onFire;
+
+// Survey a change of level before moving. A free play destination can use a reachable alternative.
+async function reachPlayDestination(action, uuid, destination, { exact = false } = {}) {
   let player = await action('observe');
-  if (player?.position && Math.abs(destination[1] - Math.floor(player.position.y)) <= 1) {
-    if (await walk(action, destination)) return true;
+  if (!onDryPlayGround(player)) return false;
+  if (Math.abs(destination[1] - Math.floor(player.position.y)) <= 1) {
+    const arrived = await walk(action, destination);
+    if (arrived || exact) return arrived;
     player = await action('observe');
+    if (!onDryPlayGround(player)) return false;
   }
-  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire) return false;
   const dog = await findMushroom(action, uuid, 12);
   if (!dog) return false;
   const { x, y, z } = player.position;
@@ -61,8 +66,8 @@ async function reachPlayDestination(action, uuid, destination) {
   const survey = await action('get_blocks', { center: start, size: [17, 9, 17], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
   let route = [];
-  dryWaypoint(survey.cells, start, [], destination, 'grass', undefined, undefined, undefined, {
-    minimumRange: 3, searchSteps: 8, stayNear: { pos: dog.pos, radius: 8 },
+  dryWaypoint(survey.cells, start, [], destination, 'grass', undefined, undefined, exact ? [destination] : undefined, {
+    minimumRange: exact ? 0 : 3, searchSteps: 8, stayNear: { pos: dog.pos, radius: 8 },
     plannedRoute: path => { route = path; },
   });
   for (const step of route) if (!await walk(action, step, 0.4)) return false;
@@ -200,7 +205,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const sheep = view?.entities?.find(candidate => sheepId ? candidate.uuid === sheepId : candidate.name === 'Cupcake');
       if (!sheep?.pos) break;
       sheepId = sheep.uuid;
-      if (await walk(action, offset(sheep.pos.map(Math.floor), leg))) {
+      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), { exact: true })) {
         reached++;
         action.reportObjectiveProgress?.(profile, reached);
       }
