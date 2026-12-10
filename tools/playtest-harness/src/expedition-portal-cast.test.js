@@ -478,3 +478,31 @@ test('a casting step centers on the verified dry stair when the walker arrives o
   assert.equal(walks, 1);
   assert.equal(pulses, 1);
 });
+
+test('casting waits for a dog that is still closing the gap to the safe parking tile', async () => {
+  const { waitForCastingPark } = await import('./expedition-portal-cast.mjs');
+  const tile = [-3, 113, 4];
+  const distances = [8, 8, 8, 8, 8, 8, 8, 7.6, 7.2, 6.8, 6.3, 5.73, 5.38, 5.61, 5.1,
+    4.7, 4, 3.1, 2.6, 1.4];
+  let sample = 0;
+  const observe = async (_, { radius }) => {
+    const distance = distances[Math.min(sample++, distances.length - 1)];
+    const dog = { uuid: 'original', health: 12, pos: [-2.5 + distance, 113, 4.5], sitting: false };
+    return { entities: distance <= radius ? [dog] : [] };
+  };
+  const arrived = await waitForCastingPark(observe, 'original', tile, async () => {});
+  assert.equal(arrived?.uuid, 'original');
+  assert.equal(sample, distances.length);
+});
+
+test('casting abandons the parking attempt after Mushroom stops approaching', async () => {
+  const { waitForCastingPark } = await import('./expedition-portal-cast.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [3.5, 113, 4.5], sitting: false };
+  let samples = 0;
+  const observe = async () => {
+    samples++;
+    return { entities: [dog] };
+  };
+  assert.equal(await waitForCastingPark(observe, 'original', [-3, 113, 4], async () => {}), undefined);
+  assert.equal(samples, 13);
+});
