@@ -285,14 +285,14 @@ test('a blocked next play spot uses a surveyed dry route with Mushroom', async (
   assert.ok(Math.hypot(...state.dog.map((v, i) => v - state.player[i])) <= 8);
 });
 
-test('Noelle surveys steps back up before walking toward the higher play spot', async () => {
+for (const startY of [86, 87]) test(`Noelle surveys steps from Y=${startY} to a higher play spot`, async () => {
   const { playLikeNoelle } = await load();
   const { state, action, helpers } = world();
-  state.player = [457, 86, 30];
-  state.dog = [457.68, 86, 30.62];
+  state.player = [457, startY, 30];
+  state.dog = [457.68, startY, 30.62];
   const home = [448, 88, 48];
   helpers.rand = () => 0.7;
-  const footing = [[457, 85, 30], [458, 86, 30], [458, 86, 31],
+  const footing = [[457, startY - 1, 30], [458, 86, 30], [458, 86, 31],
     ...[32, 33, 34, 35, 36].map(z => [458, 87, z])];
   const moves = [];
   const skill = async (name, args) => {

@@ -53,7 +53,7 @@ const onDryPlayGround = player => player?.position && player.inWorld && !player.
 async function reachPlayDestination(action, uuid, destination, { exact = false } = {}) {
   let player = await action('observe');
   if (!onDryPlayGround(player)) return false;
-  if (Math.abs(destination[1] - Math.floor(player.position.y)) <= 1) {
+  if (destination[1] === Math.floor(player.position.y)) {
     const arrived = await walk(action, destination);
     if (arrived || exact) return arrived;
     player = await action('observe');
