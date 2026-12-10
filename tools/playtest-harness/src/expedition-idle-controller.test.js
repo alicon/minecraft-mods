@@ -60,6 +60,34 @@ test('a ready primary task prevents a fill and a later external reply stops an a
   assert.deepEqual(calls, ['observe', 'observe', 'look', 'stop']);
 });
 
+test('idle pickup queries use an integer radius and honor the fractional camp leash', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(80, { position: { x: 2.5, y: 64, z: 0.5 } });
+  const dirt = [0, 1, 2, 3].map(x => ({ x, y: 63, z: 0, b: 'minecraft:dirt' }));
+  const apple = { id: 'minecraft:apple', count: 1 };
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: dirt };
+      case 'get_entities':
+        assert.deepEqual(args, { type: 'item', radius: 4 });
+        return { entities: [
+          { id: 10, pos: [3.4, 64, 0.5], item: apple },
+          { id: 11, pos: [1.5, 64, 0.5], item: apple },
+        ] };
+      case 'observe': return player;
+      case 'get_inventory': return { slots: pickedUp ? [apple] : [] };
+      case 'go_to':
+        assert.deepEqual(args.pos, [1, 64, 0], 'Leave the closer drop outside the camp leash alone');
+        pickedUp = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await doIdleWork(action, player, { anchor: [0.5, 64, 0.5], due: 200, tried: new Set(), leash: 2.5 });
+  assert.deepEqual(result, { job: 'gather', arrived: true, item: apple.id, gathered: 1 });
+});
+
 test('only recent concrete watcher or noticer events supply idle context', async t => {
   const { idleNotice } = await import('./expedition-idle-controller.mjs');
   const dir = await mkdtemp(join(tmpdir(), 'mushroom-idle-'));

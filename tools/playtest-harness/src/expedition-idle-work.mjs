@@ -42,7 +42,7 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
       && String(dryWaypoint(area.cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
         { searchSteps: 3 })) === String(tile);
   };
-  const drops = await action('get_entities', { type: 'item', radius: Math.min(6, leash + 1) });
+  const drops = await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
   const wood = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
