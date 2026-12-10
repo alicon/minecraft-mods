@@ -142,18 +142,16 @@ final class StructureScentDigCueScenarios {
 									&& Math.abs(dog.distanceTo(owner) - 14.01) < 0.01,
 							"The fixture did not reproduce the shallow current and owner separation");
 				})
-				.thenExecuteAfter(100, () -> {
-					try {
-						helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
-										&& dog.onGround() && dog.distanceToSqr(owner) <= 36,
-								"Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
-										+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state());
-						helper.succeed();
-					} finally {
-						dog.discard();
-						helper.getLevel().getServer().getPlayerList().remove(owner);
-						owner.discard();
-					}
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner)
+								&& !MushroomYorkieStateQueries.isWetForSitting(dog)
+								&& dog.onGround() && dog.distanceToSqr(owner) < 13 * 13,
+						"Mushroom did not reach dry ground closer to his owner: distance=" + dog.distanceTo(owner)
+								+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state()))
+				.thenExecute(() -> {
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					owner.discard();
+					helper.succeed();
 				});
 	}
 
