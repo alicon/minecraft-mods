@@ -1031,7 +1031,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       ? { radius: surveyRange + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
-    const candidate = nearby?.entities.find(entity => entity.id === threat.id && isHazard(entity));
+    const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
     if (!candidate || (creeper && await separatedByRock(action, player, candidate))) continue;
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
