@@ -45,6 +45,9 @@ from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_chat_condition, record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
+
+FAST_FAILURE_LIMIT = 5
+FAST_FAILURE_PAUSE = 600
 from worker import REPO, admit_workers, benchmark_slots, collect_mac_trial, launch_trial, snapshot, unpack
 from bench_mix import request_work
 
@@ -276,7 +279,7 @@ class Backlog:
         if host == 'linux':
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
-            return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
+            return launch_linux_trial(self.pool, digest, None, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
         pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
         profile = pin.get('walking_profile') or {}
@@ -658,6 +661,7 @@ class Backlog:
                 else:
                     jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)
             write_json(state_path, state)
+            fast_failures = 0
             while jobs or self.may_admit():
                 for future in list(jobs):
                     if not future.done():
@@ -671,6 +675,14 @@ class Backlog:
                         if lease is not None:
                             lease.close()
                     self.publish(host, trial, run_id, state['live'][run_id]['started_at'], result, error)
+                    # One general brake: a host whose launches keep failing before a trial even starts is broken,
+                    # not unlucky. Stop admitting there for a while instead of burning thousands of empty receipts.
+                    fast_failures = fast_failures + 1 if error is not None else 0
+                    if fast_failures >= FAST_FAILURE_LIMIT:
+                        information_retry_at = time.monotonic() + FAST_FAILURE_PAUSE
+                        print(f'{host} paused admission for {FAST_FAILURE_PAUSE}s after {fast_failures} launch '
+                              f'failures in a row: {error}', flush=True)
+                        fast_failures = 0
                     if trial.creative:
                         state.setdefault('creative_imports', {})[run_id] = str(self.receipt_path(trial, run_id))
                     if state['live'][run_id].get('input_fingerprint'):
