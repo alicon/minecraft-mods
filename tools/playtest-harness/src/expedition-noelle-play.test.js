@@ -112,6 +112,34 @@ test('stay-wander walks 40 blocks out and fails when Mushroom leaves his stay sp
   await assert.rejects(playLikeNoelle(bad.action, UUID, [0, 64, 0], 'stay-wander', bad.helpers), /left his stay spot/);
 });
 
+test('0igC8q: closing the gap after a missed stay cue lets Noelle retry it once', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const position = [-1.86, 118, -2.53];
+  state.player = [0, 118, 0];
+  state.dog = position;
+  let cueCount = 0;
+  let regrouped;
+  const stay = helpers.stay;
+  helpers.stay = async () => ++cueCount === 1 ? false : stay();
+  helpers.regroup = async point => {
+    assert.equal(cueCount, 1);
+    regrouped = point;
+    state.player = point;
+    return true;
+  };
+  const withVitals = async (name, args) => {
+    const result = await action(name, args);
+    if (name === 'get_entities') {
+      for (const dog of result.entities) Object.assign(dog, { health: 12, sleeping: false });
+    }
+    return result;
+  };
+  assert.equal(await playLikeNoelle(withVitals, UUID, [0, 118, 0], 'stay-wander', helpers), true);
+  assert.deepEqual(regrouped, position);
+  assert.equal(cueCount, 2);
+});
+
 test('a Mushroom who does not follow fails the run', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world({ follows: false });
