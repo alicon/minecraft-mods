@@ -273,6 +273,21 @@ def git(tree, *args):
     return command(['git', '-C', str(tree), *args])
 
 
+def reclaim_completed_checkout(tree, public_only):
+    if not (tree / '.git').is_file():
+        return
+    try:
+        if git(tree, 'status', '--porcelain'):
+            return
+        if not public_only:
+            git(REPO, 'fetch', '--quiet', 'origin', 'main')
+            git(tree, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main')
+        git(REPO, 'worktree', 'remove', str(tree))
+    except (OSError, subprocess.SubprocessError):
+        # Keep the checkout when Git cannot verify that it is safe to remove.
+        return
+
+
 class Loop:
     def __init__(self):
         self.claims = STATE / 'claims'
@@ -489,9 +504,7 @@ class Loop:
                 result = json.loads(receipt.read_text())
                 self.put(job, state='done', **result)
                 self.log(event='worker', id=job['id'], rung=job['rung'], claim=job['claim'], **result)
-                tree = WORKTREES / job['claim']
-                if job['public_only'] and (tree / '.git').exists() and not git(tree, 'status', '--porcelain'):
-                    git(REPO, 'worktree', 'remove', str(tree))
+                reclaim_completed_checkout(WORKTREES / job['claim'], job['public_only'])
                 return
             if not allowed or time.time() < job.get('retry_after', 0):
                 return
