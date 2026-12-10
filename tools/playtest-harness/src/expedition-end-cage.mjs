@@ -305,7 +305,9 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
     for (const pos of bars) {
       const existing = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
       if (!existing?.cells.some(cell => cell.b === BARS)) continue;
-      if (await dangerous() || !(await action('break_block', { pos, maxTicks: 75 }))?.broken) {
+      const current = await action('observe');
+      if (!current?.onGround || current.health < 16 || closeDragon(current)
+          || await dangerous() || !(await action('break_block', { pos, maxTicks: 75 }))?.broken) {
         opened = false;
         break;
       }

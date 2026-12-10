@@ -1,10 +1,10 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
+import { eatExpeditionMeal, hold, stepOut, visible } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
-import { openCrystalCage } from './expedition-end-cage.mjs';
+import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
 import { hasDrySupport, hazardClearance, isWaterColumnBlock, saferHazardStep } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
@@ -14,6 +14,7 @@ const END = 'minecraft:the_end';
 const DRAGON = 'minecraft:ender_dragon';
 const ENDERMAN = 'minecraft:enderman';
 const WATER_BUCKET = 'minecraft:water_bucket';
+const SWORDS = ['netherite', 'diamond', 'iron', 'stone'].map(tier => `minecraft:${tier}_sword`);
 const END_RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread']
   .map(item => `minecraft:${item}`);
 const SPIKE_COUNT = 10;
@@ -314,6 +315,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let nextRecovery = 0;
   let nextCageAttempt = 0;
   let lastHealth;
+  let groundY;
   let endermanAttacker;
   let refugeUntil = 0;
   let usedRefuge = false;
@@ -337,13 +339,17 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     }
     lastHealth = player.health;
     if (!player.onGround && !player.inWater) {
+      if (groundY !== undefined && Math.abs(player.position.y - groundY) >= 4) {
+        if (await catchEndFall(action, player)) continue;
+      }
       await setTimeout(200);
       continue;
     }
+    if (player.onGround) groundY = player.position.y;
     const here = feet(player);
     const clouds = (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 24, max: 12 }))?.entities ?? [];
     let danger = await dragonBreathThreat(action, clouds, player.position);
-    if (!danger && player.health < 16) {
+    if (!danger && (player.health < 16 || player.threats?.some(threat => threat.type === DRAGON && threat.distance < 15))) {
       const dragons = await action('get_entities', { type: DRAGON, radius: 24, max: 4 });
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
       if (approaching) danger = [approaching];
@@ -383,6 +389,17 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       const inventory = await action('get_inventory');
       const meal = END_RATIONS.find(item => inventory.slots.some(stack => stack.id === item));
       if (meal && await eatExpeditionMeal(action, player, meal, 60)) continue;
+    }
+    if (player.gameTime < refugeUntil && !sheltered) {
+      const pursuer = player.threats?.find(threat => threat.id === endermanAttacker && threat.distance < 3.5);
+      if (pursuer && (player.attackStrength ?? 1) >= 0.95) {
+        const stock = await action('get_inventory');
+        const weapon = SWORDS.find(id => stock?.slots?.some(stack => stack.id === id));
+        if (weapon && player.mainHand?.id !== weapon) await hold(action, weapon);
+        if (await visible(action, pursuer.id)) await action('attack_entity', { entityId: pursuer.id });
+        await setTimeout(250);
+        continue;
+      }
     }
     if (sheltered) {
       await setTimeout(350);
