@@ -790,6 +790,49 @@ test('a close swooping dragon triggers retreat during crystal work even at full 
   );
 });
 
+test('a crystal fighter dodges a swoop without crossing lingering dragon breath (1h3Ary)', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const { hazardClearance } = await import('./expedition-navigation.mjs');
+  const retreated = new Error('Retreat route selected');
+  const dog = { uuid: 'original', health: 12, pos: [61, 57, 8] };
+  const dragon = { type: 'minecraft:ender_dragon', distance: 12.83, pos: [-0.85, 68.18, 8.84] };
+  const cloud = { pos: [7.9, 61, 15.91], distance: 7.19, radius: 5.566664 };
+  const position = { x: 1.2662, y: 60, z: 18.5 };
+  const cells = [];
+  for (let x = -10; x <= 12; x++) {
+    for (let z = 7; z <= 29; z++) cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+  }
+  const entities = {
+    'mushroom_yorkie:mushroom_yorkie': [dog],
+    'minecraft:end_crystal': [{ uuid: 'remaining', pos: [24, 80, 0] }],
+    'minecraft:ender_dragon': [dragon],
+    'minecraft:area_effect_cloud': [cloud],
+  };
+  let waypoint;
+  const action = async (name, args) => {
+    if (name === 'observe') return {
+      inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+      gameTime: 1590, position, threats: [dragon],
+    };
+    if (name === 'get_entities') return { entities: entities[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'set_reflexes') return { interruptOnDamage: true };
+    if (name === 'go_to') {
+      waypoint = args.pos;
+      throw retreated;
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => assert.fail('Expected a retreat')),
+    error => error === retreated);
+  for (let step = 1; step <= 16; step++) {
+    const x = position.x + (waypoint[0] + 0.5 - position.x) * step / 16;
+    const z = position.z + (waypoint[2] + 0.5 - position.z) * step / 16;
+    assert.ok(hazardClearance(cloud, [x, position.y, z]) >= 0,
+      `Retreat to ${waypoint} crosses visible breath`);
+  }
+});
+
 test('an attacking Enderman triggers sword defense when water refuge fails',
   () => checkEndermanDefense('minecraft:iron_sword'));
 
