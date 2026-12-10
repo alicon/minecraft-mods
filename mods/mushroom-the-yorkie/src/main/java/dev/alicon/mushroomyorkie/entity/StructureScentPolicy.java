@@ -4,6 +4,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class StructureScentPolicy {
+	private static final double PORTAL_LEAD_STOP_DISTANCE = 4.5D;
+	private static final double PORTAL_LEAD_RESUME_DISTANCE = 3.0D;
+
 	private StructureScentPolicy() {
 	}
 
@@ -26,6 +29,11 @@ final class StructureScentPolicy {
 	static boolean shouldWaitForOwner(double yorkieOwnerDistanceSqr, int leadAheadBlocks) {
 		double waitDistance = leadAheadBlocks + 10.0D;
 		return yorkieOwnerDistanceSqr > waitDistance * waitDistance;
+	}
+
+	static boolean shouldWaitOnPortalLead(double ownerDistanceSqr, boolean alreadyWaiting) {
+		double limit = alreadyWaiting ? PORTAL_LEAD_RESUME_DISTANCE : PORTAL_LEAD_STOP_DISTANCE;
+		return ownerDistanceSqr > limit * limit;
 	}
 
 	private static Vec3 normalizedHorizontal(Vec3 vector) {

@@ -32,6 +32,7 @@ final class StructureScentGoal extends Goal {
 	private int celebrateTicks;
 	private boolean completed;
 	private boolean rejoiningAfterWater;
+	private boolean waitingOnPortalLead;
 
 	StructureScentGoal(MushroomYorkieEntity yorkie) {
 		this.yorkie = yorkie;
@@ -111,6 +112,7 @@ final class StructureScentGoal extends Goal {
 		this.digCueTicks = 0;
 		this.trailConfidence.reset();
 		this.completed = false;
+		this.waitingOnPortalLead = false;
 		this.yorkie.structureScent.update("leading", this.scent, null);
 		this.message("message.mushroom_yorkie.scent_start", true);
 		this.debugState("start", "message.mushroom_yorkie.scent_debug_start", true);
@@ -188,7 +190,7 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
-		if (StructureScentPolicy.shouldWaitForOwner(this.yorkie.distanceToSqr(owner), this.config.leadAheadBlocks())) {
+		if (this.shouldWaitForOwner(owner)) {
 			this.debugState("waiting", "message.mushroom_yorkie.scent_debug_waiting", false);
 			this.waitForOwner(owner);
 			return;
@@ -218,6 +220,20 @@ final class StructureScentGoal extends Goal {
 
 	private boolean hasArrived(ServerLevel level, Player owner) {
 		return StructureScentArrival.hasArrived(level, this.yorkie, owner, this.scent, this.config);
+	}
+
+	private boolean shouldWaitForOwner(Player owner) {
+		double ownerDistanceSqr = this.yorkie.distanceToSqr(owner);
+		if (!this.scent.target().isPortalRoom()) {
+			return StructureScentPolicy.shouldWaitForOwner(ownerDistanceSqr, this.config.leadAheadBlocks());
+		}
+		boolean wasWaiting = this.waitingOnPortalLead;
+		this.waitingOnPortalLead = StructureScentPolicy.shouldWaitOnPortalLead(ownerDistanceSqr, wasWaiting);
+		if (wasWaiting && !this.waitingOnPortalLead) {
+			// The old path was stopped when the owner fell behind. Replan as soon as they catch up.
+			this.movement.reset();
+		}
+		return this.waitingOnPortalLead;
 	}
 
 	private boolean tickTrailConfidence(ServerLevel level, Player owner) {
