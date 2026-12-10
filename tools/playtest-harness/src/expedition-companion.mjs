@@ -78,7 +78,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   }
 
   if (attacker.distance > 4.25) {
-    await approach(action, attacker, dog.pos);
+    const clearSwing = await approach(action, attacker, dog.pos);
     // Finish the defense on this interrupt when the walk reaches melee range.
     // A new planning turn can lose the target when the mob moves around the dog.
     const view = await action('get_entities', { radius: 24, max: 128 });
@@ -87,7 +87,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     dog = nearbyDog;
     threats = view.entities.filter(threatensDog);
     attacker = threats.find(entity => entity.id === attacker.id
-      && entity.distance <= 4.25 && shouldIntercept(entity, nearbyDog, true));
+      && entity.distance <= 4.25 && (clearSwing || shouldIntercept(entity, nearbyDog, true)));
     if (!attacker) return true;
   }
   await equipSword(action);
@@ -173,24 +173,28 @@ async function approach(action, attacker, dogPosition) {
   // Native walking can report horizontal arrival on a different floor.
   const wrongFloor = direct?.arrived && Math.abs(direct.position?.[1] - attacker.pos[1]) > 2;
   const blocked = /^(?:blocked by |timed out |stuck |drop of more than )/.test(direct?.reason ?? '');
-  if (wrongFloor || blocked) await approachOnDryFooting(action, dogPosition);
+  if (wrongFloor || blocked) return approachOnDryFooting(action, dogPosition, attacker.id);
+  return false;
 }
 
-async function approachOnDryFooting(action, dogPosition) {
+async function approachOnDryFooting(action, dogPosition, attackerId) {
   let player;
   for (let sample = 0; sample < 6; sample++) {
     player = await action('observe');
-    if (!player?.inWorld || player.dead || player.inWater || player.health < 7) return;
+    if (!player?.inWorld || player.dead || player.inWater || player.health < 7) return false;
+    // expedition-survival.4YzXPQ: The piglin came down a ledge during the walk. Swing before taking a detour.
+    if (attackerId != null && player.crosshair?.type === 'entity' && player.crosshair.id === attackerId) return true;
     if (player.onGround) break;
     await setTimeout(125);
   }
-  if (!player.onGround) return;
+  if (!player.onGround) return false;
   const { x, y, z } = player.position;
   const start = [x, y, z].map(Math.floor);
   const local = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
   const waypoint = local && !local.stats?.unloadedChunks
     && dryWaypoint(local.cells, start, [start], dogPosition, 'elevation');
   if (waypoint) await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
+  return false;
 }
 
 async function equipSword(action) {
