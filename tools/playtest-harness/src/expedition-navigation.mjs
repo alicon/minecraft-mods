@@ -519,7 +519,7 @@ export function hazardClearance(hazard, point) {
   const [x, y, z] = hazard.pos ?? hazard;
   if (!Number.isFinite(hazard.radius)) return distance([x, y, z], point);
   const horizontal = Math.hypot(point[0] - x, point[2] - z) - hazard.radius - 1.25;
-  const vertical = Math.abs(point[1] - y) - 2.25;
+  const vertical = Math.abs(point[1] - y) - (hazard.halfHeight ?? 2.25);
   return vertical >= 0 ? Math.max(vertical, horizontal) : horizontal;
 }
 
