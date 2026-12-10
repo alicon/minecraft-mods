@@ -561,7 +561,9 @@ def collect_mac_trial(root, request, segment, case, stop):
     if len(reports) != 1:
         return None
     report = reports[0]
-    if (read_log(report, 'source-build.txt').strip() != f'Revision {request["revision"]}'
+    revisions = [line for line in read_log(report, 'source-build.txt').splitlines()
+                 if line.startswith('Revision ')]
+    if (revisions != [f'Revision {request["revision"]}']
             or f'stage={request["stage"]}' not in read_log(report, 'campaign-launch').splitlines()
             or f'Expedition Survival ready: seed={request["seed"]} world=' not in read_log(report, 'game.log')):
         raise ValueError(f'The original Mac report did not confirm the requested start: {report}')
