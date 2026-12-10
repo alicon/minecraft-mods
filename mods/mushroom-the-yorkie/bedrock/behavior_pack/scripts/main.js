@@ -1,4 +1,5 @@
 import { world } from "@minecraft/server";
+import { startBoatFollow } from "./boat-follow.js";
 import { startDomesticCare } from "./domestic-care.js";
 import { installExpeditionCamp } from "./expedition-camp.js";
 import { startExpeditionTrail } from "./expedition-trail.js";
@@ -21,6 +22,7 @@ installFieldGuide();
 installToyEvents();
 installFoodHealing();
 world.afterEvents.worldLoad.subscribe(startCreativeFlight);
+world.afterEvents.worldLoad.subscribe(startBoatFollow);
 world.afterEvents.worldLoad.subscribe(startExpeditionTrail);
 world.afterEvents.worldLoad.subscribe(startDomesticCare);
 world.afterEvents.worldLoad.subscribe(watchNightRest);

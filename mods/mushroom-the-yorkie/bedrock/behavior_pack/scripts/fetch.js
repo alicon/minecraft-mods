@@ -45,6 +45,7 @@ function canPlay(pup, owner) {
     && !pup.getProperty(storage("ordered_sit"))
     && !pup.getProperty(WALKING_AFTER_STAY)
     && !pup.getComponent("minecraft:leashable")?.isLeashed
+    && !pup.getComponent("minecraft:riding")
     && !dozing(pup);
 }
 
