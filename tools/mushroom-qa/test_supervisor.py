@@ -68,6 +68,20 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(bds['failure_categories'], {'Expected Mushroom to stay at step N': 1})
             self.assertEqual(bds['runs'][0]['bundle_sha256'], 'c' * 64)
 
+    def test_native_gameplay_assertions_reach_shared_bedrock_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            revision = 'a' * 40
+            native = home / 'background-bedrock/evidence/bedrock-server-gameplay/result.json'
+            proof = {'observed_seconds': 46.1, 'rounds': 1, 'cases': {'fetch': {
+                'rounds': 1, 'sample': {'round': 1, 'tick': 400, 'observation': {'returned': 1}},
+            }}}
+            source = {'revision': revision, 'status': 'passed', 'execution_platform': 'linux',
+                      'case': 'fetch', 'gameplay_evidence': proof}
+            supervisor.publish_bedrock_results(home, [('Windows · Bedrock server', native, source, NOW)])
+            packet = supervisor.read_json(home / 'bench/results' / revision / 'bedrock-linux-bedrock-bedrock-server-gameplay.json')
+            self.assertEqual(packet['segments']['fetch']['runs'][0]['gameplay_evidence'], proof)
+
     def test_frontier_age_survives_the_supervisor_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'pool.log'

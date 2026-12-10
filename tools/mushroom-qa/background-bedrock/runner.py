@@ -26,7 +26,9 @@ SECONDS = 45
 MIXED = "mixed"
 MIXED_PLAY_SECONDS = 150
 MIXED_TITLE = "Survival companion expedition circuit"
-MIXED_CASES = {"survival-feed", "owner-walk", "guest-walk", "fetch", "sleep-flight"}
+PLAY_TITLES = {**dict(CASES), "creative-feed": "Creative feeding", "sleep-flight": "Sleep and dawn flight"}
+MIXED_CASES = set(PLAY_TITLES)
+PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|RESULT|PASS) (.+)$", re.M)
 
 
 def read_json(path):
@@ -40,18 +42,86 @@ def write_json(path, data):
     Path(output.name).replace(path)
 
 
+def verified_observation(case, evidence):
+    if not isinstance(evidence, dict):
+        return False
+
+    def number(name):
+        value = evidence.get(name)
+        return value if type(value) in (int, float) else float('nan')
+
+    if case in {"survival-feed", "creative-feed"}:
+        before, after, maximum = (number(key) for key in ("healthBefore", "healthAfter", "maxHealth"))
+        remaining = 1 if case == "survival-feed" else 2
+        return (0 < before <= maximum and after == min(before + 3, maximum)
+                and number("treatsBefore") == 2 and number("treatsAfter") == remaining
+                and evidence.get("orderedSit") is False)
+    if case in {"owner-walk", "guest-walk"}:
+        role = "owner" if case == "owner-walk" else "guest"
+        bystander = evidence.get("bystander")
+        if bystander is not None and (role != "guest" or not isinstance(bystander, dict)
+                                     or type(bystander.get("healthBefore")) not in (int, float)
+                                     or bystander["healthBefore"] != bystander.get("healthAfter")
+                                     or bystander.get("orderedSit") is not True):
+            return False
+        return (evidence.get("walkerRole") == role and number("walkerAdvance") >= 8
+                and number("dogAdvance") > 0.8 and number("leadsAfterAttach") == 0
+                and number("healthBefore") + 3 == number("healthAfter") == number("maxHealth")
+                and number("treatsAfter") == 0 and number("leadsRecovered") == 1
+                and all(evidence.get(key) is True for key in (
+                    "walkerHeldLead", "ownerRetained", "harnessRetained", "leadReleased")))
+    if case == "fetch":
+        return (evidence.get("item") in ("mushroom_yorkie:yorkie_ball", "mushroom_yorkie:yorkie_chew_toy")
+                and isinstance(evidence.get("label"), str) and evidence["label"].startswith("Autoplay toy ")
+                and number("afterThrow") == 0 and number("returned") == 1
+                and evidence.get("dogHasToy") is False and evidence.get("loose") is False)
+    if case == "sleep-flight":
+        return (number("sleepSamples") >= 12 and evidence.get("dawnFlight") == "flying"
+                and evidence.get("landed") is True)
+    return False
+
+
 def verified_play(log, case, seed):
-    build = next((json.loads(line.removeprefix("MUSHROOM_PLAY_BUILD ")) for line in log.splitlines()
-                  if line.startswith("MUSHROOM_PLAY_BUILD ")), {})
     elapsed = re.search(r"^MUSHROOM_PLAY_OBSERVED_SECONDS (\d+(?:\.\d+)?)$", log, re.M)
-    results = set(re.findall(r'MUSHROOM_PLAY_RESULT .*"case"\s*:\s*"([^"]+)"', log))
     minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
-    logged_case = None if case == MIXED else case
+    if (elapsed is None or float(elapsed[1]) < minimum or "MUSHROOM_TEST_FAIL " in log
+            or not re.search(r"^Quit correctly\s*$", log, re.M)):
+        return None
+    try:
+        records = [(kind, json.loads(line)) for kind, line in PLAY_RECORD.findall(log)]
+    except ValueError:
+        return None
+    if (len(records) < 3 or records[0][0] != "BUILD" or records[-1][0] != "PASS"
+            or any(not isinstance(record, dict) for _, record in records)):
+        return None
+    build, finished = records[0][1], records[-1][1]
+    if ("case" not in build or build["case"] != (None if case == MIXED else case)
+            or build.get("seed") != seed or finished.get("seed") != seed):
+        return None
+
     goals = MIXED_CASES if case == MIXED else {case}
-    return (build.get("case") == logged_case and build.get("seed") == seed
-            and elapsed is not None and float(elapsed[1]) >= minimum
-            and goals.issubset(results)
-            and "MUSHROOM_PLAY_PASS " in log and "Quit correctly" in log)
+    summaries = {}
+    last_tick = -1
+    for round_number, (kind, record) in enumerate(records[1:-1], 1):
+        name, tick, observation = record.get("case"), record.get("tick"), record.get("observation")
+        if (kind != "RESULT" or record.get("round") != round_number or type(tick) is not int
+                or tick <= last_tick or not isinstance(name, str) or name not in goals
+                or not verified_observation(name, observation)):
+            return None
+        last_tick = tick
+        summary = summaries.setdefault(name, {"rounds": 0})
+        summary["rounds"] += 1
+        previous = summary.get("sample", {}).get("observation")
+        if (previous is None or "bystander" in observation
+                or (name.endswith("-feed") and observation["healthAfter"] > observation["healthBefore"])):
+            summary["sample"] = {"round": round_number, "tick": tick, "observation": observation}
+    counts = {name: summary["rounds"] for name, summary in summaries.items()}
+    rounds = len(records) - 2
+    if goals != counts.keys() or finished.get("counts") != counts or finished.get("rounds") != rounds:
+        return None
+    if case == MIXED and "bystander" not in summaries["guest-walk"]["sample"]["observation"]:
+        return None
+    return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries}
 
 
 def run_remote(home, bundle, case, seed, log):
@@ -226,12 +296,17 @@ def tick(home):
         if code == gameplay.WORKER_UNAVAILABLE:
             raise gameplay.WorkerUnavailable(f"The {execution['worker']} SSH connection is unavailable")
         output = log.read_text(errors="replace")
-        passed = not code and verified_play(output, case, seed)
-        reason = (f"{title} passed with {minimum}+ seconds of simulated play and clean shutdown."
-                  if passed else f"{title} did not verify a complete server run. See {run}/server.log.")
-        status = "passed" if passed else "blocked"
+        proof = verified_play(output, case, seed) if not code else None
+        if proof:
+            labels = ", ".join(f"{PLAY_TITLES[name]} ({details['rounds']})" for name, details in proof["cases"].items())
+            reason = f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s across {labels}."
+            receipt["gameplay_evidence"] = proof
+            status = "passed"
+        else:
+            reason = f"{title} did not verify all gameplay outcomes and a clean shutdown. See {run}/server.log."
+            status = "blocked"
         failure = re.search(r"MUSHROOM_TEST_FAIL (.+)$", output, re.M)
-        if not passed and failure:
+        if failure:
             try:
                 details = json.loads(failure[1])
             except ValueError:

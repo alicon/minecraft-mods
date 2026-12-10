@@ -12,24 +12,63 @@ from install import REPO, stage_gameplay_tools
 import rejoin
 from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
 
-PROOF = '''MUSHROOM_PLAY_BUILD {"case":"owner-walk","seed":119}
-[server] MUSHROOM_PLAY_RESULT {"case":"owner-walk","round":0}
-[server] MUSHROOM_PLAY_PASS {"seed":119}
-MUSHROOM_PLAY_OBSERVED_SECONDS 46.0
-Quit correctly
-'''
+FEED = dict(healthBefore=14, healthAfter=17, maxHealth=20, treatsBefore=2, treatsAfter=1, orderedSit=False)
+WALK = dict(walkerRole="owner", walkerAdvance=8.3, dogAdvance=3.1, leadsAfterAttach=0,
+            healthBefore=17, healthAfter=20, maxHealth=20, treatsAfter=0, walkerHeldLead=True,
+            ownerRetained=True, harnessRetained=True, leadReleased=True, leadsRecovered=1)
+OBSERVATIONS = {
+    "survival-feed": FEED,
+    "creative-feed": dict(FEED, treatsAfter=2),
+    "owner-walk": WALK,
+    "guest-walk": dict(WALK, walkerRole="guest", bystander=dict(healthBefore=20, healthAfter=20, orderedSit=True)),
+    "fetch": dict(item="mushroom_yorkie:yorkie_ball", label="Autoplay toy 33-3", afterThrow=0,
+                  returned=1, dogHasToy=False, loose=False),
+    "sleep-flight": dict(sleepSamples=12, dawnFlight="flying", landed=True),
+}
+
+
+def play_log(case="owner-walk", seed=119, observations=None):
+    if observations is None:
+        observations = OBSERVATIONS if case == MIXED else {case: OBSERVATIONS[case]}
+    records = ["MUSHROOM_PLAY_BUILD " + json.dumps(dict(case=None if case == MIXED else case, seed=seed))]
+    for index, (name, observation) in enumerate(observations.items(), 1):
+        payload = {"case": name, "round": index, "tick": index * 50, "observation": observation}
+        records.append("[server] MUSHROOM_PLAY_RESULT " + json.dumps(payload))
+    finished = dict(seed=seed, rounds=len(observations), counts=dict.fromkeys(observations, 1))
+    records.append("[server] MUSHROOM_PLAY_PASS " + json.dumps(finished))
+    records.extend((f"MUSHROOM_PLAY_OBSERVED_SECONDS {150 if case == MIXED else 46.0}", "Quit correctly"))
+    return "\n".join(records)
+
+
+PROOF = play_log()
 
 
 class BackgroundBedrockTest(unittest.TestCase):
     def test_generated_circuit_requires_every_goal_and_longer_active_play(self):
-        output = ['MUSHROOM_PLAY_BUILD {"case":null,"seed":33}', 'MUSHROOM_PLAY_OBSERVED_SECONDS 150',
-                  'MUSHROOM_PLAY_PASS {}', 'Quit correctly']
-        for case in sorted(MIXED_CASES):
-            output.append('MUSHROOM_PLAY_RESULT ' + json.dumps({"case": case}))
-        self.assertTrue(verified_play("\n".join(output), MIXED, 33))
-        self.assertFalse(verified_play("\n".join(output[:-1]), MIXED, 33))
-        output[1] = 'MUSHROOM_PLAY_OBSERVED_SECONDS 45'
-        self.assertFalse(verified_play("\n".join(output), MIXED, 33))
+        output = play_log(MIXED, 33)
+        proof = verified_play(output, MIXED, 33)
+        self.assertEqual(set(proof["cases"]), MIXED_CASES)
+        self.assertEqual(proof["rounds"], 6)
+        self.assertEqual(proof["cases"]["guest-walk"]["sample"]["observation"]["bystander"]["healthAfter"], 20)
+        for name in MIXED_CASES:
+            with self.subTest(missing=name):
+                remaining = {key: value for key, value in OBSERVATIONS.items() if key != name}
+                self.assertIsNone(verified_play(play_log(MIXED, 33, remaining), MIXED, 33))
+        self.assertIsNone(verified_play(output.replace("SECONDS 150", "SECONDS 45"), MIXED, 33))
+        without_bystander = dict(OBSERVATIONS, **{"guest-walk": dict(WALK, walkerRole="guest")})
+        self.assertIsNone(verified_play(play_log(MIXED, 33, without_bystander), MIXED, 33))
+
+    def test_duration_and_named_rounds_cannot_replace_assertion_evidence(self):
+        for case, field, wrong in (
+            ("survival-feed", "treatsAfter", 2), ("creative-feed", "treatsAfter", 1),
+            ("owner-walk", "dogAdvance", 0), ("guest-walk", "ownerRetained", False),
+            ("fetch", "returned", 2), ("sleep-flight", "dawnFlight", "ground"),
+        ):
+            with self.subTest(case=case):
+                observations = {**OBSERVATIONS, case: dict(OBSERVATIONS[case], **{field: wrong})}
+                self.assertIsNone(verified_play(play_log(MIXED, 33, observations), MIXED, 33))
+        self.assertIsNone(verified_play(play_log(observations={"owner-walk": None}), "owner-walk", 119))
+        self.assertIsNone(verified_play(PROOF.replace('"rounds": 1', '"rounds": 2'), "owner-walk", 119))
 
     def test_proof_requires_exact_case_seed_elapsed_and_clean_exit(self):
         self.assertTrue(verified_play(PROOF, "owner-walk", 119))
@@ -128,6 +167,8 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["addon_sha256"], settings["addon_sha256"])
             self.assertEqual(report["bundle_sha256"], bundle)
             self.assertEqual(report["server_sha256"], rejoin.ARCHIVE_SHA256)
+        self.assertEqual(report["gameplay_evidence"]["cases"]["owner-walk"]["sample"]["observation"], WALK)
+        self.assertIn("Survival companion follow (1)", report["reason"])
 
     def test_linux_gameplay_installs_pinned_helpers_beside_runner(self):
         with TemporaryDirectory() as folder:
@@ -200,7 +241,7 @@ class BackgroundBedrockTest(unittest.TestCase):
             def replay(run_home, pinned_bundle, case, seed, log):
                 self.assertEqual(read_json(run_home / "status.json")["incident_id"], request.stem)
                 self.assertEqual((pinned_bundle, case, seed), (bundle, "guest-walk", 304))
-                log.write_text(PROOF.replace("owner-walk", case).replace("119", str(seed)))
+                log.write_text(play_log(case, seed))
                 return 0
 
             with patch("runner.run_remote", side_effect=replay):
@@ -229,7 +270,7 @@ class BackgroundBedrockTest(unittest.TestCase):
             write_json(home / "config.json", {"bundle_sha256": "a" * 64})
 
             def replay(_home, _bundle, case, seed, log):
-                log.write_text(PROOF.replace("owner-walk", case).replace("119", str(seed)))
+                log.write_text(play_log(case, seed))
                 return 0
 
             with patch("runner.run_remote", side_effect=replay) as worker:
