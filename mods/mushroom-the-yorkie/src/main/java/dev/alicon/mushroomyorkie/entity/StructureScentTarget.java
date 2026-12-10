@@ -85,6 +85,10 @@ enum StructureScentTarget {
 		return this == STRONGHOLD || this == ANCIENT_CITY || this == MINESHAFT || this == TRIAL_CHAMBERS;
 	}
 
+	boolean keepsOwnerClose() {
+		return this.isPortalRoom() || this.isSubsurface();
+	}
+
 	boolean usesGeneratedHeight() {
 		return this.isSubsurface() || this == FORTRESS || this == BASTION_REMNANT || this == NETHER_FOSSIL || this == END_CITY;
 	}

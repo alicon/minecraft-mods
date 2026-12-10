@@ -10,7 +10,7 @@ import net.minecraft.world.entity.player.Player;
 
 final class StructureScentGoal extends Goal {
 	private static final int CELEBRATE_TICKS = 80;
-	private static final int ROOM_SEARCH_INTERVAL_TICKS = 40;
+	private static final int NEARBY_SEARCH_INTERVAL_TICKS = 40;
 	private static final int ROOM_PATH_FAILURE_LIMIT = 5;
 	private static final double SEARCH_OWNER_DISTANCE_SQR = 16 * 16;
 
@@ -32,7 +32,8 @@ final class StructureScentGoal extends Goal {
 	private int celebrateTicks;
 	private boolean completed;
 	private boolean rejoiningAfterWater;
-	private boolean waitingOnPortalLead;
+	private boolean waitingOnCloseLead;
+	private boolean deferSearchUntilOwnerIsClose;
 
 	StructureScentGoal(MushroomYorkieEntity yorkie) {
 		this.yorkie = yorkie;
@@ -67,16 +68,27 @@ final class StructureScentGoal extends Goal {
 
 		long time = level.getGameTime();
 		if (time >= this.nextRoomSearchGameTime && this.config.targets().contains("stronghold_portal_room")) {
-			this.nextRoomSearchGameTime = time + ROOM_SEARCH_INTERVAL_TICKS;
+			this.nextRoomSearchGameTime = time + NEARBY_SEARCH_INTERVAL_TICKS;
 			this.scent = StructureScentLocator.findPortalRoom(level, this.yorkie.blockPosition())
 					.filter(room -> !room.pos().equals(this.completedPortalRoom))
 					.orElse(null);
 			if (this.scent != null && !this.hasArrived(level, owner)) return true;
 		}
 		if (time < this.nextSearchGameTime) return false;
+		boolean ownerBehind = StructureScentPolicy.shouldWaitOnCloseLead(this.yorkie.distanceToSqr(owner), false);
+		if (this.deferSearchUntilOwnerIsClose && ownerBehind) return false;
+
+		this.deferSearchUntilOwnerIsClose = false;
 		this.nextSearchGameTime = time + this.config.cooldownTicks();
 		this.scent = StructureScentLocator.findNearest(level, this.yorkie.blockPosition(), this.config).orElse(null);
-		return this.scent != null && !this.hasArrived(level, owner);
+		if (this.scent == null || this.hasArrived(level, owner)) return false;
+		if (this.scent.target().keepsOwnerClose() && ownerBehind) {
+			// Let ordinary following bring Mushroom back before announcing the scent.
+			this.deferSearchUntilOwnerIsClose = true;
+			this.nextSearchGameTime = time + NEARBY_SEARCH_INTERVAL_TICKS;
+			return false;
+		}
+		return true;
 	}
 
 	@Override
@@ -112,7 +124,7 @@ final class StructureScentGoal extends Goal {
 		this.digCueTicks = 0;
 		this.trailConfidence.reset();
 		this.completed = false;
-		this.waitingOnPortalLead = false;
+		this.waitingOnCloseLead = false;
 		this.yorkie.structureScent.update("leading", this.scent, null);
 		this.message("message.mushroom_yorkie.scent_start", true);
 		this.debugState("start", "message.mushroom_yorkie.scent_debug_start", true);
@@ -179,7 +191,11 @@ final class StructureScentGoal extends Goal {
 				this.yorkie.structureScent.update("dig_cue", this.scent, this.digSpot.wallPos());
 				this.debugState("dig_wall", "message.mushroom_yorkie.scent_debug_dig_wall", false);
 				this.message("message.mushroom_yorkie.scent_dig_wall", false);
-				this.digCueTicks = StructureScentDigCue.tick(level, this.yorkie, this.digSpot, this.digCueTicks);
+				if (this.scent.target().keepsOwnerClose() && this.shouldWaitForOwner(owner)) {
+					this.movement.waitForOwner(owner, this.config);
+				} else {
+					this.digCueTicks = StructureScentDigCue.tick(level, this.yorkie, this.digSpot, this.digCueTicks);
+				}
 				return;
 			}
 		}
@@ -224,16 +240,16 @@ final class StructureScentGoal extends Goal {
 
 	private boolean shouldWaitForOwner(Player owner) {
 		double ownerDistanceSqr = this.yorkie.distanceToSqr(owner);
-		if (!this.scent.target().isPortalRoom()) {
+		if (!this.scent.target().keepsOwnerClose()) {
 			return StructureScentPolicy.shouldWaitForOwner(ownerDistanceSqr, this.config.leadAheadBlocks());
 		}
-		boolean wasWaiting = this.waitingOnPortalLead;
-		this.waitingOnPortalLead = StructureScentPolicy.shouldWaitOnPortalLead(ownerDistanceSqr, wasWaiting);
-		if (wasWaiting && !this.waitingOnPortalLead) {
+		boolean wasWaiting = this.waitingOnCloseLead;
+		this.waitingOnCloseLead = StructureScentPolicy.shouldWaitOnCloseLead(ownerDistanceSqr, wasWaiting);
+		if (wasWaiting && !this.waitingOnCloseLead) {
 			// The old path was stopped when the owner fell behind. Replan as soon as they catch up.
 			this.movement.reset();
 		}
-		return this.waitingOnPortalLead;
+		return this.waitingOnCloseLead;
 	}
 
 	private boolean tickTrailConfidence(ServerLevel level, Player owner) {

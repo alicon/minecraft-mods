@@ -309,6 +309,11 @@ public final class FetchPersistenceGameTests {
 		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 160)
+	public void scentPacesMineshaftLeadForOwner(GameTestHelper helper) {
+		StructureScentDigCueScenarios.pacesMineshaftLeadForOwner(helper);
+	}
+
 	/** Mushroom leaves the current and rejoins his owner after a scent lead crosses water. */
 	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
 	public void scentYieldsToFollowInShallowCurrent(GameTestHelper helper) {

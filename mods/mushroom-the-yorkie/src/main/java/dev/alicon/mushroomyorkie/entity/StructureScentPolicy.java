@@ -4,8 +4,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class StructureScentPolicy {
-	private static final double PORTAL_LEAD_STOP_DISTANCE = 4.5D;
-	private static final double PORTAL_LEAD_RESUME_DISTANCE = 3.0D;
+	private static final double CLOSE_LEAD_STOP_DISTANCE = 4.5D;
+	private static final double CLOSE_LEAD_RESUME_DISTANCE = 3.0D;
 
 	private StructureScentPolicy() {
 	}
@@ -31,8 +31,8 @@ final class StructureScentPolicy {
 		return yorkieOwnerDistanceSqr > waitDistance * waitDistance;
 	}
 
-	static boolean shouldWaitOnPortalLead(double ownerDistanceSqr, boolean alreadyWaiting) {
-		double limit = alreadyWaiting ? PORTAL_LEAD_RESUME_DISTANCE : PORTAL_LEAD_STOP_DISTANCE;
+	static boolean shouldWaitOnCloseLead(double ownerDistanceSqr, boolean alreadyWaiting) {
+		double limit = alreadyWaiting ? CLOSE_LEAD_RESUME_DISTANCE : CLOSE_LEAD_STOP_DISTANCE;
 		return ownerDistanceSqr > limit * limit;
 	}
 
