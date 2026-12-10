@@ -349,14 +349,16 @@ export async function openCastPortalForm(action, site, form) {
   }
 }
 
-export async function waitForCastingPark(action, uuid, [x, y, z], wait = setTimeout) {
+export async function waitForCastingPark(action, uuid, [x, y, z], {
+  wait = setTimeout, canPark = () => false,
+} = {}) {
   let nearest = Infinity;
   let lastSample = 12;
   for (let sample = 0; sample <= lastSample; sample++) {
     const dog = (await action('get_entities', { type: DOG, radius: 16 }))?.entities
       .find(entity => entity.uuid === uuid && entity.health >= 9 && Math.floor(entity.pos[1]) === y);
     const distance = dog ? Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) : Infinity;
-    if (distance <= 1.5) return dog;
+    if (distance <= 1.5 || (dog && distance <= 3.5 && dog.distance <= 3.5 && await canPark(dog.pos))) return dog;
     // Give a dog still coming onto the bank time to finish instead of
     // walking away and committing both of us to another casting site.
     if (distance + 0.5 < nearest) {
@@ -366,6 +368,30 @@ export async function waitForCastingPark(action, uuid, [x, y, z], wait = setTime
     if (sample < lastSample) await wait(250);
   }
   return undefined;
+}
+
+export async function safeNearbyCastingPark(action, site, parking, pos) {
+  const [x, y, z] = pos.map(Math.floor);
+  const [dx, dz] = site.front;
+  // Keep Mushroom at least as far forward of the mold as the planned stay.
+  if (y !== parking[1] || (x - parking[0]) * dx + (z - parking[2]) * dz < 0) return false;
+  const terrain = await action('get_blocks', { center: [x, y, z], size: [9, 7, 9], format: 'json' });
+  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const blocks = new Map(terrain.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const [px, , pz] = pos;
+  // Check all four corners of the dog's footprint so the stay can be
+  // completed in place even when Mushroom approaches along a ledge.
+  for (const ox of [-0.4, 0.4]) {
+    for (const oz of [-0.4, 0.4]) {
+      const bx = Math.floor(px + ox);
+      const bz = Math.floor(pz + oz);
+      if (!hasDrySupport(blocks.get(String([bx, y - 1, bz])))) return false;
+      const body = blocks.get(String([bx, y, bz]));
+      if (body && !AIR.test(body) && !CASTING_GROUND_COVER.test(body)) return false;
+    }
+  }
+  return !terrain.cells.some(cell => cell.b === 'minecraft:lava'
+    && Math.hypot(cell.x + 0.5 - px, cell.z + 0.5 - pz) < 4);
 }
 
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {
@@ -422,15 +448,22 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   await route(site.path);
   if (companionUuid) {
     await route(parking);
-    const [x, y, z] = parking.at(-1);
-    const dog = await waitForCastingPark(action, companionUuid, [x, y, z]);
+    const park = parking.at(-1);
+    const [x, y, z] = park;
+    const dog = await waitForCastingPark(action, companionUuid, park,
+      { canPark: pos => safeNearbyCastingPark(action, site, park, pos) });
     if (!dog || typeof dog.sitting !== 'boolean' || dog.sleeping
         || !dog.sitting && !await useEmptyHandOnCompanion(action, companionUuid, { inPlace: true })) {
       return null;
     }
     await setTimeout(250);
     // Record the real seated pose after verifying that the planned bank is safe.
-    const seated = await verifyCastingCampStay(action, companionUuid, [x + 0.5, y, z + 0.5]);
+    const alternate = Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) > 1.5;
+    const seated = await verifyCastingCampStay(action, companionUuid,
+      alternate ? dog.pos : [x + 0.5, y, z + 0.5]);
+    if (alternate && !await safeNearbyCastingPark(action, site, park, seated.pos)) {
+      throw await companionPrerequisiteError(companionUuid, 'Mushroom could not settle clear of the casting work', ['M7-stay']);
+    }
     stayAt = seated.pos;
     await route([...parking].reverse().concat([departure]));
   }

@@ -490,7 +490,7 @@ test('casting waits for a dog that is still closing the gap to the safe parking 
     const dog = { uuid: 'original', health: 12, pos: [-2.5 + distance, 113, 4.5], sitting: false };
     return { entities: distance <= radius ? [dog] : [] };
   };
-  const arrived = await waitForCastingPark(observe, 'original', tile, async () => {});
+  const arrived = await waitForCastingPark(observe, 'original', tile, { wait: async () => {} });
   assert.equal(arrived?.uuid, 'original');
   assert.equal(sample, distances.length);
 });
@@ -503,6 +503,27 @@ test('casting abandons the parking attempt after Mushroom stops approaching', as
     samples++;
     return { entities: [dog] };
   };
-  assert.equal(await waitForCastingPark(observe, 'original', [-3, 113, 4], async () => {}), undefined);
+  assert.equal(await waitForCastingPark(observe, 'original', [-3, 113, 4], { wait: async () => {} }), undefined);
   assert.equal(samples, 13);
+});
+
+test('casting can park Mushroom on supported ground he actually reaches, clear of the mold', async () => {
+  const { safeNearbyCastingPark, waitForCastingPark } = await import('./expedition-portal-cast.mjs');
+  const site = { origin: [2, 113, 10], front: [0, 1] };
+  const parking = [-5, 113, 14];
+  // This is Mushroom's actual closest approach in the cNuXWg replay.
+  const dog = { uuid: 'original', health: 12, distance: 3.11, pos: [-7.61, 113, 14.48], sitting: false };
+  let blocks = [-9, -8, -7].map(x => ({ x, y: 112, z: 14, b: 'minecraft:stone' }));
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog] };
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(args.center, [-8, 113, 14]);
+    return { cells: blocks, stats: { unloadedChunks: 0 } };
+  };
+  const canPark = pos => safeNearbyCastingPark(action, site, parking, pos);
+  assert.equal(await waitForCastingPark(action, 'original', parking, { canPark, wait: async () => {} }), dog);
+  assert.equal(await canPark([-7.61, 113, 13.48]), false, 'do not seat him closer to the mold');
+  assert.equal(await canPark([-7.61, 113, 14.8]), false, 'do not seat him over the lip of the bank');
+  blocks.push({ x: -6, y: 112, z: 14, b: 'minecraft:lava' });
+  assert.equal(await canPark(dog.pos), false, 'do not seat him by another lava source');
 });
