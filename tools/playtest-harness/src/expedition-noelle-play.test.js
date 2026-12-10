@@ -118,6 +118,35 @@ test('a Mushroom who does not follow fails the run', async () => {
   await assert.rejects(playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), /did not follow/);
 });
 
+test('a stalled companion is regrouped before retrying the same play destination', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 71, 0];
+  const destination = [12, 71, -6];
+  const stalled = [12.8, 71, -13.93];
+  const visits = [];
+  const regroups = [];
+  let samples = 0;
+  helpers.regroup = async position => {
+    regroups.push({ position, samples });
+    state.player = [12.5, 71, -12.5];
+    return { uuid: UUID, distance: 1.61 };
+  };
+  const skill = async (name, args) => {
+    if (name === 'go_to' && String(args.pos) === String(destination)) visits.push(args.pos);
+    if (name === 'get_entities' && visits.length === 1) {
+      samples++;
+      return { entities: [{ uuid: UUID, pos: stalled, distance: samples === 1 ? 8.78 : 8.61,
+        health: 12, sitting: false, sleeping: false }] };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(skill, UUID, home, 'sheep-chase', helpers), true);
+  assert.deepEqual(regroups, [{ position: stalled, samples: 3 }]);
+  assert.deepEqual(visits, [destination, destination]);
+  assert.deepEqual(state.player, destination);
+});
+
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   const { playLikeNoelle } = await load();
   const pond = world();

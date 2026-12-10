@@ -46,10 +46,24 @@ async function walk(action, pos) {
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
-export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout } = {}) {
+export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout, onStall } = {}) {
+  let lastPosition;
+  let stillChecks = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
     if (dog && dog.distance <= near) return true;
+    if (onStall) {
+      const position = dog?.health > 0 && !dog.sitting && !dog.sleeping ? dog.pos : undefined;
+      stillChecks = position && lastPosition?.every((value, index) => value === position[index])
+        ? stillChecks + 1 : 0;
+      lastPosition = position;
+      // skZuTs: go back for a companion who has stopped, then retry the destination once.
+      if (stillChecks >= 2) {
+        if (!await onStall(position)) return false;
+        onStall = undefined;
+        continue;
+      }
+    }
     await wait(1000);
   }
   return false;
@@ -65,7 +79,7 @@ export function playLikeNoelle(action, uuid, start, profile, helpers) {
   return withScentTargets([], () => playProfile(action, uuid, start, profile, helpers));
 }
 
-async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait = setTimeout, rand = Math.random,
+async function playProfile(action, uuid, start, profile, { pet, stay, feed, regroup, wait = setTimeout, rand = Math.random,
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
@@ -148,7 +162,12 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, wait
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
-  await walk(action, next);
-  if (!await cameAlong(action, uuid, { wait })) throw new Error('Mushroom did not follow Noelle to the next spot');
+  const onStall = regroup && (async position => {
+    log('Going back for Mushroom before trying the next spot again');
+    return await regroup(position) && await walk(action, next);
+  });
+  if (!await walk(action, next) || !await cameAlong(action, uuid, { wait, onStall })) {
+    throw new Error('Mushroom did not follow Noelle to the next spot');
+  }
   return true;
 }
