@@ -1,3 +1,4 @@
+import time
 import json
 import tempfile
 import unittest
@@ -78,6 +79,42 @@ class StrategyTest(unittest.TestCase):
             self.assertEqual(tl.read_strategy(path), ('off', 0))
             path.write_text('nonsense')
             self.assertEqual(tl.read_strategy(path), ('tight-loop-one', 1))
+
+
+class PlateauTest(unittest.TestCase):
+    def rows(self, rung, statuses):
+        return [dict(event='trial', rung=rung, status=s, trial=f'/q/bench/runs/{"a" * 40}/{rung}/seed/{i}/expedition-survival.t{i}')
+                for i, s in enumerate(statuses)]
+
+    def test_five_failures_in_a_row_is_a_plateau_and_a_pass_lifts_it(self):
+        rows = self.rows('cast-portal-frame', ['finished'] + ['failed'] * 5) + self.rows('craft-bed', ['failed'] * 4)
+        self.assertEqual(list(tl.plateaus(rows)), ['cast-portal-frame'])
+        self.assertEqual(tl.plateaus(rows + self.rows('cast-portal-frame', ['finished'])), {})
+
+    def test_plateau_holds_patches_and_queues_one_deep_investigation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = root / 'bench/runs'
+            state = root / 'state'
+            state.mkdir()
+            rows = self.rows('cast-portal-frame', ['failed'] * 5)
+            for row in rows:
+                row['trial'] = row['trial'].replace('/q/bench/runs', str(runs))
+            (state / 'ledger.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            with patch.object(tl, 'STATE', state), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'read_strategy', return_value=('off', 0)):
+                loop = tl.Loop()
+                patch_job = dict(claim='p1', state='pending', trial=rows[-1]['trial'], id='t4', rung='cast-portal-frame',
+                                 revision='a' * 40, why='failed', review_line='', queued=time.time())
+                loop.put(patch_job)
+                loop.dispatch()
+                loop.dispatch()
+                jobs = list(loop.jobs.values())
+                self.assertEqual(loop.jobs['p1']['state'], 'plateau-held')
+                deep = [j for j in jobs if j.get('plateau')]
+                self.assertEqual(len(deep), 1)
+                self.assertEqual(len(deep[0]['plateau']), 5)
+                self.assertIn('PLATEAU', tl.worker_prompt(deep[0], Path('/w')))
 
 
 if __name__ == '__main__':
