@@ -219,6 +219,45 @@ class WheelTests(unittest.TestCase):
                 elif not allowed:
                     self.assertIn('already on stay', logged['observation']['error'])
 
+    def test_avatar_refuses_to_walk_to_a_surveyed_lava_destination(self):
+        lava = {'pos': [-145, 98, -254], 'stopDistance': 2}
+        dry = {'pos': [-151, 99, -255], 'stopDistance': 1}
+        batched = {'steps': [{'tool': 'go_to', 'args': lava}]}
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem'), patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            (report / wheel.GRANT).touch()
+            ask.return_value = lambda: None
+
+            def call(method, params, **kwargs):
+                if method == 'tools/list':
+                    return {'tools': []}
+                if params['name'] == 'observe':
+                    return {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld'}}
+                if params['name'] == 'get_blocks':
+                    x, y, z = params['arguments']['center']
+                    block = 'minecraft:lava' if [x, y, z] == lava['pos'] else 'minecraft:air'
+                    return {'structuredContent': {'cells': [{'x': x, 'y': y, 'z': z, 'b': block}]}}
+                return {'structuredContent': {'arrived': True}}
+
+            connection.return_value.call.side_effect = call
+            chat.side_effect = [
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': str(i), 'function': {'name': name, 'arguments': json.dumps(args)}}
+                    for i, (name, args) in enumerate([('go_to', lava), ('batch', batched), ('go_to', dry)])
+                ]},
+                {'role': 'assistant', 'tool_calls': []},
+            ]
+            wheel.drive(report, 'key', 'm', 'walk to the bank', lambda: None, print)
+            actions = [row for row in wheel.tail(report / 'actions.jsonl', 10)
+                       if row['action'] in ('go_to', 'batch')]
+            self.assertEqual([False, False, True], [row['ok'] for row in actions])
+            self.assertTrue(all('lava' in row['observation']['error'] for row in actions[:2]))
+            dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
+                          if item.args[1].get('name') in ('go_to', 'batch')]
+            self.assertEqual(dispatched, [{'name': 'go_to', 'arguments': dry}])
+
     def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
         healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
         cases = (
