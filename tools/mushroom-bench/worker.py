@@ -31,7 +31,8 @@ ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from linux_benchmark import LinuxBenchmark, launch_budget  # noqa: E402
 from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
-from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
+from pool_supervisor import (MAC_BENCH_CLIENT_LOCK, benchmark_slots, mac_available_memory_gib,
+                             ssh_base_cmd, windows_available_gib)  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
 
@@ -420,6 +421,13 @@ def install_qa_brightness_hook(gradle_home):
             pending.unlink(missing_ok=True)
 
 
+@contextmanager
+def mac_bench_client_lease(source):
+    with (source / MAC_BENCH_CLIENT_LOCK).open('a') as client_lock:
+        fcntl.flock(client_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield client_lock
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop, *,
                  observer_thread=None):
     _, seed, fixture = case
@@ -466,12 +474,13 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
                          or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
         install_qa_brightness_hook(Path(env['GRADLE_USER_HOME']))
-        with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout, env, enabled=show_thoughts):
+        with mac_bench_client_lease(source) as client_lock, \
+                (root / 'launcher.log').open('w', encoding='utf-8') as log, \
+                legacy_debug_view(runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True, pass_fds=(handle.fileno(),),
+                start_new_session=True, pass_fds=(handle.fileno(), client_lock.fileno()),
             )
             write_json(root / 'launch.json', {
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,

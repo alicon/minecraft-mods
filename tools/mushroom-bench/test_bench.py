@@ -26,6 +26,7 @@ from results import classify, compare, fisher_exact, headline, native_scenario_s
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
                     launch_trial, legacy_debug_view, snapshot, unpack, wall_timeout_seconds)
+from pool_supervisor import mac_bench_client_active
 
 
 PASS = {
@@ -534,6 +535,8 @@ class MacWorkerTests(unittest.TestCase):
                     self.assertNotIn('pass_fds', options)
                     return observer
                 self.assertEqual(options['env']['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'], '1')
+                self.assertTrue(mac_bench_client_active(source))
+                self.assertEqual(len(options['pass_fds']), 2)
                 return game
 
             def wait(timeout):
@@ -554,6 +557,7 @@ class MacWorkerTests(unittest.TestCase):
             self.assertEqual(read_json(root / 'observer-launch.json')['pid'], 1002)
             self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
             self.assertTrue(result['observer_handoff'])
+            self.assertFalse(mac_bench_client_active(source))
 
     def test_visible_public_prepared_run_forwards_observer_to_native_launcher(self):
         owner = UUID('01a23e7c-70c8-79e0-bb49-9ffc8f88685e')

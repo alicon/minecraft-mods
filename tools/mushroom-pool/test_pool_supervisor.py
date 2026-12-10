@@ -448,7 +448,28 @@ class PoolSupervisorTest(unittest.TestCase):
             kill.assert_not_called()
             self.assertEqual(state["active_count"], 1)
             self.assertEqual(state["external_active_count"], 1)
+            self.assertEqual(state["bench_active_count"], 0)
             self.assertEqual(state["reaped"], [])
+
+    def test_mac_supervisor_counts_a_leased_benchmark_with_an_arbitrary_source_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "custom replay" / "source"
+            source.mkdir(parents=True)
+            cmd = (f"123 S /jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                   f"-Dfabric.dli.config={source}/.gradle/loom-cache/config KnotClient")
+            with patch.multiple(pool, MAC_POOL_ROOT=root, MAC_RUNTIME=root / "runtime"), \
+                    patch.object(pool, "mac_java_process_rows", return_value=[cmd]), \
+                    patch.object(pool, "mac_available_memory_gib", return_value=(12, 1)), \
+                    (source / ".mushroom-bench-client.lock").open("a") as lease:
+                pool.fcntl.flock(lease, pool.fcntl.LOCK_EX)
+                active = pool.inspect_and_reap_mac({})
+                self.assertEqual(active["active_count"], 1)
+                self.assertEqual(active["bench_active_count"], 1)
+                pool.fcntl.flock(lease, pool.fcntl.LOCK_UN)
+                released = pool.inspect_and_reap_mac({})
+                self.assertEqual(released["active_count"], 1)
+                self.assertEqual(released["bench_active_count"], 0)
 
     def test_mac_runner_requires_a_live_expedition_process_in_the_worker_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
