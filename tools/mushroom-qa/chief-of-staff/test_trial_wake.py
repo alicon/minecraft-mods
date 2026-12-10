@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 import subprocess
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ class TrialWakeTest(unittest.TestCase):
     def test_queue_failure_retries_same_review_then_stays_quiet(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / "state"), patch.dict(
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / "state", Queue=None), patch.dict(
                 wake.os.environ, CODEX_THREAD_ID="01234567-89ab-cdef-0123-456789abcdef"
             ), patch.object(wake.subprocess, "run") as run:
                 (root / "active-profile.json").write_text('{"Harness":"Codex"}')
@@ -24,7 +25,38 @@ class TrialWakeTest(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     wake.tick()
                 wake.register()
+                state = json.loads(wake.STATE.read_text())
+                wake.save(dict(state, backoff_until=0))
                 wake.tick()
                 self.assertIn("sheet: test.png", run.call_args.args[0][-2])
+                wake.tick()
+                self.assertEqual(run.call_count, 4)
+
+    def test_standing_trial_wakes_once_and_leaves_a_partial_record_for_the_next_tick(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            finished = datetime.now(timezone.utc).isoformat()
+            for lane, suffix in (('creative', 'mac'), ('runs', 'linux')):
+                (root / f'bench/{lane}/id/standing-standing-{suffix}/expedition-survival.{suffix}').mkdir(parents=True)
+            first = root / 'bench/creative/id/standing-standing-mac/expedition-survival.mac'
+            second = root / 'bench/runs/id/standing-standing-linux/expedition-survival.linux'
+            def entry(report):
+                return json.dumps({'event': 'trial', 'completed_at': finished, 'trial': str(report)})
+
+            ledger.write_text(entry(first) + '\n' + entry(second))
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / 'state', Queue=None), patch.dict(
+                wake.os.environ, CODEX_THREAD_ID='01234567-89ab-cdef-0123-456789abcdef'
+            ), patch.object(wake.subprocess, 'run') as run:
+                (root / 'active-profile.json').write_text('{"Harness":"Codex"}')
+                wake.register()
+                run.return_value = subprocess.CompletedProcess([], 0, stdout='sheet: test.png')
+                wake.tick()
+                self.assertEqual(run.call_args_list[0].args[0][-1], str(first.resolve()))
+                with ledger.open('a') as stream:
+                    stream.write('\n')
+                wake.tick()
+                self.assertEqual(run.call_args_list[2].args[0][-1], str(second.resolve()))
                 wake.tick()
                 self.assertEqual(run.call_count, 4)
