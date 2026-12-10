@@ -5,7 +5,7 @@ id="${d##*.}"
 stats=$(python3 -I "$here/sweep.py" "$d" 2>/dev/null)
 err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
 if [[ -z "$err" ]]; then
-  err=$(sed -n 's/^.* Result | Run stopped\. //p' "$d/playtest.log" 2>/dev/null | tail -n 1 | cut -c1-140)
+  err=$(sed -n 's/^.* Result | //p' "$d/playtest.log" 2>/dev/null | tail -n 1 | sed -n 's/^Run stopped\. //p' | cut -c1-140)
 fi
 frames=()
 if [[ ! -L "$d/progress-screenshots" ]]; then
