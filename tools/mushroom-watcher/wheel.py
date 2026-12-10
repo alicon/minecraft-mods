@@ -339,6 +339,22 @@ def drop_refusal(args, here, yaw, cells):
     return None
 
 
+def lava_destination_refusal(bridge, args):
+    pos = args.get('pos')
+    if not isinstance(pos, list) or len(pos) != 3 or not all(
+        type(value) in (int, float) and math.isfinite(value) for value in pos
+    ):
+        return None
+    target = [math.floor(value) for value in pos]
+    reply = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
+        'center': target, 'size': [1, 3, 1], 'format': 'json',
+    }})
+    volume = reply.get('structuredContent') or {}
+    if any(cell.get('b') == 'minecraft:lava' for cell in volume.get('cells') or []):
+        return 'Refused: the destination touches lava. Choose a supported dry tile nearby, or hand_back.'
+    return None
+
+
 def where(observation):
     """The player's position in a bridge observation, or None."""
     if not isinstance(observation, dict):
@@ -725,6 +741,13 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             raise RuntimeError(reason)
                         if refusal:
                             raise RuntimeError(refusal)
+                        if 'go_to' in throws:
+                            walks = [args] if steps is None else [
+                                step.get('args', {}) for step in steps if step.get('tool') == 'go_to'
+                            ]
+                            for walk in walks:
+                                if isinstance(walk, dict) and (refusal := lava_destination_refusal(bridge, walk)):
+                                    raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
