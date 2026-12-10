@@ -53,6 +53,31 @@ class ScheduleTest(unittest.TestCase):
 
 
 class RestartTest(unittest.TestCase):
+    def test_completed_checkouts_keep_unmerged_or_dirty_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / 'repo'
+            tl.command(['git', 'init', '--initial-branch=main', str(repo)])
+            tl.git(repo, 'config', 'user.email', 'qa@example.invalid')
+            tl.git(repo, 'config', 'user.name', 'QA')
+            tl.git(repo, 'commit', '--allow-empty', '-m', 'Base')
+            tl.git(repo, 'remote', 'add', 'origin', str(repo))
+            merged, dirty, divergent = (root / name for name in ('merged', 'dirty', 'divergent'))
+            for tree in (merged, dirty, divergent):
+                tl.git(repo, 'worktree', 'add', '-b', tree.name, str(tree), 'main')
+            tl.git(merged, 'commit', '--allow-empty', '-m', 'Reviewed fix')
+            tl.git(repo, 'merge', '--ff-only', 'merged')
+            (dirty / 'uncommitted').write_text('keep this')
+            tl.git(divergent, 'commit', '--allow-empty', '-m', 'Unmerged')
+
+            with patch.object(tl, 'REPO', repo):
+                for tree in (merged, dirty, divergent):
+                    tl.reclaim_completed_checkout(tree, public_only=False)
+            self.assertFalse(merged.exists())
+            self.assertEqual(tl.git(repo, 'rev-parse', 'merged'), tl.git(repo, 'rev-parse', 'main'))
+            self.assertEqual((dirty / 'uncommitted').read_text(), 'keep this')
+            self.assertTrue(divergent.is_dir())
+
     def test_discovery_survives_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
