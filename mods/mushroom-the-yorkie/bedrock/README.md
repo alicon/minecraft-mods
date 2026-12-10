@@ -124,6 +124,9 @@ the disposable world. The server verifies the squirrel's ascent, safe return
 to ground, behavior at a closed trunk route, and descent after reopening a
 perched save. Use the official client checks for the rendered guide,
 controller and touch controls, and natural spawn and animation evidence.
+Use `--export-client-squirrel Squirrel-Tree-QA.mcworld` to place a retail player
+beside the test oak on first join. Save during the perch and reopen to observe
+the same squirrel. The action bar marks the climb, perch, descent and landing.
 
 Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks the sit order, landing after a switch to Survival, staying asleep as the owner flies away, and flight follow at dawn.
 
