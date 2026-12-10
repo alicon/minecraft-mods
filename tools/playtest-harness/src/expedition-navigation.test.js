@@ -1305,6 +1305,47 @@ test('a wool scout looks for overnight cover in late daylight while hostiles are
   }
 });
 
+test('a wool scout steps onto suitable ground before digging at dusk', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  // Keep the stance, cap, and obstructed south wall from xQUs6X's dusk survey.
+  const here = [-656, 70, 335];
+  const next = [-656, 70, 334];
+  const terrain = [cell(...next, 'leaf_litter')];
+  for (let x = -660; x <= -652; x++) {
+    for (let z = 331; z <= 339; z++) {
+      for (let y = 66; y < 70; y++) {
+        const southWall = y === 69 && z === 336;
+        const block = southWall ? (x === -656 ? 'oak_log' : 'leaf_litter') : y === 69 ? 'grass_block' : 'dirt';
+        terrain.push(cell(x, y, z, block));
+      }
+    }
+  }
+  assert.equal(planEmergencyDugout(terrain, here), null);
+  assert.deepEqual(planEmergencyDugout(terrain, next)?.cap, [-656, 69, 334]);
+  const startedDigging = new Error('Started preparing the verified dugout');
+  const player = { inWorld: true, onGround: true, health: 20, food: 15, dimension: 'minecraft:overworld',
+    timeOfDay: 10_957, gameTime: 10_957, threats: [],
+    position: { x: -655.489, y: 70, z: 335.385 } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:dirt', count: 1, slot: 0 }] };
+      case 'observe': return player;
+      case 'get_blocks': return { cells: terrain };
+      case 'go_to':
+        assert.deepEqual(args.pos, next);
+        player.position = { x: -655.5, y: 70, z: 334.5 };
+        return { arrived: true };
+      case 'look':
+        assert.equal(player.position.z, 334.5);
+        assert.deepEqual(args.at, next);
+        throw startedDigging;
+      default: assert.fail(`Expected the scout to seek nearby shelter before ${name}`);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === startedDigging);
+});
+
 test('a sheltered wool scout waits out a close skeleton and resumes near a distant daylight spider', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   let position = { x: 0.5, y: 64, z: 0.5 };
