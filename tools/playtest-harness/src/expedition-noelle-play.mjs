@@ -37,7 +37,12 @@ export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
 }
 
 async function walk(action, pos) {
-  return (await action('go_to', { pos, stopDistance: 1, maxTicks: 400 }))?.arrived === true;
+  const waypoint = { pos, stopDistance: 1, maxTicks: 400 };
+  let result = await action('go_to', waypoint);
+  if (result?.reason === 'interrupted: regrouped with Mushroom') {
+    result = await action('go_to', waypoint);
+  }
+  return result?.arrived === true;
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.

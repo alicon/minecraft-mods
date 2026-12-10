@@ -130,17 +130,22 @@ test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
 
 test('circle run records only waypoints reached on its planned laps', async () => {
   const { circlePoints, playLikeNoelle } = await load();
-  const { action, helpers } = world();
+  const { action, state, helpers } = world();
   const events = [];
   let walks = 0;
   const skill = async (name, args) => {
-    if (name === 'go_to' && ++walks === 3) return { arrived: false };
+    if (name === 'go_to') {
+      walks++;
+      if (walks === 3) return { arrived: false };
+      if (walks === 5) return { arrived: false, reason: 'interrupted: regrouped with Mushroom' };
+    }
     return action(name, args);
   };
   skill.reportObjectiveProgress = (...event) => events.push(event);
   const home = [0, 64, 0];
   await playLikeNoelle(skill, UUID, home, 'circle-run', helpers);
-  assert.equal(walks, circlePoints(home).length + 1);
+  assert.equal(walks, circlePoints(home).length + 2);
+  assert.deepEqual(state.walks[3], circlePoints(home)[4]);
   assert.deepEqual(events, Array.from({ length: circlePoints(home).length - 1 }, (_, i) => ['circle-run', i + 1]));
 });
 
