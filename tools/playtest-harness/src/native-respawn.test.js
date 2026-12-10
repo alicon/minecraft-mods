@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { performance } = require('node:perf_hooks');
 const { respawnNativeOwner } = require('./native-respawn');
 const { assertLivingTestOwner } = require('./yorkie-world');
 
@@ -19,8 +20,15 @@ test('acknowledgement alone is not respawn proof; wait for the original owner al
   assert.equal(result.snapshots.length, 2);
   assert.equal(result.after.players[0].health, 20);
 });
-test('an accepted respawn that stays dead times out without another request', async () => {
+test('an accepted respawn that stays dead times out without another request', async t => {
   const context = fixture([snapshot()]);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const state = context.state;
+  context.state = async options => {
+    if (options) now = 1; // Reach the deadline as the confirmation sample arrives.
+    return state();
+  };
   await assert.rejects(respawnNativeOwner(context, { timeoutMs: 1, pollMs: 1 }), /not confirmed alive/);
   assert.equal(context.calls.length, 1);
 });

@@ -1590,12 +1590,17 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     const canPursue = (entity, maxHeightDifference) => {
+      const [x, y, z] = entity.pos;
+      const heightGap = Math.abs(y - player.position.y);
+      const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
+      // bvL9ud: a distant sighting across a slope can guide scouting. The dry
+      // route planner still checks each step, including the approach to a cliff.
       if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
-          || Math.abs(entity.pos[1] - player.position.y) > maxHeightDifference) return false;
+          || heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
       const deferred = deferredAnimals.get(entity.id);
       // A different route can reach a closer approach even if the animal stayed put.
       return !deferred || entity.distance <= deferred.distance - 12
-        || (deferred.heightGap !== undefined && Math.abs(player.position.y - entity.pos[1]) <= deferred.heightGap - 2)
+        || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
