@@ -1,13 +1,18 @@
 import { InvalidEntityError, system, world } from "@minecraft/server";
 import { YORKIE } from "./yorkie.js";
 
+const MINECART = "minecraft:minecart";
+
 export function installMinecartExit() {
   world.beforeEvents.playerInteractWithEntity.subscribe((event) => {
-    const { player, target: dog } = event;
-    if (event.cancel || event.itemStack || dog.typeId !== YORKIE
-      || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== player.id) return;
-    const cart = dog.getComponent("minecraft:riding")?.entityRidingOn;
-    if (cart?.typeId !== "minecraft:minecart") return;
+    if (event.cancel || event.itemStack) return;
+    const { player, target } = event;
+    const cart = target.typeId === MINECART ? target : target.typeId === YORKIE
+      ? target.getComponent("minecraft:riding")?.entityRidingOn : undefined;
+    if (cart?.typeId !== MINECART) return;
+    const dog = target.typeId === YORKIE ? target : cart.getComponent("minecraft:rideable")?.getRiders()
+      .find((rider) => rider.typeId === YORKIE);
+    if (dog?.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== player.id) return;
 
     // The empty-hand command helps him out without toggling his sit order.
     event.cancel = true;
