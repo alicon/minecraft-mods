@@ -66,6 +66,51 @@ final class ExpeditionCampScenarios {
 				});
 	}
 
+	static void returnsToCampAfterKnockback(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hit) {
+		buildHostileArena(helper);
+		// The sheltered seat, mat and raised landing from 5zTfRT, in arena-local axes.
+		for (int x = 1; x <= 4; x++) {
+			for (int z = 1; z <= 4; z++) helper.setBlock(x, 3, z, Blocks.OBSIDIAN);
+		}
+		for (int y = 1; y <= 2; y++) {
+			helper.setBlock(1, y, 3, Blocks.COBBLESTONE);
+			helper.setBlock(2, y, 1, Blocks.COBBLESTONE);
+		}
+		helper.setBlock(10, 1, 6, Blocks.END_STONE);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(13.5, 1, 6.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 1, 2);
+		dog.claimFor(owner);
+		dog.setHealth(12);
+		dog.setMushroomOrderedToSit(true);
+		var mat = new BlockPos(2, 1, 3);
+		helper.setBlock(mat, ModBlocks.CAMP_MAT);
+		var shelter = Vec3.atBottomCenterOf(helper.absolutePos(mat));
+		MushroomCampInteractions.markCamp(level, helper.absolutePos(mat), owner);
+		var attacker = helper.spawn(EntityType.HUSK, 3, 1, 2);
+		attacker.setNoAi(true);
+		helper.startSequence().thenExecuteAfter(5, () -> {
+			hit.accept(dog, level.damageSources().mobAttack(attacker));
+			helper.assertTrue(dog.getHealth() == 7, "The camp hit must take Mushroom from 12 to 7 HP");
+			// Stage the recorded landing eight blocks outside cover, after the attacker's pass.
+			dog.setPos(helper.absoluteVec(new Vec3(10.33, 2, 6.59)));
+			dog.setDeltaMovement(Vec3.ZERO);
+			attacker.setPos(shelter);
+		}).thenExecuteAfter(15, () -> {
+			helper.assertTrue(dog.distanceToSqr(shelter) > 36, "Mushroom ran back towards the attacker on the mat");
+			attacker.discard();
+		}).thenWaitUntil(() -> helper.assertTrue(dog.isInSittingPose() && dog.distanceToSqr(shelter) <= 1,
+				"Mushroom stayed where the hit landed instead of returning to his marked shelter"))
+				.thenExecuteAfter(12, () -> {
+					helper.assertTrue(dog.isOwnedBy(owner) && !dog.isHoldingExpeditionShelter() && dog.isOrderedToSit() && dog.getHealth() == 7
+							&& dog.isInSittingPose() && dog.distanceToSqr(shelter) <= 1,
+							"The original Mushroom did not resume his stay under cover");
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void retreatsFromHostileWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
 		buildHostileArena(helper);
 		var level = helper.getLevel();

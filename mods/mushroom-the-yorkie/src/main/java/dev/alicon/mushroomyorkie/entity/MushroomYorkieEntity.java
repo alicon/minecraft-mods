@@ -14,6 +14,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -355,6 +356,9 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		boolean hurt = super.hurtServer(level, damageSource, amount - absorbed);
 		if (hurt && this.isAlive()) {
 			MushroomExpeditionEquipment.wear(this, absorbed);
+			if (damageSource.getDirectEntity() instanceof Mob) {
+				MushroomCampRetreatGoal.rememberCampHit(level, this);
+			}
 		}
 		if (hurt && damageSource.getEntity() instanceof Player player && this.belongsTo(player)) {
 			MushroomScoldingHandler.recordTrustedPlayerHit(this, level, player);
