@@ -181,8 +181,13 @@ export async function walkToCastingTile(action, tile) {
   if (sameCell(feet(player), tile) && player.onGround) return;
   const walk = () => action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
   let result = await walk();
+  let reachedLanding = false;
   const inspect = async (name, args) => {
-    if (name === 'observe') return safeCastingPlayer(action);
+    if (name === 'observe') {
+      const current = await safeCastingPlayer(action);
+      reachedLanding ||= current.onGround && sameCell(feet(current), tile);
+      return current;
+    }
     // The walker can arrive horizontally while the player's hitbox still
     // overlaps the higher stair. Only center within a verified dry column.
     if (name !== 'move' || !result?.arrived || result.reason) return;
@@ -199,7 +204,9 @@ export async function walkToCastingTile(action, tile) {
   };
   if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
   const pausedForMushroom = result?.reason === 'interrupted: regrouped with Mushroom';
-  if (pausedForMushroom || result?.arrived) {
+  // The player can land after the bridge result and be moved before settling.
+  const observedArrival = reachedLanding && result?.reason !== 'lava ahead, stopped';
+  if (pausedForMushroom || result?.arrived || observedArrival) {
     const current = await safeCastingPlayer(action);
     // A handoff after arrival can move the player before the dry footing check.
     if (pausedForMushroom || !sameCell(feet(current), tile)) {
