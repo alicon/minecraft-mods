@@ -354,7 +354,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		dog.setMushroomOrderedToSit(false);
 		dog.setHarness(true);
 		dog.setItemSlot(EquipmentSlot.BODY, new ItemStack(ModItems.PADDED_VEST));
-		dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
+		ExpeditionFixtureFooting.placeBeside(dog, landing);
 		if (!level.addFreshEntity(dog)) throw new AssertionError("Could not spawn the original benchmark companion");
 		return new Fixture(camp, dog.getUUID(), dog.getId());
 	}
