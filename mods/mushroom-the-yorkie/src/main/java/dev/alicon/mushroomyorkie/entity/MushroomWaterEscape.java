@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.phys.Vec3;
 
 /** Frees a stalled submerged swimmer; surface swimming, owner flight and fetch flight retain control. */
@@ -47,7 +49,8 @@ final class MushroomWaterEscape {
 			this.stalledTicks++;
 		}
 		boolean clearAbove = this.clearAbove();
-		if (!this.escaping && clearAbove) {
+		boolean fallingWater = this.inFallingWater();
+		if (!this.escaping && clearAbove && !fallingWater) {
 			this.attempts.clearRoute();
 			return;
 		}
@@ -129,6 +132,12 @@ final class MushroomWaterEscape {
 	private boolean clearAbove() {
 		return this.attempts.allows(this.yorkie.getX(), this.yorkie.getZ())
 				&& MushroomClearAscent.canReach(this.yorkie, this.yorkie.position(), CLEAR_RISE_BLOCKS);
+	}
+
+	private boolean inFallingWater() {
+		var fluid = this.yorkie.level().getFluidState(this.yorkie.blockPosition());
+		return fluid.is(FluidTags.WATER) && fluid.hasProperty(FlowingFluid.FALLING)
+				&& fluid.getValue(FlowingFluid.FALLING);
 	}
 
 	boolean active() {
