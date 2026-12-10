@@ -507,12 +507,12 @@ test('casting abandons the parking attempt after Mushroom stops approaching', as
   assert.equal(samples, 13);
 });
 
-test('the caster recalls the original dog from a scent before starting on the mold', async () => {
+test('the caster recalls a scenting dog and parks him one dry step behind the player', async () => {
   const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
   const beef = { id: 'minecraft:cooked_beef', count: 1, slot: 6 };
   const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
     position: { x: -6.5, y: 64, z: 1.5 } };
-  const parking = [-6.5, 64, 4.5];
+  const parking = [-6.5, 64, 3.5];
   const original = { id: 24, uuid: 'original', health: 12, sleeping: false, sitting: false };
   const confirmedCamp = new Error('the original dog is seated on the dry bank');
   let selectedSlot = 0;
@@ -537,11 +537,12 @@ test('the caster recalls the original dog from a scent before starting on the mo
         const { x, y, z } = player.position;
         return { entities: [{ ...original, pos, distance: Math.hypot(pos[0] - x, pos[1] - y, pos[2] - z) }] };
       }
-      case 'get_blocks': return { cells: [{ x: -7, y: 63, z: 4, b: 'minecraft:stone' }] };
+      case 'get_blocks': return { cells: [{ x: -7, y: 63, z: 3, b: 'minecraft:stone' }] };
       case 'look': player.crosshair = { id: original.id }; return {};
       case 'interact_entity':
         assert.equal(args.entityId, original.id);
         assert.equal(inventory().mainHand, undefined);
+        assert.equal(player.position.z, 4.5);
         original.sitting = true;
         return { success: true };
       default: assert.fail(name);

@@ -18,6 +18,11 @@ export function portalSiteBlock({ origin: [x, y, z], front: [dx, dz] }, across, 
   return [x + across * dz + depth * dx, y + height, z - across * dx + depth * dz];
 }
 
+export function castingPark(site) {
+  // Leave the last dry tile for the player so a following dog can stop behind them.
+  return portalSiteBlock(site, -7, 0, 3);
+}
+
 function dryRoutes(start, dry, maxSteps, clearHead = () => true) {
   if (!dry(start)) return new Map();
   const queue = [{ pos: start, path: [start] }];
@@ -163,18 +168,17 @@ export function findPortalCastingSite(view, player, companionPosition) {
       || !companionPosition.every(Number.isFinite)) return initial;
   const fromDog = dryRoutes(companionPosition.map(Math.floor), dry, AT_MOST_BANK_STEPS, clearHead);
   if (!fromDog.size) return initial;
-  const parking = site => portalSiteBlock(site, -7, 0, 4);
-  const routeLength = site => fromDog.get(key(parking(site)))?.length ?? Infinity;
+  const routeLength = site => fromDog.get(key(castingPark(site)))?.length ?? Infinity;
   const originalDistance = routeLength(initial);
   const lava = view.cells.filter(({ b }) => b === LAVA);
   const lavaClearance = ([x, y, z]) => Math.min(...lava
     .filter(cell => Math.abs(cell.y - y) <= 4)
     .map(cell => (cell.x - x) ** 2 + (cell.z - z) ** 2));
-  const originalClearance = lavaClearance(parking(initial));
+  const originalClearance = lavaClearance(castingPark(initial));
   // Move the work to a bank the dog can reach sooner while preserving the
   // player's dry approach and the original parking spot's lava clearance.
   const closer = candidates.filter(site => routeLength(site) < originalDistance
-      && lavaClearance(parking(site)) >= originalClearance)
+      && lavaClearance(castingPark(site)) >= originalClearance)
     .sort((a, b) => routeLength(a) - routeLength(b));
   return firstUsable(closer, initial.path.length) ?? initial;
 }
