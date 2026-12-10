@@ -52,8 +52,11 @@ function prepareStay() {
   cart.remove();
   scene.cart = undefined;
   // Give the order on bare ground so the track cannot claim the Use input.
-  dog.teleport(point(0.5, 5.5));
-  player.teleport(point(-1.5, 5.5), { rotation: { x: 22, y: -90 } });
+  scene.orderSpot = point(0.5, 5.5);
+  dog.teleport(scene.orderSpot);
+  dog.clearVelocity();
+  // Match the rendered crosshair and server ray at the dog's torso.
+  player.teleport(point(-1.75, 5.5), { rotation: { x: 31, y: -90 } });
   scene.stage = "aim-stay";
 }
 
@@ -142,8 +145,12 @@ system.runInterval(() => {
       if (dog.getProperty(SIT)) {
         stageCart(true);
       } else {
-        // Follow AI can move Mushroom between the ray check and native Use.
-        aimAt({ ...dog.location, y: dog.location.y + 0.25 });
+        const { orderSpot } = scene;
+        // Keep the fixture's follow AI from walking under the stationary crosshair.
+        if (Math.hypot(dog.location.x - orderSpot.x, dog.location.z - orderSpot.z) > 0.12) {
+          dog.teleport(orderSpot);
+          dog.clearVelocity();
+        }
         if (scene.stage === "aim-stay"
             && player.getEntitiesFromViewDirection({ maxDistance: 3 }).some(({ entity }) => entity.id === dog.id)) {
           scene.stage = "set-stay";
