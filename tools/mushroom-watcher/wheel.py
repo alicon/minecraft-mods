@@ -43,7 +43,7 @@ and ledges. Use move on its own for a small nudge of at most six ticks, like a h
 do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
 and only then throw the next. For a shot or throw use the shoot_at or throw skill, or pass the target to
 use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
-when a target is blocked."""
+when a target is blocked. If Mushroom has been told to stay, let the autopilot decide when to call him back."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
@@ -518,6 +518,24 @@ def observe_for_takeover(bridge):
     return player, None
 
 
+def companion_stay_refusal(bridge, entity_id):
+    # A right-click intended as petting can release the stay that protects Mushroom at camp.
+    reply = bridge.call('tools/call', {'name': 'get_entities', 'arguments': {
+        'type': 'mushroom_yorkie:mushroom_yorkie', 'radius': 8,
+    }}, timeout=5)
+    dogs = (reply.get('structuredContent') or {}).get('entities')
+    unavailable = 'Refused: could not check whether Mushroom is on stay. Observe and try again, or hand_back.'
+    if reply.get('isError') or not isinstance(dogs, list):
+        return unavailable
+    target = next((dog for dog in dogs if dog.get('id') == entity_id), None)
+    if target is not None:
+        if target.get('sitting') is True:
+            return 'Refused: Mushroom is already on stay. Let Rules decide when to call him back.'
+        if target.get('sitting') is not False:
+            return unavailable
+    return None
+
+
 def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory=''):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
@@ -655,6 +673,10 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
                             LAST_EYE_THROW[str(report)] = where(seen)
                     try:
+                        if steps is not None and 'interact_entity' in throws:
+                            refusal = "Refused: call interact_entity on its own to check Mushroom's stay before each click."
+                        if name == 'interact_entity':
+                            refusal = companion_stay_refusal(bridge, args.get('entityId'))
                         if finished.is_set():
                             done, reason = True, 'the controller took the wheel back'
                             raise RuntimeError(reason)

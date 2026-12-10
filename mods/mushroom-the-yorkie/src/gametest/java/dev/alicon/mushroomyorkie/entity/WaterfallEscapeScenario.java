@@ -45,31 +45,40 @@ final class WaterfallEscapeScenario {
 			}
 			owner.discard();
 		};
-		helper.runAfterDelay(3, () -> {
-			try {
-				helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(6, 9, 3))).isAir(),
-						"The water column needs headroom inside the test arena");
-				helper.assertTrue(dog.isUnderWater() && dog.isInWater(),
-						"Waterfall recovery must start with submerged eyes and feet");
-			} catch (RuntimeException | Error failure) {
-				cleanup.run();
-				throw failure;
-			}
-		});
-		helper.runAfterDelay(250, () -> {
-			try {
-				helper.assertTrue(dog.isAlive() && !dog.isInWater() && dog.onGround()
+		var original = dog.getUUID();
+		helper.startSequence()
+				.thenExecuteAfter(3, () -> {
+					try {
+						helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(6, 9, 3))).isAir(),
+								"The water column needs headroom inside the test arena");
+						helper.assertTrue(dog.isUnderWater() && dog.isInWater(),
+								"Waterfall recovery must start with submerged eyes and feet");
+					} catch (RuntimeException | Error failure) {
+						cleanup.run();
+						throw failure;
+					}
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original)
+						&& !dog.isInWater() && dog.onGround()
 						&& dog.isOwnedBy(owner) && dog.getHealth() == dog.getMaxHealth(),
 						"The original swimmer did not reach dry footing in the waterfall: "
 								+ dog.position().subtract(helper.absoluteVec(Vec3.ZERO))
 								+ ", wet=" + dog.isInWater() + ", underwater=" + dog.isUnderWater()
 								+ ", grounded=" + dog.onGround() + ", air=" + dog.getAirSupply()
 								+ ", clearAbove=" + MushroomClearAscent.canReach(dog, dog.position(), 1.0D)
-								+ ", escape=" + dog.waterEscape);
-				helper.succeed();
-			} finally {
-				cleanup.run();
-			}
-		});
+								+ ", escape=" + dog.waterEscape))
+				.thenExecuteAfter(15, () -> {
+					try {
+						helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original)
+								&& !dog.isInWater() && dog.isOwnedBy(owner) && dog.getHealth() == dog.getMaxHealth(),
+								"The original swimmer did not stay dry after leaving the waterfall: "
+										+ dog.position().subtract(helper.absoluteVec(Vec3.ZERO))
+										+ ", wet=" + dog.isInWater() + ", grounded=" + dog.onGround()
+										+ ", health=" + dog.getHealth());
+					} finally {
+						cleanup.run();
+					}
+				})
+				.thenSucceed();
 	}
 }

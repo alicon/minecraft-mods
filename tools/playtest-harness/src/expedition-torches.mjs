@@ -1,15 +1,26 @@
 import { setTimeout } from 'node:timers/promises';
 
 export async function craftTorchBatch(action) {
+  const fuel = /^minecraft:(?:coal|charcoal)$/;
+  const log = /^minecraft:([a-z_]+)_log$/;
   const planks = /_planks$/;
   const torch = 'minecraft:torch';
   const stick = 'minecraft:stick';
-  const stock = await action('get_inventory');
-  if (!stock?.slots.some(slot => slot.id === stick)) {
+  let stock = await action('get_inventory');
+  if (!stock?.slots?.some(slot => fuel.test(slot.id) && (slot.count ?? 1) > 0)) return false;
+  if (!stock.slots.some(slot => slot.id === stick && (slot.count ?? 1) > 0)) {
+    const plankCount = stock.slots.filter(slot => planks.test(slot.id))
+      .reduce((total, slot) => total + (slot.count ?? 0), 0);
+    if (plankCount < 2) {
+      const carriedLog = stock.slots.find(slot => log.test(slot.id) && (slot.count ?? 1) > 0);
+      if (!carriedLog) return false;
+      const wood = carriedLog.id.match(log)[1];
+      if (!await craftGridBatch(action, `minecraft:${wood}_planks`, [slot => slot.id === carriedLog.id])) return false;
+      stock = await action('get_inventory');
+    }
     if (!await craftGridBatch(action, stick, [slot => planks.test(slot.id), slot => planks.test(slot.id)])) return false;
   }
-  return craftGridBatch(action, torch, [slot => /^(minecraft:coal|minecraft:charcoal)$/.test(slot.id),
-    slot => slot.id === stick]);
+  return craftGridBatch(action, torch, [slot => fuel.test(slot.id), slot => slot.id === stick]);
 }
 
 async function craftGridBatch(action, item, ingredients) {
