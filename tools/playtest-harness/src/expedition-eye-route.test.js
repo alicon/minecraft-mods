@@ -90,7 +90,9 @@ test('outbound eye route stops spinning surveys when every step is blocked inste
 
 test('the Eye confirming Mushroom’s scent is used to finish the stronghold approach', async () => {
   const { navigateToStronghold } = await import('./expedition-eye-route.mjs');
-  let position = { x: -1531.5, y: 68, z: -933.5 };
+  const firstThrow = { x: -1531.5, y: 68, z: -933.5 };
+  let position = { ...firstThrow, z: firstThrow.z - 8 };
+  let regrouped = false;
   let throws = 0;
   let sample = 0;
   let found = false;
@@ -109,6 +111,7 @@ test('the Eye confirming Mushroom’s scent is used to finish the stronghold app
       case 'select_slot':
         return { mainHand: { id: 'minecraft:ender_eye' } };
       case 'use_item':
+        assert.ok(regrouped, 'Regroup with Mushroom before throwing the first Eye');
         throws++;
         sample = 0;
         return { success: true };
@@ -117,8 +120,9 @@ test('the Eye confirming Mushroom’s scent is used to finish the stronghold app
           return { entities: [{ uuid: `eye-${throws}`, pos: sights[throws - 1][sample++] }] };
         }
         if (args.type === 'mushroom_yorkie:mushroom_yorkie') {
-          return { entities: [{ uuid: 'dog-1', health: 12, distance: 1,
-            pos: [position.x - 1, position.y, position.z], sitting: false, sleeping: false }] };
+          const near = [position.x - 1, position.y, position.z];
+          return { entities: [{ uuid: 'dog-1', health: 12, distance: regrouped ? 1 : 8,
+            pos: regrouped ? near : [firstThrow.x, firstThrow.y, firstThrow.z], sitting: false, sleeping: false }] };
         }
         return { entities: [] };
       case 'get_blocks': {
@@ -133,7 +137,15 @@ test('the Eye confirming Mushroom’s scent is used to finish the stronghold app
         return {};
     }
   };
+  action.followMovingCompanion = async (uuid, _player, target) => {
+    assert.equal(uuid, 'dog-1');
+    assert.deepEqual(await target(), Object.values(firstThrow));
+    position = firstThrow;
+    regrouped = true;
+  };
+  const origins = [];
   const result = await navigateToStronghold(action, 'dog-1', (kind, value) => {
+    if (kind === 'bearing') origins.push(value.origin);
     if (kind === 'fix') fixes.push(value);
   }, { strongholdFound: async () => {
     if (found) return null;
@@ -141,6 +153,7 @@ test('the Eye confirming Mushroom’s scent is used to finish the stronghold app
     position = { x: -1512.5, y: 68, z: -889.34 };
     return [-1513.45, 69, -885.8];
   } });
+  assert.deepEqual(origins, [firstThrow]);
   assert.equal(throws, 2);
   assert.equal(fixes.length, 1);
   assert.ok(Math.hypot(result.x - -1520, result.z - -880) < 3);

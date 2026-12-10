@@ -874,10 +874,9 @@ async function navigateToStrongholdNow(action, uuid, report = logRoute, { strong
     // already confirmed it below or Eyes are down to the last pair (#481).
     const remainingEyes = eyeCount(await action('get_inventory').catch(() => null));
     if (!(error instanceof StrongholdBelow) && (remainingEyes === 0 || remainingEyes > 2)) {
-      const origin = (await action('observe'))?.position;
-      const bearing = await watchOneThrownEye(action).catch(() => null);
-      const refined = spot === nose && origin && bearing && travel.lastEye
-        && intersectEyeBearings(travel.lastEye, { origin, bearing });
+      const confirmation = await closeEyeBearing(action, uuid, watchOneThrownEye).catch(() => null);
+      const refined = spot === nose && confirmation && travel.lastEye
+        && intersectEyeBearings(travel.lastEye, confirmation);
       if (refined && horizontalDistance(nose, refined) <= 32) {
         await report('fix', refined);
         const reached = await travelToward(action, refined, pos => horizontalDistance(pos, refined) <= 6, 30, walk);
@@ -891,9 +890,15 @@ async function navigateToStrongholdNow(action, uuid, report = logRoute, { strong
   }
 }
 
+async function closeEyeBearing(action, uuid, watch = watchThrownEye) {
+  await withCompanion(action, OVERWORLD, uuid, { maxDistance: 6 });
+  // The regroup can move the player. Use the stance the Eye actually starts from.
+  const { position: origin } = await action('observe');
+  return { origin, bearing: await watch(action) };
+}
+
 async function followEyeBearings(action, uuid, report, travel) {
-  const player = await withCompanion(action, OVERWORLD, uuid);
-  let first = { origin: player.position, bearing: await watchThrownEye(action) };
+  let first = await closeEyeBearing(action, uuid);
   const bearings = [first];
   for (let sight = 0; sight < 4; sight++) {
     travel.lastEye = first;
@@ -955,8 +960,8 @@ async function followEyeBearings(action, uuid, report, travel) {
       // the last, the player walked 60 blocks past it, turned back, and ran out the clock 14 minutes later).
       origin = along;
     }
-    await withCompanion(action, OVERWORLD, uuid);
-    const second = { origin, bearing: await watchThrownEye(action) };
+    const second = await closeEyeBearing(action, uuid);
+    origin = second.origin;
     bearings.push(second);
     await report('bearing', second);
     const estimate = bestBearingFix(bearings, origin) ?? intersectEyeBearings(first, second);
@@ -974,9 +979,11 @@ async function followEyeBearings(action, uuid, report, travel) {
       const short = !reached && !coarse ? (await action('observe'))?.position : undefined;
       if (short && horizontalDistance(short, estimate) <= 40) reached = await travelToward(action, estimate, arrived, budget, travel);
       if (reached) {
-        await withCompanion(action, OVERWORLD, uuid);
-        if (!coarse) return estimate;
-        first = { origin: reached, bearing: await watchThrownEye(action) };
+        if (!coarse) {
+          await withCompanion(action, OVERWORLD, uuid);
+          return estimate;
+        }
+        first = await closeEyeBearing(action, uuid);
         bearings.push(first);
         continue;
       }
@@ -987,7 +994,7 @@ async function followEyeBearings(action, uuid, report, travel) {
     const reached = await travelToward(action, ahead, pos => horizontalDistance(pos, ahead) <= 12, 30 + sight * 28, travel)
       ?? (await action('observe'))?.position;
     assert.ok(reached && horizontalDistance(reached, origin) >= 8, 'Could not get closer to refine the stronghold bearing');
-    first = { origin: reached, bearing: await watchThrownEye(action) };
+    first = await closeEyeBearing(action, uuid);
     bearings.push(first);
   }
   throw new Error('The Eye of Ender bearings did not yield a reachable stronghold approach');
