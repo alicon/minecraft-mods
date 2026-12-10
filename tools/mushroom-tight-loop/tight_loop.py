@@ -67,6 +67,9 @@ FILE_EVERY_S = 300
 # #878: a rung or scenario whose last PLATEAU_RUN reviewed trials all failed stops getting per-trial patches.
 # It gets one deep investigation instead, and per-trial work resumes on its first pass.
 PLATEAU_RUN = 5
+# #909: open mushroom-bug issues (filed by file_violations.py) become worker jobs; one at a time (rung 'mushroom-bug').
+BUG_LABEL = 'mushroom-bug'
+BUG_EVERY_S = 600
 
 
 def trial_parts(trial: Path):
@@ -147,8 +150,37 @@ Find the ONE shared root cause. Fix it at the root if you can. Otherwise file on
 """
 
 
+def bug_priority(issue):
+    """Lower first: Mushroom deaths to the dragon, then other deaths, then by how often it was seen."""
+    title, body = issue.get('title', ''), issue.get('body') or ''
+    sightings = body.count('<!-- mushroom-evidence:')
+    return (0 if 'M0-death' in title and 'Dragon' in title else 1 if 'M0-death' in title else 2, -sightings,
+            issue['number'])
+
+
+def bug_report(issue, exists=Path.is_dir):
+    """The newest evidence trial named in a mushroom-bug issue body that still exists, or None."""
+    for report in reversed(re.findall(r'^- Report `([^`]+)`', issue.get('body') or '', re.M)):
+        if exists(Path(report)):
+            return report
+    return None
+
+
+BUG = """
+This job is GitHub issue #{number}: "{title}" (label mushroom-bug, filed automatically by the Mushroom invariant
+monitors). The trial above is its newest evidence. Goal: make Mushroom stop doing this, the way a kid playing with
+him would expect. Read the issue body for every sighting. Reproduce the cause from the trial logs
+(mushroom-violations.jsonl, mushroom-deaths.jsonl, playtest.log, actions.jsonl). The fix may belong in the mod
+(mods/mushroom-the-yorkie: add or extend a GameTest) or in the bot (tools/playtest-harness/src), whichever caused it.
+Fix it with one general rule, open a PR whose body says "Fixes #{number}", get it green and merge. If it is not
+fixable in one PR, comment the root cause and plan on #{number} and stop.
+"""
+
+
 def worker_prompt(item, worktree: Path):
     trial = item['trial']
+    if item.get('bug'):
+        return worker_prompt({**item, 'bug': None}, worktree) + BUG.format(**item['bug'])
     deep = DEEP.format(count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
         if item.get('plateau') else ''
     return f"""You are a tight-loop worker for the Mushroom QA project (epic #191, repo alicon/minecraft-mods).
@@ -331,7 +363,7 @@ class Loop:
             if item['rung'] in held and not item.get('plateau') and not item.get('measurement'):
                 self.put(item, state='plateau-held', reason='rung is on a plateau; one deep investigation runs instead')
                 continue
-            if not item.get('measurement') and time.time() - item['queued'] > 6 * 3600:
+            if not item.get('measurement') and not item.get('bug') and time.time() - item['queued'] > 6 * 3600:
                 self.put(item, state='expired', reason='queued over six hours', owner='none')
                 continue
             if paused or len(active) >= limit:
@@ -342,6 +374,30 @@ class Loop:
                                            or (STATE / 'REVIEW_ONLY').exists()))
             active.append(item)
             self.launch(item, allowed=True)
+
+    def scan_bugs(self, now=None, issues=None):
+        """Queue one job per open mushroom-bug issue, highest priority first; never twice for one issue."""
+        now = time.time() if now is None else now
+        if issues is None:
+            if now - getattr(self, 'bugs_at', 0) < BUG_EVERY_S:
+                return
+            self.bugs_at = now
+            try:
+                issues = json.loads(gh('issue', 'list', '-R', PROJECT, '--label', BUG_LABEL, '--state', 'open',
+                                       '--limit', '200', '--json', 'number,title,body'))
+            except (subprocess.SubprocessError, OSError, ValueError):
+                return
+        for rank, issue in enumerate(sorted(issues, key=bug_priority)):
+            claim = claim_id(f'bug:{issue["number"]}')
+            report = bug_report(issue)
+            if claim in self.jobs or not report:
+                continue
+            revision, _, ident = trial_parts(Path(report))
+            self.put(dict(claim=claim, state='pending', trial=report, id=ident, rung='mushroom-bug', revision=revision,
+                          why='mushroom-bug', bug=dict(number=issue['number'], title=issue['title']),
+                          review_line=f'mushroom-bug #{issue["number"]}: {issue["title"]}',
+                          sheet=str(Path(report) / 'contact-sheet.png'), queued=now - 86400 + rank))
+            self.log(event='bug-queued', issue=issue['number'], trial=report)
 
     def plateau_check(self):
         """Track plateaus in plateaus.json; queue one deep investigation per plateau episode."""
@@ -420,6 +476,7 @@ class Loop:
         self.scan()
         self.dispatch()
         self.file_violations()
+        self.scan_bugs()
         save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'), strategy=self.strategy,
              deferred='paused' if (STATE / 'PAUSE').exists() else ('strategy off' if not read_strategy()[1] else None),
              queued=len(self.queue), plateaus=sorted(json.loads((STATE / 'plateaus.json').read_text()))

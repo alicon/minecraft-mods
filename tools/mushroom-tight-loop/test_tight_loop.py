@@ -60,7 +60,8 @@ class RestartTest(unittest.TestCase):
             trial = runs / 'rev/rung/seed/stamp/expedition-survival.sample'
             trial.mkdir(parents=True)
             (trial / 'status').write_text('failed')
-            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'CREATIVE', root / 'creative'):
                 loop = tl.Loop()
                 with patch.object(loop, 'review', return_value=FAILED_LINE):
                     loop.scan()
@@ -115,6 +116,42 @@ class PlateauTest(unittest.TestCase):
                 self.assertEqual(len(deep), 1)
                 self.assertEqual(len(deep[0]['plateau']), 5)
                 self.assertIn('PLATEAU', tl.worker_prompt(deep[0], Path('/w')))
+
+
+class BugTest(unittest.TestCase):
+    def issue(self, number, title, reports):
+        body = ''.join(f'<!-- mushroom-evidence:{i} -->\n- Report `{r}`\n' for i, r in enumerate(reports))
+        return dict(number=number, title=title, body=body)
+
+    def test_dragon_deaths_first_then_most_seen(self):
+        issues = [self.issue(1, 'Mushroom M7-stay · moved', ['a'] * 9), self.issue(2, 'Mushroom M0-death · was slain by Zombie', ['a']),
+                  self.issue(3, 'Mushroom M0-death · was slain by Ender Dragon', ['a'])]
+        self.assertEqual([i['number'] for i in sorted(issues, key=tl.bug_priority)], [3, 2, 1])
+
+    def test_bug_report_is_newest_existing(self):
+        issue = self.issue(1, 't', ['/old', '/new', '/gone'])
+        self.assertEqual(tl.bug_report(issue, exists=lambda p: str(p) != '/gone'), '/new')
+
+    def test_open_bugs_become_one_job_each_and_never_repeat(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = root / 'bench/runs'
+            trial = runs / ('a' * 40) / 'defeat-ender-dragon' / 'seed-1' / 'stamp' / 'expedition-survival.Zz1'
+            trial.mkdir(parents=True)
+            issues = [self.issue(886, 'Mushroom M0-death · was slain by Ender Dragon', [str(trial)]),
+                      self.issue(5, 'Mushroom M7-stay · x', ['/nowhere'])]
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'CREATIVE', root / 'bench/creative'):
+                (root / 'state').mkdir()
+                loop = tl.Loop()
+                loop.scan_bugs(issues=issues)
+                loop.scan_bugs(issues=issues)
+                jobs = [j for j in loop.jobs.values() if j.get('bug')]
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0]['rung'], 'mushroom-bug')
+                self.assertEqual(jobs[0]['id'], 'Zz1')
+                prompt = tl.worker_prompt(jobs[0], Path('/w'))
+                self.assertIn('Fixes #886', prompt)
 
 
 if __name__ == '__main__':
