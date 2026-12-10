@@ -1228,6 +1228,30 @@ test('a wool scout follows wider grass instead of descending onto a cliff ledge'
   assert.equal(await gatherWool(action, () => assert.fail('The ridge is walkable')), 'white');
 });
 
+test('a wool scout takes dry footing toward a distant sheep uphill', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // bvL9ud, 16:30:49 UTC. Keep the surveyed footholds south of the scout.
+  const player = { inWorld: true, onGround: true, health: 20, food: 16,
+    position: { x: 239.66, y: 66, z: 143.51 } };
+  const sheep = { id: 7055, type: 'minecraft:sheep', distance: 86.49, pos: [293.84, 106, 197.84] };
+  const blocks = [cell(239, 65, 143), cell(239, 65, 144), cell(238, 66, 144),
+    cell(237, 66, 144), cell(237, 67, 145), cell(239, 64, 145), cell(239, 64, 146)];
+  const reachedWaypoint = new Error('Recorded the first scouting move');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:black_wool', count: 1 }] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [sheep] };
+    if (name === 'get_blocks') return { cells: blocks };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [239, 66, 144]);
+      throw reachedWaypoint;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('Dry footing is available')),
+    error => error === reachedWaypoint);
+});
+
 test('a wool scout can take supported steps toward food uphill before becoming desperate', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14, position: { x: 0.5, y: 87, z: 0.5 } };
