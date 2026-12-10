@@ -130,10 +130,15 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
             remote_slots = set()
             remote_starting = set()
             serial_smoke = release_smoke and host == 'mac' and config.get('mac_target_active') == 0
-            if acknowledged and host == 'mac':
+            mac = (state.get('mac') or {}) if acknowledged and host == 'mac' else {}
+            mac_target = 1 if serial_smoke else config.get('mac_target_active')
+            mac_active = mac.get('active_count')
+            # A fresh supervisor snapshot can still contain only an inspection error.
+            if (acknowledged and host == 'mac' and not mac.get('inspection_error')
+                    and (mac_target is None or type(mac_active) is int)):
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
-                booting = state['mac'].get('starting_count', 0) + local_starting
+                booting = mac.get('starting_count', 0) + local_starting
                 if allocation:
                     held = 0
                     for slot in range(reserved):
@@ -143,15 +148,12 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                             except BlockingIOError:
                                 held += 1
                     # Sampled starts and the caller's own local starts can describe the same JVM.
-                    unsampled = max(0, held - state['mac'].get('bench_active_count', 0))
+                    unsampled = max(0, held - mac.get('bench_active_count', 0))
                     booting = max(booting, unsampled)
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
-                target = config.get('mac_target_active')
-                if serial_smoke:
-                    target = 1
-                if target is not None:
-                    memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
+                if mac_target is not None:
+                    memory_slots = min(memory_slots, int(mac_target) - mac_active - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
                 if live_windows is not None and sampled_slots == reserved:
