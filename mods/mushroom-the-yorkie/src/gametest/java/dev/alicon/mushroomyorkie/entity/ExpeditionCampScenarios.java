@@ -187,6 +187,39 @@ final class ExpeditionCampScenarios {
 				});
 	}
 
+	static void leavesHiddenHostileToOwner(GameTestHelper helper) {
+		buildHostileArena(helper);
+		// E6wFZh: Mushroom was on the upper shelf, with a one-block slit above the wall
+		// and the silverfish on dry ground two blocks below the owner.
+		helper.setBlock(5, 2, 7, Blocks.DEEPSLATE);
+		for (int y = 1; y <= 3; y++) {
+			helper.setBlock(5, y, 6, Blocks.STONE_BRICKS);
+		}
+		helper.setBlock(5, 5, 6, Blocks.STONE_BRICKS);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(5.6816, 3, 7.8072)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 5, 3, 7);
+		dog.setPos(helper.absoluteVec(new Vec3(5.21, 3, 7.21)));
+		dog.claimFor(owner);
+		var silverfish = helper.spawn(EntityType.SILVERFISH, 5, 1, 5);
+		silverfish.setPos(helper.absoluteVec(new Vec3(5.4, 1, 5.12)));
+		silverfish.setTarget(owner);
+		try {
+			var combat = new HesitantHostileMobGoal(dog);
+			helper.assertTrue(!owner.hasLineOfSight(silverfish), "The stronghold wall must hide the silverfish from the owner");
+			helper.assertTrue(!combat.isThreat(silverfish), "Mushroom would pursue the silverfish through the wall without his owner");
+
+			owner.setPos(helper.absoluteVec(new Vec3(5.5, 1, 4.5)));
+			helper.assertTrue(owner.hasLineOfSight(silverfish) && combat.isThreat(silverfish),
+					"Mushroom should still defend his owner when the silverfish is in view");
+		} finally {
+			dog.discard();
+			silverfish.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+		}
+		helper.succeed();
+	}
+
 	static void buildHostileArena(GameTestHelper helper) {
 		for (int x = 1; x <= 14; x++) {
 			for (int z = 1; z <= 7; z++) {

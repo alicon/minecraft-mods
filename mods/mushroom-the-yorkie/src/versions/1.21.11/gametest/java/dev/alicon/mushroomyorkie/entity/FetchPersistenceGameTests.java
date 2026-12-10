@@ -205,6 +205,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena")
+	public void expeditionLeavesHiddenHostileToOwner(GameTestHelper helper) {
+		ExpeditionCampScenarios.leavesHiddenHostileToOwner(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(maxTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {

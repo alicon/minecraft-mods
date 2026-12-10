@@ -134,13 +134,17 @@ final class HesitantHostileMobGoal extends Goal {
 		if (!MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster)) {
 			return false;
 		}
+		var owner = this.yorkie.getOwner();
+		// E6wFZh: Mushroom chased into the lower corridor while stone blocked his owner's view.
+		if (owner != null && owner.level() == monster.level() && !owner.hasLineOfSight(monster)) {
+			return false;
+		}
 		var dimension = this.yorkie.level().dimension();
 		boolean bowUser = monster instanceof RangedAttackMob && monster.isHolding(Items.BOW);
 		// A bow can keep hitting Mushroom while he chases out of the owner's reach.
 		if (!bowUser && !dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
 			return true;
 		}
-		var owner = this.yorkie.getOwner();
 		var target = monster.getTarget();
 		return owner != null && owner.level() == this.yorkie.level()
 				&& this.yorkie.distanceToSqr(owner) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
