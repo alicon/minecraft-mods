@@ -6,8 +6,8 @@ import { shootFlyingDragon } from './expedition-dragon-fight.mjs';
 import { pillarUp } from './expedition-end-cage.mjs';
 import { placeBridgeStep } from './expedition-end-route.mjs';
 import { breakVisible, durableExpeditionSword, eatExpeditionMeal, expeditionPlayerMeal, hold,
-  swimToDryGround, takeCover } from './expedition-home.mjs';
-import { hasDrySupport } from './expedition-navigation.mjs';
+  settleOnDryStep, strongholdFeet, swimToDryGround, takeCover } from './expedition-home.mjs';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { findClearTarget, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 
 const HANDLE = /^[0-9a-f]{32}$/;
@@ -84,8 +84,31 @@ export const expeditionSkills = {
   },
   async go_to(action, args) {
     const pos = targetPosition(args);
-    const result = await action('go_to', { pos, stopDistance: 1.3, maxTicks: 125 });
-    if (!result?.arrived) throw new Error(result?.reason || 'Did not reach the destination');
+    const player = await action('observe');
+    if (!player?.inWorld || !player.onGround || player.inWater || player.onFire || player.dead) {
+      throw new Error('Need dry footing before walking');
+    }
+    let here = strongholdFeet(player);
+    if (String(here) === String(pos)) return { arrived: true, pos };
+
+    // ELVrp2: the old sheep coordinate was dry, but the straight walk fell into a flooded ravine.
+    // Survey the connection, then walk only the short segments the dry planner verifies.
+    const size = here.map((value, axis) => Math.abs(value - pos[axis]) + (axis === 1 ? 9 : 13));
+    if (size[0] > 63 || size[1] > 23 || size[2] > 63) throw new Error('Choose a closer dry waypoint');
+    const center = here.map((value, axis) => Math.floor((value + pos[axis]) / 2));
+    const survey = await action('get_blocks', { center, size, format: 'json' });
+    if (!survey?.cells || survey.stats?.unloadedChunks) throw new Error('No surveyed dry route to the destination');
+    for (let segment = 0; String(here) !== String(pos); segment++) {
+      if (segment >= 8) throw new Error('Walk limit reached. Continue from the new position');
+      const next = dryWaypoint(survey.cells, here, [], undefined, undefined, undefined, undefined, [pos],
+        { longDryRoute: true, survey });
+      if (!next) throw new Error('No surveyed dry route to the destination');
+      const result = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 60 }, { nativeWalkOnly: true });
+      if (!result?.arrived || !await settleOnDryStep(action, next, sleep, true, 8, strongholdFeet)) {
+        throw new Error(result?.reason || 'Did not reach dry footing at the waypoint');
+      }
+      here = next;
+    }
     return { arrived: true, pos };
   },
   async eat(action) {

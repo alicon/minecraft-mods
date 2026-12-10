@@ -40,13 +40,40 @@ test('a successful skill reports its actual result through the controller', asyn
   const handle = '4321'.repeat(8);
   await writeFile(join(report, 'skill-api', 'requests', handle),
     JSON.stringify({ at: Date.now(), name: 'go_to', args: { x: 7, y: 62, z: -20 } }));
-  assert.equal(await boundary(async (name, args) => {
+  const steps = [[5, 62, -20], [5, 62, -19], [7, 62, -19], [7, 62, -20]];
+  const cells = [[5, 62, -20], [5, 62, -19], [6, 62, -19], [7, 62, -19], [7, 62, -20]]
+    .map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:stone' }));
+  let [x, y, z] = steps.shift();
+  assert.equal(await boundary(async (name, args, options) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_blocks') return { cells };
     assert.equal(name, 'go_to');
-    assert.deepEqual(args.pos, [7, 62, -20]);
+    assert.deepEqual(args.pos, steps.shift());
+    assert.equal(options.nativeWalkOnly, true);
+    [x, y, z] = args.pos;
     return { arrived: true };
   }), true);
   assert.deepEqual(events.at(-1), { handle, name: 'go_to', state: 'succeeded',
     result: { arrived: true, pos: [7, 62, -20] } });
+});
+
+test('the avatar will not walk straight into the ravine toward an old sheep sighting', async () => {
+  const { expeditionSkills } = await import('./expedition-skills.mjs');
+  // ELVrp2: the supported starting hillside and target had a flooded ravine between them.
+  const position = { x: 82.64586876492753, y: 71, z: -112.49989839010767 };
+  const cells = [
+    { x: 82, y: 70, z: -113, b: 'minecraft:grass_block' },
+    { x: 82, y: 70, z: -112, b: 'minecraft:grass_block' },
+    { x: 82, y: 70, z: -111, b: 'minecraft:grass_block' },
+    { x: 76, y: 45, z: -92, b: 'minecraft:water' },
+    { x: 74, y: 71, z: -78, b: 'minecraft:grass_block' },
+  ];
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position };
+    if (name === 'get_blocks') return { cells };
+    assert.fail(`Issued ${name} without a surveyed route across the ravine`);
+  };
+  await assert.rejects(expeditionSkills.go_to(action, { x: 74, y: 72, z: -78 }), /No surveyed dry route/);
 });
 
 test('the explicit retreat skill succeeds when the native bridge reaches cover', async () => {
