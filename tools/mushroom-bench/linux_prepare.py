@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from fixtures import read_json, sha256, unpack, write_json
-from linux_storage import linux_disk_has_room, sweep
+from linux_storage import RETENTION_TARGET_PERCENT, linux_disk_has_room, sweep, volume_has_room
 
 
 @contextmanager
@@ -35,6 +35,8 @@ def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, nod
     for path, expected in ((archive, archive_digest), (bridge, bridge_digest), (node, node_digest)):
         if sha256(path) != expected:
             raise ValueError(f'Linux runtime input failed its digest check: {path}')
+    if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
+        sweep(bench)
     if not linux_disk_has_room(bench) and not sweep(bench):
         raise ValueError('Linux benchmark admission is paused at 85% disk usage')
     directory = bench / 'runtime' / revision
