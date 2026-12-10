@@ -9093,3 +9093,113 @@ test('Mushroom on a mineshaft fence post right beside the owner counts as regrou
   const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
   assert.equal(reunited.uuid, dog.uuid);
 });
+
+test('a mounted spear zombie closing on an unarmored player triggers stand-and-fight instead of walking away (#648)', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  let riderHp = 20;
+  let riderX = 8.5;
+  const attacks = [];
+  const walksAway = [];
+  const player = {
+    inWorld: true, onGround: true, health: 20, armor: 0, timeOfDay: 15_000,
+    dimension: 'minecraft:overworld', position: { x: 0.5, y: 64, z: 0.5 },
+    threats: [
+      { id: 401, type: 'minecraft:zombie', distance: 8, health: 20 },
+      { id: 402, type: 'minecraft:zombie_horse', distance: 8, health: 15 },
+    ],
+  };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        return {
+          entities: riderHp > 0 ? [
+            { id: 401, type: 'minecraft:zombie', hostile: true, distance: riderX - 0.5, health: riderHp, pos: [riderX, 65.2, 0.5] },
+            { id: 402, type: 'minecraft:zombie_horse', hostile: false, distance: riderX - 0.5, health: 15, pos: [riderX, 64, 0.5] },
+          ] : [],
+        };
+      case 'get_inventory':
+        return { selectedSlot: 0, slots: [{ slot: 1, id: 'minecraft:iron_sword', count: 1 }] };
+      case 'select_slot':
+        return { selectedSlot: args.slot, mainHand: { id: 'minecraft:iron_sword' } };
+      case 'stop':
+        return { stopped: true };
+      case 'look':
+        return { looked: true };
+      case 'observe':
+        return {
+          inWorld: true, onGround: true, health: 20, attackStrength: 1,
+          position: { x: 0.5, y: 64, z: 0.5 },
+          crosshair: riderX <= 3.6 ? { type: 'entity', id: 401 } : { type: 'miss' },
+        };
+      case 'go_to':
+        if (args.entityId === 401) {
+          riderX = 2.8;
+          return { arrived: true, position: [0.5, 64, 0.5] };
+        }
+        walksAway.push(args.pos);
+        return { arrived: true, position: args.pos };
+      case 'attack_entity':
+        attacks.push(args.entityId);
+        riderHp -= 10;
+        return { attacked: true, attackStrength: 0 };
+      case 'get_blocks':
+        return { cells: Array.from({ length: 17 }, (_, i) => cell(i - 8, 63, 0)) };
+      default:
+        assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walksAway, []);
+  assert.deepEqual(attacks, [401, 401]);
+});
+
+test('a shield-bearing player raises the shield while a mounted charger closes, then strikes it (#648)', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  let riderHp = 10;
+  let riderX = 6.5;
+  const uses = [];
+  const attacks = [];
+  const player = {
+    inWorld: true, onGround: true, health: 20, armor: 0, timeOfDay: 15_000,
+    dimension: 'minecraft:overworld', position: { x: 0.5, y: 64, z: 0.5 },
+    offhand: { id: 'minecraft:shield' },
+    threats: [{ id: 501, type: 'minecraft:zombie', distance: 6, health: 10 }],
+  };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        return {
+          entities: riderHp > 0 ? [
+            { id: 501, type: 'minecraft:zombie', hostile: true, distance: riderX - 0.5, health: riderHp, pos: [riderX, 65.2, 0.5] },
+            { id: 502, type: 'minecraft:zombie_horse', hostile: false, distance: riderX - 0.5, health: 15, pos: [riderX, 64, 0.5] },
+          ] : [],
+        };
+      case 'get_inventory':
+        return { selectedSlot: 0, offhand: { id: 'minecraft:shield' }, slots: [{ slot: 0, id: 'minecraft:iron_sword', count: 1 }] };
+      case 'stop':
+        return { stopped: true };
+      case 'look':
+        return { looked: true };
+      case 'use_item':
+        uses.push(args.ticks);
+        riderX = 3.0;
+        return { completed: true };
+      case 'observe':
+        return {
+          inWorld: true, onGround: true, health: 20, attackStrength: 1,
+          offhand: { id: 'minecraft:shield' },
+          position: { x: 0.5, y: 64, z: 0.5 },
+          crosshair: riderX <= 3.6 ? { type: 'entity', id: 501 } : { type: 'miss' },
+        };
+      case 'attack_entity':
+        attacks.push(args.entityId);
+        riderHp = 0;
+        return { attacked: true, attackStrength: 0 };
+      default:
+        assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.ok(uses.length >= 1, 'Expected shield raise while mounted charger closed');
+  assert.deepEqual(attacks, [501]);
+});

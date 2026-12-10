@@ -55,6 +55,8 @@ const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const EXPEDITION_SWORD_DURABILITY = 40;
 export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
+const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
+const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
@@ -941,36 +943,107 @@ async function clearOverlappingFence(action, center, fence) {
   return exit && Boolean((await breakVisible(action, center))?.broken);
 }
 
+export function mountedThreatTarget(candidate, entities = []) {
+  if (!candidate?.pos) return null;
+  if (candidate.vehicle || candidate.mounted || candidate.riding) return candidate;
+  const colocated = (a, b) => a?.pos && b?.pos
+    && Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]) <= 1.6
+    && Math.abs(a.pos[1] - b.pos[1]) <= 2.4;
+  if (HOSTILE_MOUNT.test(candidate.type ?? '')) {
+    return entities.find(entity => entity.id !== candidate.id && entity.hostile
+      && MOUNTED_RIDER.test(entity.type ?? '') && colocated(entity, candidate)) ?? candidate;
+  }
+  if (MOUNTED_RIDER.test(candidate.type ?? '')
+      && entities.some(entity => entity.id !== candidate.id
+        && HOSTILE_MOUNT.test(entity.type ?? '') && colocated(entity, candidate))) {
+    return candidate;
+  }
+  return null;
+}
+
+async function engageMountedThreat(action, player, target) {
+  if (player.health < 7) return false;
+  const inventory = await action('get_inventory');
+  const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
+  if (sword) {
+    if (sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
+  } else {
+    const packed = SWORDS.find(id => inventory?.slots?.some(stack => stack.id === id));
+    if (!packed || !await hold(action, packed)) return false;
+  }
+  await action('stop', { closeScreen: Boolean(player.screen) });
+  let shield = player.offhand?.id === SHIELD || inventory?.offhand?.id === SHIELD
+    || inventory?.slots?.some(stack => stack.id === SHIELD && stack.slot === 40);
+  for (let beat = 0; beat < 6; beat++) {
+    const view = await action('get_entities', { radius: 14, max: 96 });
+    const live = view?.entities?.find(entity => entity.id === target.id && (entity.health ?? 1) > 0);
+    if (!live || (live.distance ?? Infinity) > 12) return true;
+    const current = await action('observe');
+    if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
+    shield = shield || current.offhand?.id === SHIELD;
+    await action('look', { entityId: live.id });
+    const gap = Number.isFinite(live.distance)
+      ? live.distance
+      : current.position && live.pos
+        ? Math.hypot(live.pos[0] - current.position.x, live.pos[1] - current.position.y, live.pos[2] - current.position.z)
+        : Infinity;
+    if (gap > 3.6) {
+      if (shield && gap <= 9) {
+        await action('use_item', { ticks: 10 });
+      } else {
+        await action('go_to', { entityId: live.id, stopDistance: 2.6, maxTicks: 14 });
+      }
+      continue;
+    }
+    const aimed = await action('observe');
+    if ((aimed?.attackStrength ?? 1) < 0.85) {
+      await setTimeout(150);
+    }
+    await action('attack_entity', { entityId: live.id });
+  }
+  return true;
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance) {
   // A scouting walk can cover ten blocks before the next observation.
   let danger;
   let pursuit;
   let hazards;
+  let mountedTarget;
+  const hasMountThreat = player.threats?.some(threat => HOSTILE_MOUNT.test(threat.type ?? ''));
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
     const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
+    const mountedHint = HOSTILE_MOUNT.test(threat.type ?? '') || Boolean(threat.vehicle || threat.mounted)
+      || (hasMountThreat && MOUNTED_RIDER.test(threat.type ?? ''));
     const woundedUnderFire = ranged && player.health <= 14;
     const normalWarning = ranged ? skeletonWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
-    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
+    // Mounted spear zombies close faster than a walking player can outrun (#648).
+    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16)
+      : mountedHint ? Math.max(normalWarning, 12) : normalWarning;
     if (threat.distance > (creeper ? creeperWarning : warning)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
     const surveyGroup = pursuit || warning > 7;
-    const nearby = await action('get_entities', surveyGroup
-      ? { radius: warning + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
-    const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR);
+    const surveyMounts = surveyGroup || mountedHint || MOUNTED_RIDER.test(threat.type ?? '');
+    const nearby = await action('get_entities', surveyMounts
+      ? { radius: Math.max(warning + 1, 13), max: 96 } : { type: threat.type, radius: 18, max: 16 });
+    const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
+      || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities.find(entity => entity.id === threat.id && isHazard(entity));
     if (!candidate || (creeper && await separatedByRock(action, player, candidate))) continue;
     danger = { ...candidate, type: threat.type };
+    mountedTarget = mountedThreatTarget(danger, nearby?.entities);
     hazards = surveyGroup
-      ? nearby.entities.filter(entity => isHazard(entity) && entity.distance <= warning).map(entity => entity.pos)
+      ? nearby.entities.filter(entity => isHazard(entity) && (entity.distance ?? 0) <= warning).map(entity => entity.pos)
       : danger.pos;
     break;
   }
   if (!danger) return false;
+  if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
   const here = feet(player);
   const away = [here[0] + 8 * Math.sign(player.position.x - danger.pos[0]), here[1],
     here[2] + 8 * Math.sign(player.position.z - danger.pos[2])];
