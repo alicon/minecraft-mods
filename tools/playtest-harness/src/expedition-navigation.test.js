@@ -2178,6 +2178,24 @@ test('a wool scout checks for a dugout at dusk despite mobs below the hillside',
   await assert.rejects(gatherWool(action, async () => false), error => error === surveyed);
 });
 
+test('a wool scout starting after dark checks for shelter before chasing sheep (cHcD4I)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const surveyed = new Error('The scout checked for a dugout');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld',
+    position: { x: -6.5198, y: 72, z: 8.4277 }, gameTime: 1038, timeOfDay: 14801, threats: [] };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:cobblestone', count: 16 }] };
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, [-7, 72, 8]);
+      assert.deepEqual(args.size, [9, 11, 9]);
+      throw surveyed;
+    }
+    assert.fail(`The scout used ${name} before checking for shelter`);
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === surveyed);
+});
+
 test('an unshielded owner checks for a dugout before pursuing Mushroom under nighttime arrows', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 31, type: 'minecraft:skeleton', distance: 13, pos: [47.5, 70, 606.5] };
