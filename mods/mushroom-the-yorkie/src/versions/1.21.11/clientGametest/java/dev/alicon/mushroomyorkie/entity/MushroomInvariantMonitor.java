@@ -23,6 +23,8 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.Vec3;
@@ -38,6 +40,11 @@ final class MushroomInvariantMonitor {
 	private static final double STAY_DISTANCE = 2;
 	private static final double RETURN_DISTANCE = 4;
 	private static final double MOTION_EPSILON = 0.25;
+	// #877: what a kid would notice. Badly hurt = a third of max health or less, for three minutes.
+	private static final int NEGLECT_TICKS = 3 * 60 * 20;
+	private static final float NEGLECT_HEALTH_FRACTION = 1f / 3f;
+	// The GameTest shortens this; trials keep three minutes.
+	static int neglectTicks = NEGLECT_TICKS;
 
 	// Accessed by Fabric callbacks on the integrated server thread.
 	private static final Map<MinecraftServer, MushroomInvariantMonitor> ACTIVE = new HashMap<>();
@@ -60,6 +67,9 @@ final class MushroomInvariantMonitor {
 		});
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
 			var monitor = activeFor(entity);
+			if (monitor != null && amount > 0 && monitor.friendlyFireVictim == null && monitor.isFriendlyFire(entity, source)) {
+				monitor.friendlyFireVictim = entity.getType().builtInRegistryHolder().key().identifier().toString();
+			}
 			if (monitor != null && amount > 0 && monitor.combatDamage(entity, source) != null) {
 				monitor.priorCombatHit.put(entity, new PriorCombatHit(source, entity.getHealth()));
 			}
@@ -119,6 +129,8 @@ final class MushroomInvariantMonitor {
 	private Vec3 stayPosition;
 	private ResourceKey<Level> stayDimension;
 	private boolean ownerLeftStay;
+	private String friendlyFireVictim;
+	private long badlyHurtSince = -1;
 
 	private MushroomInvariantMonitor(UUID ownerId, Supplier<UUID> expeditionDog, Path report) {
 		this.ownerId = ownerId;
@@ -155,6 +167,14 @@ final class MushroomInvariantMonitor {
 
 	private static MushroomInvariantMonitor activeFor(LivingEntity entity) {
 		return entity.level() instanceof ServerLevel level ? ACTIVE.get(level.getServer()) : null;
+	}
+
+	/** Mushroom hurting a pet or a person: a tamed, leashed or name-tagged animal, or any player. */
+	private boolean isFriendlyFire(LivingEntity victim, DamageSource source) {
+		if (!(source.getEntity() instanceof MushroomYorkieEntity dog) || !dog.getUUID().equals(knownOriginal())) return false;
+		if (victim == dog) return false;
+		return victim instanceof Player || victim.isLeashed() || victim.hasCustomName()
+				|| victim instanceof TamableAnimal tame && tame.isTame();
 	}
 
 	private CombatDamage combatDamage(LivingEntity victim, DamageSource source) {
@@ -237,6 +257,12 @@ final class MushroomInvariantMonitor {
 			checkObstruction(server, owner, dog, tick);
 			checkCare(server, owner, dog);
 			checkStay(server, owner, dog);
+			checkNeglect(server, owner, dog, tick);
+		}
+		if (friendlyFireVictim != null) {
+			report(server, "M8-friendly-fire", "Companion hurt a pet or a person", lastDog, owner,
+					Map.of("victim", friendlyFireVictim));
+			friendlyFireVictim = null;
 		}
 		if (hungerAtUnexpectedDamage != null) {
 			report(server, "M6-care", "Starvation damage while food remains", lastDog, owner,
@@ -337,6 +363,19 @@ final class MushroomInvariantMonitor {
 				|| dog.position().distanceToSqr(stayPosition) > STAY_DISTANCE * STAY_DISTANCE)) {
 			report(server, "M7-stay", "Companion moved away from its stay position before the owner returned", dog, owner,
 					Map.of("stay_position", stayPosition.toString(), "limit_blocks", STAY_DISTANCE, "return_blocks", RETURN_DISTANCE));
+		}
+	}
+
+	private void checkNeglect(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog, long tick) {
+		if (dog.getHealth() > dog.getMaxHealth() * NEGLECT_HEALTH_FRACTION) {
+			badlyHurtSince = -1;
+			return;
+		}
+		if (badlyHurtSince < 0) badlyHurtSince = tick;
+		if (tick - badlyHurtSince >= neglectTicks) {
+			report(server, "M9-hurt-neglected", "Companion stayed badly hurt for minutes without care", dog, owner,
+					Map.of("health", dog.getHealth(), "max_health", dog.getMaxHealth(), "limit_ticks", neglectTicks));
+			badlyHurtSince = tick;  // at most one report per three minutes
 		}
 	}
 

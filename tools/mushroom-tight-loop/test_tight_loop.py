@@ -125,6 +125,57 @@ class WellbeingTest(unittest.TestCase):
         self.assertEqual(tl.worth_a_look('finished', review), 'mushroom-died')
         self.assertEqual(tl.worth_a_look('finished', {**review, 'dead': 0, 'far': 200}), 'left-behind')
         self.assertIsNone(tl.worth_a_look('finished', {**review, 'dead': 0, 'far': 30}))
+class BugTest(unittest.TestCase):
+    def issue(self, number, title, reports):
+        body = ''.join(f'<!-- mushroom-evidence:{i} -->\n- Report `{r}`\n' for i, r in enumerate(reports))
+        return dict(number=number, title=title, body=body)
+
+    def test_dragon_deaths_first_then_most_seen(self):
+        issues = [self.issue(1, 'Mushroom M7-stay · moved', ['a'] * 9), self.issue(2, 'Mushroom M0-death · was slain by Zombie', ['a']),
+                  self.issue(3, 'Mushroom M0-death · was slain by Ender Dragon', ['a'])]
+        self.assertEqual([i['number'] for i in sorted(issues, key=tl.bug_priority)], [3, 2, 1])
+
+    def test_open_bugs_become_one_job_each_and_never_repeat(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = root / 'bench/runs'
+            trial = runs / ('a' * 40) / 'defeat-ender-dragon' / 'seed-1' / 'stamp' / 'expedition-survival.Zz1'
+            trial.mkdir(parents=True)
+            older = trial.with_name('expedition-survival.Older')
+            older.mkdir()
+            private = trial.with_name('expedition-survival.Private')
+            private.mkdir()
+            (private / '.mushroom-private-benchmark').touch()
+            outside = root / 'held-out'
+            outside.mkdir()
+            reports = [str(path) for path in (older, trial, private, outside)]
+            issues = [self.issue(886, 'Mushroom M0-death · was slain by Ender Dragon', reports),
+                      self.issue(5, 'Mushroom M7-stay · x', ['/nowhere'])]
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'CREATIVE', root / 'bench/creative'):
+                (root / 'state').mkdir()
+                loop = tl.Loop()
+                loop.scan_bugs(issues=issues)
+                loop.scan_bugs(issues=issues)
+                jobs = [j for j in loop.jobs.values() if j.get('bug')]
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0]['rung'], 'mushroom-bug')
+                self.assertEqual(jobs[0]['id'], 'Zz1')
+                prompt = tl.worker_prompt(jobs[0], Path('/w'))
+                self.assertIn('Fixes #886', prompt)
+
+
+class JitterTest(unittest.TestCase):
+    def test_jittery_passes_get_a_worker(self):
+        line = 'REVIEW ab1 locate-stronghold finished span 40 trap 0 circ 0 brk 5 watch 0 jit 190 eyes- fr 27 | no error | sheet: none'
+        review = tl.parse_review(line)
+        self.assertEqual(review['jit'], 190)
+        self.assertEqual(tl.worth_a_look('finished', review), 'jittery')
+        self.assertIsNone(tl.worth_a_look('finished', {**review, 'jit': 20}))
+
+    def test_jittery_prompt_explains_the_snaps(self):
+        job = dict(trial='/t', why='jittery', rung='r', revision='a' * 40, review_line='', claim='c')
+        self.assertIn('JITTERY', tl.worker_prompt(job, Path('/w')))
 
 
 if __name__ == '__main__':

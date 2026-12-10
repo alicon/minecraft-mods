@@ -114,14 +114,17 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
   driver ??= identity.driver ?? 'Rules';
   const cave = ['cave-expedition', 'creative-cave-expedition', 'creative-ravine-expedition'].includes(identity.stage);
   for (const line of log) {
-    const found = /^\[([^\]]+)\] (Objective|Decision|Progress) \| (.+)$/.exec(line);
+    const found = /^\[([^\]]+)\] (Objective|Decision|Scouting|Progress) \| (.+)$/.exec(line);
     if (!found) continue;
     const [, at, kind, value] = found;
-    if (kind === 'Objective' && clean(value) !== objective) {
+    if (kind === 'Objective') {
+      // RQzFPX: the watcher kept chopping timber after the objective switched to a bed.
+      if (clean(value) !== objective) progress = null;
       objective = clean(value);
-      progress = null;
+      decision = undefined;
+      decisionAt = at;
     }
-    if (kind === 'Decision') {
+    if (kind === 'Decision' || kind === 'Scouting') {
       decision = clean(value);
       decisionAt = at;
     }
@@ -179,7 +182,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
       advice = { goal, reason: result, status: wasDropped ? 'dropped' : 'acted', at: row.at };
     }
   }
-  const thinking = advice && (!decision || advice.at && advice.at >= decisionAt)
+  const thinking = advice && (!decisionAt || advice.at && advice.at >= decisionAt)
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
     : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
   const goal = dojo?.strategy ? clean(`Trying: ${dojo.strategy}`) : objective || dojoGoals[identity.drill] || 'Starting';

@@ -84,6 +84,25 @@ test('tracks Baritone handoff and prioritizes a newer dropped decision', async (
   assert.equal(interrupted.context.driver, 'Rules');
 });
 
+test('RQzFPX switches the decision from timber to scouting when the bed search starts', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const run = { stage: 'S0-adopt' };
+  const cutting = project([
+    '[2026-12-10T05:11:15.666Z] Objective | Collect wood and make the starter tools.',
+    '[2026-12-10T05:15:02.762Z] Decision | No timber in sight. Look for fresh ground and a rise to scout from.',
+  ], [], [], {}, run);
+  const searching = project([
+    '[2026-12-10T05:16:40.985Z] Objective | Find a sheltered bed, or gather wool to make one.',
+  ], [], [], cutting, run);
+  assert.doesNotMatch(searching.lines.join(' '), /timber/);
+
+  const scouting = project([
+    '[2026-12-10T05:26:14.387Z] Scouting | No sheep nearby. Looking for open grassland.',
+  ], [JSON.stringify({ observation: { health: 13, food: 6 } })], [], searching, run);
+  assert.equal(scouting.lines[1], 'Decision · No sheep nearby. Looking for open grassland.');
+  assert.equal(scouting.context.decision, 'No sheep nearby. Looking for open grassland.');
+});
+
 test('shows the Avatar as driver with its intent while it holds the wheel', async () => {
   const { project } = await import('./expedition-debug-view.mjs');
   const run = { stage: 'S1-stone', label: 'opaque' };
