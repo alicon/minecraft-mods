@@ -422,20 +422,31 @@ def bridge_reflexes(bridge):
         return {}
 
 
-def end_recovery(player):
-    """Leave arena water and recovery from close Endermen to the End controller."""
-    if player.get('dimension') != 'minecraft:the_end':
+ARCHERS = frozenset(('minecraft:skeleton', 'minecraft:stray', 'minecraft:bogged',
+                     'minecraft:parched', 'minecraft:pillager'))
+
+
+def controller_recovery(player):
+    """Leave time-sensitive recovery to the controller while the Avatar is driving."""
+    dimension = player.get('dimension')
+    health = player.get('health')
+    threats = player.get('threats') or []
+    # Match the Eye route's cover threshold so the Avatar cannot drive through its recovery.
+    if (dimension == 'minecraft:overworld' and isinstance(health, (int, float)) and health < 12
+            and any(threat.get('type') in ARCHERS and isinstance(threat.get('distance'), (int, float))
+                    and threat['distance'] <= 18 for threat in threats)):
+        return 'wounded player near an archer'
+    if dimension != 'minecraft:the_end':
         return None
     if player.get('inWater'):
         air = player.get('air')
         if not isinstance(air, (int, float)) or air >= AIR_LOW:
             return 'player in End water'
         return None
-    health = player.get('health')
     if isinstance(health, (int, float)) and health < 16 and any(
             threat.get('type') == 'minecraft:enderman'
             and isinstance(threat.get('distance'), (int, float)) and threat['distance'] < 5
-            for threat in player.get('threats') or []):
+            for threat in threats):
         return 'player recovering from Endermen'
     return None
 
@@ -470,7 +481,7 @@ def brainstem(report, finished, actions, hand_back=None):
                                  'reason': 'standing in a lingering cloud: walk out of it',
                                  'ok': not result.get('isError')})
                 continue
-            if hand_back and (recovery := end_recovery(player)):
+            if hand_back and (recovery := controller_recovery(player)):
                 hand_back(recovery)
                 return
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
@@ -518,7 +529,7 @@ def drive_boundary(player, dimension=None):
         return 'player unavailable'
     if dimension and player.get('dimension') and player['dimension'] != dimension:
         return 'player changed dimension'
-    return end_recovery(player)
+    return controller_recovery(player)
 
 
 def observe_for_takeover(bridge):
