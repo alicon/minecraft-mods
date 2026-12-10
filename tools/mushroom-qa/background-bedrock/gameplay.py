@@ -36,8 +36,11 @@ def run_linux(home, settings, bundle, case, seed, seconds, log):
         raise ValueError("The Bedrock runner needs a pinned bundle digest.")
     source = Path(settings["source_root"])
     sys.path.insert(0, str(source / "tools/mushroom-bench"))
-    from bench_mix import request_work
-    from worker import admit_workers
+    try:
+        from bench_mix import request_work
+        from worker import admit_workers
+    except ImportError as error:
+        raise WorkerUnavailable("The launchd runner cannot load its installed Linux benchmark helpers") from error
 
     pool = home.parent / "dads-beast"
     worker = rejoin.linux_worker(home)

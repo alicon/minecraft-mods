@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import gameplay
+from install import REPO, stage_gameplay_tools
 import rejoin
 from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
 
@@ -125,6 +128,33 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["addon_sha256"], settings["addon_sha256"])
             self.assertEqual(report["bundle_sha256"], bundle)
             self.assertEqual(report["server_sha256"], rejoin.ARCHIVE_SHA256)
+
+    def test_linux_gameplay_installs_pinned_helpers_beside_runner(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+            staged = stage_gameplay_tools(home, revision)
+            self.assertEqual(staged, home / "source" / revision)
+            self.assertEqual(stage_gameplay_tools(home, revision), staged)
+            relative = "tools/mushroom-bench/bench_mix.py"
+            exact = subprocess.check_output(["git", "show", f"{revision}:{relative}"], cwd=REPO)
+            self.assertEqual((staged / relative).read_bytes(), exact)
+            self.assertTrue((staged / "tools/mushroom-pool/linux_benchmark.py").is_file())
+
+    def test_linux_gameplay_missing_installed_helpers_defers_instead_of_crashing(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            settings = {"source_root": folder, "revision": "b" * 40, "addon_sha256": "c" * 64}
+            write_json(home / "config.json", {"bundle_sha256": bundle, "linux_gameplay": settings})
+            with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules, {"bench_mix": None}):
+                tick(home)
+            report = read_json(home / "status.json")
+            self.assertEqual((report["status"], report["case"], report["seed"]), ("cooldown", "owner-walk", 119))
+            self.assertIn("installed Linux benchmark helpers", report["reason"])
+            evidence = home / "evidence" / report["run"]
+            self.assertEqual(read_json(evidence / "deferred.json"), report)
+            self.assertFalse((evidence / "result.json").exists())
 
     def test_ssh_unavailable_defers_the_same_directed_request(self):
         with TemporaryDirectory() as folder:
