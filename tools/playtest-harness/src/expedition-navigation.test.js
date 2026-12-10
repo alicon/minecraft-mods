@@ -121,6 +121,44 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
+test('a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [63, 62, -64];
+  let position = start;
+  let aim;
+  let cells = [];
+  for (const z of [-64, -63]) {
+    for (const x of [63, 64, 65]) cells.push(cell(x, 61, z, 'stone'));
+    for (let y = 61; y <= 65; y++) cells.push(cell(62, y, z, 'stone'));
+    cells.push(cell(61, 64, z, 'snow_block'), cell(60, 64, z));
+    for (let x = 55; x <= 59; x++) cells.push(cell(x, 63, z));
+  }
+  const cuts = [];
+  const state = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+    crosshair: aim && { pos: aim, block: 'minecraft:stone' } });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'observe': return state();
+      case 'get_inventory': return { slots: [] };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        assert.ok(args.maxTicks >= 150, 'allow time to break stone by hand');
+        cuts.push(args.pos);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
+        return { broken: true };
+      case 'go_to': position = args.pos; return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  const visited = [start, [64, 62, -64], start, [63, 62, -63], start];
+  await stepOut(action, state(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(position, [62, 64, -63], 'climb both steps in the west wall');
+  assert.ok(cuts.length > 0);
+});
+
 test('the wool scout cuts a surveyed exit when it keeps circling on an isolated ledge', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const start = [0, 64, 0];

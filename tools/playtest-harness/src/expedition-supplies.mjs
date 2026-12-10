@@ -3184,6 +3184,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
+  const rejectedClimbs = new Set();
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const underRock = async (x, y, z) => {
@@ -3291,7 +3292,8 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
+          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target,
+            rejectedClimbs: sustainedSearch && !companion ? rejectedClimbs : undefined });
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),
             { starterRecovery: true, visited, toward: target, rejected });

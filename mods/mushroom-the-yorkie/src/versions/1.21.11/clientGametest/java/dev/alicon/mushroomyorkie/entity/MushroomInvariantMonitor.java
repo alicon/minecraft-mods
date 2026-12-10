@@ -21,6 +21,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.TamableAnimal;
@@ -173,7 +174,8 @@ final class MushroomInvariantMonitor {
 	private boolean isFriendlyFire(LivingEntity victim, DamageSource source) {
 		if (!(source.getEntity() instanceof MushroomYorkieEntity dog) || !dog.getUUID().equals(knownOriginal())) return false;
 		if (victim == dog) return false;
-		return victim instanceof Player || victim.isLeashed() || victim.hasCustomName()
+		return victim instanceof Player || victim.hasCustomName()
+				|| victim instanceof Leashable leashable && leashable.isLeashed()
 				|| victim instanceof TamableAnimal tame && tame.isTame();
 	}
 
