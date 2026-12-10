@@ -503,6 +503,14 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       for (let column = -6 + layer; column <= 2; column++) {
         const current = at(column, layer, 1);
         const landing = at(column, layer + 1, 1);
+        const support = await observeBlock(action, current);
+        if (FORM_MATERIAL.test(support)) {
+          // A handoff can fill a planned stair. Use its verified dry top as the landing.
+          await walk(landing);
+          assert.equal(await observeBlock(action, current), support, `The casting step changed at ${current}`);
+          form.set(String(current), support);
+          continue;
+        }
         await walk(current);
         await place(current);
         if (!await settleOnDryStep(action, landing, setTimeout, true, 14)) {
