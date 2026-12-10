@@ -16,7 +16,7 @@ const DEPARTURE_GAP = 6;
 const REGROUP_SPOT_RADIUS = 3;
 const WAIT_MS = 10_000;
 const MOVING_FOLLOW_WAIT_MS = 2_000;
-const CATCH_UP_PROGRESS = 0.75;
+export const CATCH_UP_PROGRESS = 0.75;
 const SIGHT_WINDOW_TICKS = 60;
 
 function calm(player) {

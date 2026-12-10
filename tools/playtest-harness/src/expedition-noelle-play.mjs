@@ -3,6 +3,7 @@
 // The native scenario (ExpeditionNoellePlayClientScenario) checks the original Mushroom is alive, owned and
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
+import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -47,22 +48,23 @@ async function walk(action, pos) {
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
 export async function cameAlong(action, uuid, { seconds = 20, near = 8, wait = setTimeout, onStall } = {}) {
-  let lastPosition;
-  let stillChecks = 0;
+  let closestGap = Infinity;
+  let lastProgress = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
     if (dog && dog.distance <= near) return true;
-    if (onStall) {
-      const position = dog?.health > 0 && !dog.sitting && !dog.sleeping ? dog.pos : undefined;
-      stillChecks = position && lastPosition?.every((value, index) => value === position[index])
-        ? stillChecks + 1 : 0;
-      lastPosition = position;
-      // skZuTs: go back for a companion who has stopped, then retry the destination once.
-      if (stillChecks >= 2) {
-        if (!await onStall(position)) return false;
+    // skZuTs: go back when Mushroom stops closing the gap, then retry the destination once.
+    if (onStall && dog?.health > 0 && !dog.sitting && !dog.sleeping) {
+      if (dog.distance <= closestGap - CATCH_UP_PROGRESS) {
+        closestGap = dog.distance;
+        lastProgress = second;
+      } else if (second - lastProgress >= 2) {
+        if (!await onStall(dog.pos)) return false;
         onStall = undefined;
         continue;
       }
+    } else {
+      closestGap = Infinity;
     }
     await wait(1000);
   }
