@@ -223,6 +223,7 @@ const companionTether = createCompanionTether(
   (name, args) => playerAction(name, args),
   (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
   recordPath,
+  { movingFollow: Boolean(followMoving) },
 );
 let scentTravelMs = 0;
 let scentProgress = 0;

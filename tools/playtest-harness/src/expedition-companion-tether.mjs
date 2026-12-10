@@ -14,6 +14,8 @@ const SHORT_ROUTE_GAP = 24;
 const RESUME_GAP = 8;
 const REGROUP_SPOT_RADIUS = 3;
 const WAIT_MS = 10_000;
+const MOVING_FOLLOW_WAIT_MS = 2_000;
+const CATCH_UP_PROGRESS = 0.75;
 const SIGHT_WINDOW_TICKS = 60;
 
 function calm(player) {
@@ -63,7 +65,7 @@ export async function hasCompanionWalkRoute(action, player, dog) {
 }
 
 export function createCompanionTether(action, regroup, report, {
-  now = () => performance.now(), wait = setTimeout, knownGoals = knownWalkGoals,
+  now = () => performance.now(), wait = setTimeout, knownGoals = knownWalkGoals, movingFollow = false,
 } = {}) {
   let context;
   let recovering = false;
@@ -170,6 +172,9 @@ export function createCompanionTether(action, regroup, report, {
     if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
 
     let lastPosition = dog.pos;
+    let closestGap = dog.distance;
+    let progressAt = now();
+    let reason = 'wait expired';
     do {
       const current = await action('observe');
       if (!safeToWait(current) || current.dimension !== player.dimension) {
@@ -185,13 +190,23 @@ export function createCompanionTether(action, regroup, report, {
           recordRegroup(uuid, followingDog);
           return;
         }
+        if (followingDog.distance <= closestGap - CATCH_UP_PROGRESS) {
+          closestGap = followingDog.distance;
+          progressAt = now();
+        }
+        if (movingFollow && current.onGround && followingDog.distance > RESUME_GAP
+            && followingDog.distance <= 24 && followingDog.health >= 9 && !followingDog.recentlyHurt
+            && now() - progressAt >= MOVING_FOLLOW_WAIT_MS) {
+          reason = 'dog stopped closing the gap';
+          break;
+        }
       }
       const remaining = WAIT_MS - (now() - started);
       if (remaining <= 0) break;
       await wait(Math.min(500, remaining));
     } while (true);
 
-    report('companion_tether', { state: 'return', dog: uuid });
+    report('companion_tether', { state: 'return', dog: uuid, reason });
     const returned = await regroup(uuid, lastPosition, trail);
     recordRegroup(uuid, returned);
   }
