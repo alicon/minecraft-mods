@@ -1990,16 +1990,19 @@ export async function ensurePlanks(action, craft, needed, timberSite, { camp } =
   throw new Error('The crafted planks did not arrive in the inventory');
 }
 
-function quarryCraftingSupplies(inventory, placedTable = false) {
-  const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
-  const needsSticks = count(inventory, 'minecraft:stick') < 2;
-  const planksNeeded = 4 * Number(needsTable) + 2 * Number(needsSticks);
-  const wood = inventory.slots.reduce((planks, item) => {
+export function carriedWoodInPlanks(inventory) {
+  return inventory.slots.reduce((planks, item) => {
     if (item.id.endsWith('_planks')) return planks + item.count;
     if (item.id.endsWith('_log')) return planks + 4 * item.count;
     return planks;
   }, 0);
-  return { needsTable, needsSticks, planksNeeded, wood };
+}
+
+function quarryCraftingSupplies(inventory, placedTable = false) {
+  const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
+  const needsSticks = count(inventory, 'minecraft:stick') < 2;
+  const planksNeeded = 4 * Number(needsTable) + 2 * Number(needsSticks);
+  return { needsTable, needsSticks, planksNeeded, wood: carriedWoodInPlanks(inventory) };
 }
 
 export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly = false, placedTable = false } = {}) {
