@@ -1608,30 +1608,48 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
 
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
-  let result = await action('go_to', approach);
-  const obstruction = result?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
-  if (obstruction && Number.isFinite(result.position?.[1])) {
+  const brokenLeaves = new Set();
+  const clearBlockingLeaves = async result => {
+    const obstruction = result?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)(?: \((?:head|feet)\))?/);
+    if (!obstruction || !Number.isFinite(result.position?.[1])) return result;
     const pos = obstruction.slice(1).map(Number);
-    if (pos[1] > Math.floor(result.position[1]) && (await action('break_block', { pos, maxTicks: 30 }))?.broken) {
-      result = await action('go_to', approach);
+    const key = String(pos);
+    // Clear leaf obstructions at feet or head height in front of us, never support below our feet.
+    if (pos[1] >= Math.floor(result.position[1]) && !brokenLeaves.has(key)) {
+      brokenLeaves.add(key);
+      if ((await action('break_block', { pos, maxTicks: 30 }))?.broken) {
+        return action('go_to', approach);
+      }
     }
-  }
+    return result;
+  };
+  let result = await clearBlockingLeaves(await action('go_to', approach));
+  if (result?.arrived) return true;
   const canDetour = /no block directly ahead|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
   const visited = [];
   const rejected = new Set();
   let stayNear;
+  let previousObstruction;
+  let bestDistance = Infinity;
   for (let step = 0; step < 3 && canDetour.test(result?.reason ?? ''); step++) {
     const player = await action('observe');
-    if (!safeCompanionWait(player)) return;
+    if (!safeCompanionWait(player)) return false;
     const item = (await action('get_entities', { type: 'item', radius: 6 }))?.entities.find(candidate => candidate.id === log.id);
     const { x, y, z } = player.position;
-    if (!item?.pos || Math.abs(item.pos[1] - y) > 2 || Math.hypot(item.pos[0] - x, item.pos[2] - z) > 4) return;
+    if (!item?.pos || Math.abs(item.pos[1] - y) > 2 || Math.hypot(item.pos[0] - x, item.pos[2] - z) > 4) return false;
+    const dist = Math.hypot(item.pos[0] - x, item.pos[2] - z);
+    const obstruction = result?.reason?.match(/blocked by (minecraft:\w+ at -?\d+,-?\d+,-?\d+)/)?.[1] ?? result?.reason;
+    if (step > 0 && obstruction === previousObstruction && dist >= bestDistance - 0.35) return false;
+    previousObstruction = obstruction;
+    bestDistance = Math.min(bestDistance, dist);
     stayNear ??= { pos: [x, y, z], distance: 4 };
     visited.push(feet(player));
     if (!await stepOut(action, player, visited, item.pos, 'elevation', rejected, undefined, undefined,
-      Math.min(maxTicks, 30), { stayNear })) return;
-    result = await action('go_to', approach);
+      Math.min(maxTicks, 30), { stayNear })) return false;
+    result = await clearBlockingLeaves(await action('go_to', approach));
+    if (result?.arrived) return true;
   }
+  return Boolean(result?.arrived);
 }
 
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
@@ -1761,10 +1779,12 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     // A canopy drop can start outside the player's pickup area and fall into it.
     for (let check = 0; check < 4; check++) {
       const drops = await action('get_entities', { type: 'item', radius: 7 });
-      const log = drops.entities.find(candidate => candidate.item?.id === tree.name);
-      if (log) await collectDroppedLog(action, log);
+      const matching = drops.entities.filter(candidate => candidate.item?.id === tree.name);
+      const log = matching.find(candidate => !attemptedDrops.has(candidate.id));
+      if (log && !await collectDroppedLog(action, log)) attemptedDrops.add(log.id);
       await setTimeout(350);
       if (count(await action('get_inventory'), tree.name) > stock) return tree.name;
+      if (matching.length && !matching.some(candidate => !attemptedDrops.has(candidate.id))) break;
     }
   }
 }

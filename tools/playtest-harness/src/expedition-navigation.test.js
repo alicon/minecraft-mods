@@ -9093,3 +9093,76 @@ test('Mushroom on a mineshaft fence post right beside the owner counts as regrou
   const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
   assert.equal(reunited.uuid, dog.uuid);
 });
+
+test('collectDroppedLog clears a feet-level leaf obstruction once and collects the log (#508)', async () => {
+  const { collectDroppedLog } = await import('./expedition-home.mjs');
+  const log = { id: 810, pos: [2.5, 64, 0.5], item: { id: 'minecraft:oak_log' } };
+  let leafBroken = false;
+  let attempts = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to':
+        attempts++;
+        if (args.entityId === log.id && !leafBroken) {
+          return { arrived: false, position: [0.5, 64, 0.5], reason: 'blocked by minecraft:oak_leaves at 1,64,0 (feet)' };
+        }
+        return { arrived: true, position: [2.5, 64, 0.5] };
+      case 'break_block':
+        assert.deepEqual(args.pos, [1, 64, 0]);
+        leafBroken = true;
+        return { broken: true };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await collectDroppedLog(action, log), true);
+  assert.equal(leafBroken, true);
+  assert.equal(attempts, 2);
+});
+
+test('harvestReachableLog stops chasing a permanently blocked dropped log instead of repeating 4x (#508)', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const trunk = [1, 65, 0];
+  const drop = { id: 911, pos: [2.5, 64, 0.5], item: { id: 'minecraft:oak_log' } };
+  const floor = [cell(0, 63, 0), cell(0, 63, 1), cell(1, 63, 1), cell(1, 63, 0)];
+  let dropWalks = 0;
+  let pos = [0.5, 64, 0.5];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return {
+          inWorld: true, onGround: true, health: 20, inWater: false, dead: false,
+          position: { x: pos[0], y: pos[1], z: pos[2] },
+          crosshair: { pos: trunk, block: 'minecraft:oak_log' },
+        };
+      case 'scan_blocks':
+        return { matches: [{ name: 'minecraft:oak_log', positions: [trunk] }] };
+      case 'get_inventory':
+        return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:iron_axe', count: 1 }] };
+      case 'select_slot':
+        return { selectedSlot: args.slot };
+      case 'look':
+        return { looked: true };
+      case 'break_block':
+        if (String(args.pos) === String(trunk)) return { broken: true };
+        return { broken: false };
+      case 'get_entities':
+        return { entities: [drop] };
+      case 'get_blocks':
+        return { cells: floor, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        if (args.entityId === drop.id) {
+          dropWalks++;
+          return { arrived: false, position: pos, reason: 'blocked by minecraft:oak_leaves at 2,64,0 (feet)' };
+        }
+        if (args.pos) {
+          pos = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        }
+        return { arrived: true, position: pos };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await harvestReachableLog(action, [0, 64, 0], undefined, { attempts: 1 });
+  assert.ok(dropWalks <= 3, `Expected blocked drop pursuit to stop quickly, got ${dropWalks} go_to calls`);
+});
