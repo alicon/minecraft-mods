@@ -325,13 +325,17 @@ def tick(home):
     log = directory / "server.log"
     receipt = dict(run=run, scenario=title, platform=LABEL, case=case, seed=seed,
                    bundle_sha256=bundle, **execution, **reference)
-    publish("running", "Simulated players are exercising a disposable Bedrock Dedicated Server world.",
-            **receipt)
+
+    def report_running():
+        publish("running", "Simulated players are exercising a disposable Bedrock Dedicated Server world.", **receipt)
+
     minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
     try:
         if linux:
-            code = gameplay.run_linux(home, linux, bundle, case, seed, minimum, log)
+            publish("starting", "Waiting for a shared Linux benchmark slot.", **receipt)
+            code = gameplay.run_linux(home, linux, bundle, case, seed, minimum, log, on_admitted=report_running)
         else:
+            report_running()
             code = run_remote(home, bundle, case, seed, log)
         if code == gameplay.WORKER_UNAVAILABLE:
             raise gameplay.WorkerUnavailable(f"The {execution['worker']} SSH connection is unavailable")
@@ -359,7 +363,7 @@ def tick(home):
                         reason = f"{title} failed during {details.get('phase', 'play')}. {first_error}."
     except gameplay.WorkerUnavailable as error:
         # No server ran. Leave a directed request and the regular rotation eligible for retry.
-        retry_at = time.time() + gameplay.RETRY_SECONDS
+        retry_at = time.time() + error.retry_seconds
         write_json(rotation_path, dict(rotation, retry_at=retry_at, reason=str(error)))
         deferred = publish("cooldown", str(error), retry_at=retry_at, **receipt)
         write_json(directory / "deferred.json", deferred)
