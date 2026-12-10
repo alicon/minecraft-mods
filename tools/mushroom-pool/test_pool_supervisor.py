@@ -456,8 +456,9 @@ class PoolSupervisorTest(unittest.TestCase):
             root = Path(directory)
             source = root / "custom replay" / "source"
             source.mkdir(parents=True)
+            encoded = str(source).replace(" ", "@@0020")
             cmd = (f"123 S /jdk/bin/java -Dmushroom.expedition.survivalTest=true "
-                   f"-Dfabric.dli.config={source}/.gradle/loom-cache/config KnotClient")
+                   f"-Dfabric.dli.config={encoded}/.gradle/loom-cache/config KnotClient")
             with patch.multiple(pool, MAC_POOL_ROOT=root, MAC_RUNTIME=root / "runtime"), \
                     patch.object(pool, "mac_java_process_rows", return_value=[cmd]), \
                     patch.object(pool, "mac_available_memory_gib", return_value=(12, 1)), \
