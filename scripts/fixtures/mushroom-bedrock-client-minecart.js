@@ -51,9 +51,10 @@ function prepareStay() {
   const { cart, dog, player, point } = scene;
   cart.remove();
   scene.cart = undefined;
-  dog.teleport(point(0.5, 2.5));
+  // Give the order on bare ground so the track cannot claim the Use input.
+  dog.teleport(point(0.5, 5.5));
   dog.addEffect("slowness", 200, { amplifier: 255, showParticles: false });
-  player.teleport(point(-1.75, 2.5), { rotation: { x: 22, y: -90 } });
+  player.teleport(point(-1.5, 5.5), { rotation: { x: 22, y: -90 } });
   scene.stage = "aim-stay";
 }
 
@@ -139,7 +140,7 @@ system.runInterval(() => {
     } else if (scene.stage === "order" && elapsed >= 35) {
       prepareStay();
     } else if (scene.stage === "aim-stay") {
-      aimAt({ ...dog.location, y: dog.location.y + 0.25 });
+      aimAt({ ...dog.location, y: dog.location.y + 0.15 });
       if (player.getEntitiesFromViewDirection({ maxDistance: 3 }).some(({ entity }) => entity.id === dog.id)) {
         scene.stage = "set-stay";
         display("TEST SET STAY", { dog: dog.id });
