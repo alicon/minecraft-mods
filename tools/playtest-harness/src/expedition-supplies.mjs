@@ -2084,7 +2084,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       await narrate('Decision', grove
         ? 'The first tree is spent. Return toward the timber seen while scouting before looking for wool.'
         : 'The first tree is spent. Find more timber before looking for wool.');
-      await collectStarterLogs(await action('observe'), grove, policy.chooseTimberRoute, bedPlanks);
+      await collectStarterLogs(action, await action('observe'), grove, policy.chooseTimberRoute, bedPlanks);
       await ensurePlanks(action, craft, bedPlanks);
       const { x, y, z } = (await action('observe')).position;
       checkpoint.timberSite = [x, y, z].map(Math.floor);
@@ -3214,7 +3214,7 @@ async function waitForCoaching(context) {
   return resumed;
 }
 
-async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded) {
+async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute, planksNeeded) {
   const scanArgs = {
     blocks: WOOD_LOGS,
     radius: 16,
@@ -3223,6 +3223,11 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
   let positionAtStart = start;
   let trunk;
   let ascent;
+  // 9is9Yc: keep following the dry climb while it gains height.
+  const action = (...args) => ascent && positionAtStart?.onGround && !positionAtStart.inWater
+    && !positionAtStart.onFire && !positionAtStart.dead && positionAtStart.position.y > ascent.height
+    ? withControllerWheel('gaining height on the timber scout climb', () => bridgeAction(...args))
+    : bridgeAction(...args);
   let chopped = false;
   let harvestedFromDryRoute = false;
   let walksWithoutTimber = 0;
@@ -3285,6 +3290,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
     }
     const lower = await descendFromCanopy(positionAtStart);
     if (lower) {
+      if (ascent) ascent.height = Math.max(y, ascent.height);
       positionAtStart = lower;
       continue;
     }
@@ -3326,7 +3332,6 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
       }
       if (ascent) {
         ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
-        ascent.height = Math.max(y, ascent.height);
         const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
         if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
           await cutScoutingFoothold(action, await action('observe'), ascent);
@@ -3355,7 +3360,9 @@ async function collectStarterLogs(start, toward, chooseTimberRoute, planksNeeded
         walksWithoutTimber = target ? 0 : walksWithoutTimber + 1;
       }
     }
-    positionAtStart = await action('observe');
+    const next = await action('observe');
+    if (ascent) ascent.height = Math.max(y, ascent.height);
+    positionAtStart = next;
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
   await recoverLooseLogs();
@@ -3421,7 +3428,7 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
   if (!planks) return;
 
   const hasWood = stock.slots.some(stack => /_(?:log|planks)$/.test(stack.id));
-  if (!hasWood) await collectStarterLogs(start, timberToward, chooseTimberRoute, planks);
+  if (!hasWood) await collectStarterLogs(action, start, timberToward, chooseTimberRoute, planks);
   else await recoverLooseLogs();
 
   let player = await action('observe');
