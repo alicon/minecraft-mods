@@ -96,6 +96,7 @@ def read_frame(frame):
                 (.19, .797, .81, .896, 170, .7),
                 (.19, .75, .81, .846, 170, .7),
                 (.41, .744, .59, .783, 150, .8),
+                (.38, .75, .62, .777, 130, 1),
             ):
                 text = " ".join(button((left, top, right, bottom), cutoff, scale).upper().split())
                 if text in labels:
