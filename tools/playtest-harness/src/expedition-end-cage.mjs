@@ -2,6 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import { hold, stepOut } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { clearBowArc } from './expedition-ballistics.mjs';
+import { refillEndBucket } from './expedition-end-water.mjs';
 
 const BARS = 'minecraft:iron_bars';
 const MATERIAL = ['minecraft:cobblestone', 'minecraft:end_stone', 'minecraft:dirt'];
@@ -123,7 +124,8 @@ export async function catchEndFall(action, player) {
   if (!player?.inWorld || player.dead) return false;
   if (player.onGround || player.inWater) return true;
   const nativeLanding = (await action('set_reflexes'))?.waterLanding === true;
-  const bucket = (await action('get_inventory')).slots.find(stack => stack.id === WATER_BUCKET);
+  const fullBuckets = (await action('get_inventory')).slots.filter(stack => stack.id === WATER_BUCKET);
+  const [bucket] = fullBuckets;
   if (nativeLanding) {
     // The native reflex pours as soon as it can reach the ground.
     if (bucket?.slot >= 9) await hold(action, WATER_BUCKET, { allowConsumed: true });
@@ -143,7 +145,16 @@ export async function catchEndFall(action, player) {
   while (performance.now() < deadline) {
     const landing = await action('observe');
     if (!landing?.inWorld || landing.dead) return false;
-    if (landing.inWater) return true;
+    if (landing.inWater) {
+      // MDL7Os: once grounded, recover the spent landing source before it can flood Mushroom's shelter.
+      if (landing.onGround && fullBuckets.length) {
+        const stock = await action('get_inventory');
+        if (stock.slots.filter(stack => stack.id === WATER_BUCKET).length < fullBuckets.length) {
+          await refillEndBucket(action, stock, undefined, { fillAdditional: true });
+        }
+      }
+      return true;
+    }
     if (landing.onGround) {
       // The local collision can appear one tick before the server's fall damage.
       await setTimeout(100);
