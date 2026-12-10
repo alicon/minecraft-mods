@@ -168,13 +168,15 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   return target;
 }
 
-async function safeCastingPlayer(action) {
-  const player = await action('observe');
+async function safeCastingPlayer(action, options) {
+  const player = await action('observe', undefined, options);
   assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
     && player.dimension === 'minecraft:overworld' && player.health >= 14
     && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
   return player;
 }
+
+class CastingRouteError extends Error {}
 
 export async function walkToCastingTile(action, tile) {
   const player = await safeCastingPlayer(action);
@@ -184,7 +186,8 @@ export async function walkToCastingTile(action, tile) {
   let reachedLanding = false;
   const inspect = async (name, args) => {
     if (name === 'observe') {
-      const current = await safeCastingPlayer(action);
+      // A queued look skill can walk away between the grounded samples.
+      const current = await safeCastingPlayer(action, { deferAvatarSkill: true });
       reachedLanding ||= current.onGround && sameCell(feet(current), tile);
       return current;
     }
@@ -243,7 +246,7 @@ export async function walkToCastingTile(action, tile) {
       if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
     }
   }
-  throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
+  throw new CastingRouteError(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
 }
 
 async function clearCastingGroundCover(action, pos, cover) {
@@ -420,7 +423,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   const safePlayer = () => safeCastingPlayer(action);
   const walk = tile => walkToCastingTile(action, tile);
 
-  async function place(pos) {
+  async function attemptPlacement(pos) {
     await safePlayer();
     const present = await observeBlock(action, pos);
     if (CASTING_GROUND_COVER.test(present)) {
@@ -433,7 +436,16 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       ?? stock.slots.find(stack => FORM_MATERIAL.test(stack.id));
     assert.ok(item, 'The construction blocks ran out while forming the casting mold');
     if (stock.mainHand?.id !== item.id) await hold(action, item.id);
-    const result = await action('place_block', { pos });
+    return { item, result: await action('place_block', { pos }) };
+  }
+
+  async function place(pos, stance) {
+    let { item, result } = await attemptPlacement(pos);
+    if (result?.reason === 'out_of_range' && !sameCell(feet(await safePlayer()), stance)) {
+      // The watcher can hand back after the walk and before the placement.
+      await walk(stance);
+      ({ item, result } = await attemptPlacement(pos));
+    }
     assert.equal(result?.blockAtPos, item.id, `Could not form a solid mold block at ${pos}: ${result?.reason ?? ''}`);
     form.set(String(pos), item.id);
     placed++;
@@ -504,15 +516,38 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     // the sockets and leave the front clear until their floors are in place.
     if (!resumedLayer) {
       for (let column = -2; column <= 3; column++) {
-        await walk(at(Math.max(-1, Math.min(2, column)), layer, 1));
-        for (const row of [-2, -1, 0]) await place(at(column, layer, row));
+        const stance = at(Math.max(-1, Math.min(2, column)), layer, 1);
+        await walk(stance);
+        for (const row of [-2, -1, 0]) await place(at(column, layer, row), stance);
       }
       for (let column = -6 + layer; column <= 2; column++) {
         const current = at(column, layer, 1);
-        await walk(current);
-        await place(current);
-        assert.ok(await settleOnDryStep(action, at(column, layer + 1, 1), setTimeout, true, 14),
-          `Could not stand above the new casting step at ${current}`);
+        const landing = at(column, layer + 1, 1);
+        let support = await observeBlock(action, current);
+        if (!FORM_MATERIAL.test(support)) {
+          try {
+            await walk(current);
+          } catch (error) {
+            if (!(error instanceof CastingRouteError)) throw error;
+            support = await observeBlock(action, current);
+            if (!FORM_MATERIAL.test(support)) throw error;
+          }
+        }
+        if (FORM_MATERIAL.test(support)) {
+          // A handoff can fill a planned stair before or during the walk.
+          await walk(landing);
+          assert.equal(await observeBlock(action, current), support, `The casting step changed at ${current}`);
+          form.set(String(current), support);
+          continue;
+        }
+        await place(current, current);
+        const checkLanding = (name, args) => action(name, args, { deferAvatarSkill: true });
+        if (!await settleOnDryStep(checkLanding, landing, setTimeout, true, 14)) {
+          // A watcher can hand back away from the scaffold just after placement.
+          assert.equal(await observeBlock(action, current), form.get(String(current)),
+            `The new casting step changed at ${current}`);
+          await walk(landing);
+        }
       }
     }
     for (const column of columns.slice(resumedLayer ? columns.indexOf(resume.column) : 0)) {
@@ -566,7 +601,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         },
       });
       await waitForBlock(action, well, 'minecraft:air');
-      await place(well);
+      await place(well, stance);
       await verifyCampStay();
       await report('portal_pool_cast_block', { target, layer, column });
     }

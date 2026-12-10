@@ -55,6 +55,144 @@ test('the dry bank mold clears low leaf litter when the center ray hits a form b
     error => error === finished);
 });
 
+test('the mold resumes from its own verified step after a watcher displaces the player', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
+  const step = [-6, 64, 1];
+  const landing = [-6, 65, 1];
+  const nextStep = [-5, 64, 1];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: 0.5, y: 64, z: 1.5 } };
+  const stone = { id: 'minecraft:cobblestone', count: 64 };
+  const blocks = new Map();
+  const nextPlacement = new Error('continued building at the selected bank');
+  let displaced = false;
+  let returned = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [stone], mainHand: stone };
+      case 'get_blocks': {
+        const [x, y, z] = args.center;
+        const block = blocks.get(String(args.center));
+        return { cells: block ? [{ x, y, z, b: block }] : [] };
+      }
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (displaced && !returned) {
+          assert.deepEqual(args.pos, landing);
+          returned = true;
+        }
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'place_block':
+        if (String(args.pos) === String(nextStep)) {
+          assert.ok(returned, 'return to the placed step before building the next one');
+          throw nextPlacement;
+        }
+        blocks.set(String(args.pos), stone.id);
+        if (String(args.pos) === String(step)) {
+          displaced = true;
+          player.position = { x: 7.5, y: 64, z: 9.5 };
+        }
+        return { blockAtPos: stone.id };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, site), error => error === nextPlacement);
+});
+
+for (const when of ['before', 'during']) {
+  test(`the mold uses the dry scaffold placed ${when} the walk`, async () => {
+    const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+    const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
+    const first = '-6,64,1';
+    const watcherBlock = '-5,64,1';
+    const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+      position: { x: 0.5, y: 64, z: 1.5 } };
+    const stone = { id: 'minecraft:cobblestone', count: 64 };
+    const blocks = new Map();
+    const continued = new Error('continued on the retained scaffold');
+    let supportReads = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_inventory': return { slots: [stone], mainHand: stone };
+        case 'get_blocks': {
+          const [x, y, z] = args.center;
+          const block = blocks.get(String(args.center));
+          if (block && String(args.center) === watcherBlock && args.size[1] === 1) supportReads++;
+          return { cells: block ? [{ x, y, z, b: block }] : [] };
+        }
+        case 'go_to': {
+          const [x, y, z] = args.pos;
+          if (String(args.pos) === watcherBlock) {
+            assert.equal(when, 'during');
+            blocks.set(watcherBlock, stone.id);
+            player.position = { x: x + 0.5, y: y + 1, z: z + 0.5 };
+            return { arrived: true };
+          }
+          player.position = { x: x + 0.5, y, z: z + 0.5 };
+          return { arrived: true };
+        }
+        case 'place_block': {
+          const key = String(args.pos);
+          assert.notEqual(key, watcherBlock);
+          if (key === '-4,64,1') {
+            assert.equal(supportReads, 2);
+            throw continued;
+          }
+          blocks.set(key, stone.id);
+          if (key === first) {
+            if (when === 'before') blocks.set(watcherBlock, stone.id);
+            player.position.y++;
+          }
+          return { blockAtPos: stone.id };
+        }
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
+  });
+}
+
+test('a watcher handoff out of reach returns to the wall stance before placing', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const stance = [-1, 64, 1];
+  const target = [-2, 64, -2];
+  const site = { origin: [0, 64, 0], front: [0, 1], path: [] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: -0.5, y: 64, z: 1.5 } };
+  const stone = { id: 'minecraft:cobblestone', count: 64 };
+  const continued = new Error('placed from the verified stance');
+  let calls = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [stone], mainHand: stone };
+      case 'get_blocks':
+        assert.deepEqual(args.center, target);
+        return { cells: [] };
+      case 'go_to':
+        assert.deepEqual(args.pos, stance);
+        player.position = { x: -0.5, y: 64, z: 1.5 };
+        return { arrived: true };
+      case 'place_block':
+        assert.deepEqual(args.pos, target);
+        if (++calls === 1) {
+          player.position = { x: 12.5, y: 64, z: 1.5 };
+          return { reason: 'out_of_range' };
+        }
+        assert.deepEqual(player.position, { x: -0.5, y: 64, z: 1.5 });
+        throw continued;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, site), error => error === continued);
+  assert.equal(calls, 2);
+});
+
 test('the mold stays untouched until a reported snow break actually clears the cell', async () => {
   const { openCastPortalForm } = await import('./expedition-portal-cast.mjs');
   const site = { origin: [0, 64, 0], front: [0, 1] };
@@ -504,6 +642,30 @@ test('a casting step centers on the verified dry stair when the walker arrives o
   await walkToCastingTile(action, tile);
   assert.equal(walks, 1);
   assert.equal(pulses, 1);
+});
+
+test('a casting walk defers a queued avatar move until after the landing is verified', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-151, 100, -259];
+  let position = { x: -150.5, y: 101, z: -256.5 };
+  let walks = 0;
+  let samples = 0;
+  const action = async (name, args, options) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, tile);
+      assert.equal(++walks, 1);
+      position = { x: -150.5, y: 100, z: -258.5 };
+      return { arrived: true };
+    }
+    assert.equal(name, 'observe');
+    if (walks) {
+      samples++;
+      if (!options?.deferAvatarSkill) position = { x: -150.5, y: 101, z: -256.5 };
+    }
+    return { position, inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld' };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(samples, 2);
 });
 
 test('casting waits for a dog that is still closing the gap to the safe parking tile', async () => {
