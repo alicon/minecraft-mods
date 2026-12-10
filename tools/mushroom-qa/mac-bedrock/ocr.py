@@ -88,7 +88,7 @@ def read_frame(frame):
         if frame.stem.startswith("scenario-"):
             labels = ("TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
                       "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED", "TEST WALK EAST", "TEST WALK SOUTH",
-                      "TEST WALK WEST", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
+                      "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
             for left, top, right, bottom, cutoff, scale in (
                 (.31, .73, .69, .795, 170, 1),
                 (.31, .73, .69, .795, 195, .7),

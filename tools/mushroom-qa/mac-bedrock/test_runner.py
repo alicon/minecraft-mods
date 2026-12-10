@@ -57,6 +57,32 @@ class RunnerTest(unittest.TestCase):
             session.prepare_fixture.assert_not_called()
             session.ui.assert_not_called()
 
+    def test_seeded_trail_replaces_the_legacy_probe_with_the_pinned_source(self):
+        probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
+        marker = b"const TRAIL_SEED = -1;"
+        with TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "template.mcworld"
+            output = Path(tmp) / "seeded.mcworld"
+            with zipfile.ZipFile(archive, "w") as template:
+                template.writestr(probe, marker + b"\nlegacy probe")
+                template.writestr("db/CURRENT", b"saved world")
+            retail_scenarios.seeded_trail(archive, output, 536861000)
+            with zipfile.ZipFile(output) as seeded:
+                script = Path(retail_scenarios.__file__).with_name("companion-trail.js").read_bytes()
+                self.assertEqual(seeded.read(probe), script.replace(marker, b"const TRAIL_SEED = 536861000;"))
+                self.assertEqual(seeded.read("db/CURRENT"), b"saved world")
+
+    def test_trail_saves_only_after_final_movement_has_settled(self):
+        labels = ["TEST WALK EAST", "TEST WALK SOUTH", "TEST WALK SOUTH", "TEST WALK WEST",
+                  "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED"]
+        session = Mock()
+        session.read_fixture.side_effect = [[{"text": label}] for label in labels]
+        with patch.object(retail_scenarios.time, "sleep"), patch.object(retail_scenarios, "expect_phase"):
+            retail_scenarios.exercise_trail(session)
+        self.assertEqual([call.args for call in session.ui.call_args_list],
+                         [("key", "w"), ("key", "d"), ("key", "s")])
+        session.save.assert_called_once_with()
+
     def test_world_inspection_retries_one_read_timeout(self):
         with patch.object(runner, "executable", side_effect=[
             subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"
