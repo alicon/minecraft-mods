@@ -445,7 +445,9 @@ class Session:
         # each tile. Only Enter on a fresh frame that proves the named tile's
         # play area has the keyboard outline.
         focused = row.get("selected")
-        for key in ("tab", "down", "down", "right", "right", "right", "right"):
+        # A different QA world can leave focus to the right of our tile.
+        keys = ("tab", "down", "down") + ("right",) * 4 + ("left",) * 6
+        for key in keys:
             if focused:
                 break
             self.ui("key", key)
