@@ -175,6 +175,11 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	}
 
 	@Override
+	public boolean isPushable() {
+		return !this.isOrderedToSit() && super.isPushable();
+	}
+
+	@Override
 	public void move(MoverType type, Vec3 movement) {
 		super.move(type, type == MoverType.SELF && this.trailFollowingGoal != null
 				? this.trailFollowingGoal.guardStride(movement) : movement);

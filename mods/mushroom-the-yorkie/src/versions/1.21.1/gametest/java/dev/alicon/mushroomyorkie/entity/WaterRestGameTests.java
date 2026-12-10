@@ -5,6 +5,11 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 /** Version-specific registration for shared wet-rest state transitions. */
 public final class WaterRestGameTests {
+	@GameTest(template = "fabric-gametest-api-v1:empty")
+	public void nearbyPlayerDoesNotPushASeatedDog(GameTestHelper helper) {
+		WaterRestScenarios.nearbyPlayerDoesNotPushASeatedDog(helper);
+	}
+
 	/** Water clears existing sleep, blocks sleep/sit requests, and permits sleep again once dry. */
 	@GameTest(template = "fabric-gametest-api-v1:empty")
 	public void waterClearsSleepAndRejectsRest(GameTestHelper helper) {
