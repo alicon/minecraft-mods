@@ -332,8 +332,8 @@ def main():
                 shutil.copyfile(BOAT_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_BOAT_PASS")
             if args.verify_expedition_travel:
-                shutil.copyfile(MINECART_PROBE_SOURCE, probe)
-                exercise_world(server_dir, "MUSHROOM_MINECART_PASS")
+                with install_probe_in_behavior_pack(server_dir, probe, MINECART_PROBE_SOURCE):
+                    exercise_world(server_dir, "MUSHROOM_MINECART_PASS")
             if args.play_seconds:
                 shutil.copyfile(AUTOPLAY_SOURCE, probe.with_name(AUTOPLAY_SOURCE.name))
                 if args.play_case == "daycare":

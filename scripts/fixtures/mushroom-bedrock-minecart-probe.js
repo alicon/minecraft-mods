@@ -1,5 +1,6 @@
 import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
+import { dismountMinecartRider } from "./minecart-exit.js";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const TREAT = "mushroom_yorkie:yorkie_treat";
@@ -57,10 +58,11 @@ world.afterEvents.worldLoad.subscribe(async () => {
       }
       console.warn("MUSHROOM_MINECART_CONTROL_PASS " + tag);
 
-      await use(owner, dog);
-      if (aboard(dog, cart) || dog.getProperty(SIT) !== sitting) {
-        throw new Error("The empty-hand owner command could not dismount the dog while preserving the sit order: "
-          + JSON.stringify({ aboard: aboard(dog, cart), sit: dog.getProperty(SIT), expectedSit: sitting }));
+      if (await dismountMinecartRider(guest, dog, cart)) throw new Error("A guest moved the dog from the cart");
+      const exited = await dismountMinecartRider(owner, dog, cart);
+      if (!exited || aboard(dog, cart) || dog.getProperty(SIT) !== sitting) {
+        throw new Error("The owner could not dismount the dog while preserving the sit order: "
+          + JSON.stringify({ exited, aboard: aboard(dog, cart), sit: dog.getProperty(SIT), expectedSit: sitting }));
       }
       await system.waitTicks(80);
       if (dog.getComponent("minecraft:riding") || dog.id !== original || dog.isInWater
