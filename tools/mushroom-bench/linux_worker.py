@@ -67,8 +67,12 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         settings = read_json(pool / 'pool-config.json')['linux_benchmark']
     worker = LinuxBenchmark(settings)
     runtime = worker.worker('runtime', revision)
+    # bridge_digest=None trusts the bridge the Linux runtime was prepared with: Linux builds its own bridge jar,
+    # so a Mac jar digest can never match it (the Noelle lane failed 2,200 launches that way on 2026-12-09).
+    if bridge_digest is None:
+        bridge_digest = runtime.get('bridge_sha256')
     if (runtime.get('revision') != revision or runtime.get('archive_sha256') != archive_digest
-            or runtime.get('bridge_sha256') != bridge_digest):
+            or not bridge_digest or runtime.get('bridge_sha256') != bridge_digest):
         raise ValueError('Prepare the exact source and bridge on Linux before scheduling this benchmark')
     fixture_id, seed, archive = case
     manifest = read_json(archive / 'fixture.json') if archive else {}

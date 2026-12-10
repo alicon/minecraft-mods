@@ -7,6 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, call, patch
 
+import linux_worker
 from linux_worker import collect_linux_trial, fetch_report, inspect_linux_trial, recover_linux_trial
 from linux_benchmark import LinuxBenchmark, RemoteCommandError
 
@@ -167,3 +168,24 @@ class LinuxCollectionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LinuxBridgeTest(unittest.TestCase):
+    def launch(self, bridge):
+        runtime = {'revision': 'r', 'runtime_sha256': 'x', 'archive_sha256': 'a', 'bridge_sha256': 'linux-bridge'}
+        with patch('linux_worker.LinuxBenchmark') as remote:
+            remote.return_value.worker.return_value = runtime
+            remote.return_value.worker.side_effect = lambda *args: runtime if args[0] == 'runtime' else RuntimeError('stop')
+            try:
+                linux_worker.launch_linux_trial(Path('/nonexistent/pool'), 'a', bridge, 'r', Path('/tmp'), {},
+                                                ('seed-1', 1, None), 4, 20, None, settings={})
+            except ValueError as error:
+                return str(error)
+            except Exception:
+                return 'got past the bridge check'
+
+    def test_standing_trusts_the_bridge_linux_was_prepared_with(self):
+        self.assertEqual(self.launch(None), 'got past the bridge check')
+
+    def test_an_explicit_mac_bridge_still_must_match(self):
+        self.assertIn('Prepare the exact source', self.launch('mac-bridge'))
