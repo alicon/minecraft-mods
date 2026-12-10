@@ -285,7 +285,7 @@ class Backlog:
                 segment['environment'].setdefault('MUSHROOM_DEEP_DIVE_PERIOD', '12')
             return launch_linux_trial(self.pool, digest, None, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
-        pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
+        pin = self.pins.get('mac', {})
         profile = pin.get('walking_profile') or {}
         if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
                 and profile.get('driver') == 'baritone'):

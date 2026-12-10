@@ -1,6 +1,7 @@
 import tempfile
 from random import Random
 from pathlib import Path
+from hashlib import sha256
 from threading import Event
 from types import SimpleNamespace
 import unittest
@@ -16,6 +17,36 @@ from standing import NATURAL_ROUTE, Backlog, Trial, roster
 
 
 class StandingBacklogTests(unittest.TestCase):
+    def test_mac_standing_roster_keeps_its_baritone_artifact_when_production_moves(self):
+        revision = 'a' * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.pool = backlog.runtime = root
+            backlog.jar = root / 'bridge.jar'
+            backlog.archives = {revision: (root / 'archive', 'snapshot')}
+            backlog.native_revisions = {revision: revision}
+            backlog.native_stop = Event()
+            backlog.observer_thread = None
+            backlog.definitions = {'noelle-play': {'stage': 'noelle-play'}}
+            backlog.trial_path = Mock(return_value=root / 'report')
+            artifact_bytes = b'pinned walking artifact'
+            digest = sha256(artifact_bytes).hexdigest()
+            artifact = root / f'baritone-{digest}.jar'
+            artifact.write_bytes(artifact_bytes)
+            profile = {'driver': 'baritone', 'baritone_sha256': digest}
+            backlog.pins = {'mac': {'exact_revision': revision, 'walking_profile': profile}}
+            write_json(root / 'pool-config.json', {
+                'fleet_campaign_rollout': {'mac': {'exact_revision': 'b' * 40, 'walking_profile': profile}},
+            })
+            trial = Trial('creative-scout', revision, 20, 'noelle-play', ('seed-1', 1, None))
+            with patch('standing.unpack'), patch('standing.launch_trial') as launch:
+                backlog.native_trial('mac', 3, None, trial, 'trial')
+            segment = launch.call_args.args[5]
+            self.assertEqual(segment['baritone_sha256'], digest)
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_BARITONE_JAR'], str(artifact))
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_WALK_DRIVER'], 'baritone')
+
     def test_linux_background_survival_keeps_a_sampled_film(self):
         revision = 'a' * 40
         backlog = Backlog.__new__(Backlog)
