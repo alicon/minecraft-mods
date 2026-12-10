@@ -502,10 +502,15 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       }
       for (let column = -6 + layer; column <= 2; column++) {
         const current = at(column, layer, 1);
+        const landing = at(column, layer + 1, 1);
         await walk(current);
         await place(current);
-        assert.ok(await settleOnDryStep(action, at(column, layer + 1, 1), setTimeout, true, 14),
-          `Could not stand above the new casting step at ${current}`);
+        if (!await settleOnDryStep(action, landing, setTimeout, true, 14)) {
+          // A watcher can hand back away from the scaffold just after placement.
+          assert.equal(await observeBlock(action, current), form.get(String(current)),
+            `The new casting step changed at ${current}`);
+          await walk(landing);
+        }
       }
     }
     for (const column of columns.slice(resumedLayer ? columns.indexOf(resume.column) : 0)) {
