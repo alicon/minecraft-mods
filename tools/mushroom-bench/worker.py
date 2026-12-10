@@ -31,23 +31,15 @@ ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from linux_benchmark import LinuxBenchmark, launch_budget  # noqa: E402
 from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
-from pool_supervisor import (MAC_BENCH_CLIENT_LOCK, benchmark_slots, mac_available_memory_gib,
+from pool_supervisor import (MAC_BENCH_CLIENT_LOCK, acquire_pool_lock, benchmark_slots, mac_available_memory_gib,
                              ssh_base_cmd, windows_available_gib)  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
 
 @contextmanager
 def pool_lock(pool, timeout=60):
-    deadline = time.monotonic() + timeout
     with (pool / 'pool-supervisor.lock').open('a') as handle:
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('The pool supervisor lock stayed busy')
-                time.sleep(0.5)
+        acquire_pool_lock(handle, timeout)
         yield
 
 
