@@ -81,11 +81,23 @@ export async function shelterAtEndArrival(action, uuid, report) {
     if (!positions.length) return;
     await hold(action, COBBLE);
     let scaffoldPick;
+    const restoreFloor = async () => {
+      const restored = await dismantleCrystalPillar(action, await action('observe'), entrance, COBBLE, scaffoldPick);
+      assert.ok(restored, 'Could not clear the temporary End camp step');
+      scaffoldPick = undefined;
+    };
     for (const pos of positions) {
       let placed;
       for (let retry = 0; retry < 3 && placed !== COBBLE; retry++) {
         const result = await action('place_block', { pos });
         placed = result?.blockAtPos;
+        // A finished roof edge can hide the next face from above. Back on
+        // the floor the placement check can find a clear side approach (w987o1).
+        if (retry === 0 && scaffoldPick && needsClearance(result)) {
+          await restoreFloor();
+          await hold(action, COBBLE);
+          continue;
+        }
         // When the wall hides its own top face, work from a temporary step
         // on the dry outside footing where the bridge can reach it (DUObbb).
         if (retry === 0 && entrance && !scaffoldPick && needsClearance(result)) {
@@ -107,10 +119,7 @@ export async function shelterAtEndArrival(action, uuid, report) {
       }
       assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
     }
-    if (scaffoldPick) {
-      const restored = await dismantleCrystalPillar(action, await action('observe'), entrance, COBBLE, scaffoldPick);
-      assert.ok(restored, 'Could not clear the temporary End camp step');
-    }
+    if (scaffoldPick) await restoreFloor();
   };
   for (let attempt = 0; attempt < 18; attempt++) {
     const player = await action('observe');
