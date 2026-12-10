@@ -1,0 +1,91 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+test('craftTorchBatch never crafts sticks when there is no coal or charcoal (#584, #644)', async () => {
+  const { craftTorchBatch } = await import('./expedition-torches.mjs');
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') {
+      return { slots: [{ slot: 0, id: 'minecraft:oak_planks', count: 8 }, { slot: 1, id: 'minecraft:torch', count: 4 }] };
+    }
+    if (name === 'craft') {
+      crafts.push(args);
+      return { success: true };
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  assert.equal(await craftTorchBatch(action), false);
+  assert.deepEqual(crafts, []);
+});
+
+test('craftTorchBatch converts carried logs to planks and sticks when crafting torches from coal (#584)', async () => {
+  const { craftTorchBatch } = await import('./expedition-torches.mjs');
+  const slots = [
+    { slot: 0, id: 'minecraft:coal', count: 4 },
+    { slot: 1, id: 'minecraft:oak_log', count: 2 },
+  ];
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: slots.map(s => ({ ...s })) };
+    if (name === 'craft') {
+      crafts.push(args.item);
+      if (args.item === 'minecraft:oak_planks') {
+        slots[1].count -= 1;
+        slots.push({ slot: 2, id: 'minecraft:oak_planks', count: 4 });
+        return { success: true };
+      }
+      if (args.item === 'minecraft:stick') {
+        const planks = slots.find(s => s.id === 'minecraft:oak_planks');
+        planks.count -= 2;
+        slots.push({ slot: 3, id: 'minecraft:stick', count: 4 });
+        return { success: true };
+      }
+      if (args.item === 'minecraft:torch') {
+        slots[0].count -= 1;
+        const sticks = slots.find(s => s.id === 'minecraft:stick');
+        sticks.count -= 1;
+        slots.push({ slot: 4, id: 'minecraft:torch', count: 4 });
+        return { success: true };
+      }
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  assert.equal(await craftTorchBatch(action), true);
+  assert.deepEqual(crafts, ['minecraft:oak_planks', 'minecraft:stick', 'minecraft:torch']);
+});
+
+test('hasShelterLightingSupplies recognizes coal plus logs without pre-crafted planks (#584)', async () => {
+  const { hasShelterLightingSupplies } = await import('./expedition-home.mjs');
+  assert.equal(hasShelterLightingSupplies({
+    slots: [
+      { slot: 0, id: 'minecraft:coal', count: 2 },
+      { slot: 1, id: 'minecraft:spruce_log', count: 1 },
+    ],
+  }), true);
+  assert.equal(hasShelterLightingSupplies({
+    slots: [{ slot: 0, id: 'minecraft:oak_planks', count: 8 }],
+  }), false);
+});
+
+test('lightPassage skips crafting batches when torches are below reserve but no coal or charcoal is carried (#644)', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  const crafts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+          position: { x: 0.5, y: 20, z: 0.5 }, threats: [] };
+      case 'get_blocks':
+        return { cells: [{ x: 1, y: 20, z: 0, b: 'minecraft:torch' }], stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+        return { slots: [{ slot: 0, id: 'minecraft:torch', count: 4 }, { slot: 1, id: 'minecraft:oak_planks', count: 16 }] };
+      case 'craft':
+        crafts.push(args);
+        return { success: true };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await lightPassage(action, { anyDimension: true, reserve: 16, smelt: false });
+  assert.deepEqual(crafts, []);
+});

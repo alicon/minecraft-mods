@@ -3970,9 +3970,9 @@ export function hasShelterLightingSupplies(stock) {
   if (count(stock, 'minecraft:torch')) return true;
   const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
   const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
-  return (count(stock, 'minecraft:stick') > 0 || hasPlanks(2 + Number(needsFuel)))
-    && (!needsFuel || (count(stock, FURNACE) > 0 && hasPlanks(1)
-      && stock.slots.some(stack => stack.id.endsWith('_log'))));
+  const hasLogs = stock.slots.some(stack => stack.id.endsWith('_log') && stack.count >= 1);
+  return (count(stock, 'minecraft:stick') > 0 || hasPlanks(2 + Number(needsFuel)) || (!needsFuel && hasLogs))
+    && (!needsFuel || (count(stock, FURNACE) > 0 && hasPlanks(1) && hasLogs));
 }
 
 export function lightOverworldShelter(action) {
@@ -4015,9 +4015,11 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
       if (!smelted) return;
       stock = await action('get_inventory');
     }
-    const batches = Math.ceil((Math.max(1, reserve) - count(stock, torch)) / 4);
-    for (let batch = 0; batch < batches; batch++) {
-      if (!safe(await action('observe')) || !await craftTorchBatch(action)) break;
+    if (count(stock, COAL) + count(stock, CHARCOAL) > 0) {
+      const batches = Math.ceil((Math.max(1, reserve) - count(stock, torch)) / 4);
+      for (let batch = 0; batch < batches; batch++) {
+        if (!safe(await action('observe')) || !await craftTorchBatch(action)) break;
+      }
     }
   }
   if (nearby || !safe(await action('observe')) || !count(await action('get_inventory'), torch)) return;
