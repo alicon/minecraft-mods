@@ -214,6 +214,33 @@ class RunnerTest(unittest.TestCase):
                 session.enter()
         self.assertNotIn(("key", "enter"), [call.args for call in keyboard.call_args_list])
 
+    def test_world_navigation_can_move_left_from_a_later_fixture(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        # Each of the three visible world tiles has a Play and Edit stop.
+        focused = 5
+        pressed = []
+
+        def key(_, name):
+            nonlocal focused
+            pressed.append(name)
+            if name == "left":
+                focused = max(0, focused - 1)
+            if name == "right":
+                focused = min(5, focused + 1)
+            if name == "enter":
+                self.assertEqual(focused, 0)
+
+        def frame(*_):
+            return [{"text": runner.TITLE, "x": .10, "y": .677, "selected": focused == 0}]
+
+        with patch.object(session, "frame", side_effect=frame), \
+                patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "fixture_row", side_effect=lambda rows: rows[0]), \
+                patch.object(session, "in_fixture", return_value=True), patch.object(session, "ui", side_effect=key):
+            session.enter(expect_position=False)
+        self.assertEqual(pressed[-1], "enter")
+        self.assertEqual(pressed.count("left"), 5)
+
     def test_worlds_header_does_not_start_title_keyboard_navigation(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
