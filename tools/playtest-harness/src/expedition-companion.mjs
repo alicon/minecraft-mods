@@ -3,6 +3,7 @@ import { hold } from './expedition-home.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const DOG_FULL_HEALTH = 12;
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const SPIDER = /^minecraft:(?:spider|cave_spider)$/;
@@ -20,7 +21,8 @@ const ADJACENT_CELLS = [-1, 0, 1].flatMap(x =>
 function shouldIntercept(entity, dog, engaging = false) {
   if (entity.type === 'minecraft:creeper') return false;
   const gap = distance(entity.pos, dog.pos);
-  if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health <= 9)) return true;
+  // Intercept a close hostile after even a glancing hit (ihg5gM: 12 to 10.6 with a spider two blocks away).
+  if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health < DOG_FULL_HEALTH)) return true;
   const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);
   // One spider hit leaves the dog at ten. Intercept during the pursuit instead
   // of waiting until it lands a second hit or pins the dog at an obstacle.
