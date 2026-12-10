@@ -40,7 +40,8 @@ public final class MushroomCampInteractions {
 		if (!(dog.level() instanceof ServerLevel level) || owner.isSpectator()) {
 			return;
 		}
-		if (!MushroomCampRetreatGoal.canRetreat(dog) || dog.isMushroomSleeping() || !dog.onGround() || dog.isInWater()) {
+		if (!MushroomCampRetreatGoal.canRetreat(dog) || dog.isOrderedToSit() || dog.isMushroomSleeping()
+				|| !dog.onGround() || dog.isInWater()) {
 			notice(owner, "camp_cue_unavailable");
 			return;
 		}
