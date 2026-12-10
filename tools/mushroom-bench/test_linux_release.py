@@ -128,16 +128,16 @@ class PruneRuntimeTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
             now_ts = time.time()
-            # Five runtimes inside the 12h window:
-            # - r0 (5h old, scored): should be evicted first under >70% pressure
+            # Six runtimes inside the 12h window, with disk usage below 70%:
+            # - r0 (5h old, scored): should be evicted first under pressure
             # - r1 (4h old, unscored active job): MUST stay protected
-            # - r2 (3h old, scored): should be evicted under >70% pressure
+            # - r2 (90m old, scored): should be evicted under pressure
             # - r3 (3h old, in-progress build): MUST stay protected
             # - r4 (1h old, newest warm) & r5 (0.5h old, newest warm): MUST stay protected (keep_newest=2)
             specs = [
                 ('0' * 40, 5 * 3600, True, False),
                 ('1' * 40, 4 * 3600, False, False),
-                ('2' * 40, 3 * 3600, True, False),
+                ('2' * 40, 90 * 60, True, False),
                 ('3' * 40, 3 * 3600, None, True),
                 ('4' * 40, 3600, True, False),
                 ('5' * 40, 1800, True, False),
@@ -157,7 +157,7 @@ class PruneRuntimeTests(unittest.TestCase):
                     if scored:
                         write_json(job / 'scored.json', {'job': job.name, 'finished_at': '2026-12-09T00:00:00Z'})
                         os.utime(job / 'scored.json', (now_ts - age, now_ts - age))
-            above_target = SimpleNamespace(f_blocks=100, f_bfree=20, f_bavail=20)
+            above_target = SimpleNamespace(f_blocks=100, f_bfree=31, f_bavail=31)
             with patch('mac_disk.os.statvfs', return_value=above_target):
                 self.assertTrue(linux_storage.sweep(bench))
             self.assertEqual(

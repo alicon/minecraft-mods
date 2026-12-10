@@ -22,14 +22,15 @@ from mac_disk import volume_has_room  # noqa: E402
 
 
 DISK_CEILING_PERCENT = 85
-RETENTION_TARGET_PERCENT = 70
+# Leave room for the next build and evidence writes before reaching the 70% workload target.
+RETENTION_TARGET_PERCENT = 68
 REPORT_TRANSFER_GRACE_SECONDS = 600
 # The Mac keeps every collected report. Linux keeps its own copy long enough for its sleep and triage to read it.
 RELEASE_AFTER_SECONDS = 3 * 3600
 # Pins can advance several times a day. Prepared runtimes with no recent jobs can be rebuilt on demand.
 RUNTIME_IDLE_SECONDS = 12 * 3600
-# Under disk pressure (>70%), evict older compiled runtimes whose jobs have already scored.
-PRESSURE_RUNTIME_IDLE_SECONDS = 2 * 3600
+# Under pressure, compiled runtimes idle for an hour can be rebuilt on demand.
+PRESSURE_RUNTIME_IDLE_SECONDS = 3600
 EMERGENCY_RUNTIME_IDLE_SECONDS = 10 * 60
 MIN_WARM_RUNTIMES = 2
 FIXTURE_SOURCE_IDLE_SECONDS = 4 * 3600
