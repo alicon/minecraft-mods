@@ -1,4 +1,4 @@
-"""Install a pinned background Bedrock job on the Mac and Dad's Beast WSL."""
+"""Install a pinned background Bedrock job on the Mac and a Dad's Beast worker."""
 
 import argparse
 import base64
@@ -19,6 +19,7 @@ from runner import LABEL, read_json, write_json
 JOB = "com.alicon.mushroom-background-bedrock"
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+RUNNER_FILES = ("gameplay.py", "rejoin.py", "runner.py")
 REJOIN_FILES = ("scripts/bedrock_smoke.py", "scripts/smoke-bedrock-headless.py",
                 "tools/playtest-harness/src", "tools/playtest-harness/bedrock")
 
@@ -100,7 +101,7 @@ def install_rejoin(archive):
     ship_rejoin(home, archive, revision)
     with (home / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for name in ("rejoin.py", "runner.py"):
+        for name in RUNNER_FILES:
             stage = home / (name + ".next")
             path = (HERE / name).relative_to(REPO)
             stage.write_bytes(subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=REPO))
@@ -110,21 +111,36 @@ def install_rejoin(archive):
     print(home)
 
 
-def install(addon):
+def install(addon, *, linux_gameplay=False):
     qa = Path.home() / "Library/Application Support/MushroomQA"
     home = qa / "background-bedrock"
     home.mkdir(mode=0o700, exist_ok=True)
-    with (home / "runner.lock").open("a") as lock, tempfile.TemporaryDirectory() as scratch:
+    with (home / "runner.lock").open("a") as lock, tempfile.TemporaryDirectory(dir=home) as scratch:
         fcntl.flock(lock, fcntl.LOCK_EX)
         archive = Path(scratch) / "bundle.zip"
-        make_bundle(archive, addon)
+        staged_addon = Path(scratch) / "mushroom.mcaddon"
+        shutil.copyfile(addon, staged_addon)
+        make_bundle(archive, staged_addon)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        ship(home, digest, archive)
-        for name in ("rejoin.py", "runner.py"):
-            shutil.copyfile(HERE / name, home / name)
         config_path = home / "config.json"
         config = read_json(config_path)
         config.pop("canary", None)
+        if linux_gameplay:
+            worker = rejoin.linux_worker(home)
+            server = worker.root / rejoin.CASE / rejoin.ARCHIVE
+            checksum = f"{rejoin.ARCHIVE_SHA256}  {server}\n".encode()
+            worker.command("sha256sum", "--check", "--status", payload=checksum)
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+            config["linux_gameplay"] = dict(revision=revision, source_root=str(REPO),
+                                            addon_sha256=hashlib.sha256(staged_addon.read_bytes()).hexdigest())
+            archive.replace(home / f"bundle-{digest}.zip")
+        else:
+            ship(home, digest, archive)
+            config.pop("linux_gameplay", None)
+        for name in RUNNER_FILES:
+            stage = home / (name + ".next")
+            shutil.copyfile(HERE / name, stage)
+            stage.replace(home / name)
         write_json(config_path, dict(config, bundle_sha256=digest))
         config = qa / "meta-supervisor/config.json"
         settings = read_json(config)
@@ -152,10 +168,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("addon", type=Path, nargs="?")
     parser.add_argument("--rejoin-archive", type=Path, help="Install the headless case using the pinned Linux BDS zip")
+    parser.add_argument("--linux-gameplay", action="store_true", help="Use a Linux QA seat for the companion circuit")
     args = parser.parse_args()
     if bool(args.addon) == bool(args.rejoin_archive):
         parser.error("provide the add-on or --rejoin-archive")
     if args.rejoin_archive:
+        if args.linux_gameplay:
+            parser.error("--linux-gameplay requires the add-on argument")
         install_rejoin(args.rejoin_archive.resolve(strict=True))
     else:
-        install(args.addon.resolve(strict=True))
+        install(args.addon.resolve(strict=True), linux_gameplay=args.linux_gameplay)

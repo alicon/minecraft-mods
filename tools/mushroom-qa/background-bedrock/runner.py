@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+import gameplay
 import rejoin
 
 CASES = (
@@ -189,6 +190,11 @@ def tick(home):
     index = rotation.get("next", 0)
     seed = (119 + index) % 1_000_000_000
     bundle = config["bundle_sha256"]
+    linux = config.get("linux_gameplay")
+    execution = (dict(worker=rejoin.WORKER, execution_platform="linux",
+                      revision=linux["revision"], addon_sha256=linux["addon_sha256"],
+                      server_archive=rejoin.ARCHIVE, server_sha256=rejoin.ARCHIVE_SHA256)
+                 if linux else dict(worker="dads-beast-wsl", execution_platform="wsl"))
     passes = rotation.get("passes", {}) if rotation.get("bundle_sha256") == bundle else {}
     cases = [item for item in CASES if passes.get(item[0], 0) < 5]
     case, title = (cases[index % len(cases)] if cases and index % 3 != 2 else (MIXED, MIXED_TITLE))
@@ -207,13 +213,20 @@ def tick(home):
     if request_path:
         write_json(request_path, dict(request, run=run))
     log = directory / "server.log"
+    receipt = dict(run=run, scenario=title, platform=LABEL, case=case, seed=seed,
+                   bundle_sha256=bundle, **execution, **reference)
     publish("running", "Simulated players are exercising a disposable Bedrock Dedicated Server world.",
-            run=run, scenario=title, **reference)
+            **receipt)
+    minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
     try:
-        code = run_remote(home, bundle, case, seed, log)
+        if linux:
+            code = gameplay.run_linux(home, linux, bundle, case, seed, minimum, log)
+        else:
+            code = run_remote(home, bundle, case, seed, log)
+        if code == gameplay.WORKER_UNAVAILABLE:
+            raise gameplay.WorkerUnavailable(f"The {execution['worker']} SSH connection is unavailable")
         output = log.read_text(errors="replace")
         passed = not code and verified_play(output, case, seed)
-        minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
         reason = (f"{title} passed with {minimum}+ seconds of simulated play and clean shutdown."
                   if passed else f"{title} did not verify a complete server run. See {run}/server.log.")
         status = "passed" if passed else "blocked"
@@ -230,10 +243,16 @@ def tick(home):
                     first_error = str(details.get("error", "")).partition(" {")[0].rstrip(".")
                     if first_error:
                         reason = f"{title} failed during {details.get('phase', 'play')}. {first_error}."
+    except gameplay.WorkerUnavailable as error:
+        # No server ran. Leave a directed request and the regular rotation eligible for retry.
+        retry_at = time.time() + gameplay.RETRY_SECONDS
+        write_json(rotation_path, dict(rotation, retry_at=retry_at, reason=str(error)))
+        deferred = publish("cooldown", str(error), retry_at=retry_at, **receipt)
+        write_json(directory / "deferred.json", deferred)
+        return
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         status, reason = "blocked", f"Background Bedrock worker could not finish ({type(error).__name__})."
-    result = publish(status, reason, run=run, scenario=title,
-                     platform=LABEL, case=case, seed=seed, bundle_sha256=bundle, **reference)
+    result = publish(status, reason, **receipt)
     write_json(directory / "result.json", result)
     if request_path:
         write_json(request_path, dict(request, run=run, finished=True))

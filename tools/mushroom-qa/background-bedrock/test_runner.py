@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import gameplay
 import rejoin
 from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
 
@@ -100,6 +101,62 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["status"], "blocked")
             self.assertIn("blocked during server preflight", report["reason"])
             self.assertIn("Mushroom slept off the doghouse mattress", report["reason"])
+
+    def test_linux_gameplay_receipt_names_the_actual_worker_and_input_digests(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            settings = {"source_root": folder, "revision": "b" * 40, "addon_sha256": "c" * 64}
+            write_json(home / "config.json", {"bundle_sha256": bundle, "linux_gameplay": settings})
+
+            def run(_home, _settings, _bundle, _case, _seed, _seconds, log):
+                log.write_text(PROOF)
+                return 0
+
+            with patch("gameplay.run_linux", side_effect=run) as linux, patch("runner.run_remote") as wsl:
+                tick(home)
+                linux.assert_called_once()
+                self.assertEqual(linux.call_args.args[:6], (home, settings, bundle, "owner-walk", 119, 45))
+                wsl.assert_not_called()
+            report = read_json(home / "status.json")
+            self.assertEqual((report["status"], report["execution_platform"], report["worker"]),
+                             ("passed", "linux", rejoin.WORKER))
+            self.assertEqual(report["revision"], settings["revision"])
+            self.assertEqual(report["addon_sha256"], settings["addon_sha256"])
+            self.assertEqual(report["bundle_sha256"], bundle)
+            self.assertEqual(report["server_sha256"], rejoin.ARCHIVE_SHA256)
+
+    def test_ssh_unavailable_defers_the_same_directed_request(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            write_json(home / "config.json", {"bundle_sha256": bundle})
+            (home / "incident-requests").mkdir()
+            request = home / "incident-requests" / ("b" * 16 + ".json")
+            write_json(request, {"case": "owner-walk", "seed": 119, "bundle_sha256": bundle})
+            with patch("runner.time.time", return_value=100), \
+                    patch("runner.run_remote", return_value=gameplay.WORKER_UNAVAILABLE) as wsl:
+                tick(home)
+                report = read_json(home / "status.json")
+                self.assertEqual(report["status"], "cooldown")
+                self.assertEqual(report["retry_at"], 100 + gameplay.RETRY_SECONDS)
+                self.assertFalse(read_json(request).get("finished"))
+                evidence = home / "evidence" / report["run"]
+                self.assertFalse((evidence / "result.json").exists())
+                self.assertEqual(read_json(evidence / "deferred.json"), report)
+                tick(home)
+                wsl.assert_called_once()
+
+            def retry(_home, _bundle, case, seed, log):
+                self.assertEqual((case, seed), ("owner-walk", 119))
+                log.write_text(PROOF)
+                return 0
+
+            with patch("runner.time.time", return_value=100 + gameplay.RETRY_SECONDS), \
+                    patch("runner.run_remote", side_effect=retry):
+                tick(home)
+            self.assertTrue(read_json(request)["finished"])
+            self.assertEqual(read_json(home / "status.json")["status"], "passed")
 
     def test_directed_incident_replays_once_and_preserves_regular_rotation(self):
         with TemporaryDirectory() as folder:
