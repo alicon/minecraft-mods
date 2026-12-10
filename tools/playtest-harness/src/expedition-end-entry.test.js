@@ -1184,7 +1184,14 @@ test('a timber return abandons a two-block shelf loop while Mushroom waits below
   assert.ok(moves.length > 0 && moves.length <= 6, `Made ${moves.length} walks without leaving the shelf`);
 });
 
-test('recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single survey (#547)', async () => {
+for (const waterAhead of [false, true]) {
+  test(waterAhead
+    ? 'recoverWalkRoute stops a tunnel batch before opening the wall against water'
+    : 'recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single survey (#547)',
+  () => checkTunnelBatch(waterAhead));
+}
+
+async function checkTunnelBatch(waterAhead) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   let player = { x: 0.5, y: 64, z: 0.5 };
   let crosshair;
@@ -1206,6 +1213,7 @@ test('recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single 
     put(x, 64, 0, 'minecraft:stone_bricks');
     put(x, 65, 0, 'minecraft:stone_bricks');
   }
+  if (waterAhead) put(4, 65, 0, 'minecraft:water');
   const action = async (name, args) => {
     switch (name) {
       case 'observe':
@@ -1243,10 +1251,10 @@ test('recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single 
   };
   const ok = await recoverWalkRoute(action, [6, 64, 0], [], new Set(), 'stronghold');
   assert.equal(ok, true);
-  assert.equal(surveys, 1, 'Expected 1 area survey for a 3-step tunnel batch');
-  assert.equal(Math.floor(player.x), 3, 'Expected player to advance through all 3 surveyed tunnel cells');
-  assert.equal(broken.length, 6);
-});
+  assert.equal(surveys, 1, 'Expected one area survey for the tunnel batch');
+  assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
+  assert.equal(broken.length, waterAhead ? 4 : 6);
+}
 
 test('recoverWalkRoute does not dig out footing it previously placed (#644)', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');

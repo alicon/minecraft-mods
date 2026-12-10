@@ -477,7 +477,9 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const footing = masonry ? strongholdFeet : feet;
   const center = footing(player);
   const [x, y, z] = center;
-  const volume = await action('get_blocks', { center, size: [7, masonry ? 9 : 7, 7], format: 'json' });
+  const verticalRadius = masonry ? 4 : 3;
+  // A three-step cut also needs to see the blocks touching its last cell.
+  const volume = await action('get_blocks', { center, size: [9, verticalRadius * 2 + 1, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
@@ -524,29 +526,30 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // diagonally above the next cut ruled out every way forward).
     const hazardCells = volume.cells.filter(cell => /:water$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
     const burning = volume.cells.filter(cell => hazard(cell.b) && !/:water$/.test(cell.b));
-    const touchesHazard = ([tx, ty, tz], repair) => {
+    const touchesHazard = ([tx, ty, tz], repair, [fx, fy, fz]) => {
       if (burning.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
-        && cell.y >= ty - (repair ? 2 : 1) && cell.y <= Math.max(y, ty) + 2)) return true;
+        && cell.y >= ty - (repair ? 2 : 1) && cell.y <= Math.max(fy, ty) + 2)) return true;
       const opened = [];
-      for (let height = ty; height <= Math.max(y, ty) + 1; height++) opened.push([tx, height, tz]);
-      if (ty > y) opened.push([x, y + 2, z]);
+      for (let height = ty; height <= Math.max(fy, ty) + 1; height++) opened.push([tx, height, tz]);
+      if (ty > fy) opened.push([fx, fy + 2, fz]);
       const exposed = [[tx, ty - 1, tz], ...(repair ? [[tx, ty - 2, tz]] : [])];
       return hazardCells.some(([hx, hy, hz]) => exposed.some(([ex, ey, ez]) => hx === ex && hy === ey && hz === ez)
         || opened.some(([ox, oy, oz]) => Math.abs(hx - ox) + Math.abs(hy - oy) + Math.abs(hz - oz) <= 1));
     };
-    const inspectLandings = (landings, repair = false, cutDrop = 1) => landings
-      .filter(landing => !touchesHazard(landing, repair))
+    const inspectLandings = (landings, repair = false, cutDrop = 1, from = center) => landings
+      .filter(landing => !touchesHazard(landing, repair, from))
       .flatMap(landing => {
+        const [fx, fy, fz] = from;
         const [tx, ty, tz] = landing;
         const floor = [tx, ty - 1, tz];
         const currentSupport = blocks.get(String(floor));
         if (repair ? !air(currentSupport) : !support(currentSupport)) return [];
-        const top = Math.max(y, ty) + 1;
+        const top = Math.max(fy, ty) + 1;
         const clearance = Array.from({ length: top - ty + 1 }, (_, offset) => [tx, top - offset, tz]);
-        if (ty > y) clearance.unshift([x, y + 2, z]);
+        if (ty > fy) clearance.unshift([fx, fy + 2, fz]);
         const clear = clearance.filter(pos => !air(blocks.get(String(pos))));
         // Prefer one-block cuts. The fallback may open a short, fully surveyed drop.
-        if (y - ty > cutDrop && clear.length) return [];
+        if (fy - ty > cutDrop && clear.length) return [];
         if (!repair) return [{ landing, clear }];
         // The placement face must survive the cut. The bridge checks whether it is reachable.
         const anchors = [...adjacent(floor), [tx, ty - 2, tz], [tx, ty, tz]];
@@ -685,8 +688,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
       return traversed;
     };
-    const inVolume = ([px, py, pz]) => Math.abs(px - x) <= 3 && Math.abs(pz - z) <= 3
-      && Math.abs(py - y) <= (masonry ? 4 : 3);
+    const surveyedCut = ([px, py, pz], from) => Math.abs(px - x) <= 3 && Math.abs(pz - z) <= 3
+      && py - 1 >= y - verticalRadius && Math.max(from[1], py) + 2 <= y + verticalRadius;
     for (const candidate of [...candidates, ...repairs]) {
       if (!candidate.clear.length && !candidate.placement) continue;
       const traversed = await traverseCut(candidate, center);
@@ -697,8 +700,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
           let current = candidate.landing;
           for (let run = 1; run < 3; run++) {
             const nextLanding = current.map((value, axis) => value + stepDelta[axis]);
-            if (!inVolume(nextLanding) || distance(nextLanding) >= distance(current)) break;
-            const [nextCandidate] = inspectLandings([nextLanding]);
+            if (!surveyedCut(nextLanding, current) || distance(nextLanding) >= distance(current)) break;
+            const [nextCandidate] = inspectLandings([nextLanding], false, 1, current);
             if (!nextCandidate || !nextCandidate.clear.length || !usableCut(nextCandidate)) break;
             if (await traverseCut(nextCandidate, current, false) !== true) break;
             current = nextLanding;
