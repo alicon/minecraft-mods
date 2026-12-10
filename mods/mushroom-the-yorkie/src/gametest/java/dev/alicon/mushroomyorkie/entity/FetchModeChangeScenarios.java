@@ -79,12 +79,17 @@ final class FetchModeChangeScenarios {
 		ServerPlayer owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
 		owner.setPos(anchor.getX(), anchor.getY(), anchor.getZ());
 		owner.setGameMode(GameType.CREATIVE);
+		var neighbor = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		neighbor.setPos(owner.getX() + 1, owner.getY(), owner.getZ());
+		neighbor.setGameMode(GameType.CREATIVE);
+		neighbor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.YORKIE_BALL));
+		ModItems.YORKIE_BALL.use(helper.getLevel(), neighbor, InteractionHand.MAIN_HAND);
 		owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.YORKIE_BALL));
 		ModItems.YORKIE_BALL.use(helper.getLevel(), owner, InteractionHand.MAIN_HAND);
-		var thrown = helper.getLevel().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(3),
-				item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL));
-		helper.assertTrue(thrown.size() == 1, "Throw did not produce one copy");
-		ItemEntity toy = thrown.getFirst();
+		ItemEntity toy = visibleBallFrom(helper, owner);
+		ItemEntity neighborToy = visibleBallFrom(helper, neighbor);
+		helper.assertTrue(owner.getBoundingBox().inflate(3).intersects(neighborToy.getBoundingBox()),
+				"Neighbor throw did not overlap the owner's search area");
 		for (int tick = 0; tick < 40; tick++) {
 			toy.tick();
 		}
@@ -93,6 +98,13 @@ final class FetchModeChangeScenarios {
 		toy.playerTouch(owner);
 		helper.assertTrue(!toy.isRemoved() && owner.getInventory().countItem(ModItems.YORKIE_BALL) == 1,
 				"Free creative copy became a second inventory item after its normal pickup delay");
+		helper.assertTrue(!neighborToy.isRemoved() && neighborToy.getOwner() == neighbor
+				&& neighbor.getInventory().countItem(ModItems.YORKIE_BALL) == 1,
+				"Testing one player's throw changed the neighbor's throw or inventory");
+		toy.discard();
+		neighborToy.discard();
+		helper.getLevel().getServer().getPlayerList().remove(neighbor);
+		neighbor.discard();
 		helper.succeed();
 	}
 
@@ -153,11 +165,8 @@ final class FetchModeChangeScenarios {
 			}
 			owner.setItemInHand(InteractionHand.MAIN_HAND, original);
 			ModItems.YORKIE_BALL.use(helper.getLevel(), owner, InteractionHand.MAIN_HAND);
-			var thrown = helper.getLevel().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(3),
-					item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL) && item.getOwner() == owner);
-			helper.assertTrue(thrown.size() == 1, "Creative throw fixture did not create exactly one toy");
+			toy = visibleBallFrom(helper, owner);
 			helper.assertTrue(owner.getInventory().countItem(ModItems.YORKIE_BALL) == (creativeThrow ? 1 : 0), "Throw consumed the wrong number of originals");
-			toy = thrown.getFirst();
 			toy.setPos(yorkie.getX(), yorkie.getY(), yorkie.getZ());
 		} else {
 			toy = helper.spawnItem(ModItems.YORKIE_BALL, 8, 2, 8);
@@ -169,6 +178,22 @@ final class FetchModeChangeScenarios {
 		fetch.tick();
 		helper.assertTrue(toy.isRemoved() && yorkie.getMainHandItem().getCount() == 1, "Fixture toy was not carried");
 		return new Fixture(yorkie, owner, fetch);
+	}
+
+	private static ItemEntity visibleBallFrom(GameTestHelper helper, ServerPlayer owner) {
+		var nearby = helper.getLevel().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(3),
+				item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL));
+		var owned = nearby.stream().filter(item -> item.getOwner() == owner).toList();
+		if (owned.size() != 1) {
+			var observed = nearby.stream().map(item -> {
+				var thrower = item.getOwner();
+				return "ball=" + item.getUUID() + " thrower=" + (thrower == null ? "unknown" : thrower.getUUID())
+						+ " position=" + item.position();
+			}).toList();
+			helper.assertTrue(false, "Expected one ball from " + owner.getUUID() + " at " + owner.position()
+					+ ", found " + owned.size() + "; nearby balls " + observed);
+		}
+		return owned.getFirst();
 	}
 
 	private static Fixture restore(GameTestHelper helper, Fixture fixture, UnaryOperator<MushroomYorkieEntity> roundTrip) {
