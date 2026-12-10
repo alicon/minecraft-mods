@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -7,6 +8,9 @@ export const grantName = 'watcher-wheel-granted.json';
 export const bridgeName = 'bridge.json';
 const HEARTBEAT_MS = 30_000;
 const MAX_WHEEL_MS = 45_000;
+const controllerWheel = new AsyncLocalStorage();
+
+export const withControllerWheel = (reason, work) => controllerWheel.run(reason, work);
 
 /** Let the live watcher open its own session on this run's loopback bridge. */
 export async function shareBridge(report, port, token) {
@@ -40,14 +44,25 @@ export async function letHeldUseFinish(observe, { wait = sleep, maxPolls = 40 } 
 
 /**
  * The rules are muscle memory; the live watcher (tools/mushroom-watcher) is the prefrontal cortex. Whenever it
- * asks for the wheel, the controller yields between actions until handback, a stale heartbeat, or the time limit. The watcher drives with the same bridge tools as the controller, with no restrictions.
+ * asks for the wheel, the controller yields at a safe handoff until handback, a stale heartbeat, or the time limit.
+ * The watcher drives with the same bridge tools as the controller, with no restrictions.
  */
 export function watcherWheel(report, { now = Date.now, wait = sleep, log = row => console.log(JSON.stringify(row)) } = {}) {
   const request = join(report, requestName);
   const grant = join(report, grantName);
+  let declinedRequest;
   return async function yieldIfAsked() {
     let asked = await current(request, now);
     if (!asked) return false;
+    const id = asked.id ?? asked.at;
+    if (id === declinedRequest) return false;
+    const reason = controllerWheel.getStore();
+    if (reason) {
+      // Heartbeats carry the same plan. Require a fresh request after the player changes position.
+      declinedRequest = id;
+      log({ at: new Date(now()).toISOString(), action: 'watcher_wheel', state: 'declined', reason });
+      return false;
+    }
     const started = now();
     await writeFile(grant, JSON.stringify({ at: new Date(started).toISOString(), id: asked.id ?? null }), { mode: 0o600 });
     log({ at: new Date(started).toISOString(), action: 'watcher_wheel', state: 'yielded',

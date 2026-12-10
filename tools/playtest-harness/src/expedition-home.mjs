@@ -14,6 +14,7 @@ import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
+import { withControllerWheel } from './expedition-wheel.mjs';
 
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
 
@@ -4408,6 +4409,14 @@ export async function shelterUnderRangedFire(action, player, {
     ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
   if (!material) return false;
 
+  // Finish a committed shelter from dig to safe exit (vTQ2gz: the watcher jumped out between verified cuts).
+  return withControllerWheel('finishing the dugout', () =>
+    useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter }));
+}
+
+async function useEmergencyDugout(action, player, here, cells, plan, material, {
+  report, waitThroughNight, tendShelter,
+}) {
   const [x, , z] = here;
   let aligned = player;
   for (let adjustment = 0; ; adjustment++) {
@@ -4420,8 +4429,8 @@ export async function shelterUnderRangedFire(action, player, {
     aligned = await action('observe');
   }
   const [surfaceX, surfaceY, surfaceZ] = here;
-  const surfaceCover = volume.cells.find(({ x, y, z }) => x === surfaceX && y === surfaceY && z === surfaceZ)?.b;
-  const upperCover = volume.cells.some(({ x, y, z, b }) => x === surfaceX && y === surfaceY + 1 && z === surfaceZ
+  const surfaceCover = cells.find(({ x, y, z }) => x === surfaceX && y === surfaceY && z === surfaceZ)?.b;
+  const upperCover = cells.some(({ x, y, z, b }) => x === surfaceX && y === surfaceY + 1 && z === surfaceZ
     && b === surfaceCover && /^minecraft:(?:tall_grass|large_fern)$/.test(b));
   if (/^minecraft:(?:leaf_litter|snow|short_grass|tall_grass|fern|large_fern)$/.test(surfaceCover ?? '')) {
     const cover = upperCover ? [surfaceX, surfaceY + 1, surfaceZ] : here;
