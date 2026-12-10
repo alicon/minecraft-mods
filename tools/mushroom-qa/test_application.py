@@ -109,6 +109,37 @@ class ApplicationTest(unittest.TestCase):
         app.tick(3702)
         self.assertEqual(dispatched.count(expected), 2)
 
+    def test_application_owns_the_existing_java_ship_runner(self):
+        release = self.home / 'release-autopilot'
+        script = release / 'source/tools/mushroom-release/java_autopilot.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        runs = []
+
+        def spawn(command, **options):
+            if command[2] == str(script):
+                self.assertEqual(command[3:], ['--qa-home', str(self.home), '--mode', 'promote'])
+                self.assertEqual(Path(options['stdout'].name), release / 'promote.log')
+                self.assertIs(options['stderr'], subprocess.STDOUT)
+                runs.append(command)
+            return Child(len(runs) + 1)
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        self.assertEqual(runs, [])
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        self.assertEqual(len(runs), 1)
+        app.tick(148)
+        self.assertEqual(len(runs), 1)
+        app.children['ship'].code = 0
+        app.tick(150)
+        self.assertEqual(len(runs), 2)
+        set_enabled(self.home, False)
+        app.children['ship'].code = 0
+        app.tick(198)
+        self.assertEqual(len(runs), 2)
+
     def test_strategy_research_runs_under_the_coordinator_without_overlap(self):
         meta = self.home / 'meta-supervisor'
         meta.mkdir()
