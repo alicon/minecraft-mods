@@ -118,6 +118,41 @@ final class StructureScentDigCueScenarios {
 				});
 	}
 
+	static void pacesMineshaftLeadForOwner(GameTestHelper helper) {
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 8; z++) {
+				helper.setBlock(x, 0, z, Blocks.SNOW_BLOCK);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 1, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 5, 1, 3);
+		GameTestSeeds.apply(dog, "mineshaft-lead-pacing");
+		dog.claimFor(owner);
+		BlockPos target = helper.absolutePos(new BlockPos(27, 1, 3));
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.MINESHAFT, target));
+
+		helper.onEachTick(() -> helper.assertTrue(dog.distanceTo(owner) <= 6.0D,
+				"Mushroom left his owner more than six blocks behind: distance=" + dog.distanceTo(owner)));
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) > 4.5D,
+						"Mushroom did not advance on the mineshaft scent: pos=" + dog.position()))
+				.thenIdle(30)
+				.thenWaitUntil(() -> helper.assertTrue(dog.getNavigation().isDone(),
+						"Mushroom did not stop for his stationary owner: pos=" + dog.position()))
+				.thenExecute(() -> owner.setPos(dog.position()))
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) > 2.0D
+								&& dog.position().distanceToSqr(Vec3.atCenterOf(target))
+								< owner.position().distanceToSqr(Vec3.atCenterOf(target)),
+						"Mushroom did not resume toward the mineshaft when his owner caught up: pos=" + dog.position()))
+				.thenExecute(() -> {
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					owner.discard();
+					helper.succeed();
+				});
+	}
+
 	static void rejoinsOwnerFromShallowCurrentDuringScentLead(GameTestHelper helper) {
 		for (int x = 0; x < 16; x++) {
 			for (int z = 0; z < 20; z++) {
