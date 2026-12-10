@@ -184,6 +184,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let sinceCloser = 0;
   let cutThrough = false;
   let blockedSteps = 0;
+  let clearedRejected = false;
   let detour;
   let side = 1;
   let surveyedFrom;
@@ -392,7 +393,16 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     ], ground, travel.rejected, undefined, undefined, walkTicks, { stayNear });
     if (walked) {
       blockedSteps = 0;
-    } else if (travel.returning && ++blockedSteps >= 2 && target.y > player.position.y + 0.5) {
+    } else if (++blockedSteps && !travel.returning) {
+      // Stale rejected edges from earlier circling can block every adjacent step without issuing go_to (#693).
+      if (blockedSteps === 2 && !clearedRejected && travel.rejected.size > 0) {
+        travel.rejected.clear();
+        clearedRejected = true;
+        blockedSteps = 0;
+        continue;
+      }
+      if (blockedSteps >= 4) break;
+    } else if (travel.returning && blockedSteps >= 2 && target.y > player.position.y + 0.5) {
       const stopped = await action('observe');
       const dogs = travel.uuid && await action('get_entities', { type: DOG, radius: 12 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
@@ -824,6 +834,7 @@ async function followEyeBearings(action, uuid, report, travel) {
       if (origin) break;
     }
     if (!origin) {
+      travel.rejected.clear();
       // No dry ground to the side: do what a player does and follow the eye, then throw again further on.
       const advance = 48 + sight * 32;
       const ahead = { x: first.origin.x + first.bearing.x * advance, z: first.origin.z + first.bearing.z * advance };
@@ -833,6 +844,7 @@ async function followEyeBearings(action, uuid, report, travel) {
         ?? (await action('observe'))?.position;
       // Lava or water ahead too: any spot 8+ blocks off works, so walk back the way we came and throw from there.
       if (!along || horizontalDistance(along, first.origin) < 8) {
+        travel.rejected.clear();
         const behind = { x: first.origin.x - first.bearing.x * 24, z: first.origin.z - first.bearing.z * 24 };
         along = await travelToward(action, behind, pos => horizontalDistance(pos, first.origin) >= 10, 40, travel)
           ?? (await action('observe'))?.position;
@@ -848,11 +860,18 @@ async function followEyeBearings(action, uuid, report, travel) {
           };
           await tunnelTowardCompanion(action, toward, 40).catch(() => null);
           along = (await action('observe'))?.position ?? along;
+          if (along && horizontalDistance(along, first.origin) >= 3 && horizontalDistance(along, first.origin) < 8) {
+            travel.rejected.clear();
+            along = await travelToward(action, ahead, pos => horizontalDistance(pos, first.origin) >= 8, 16, travel)
+              ?? (await action('observe'))?.position ?? along;
+          }
         }
       }
       // Stuck this time (PEi1mD: a riverbank cliff, every way a drop): keep the bearing and try the next,
       // wider baseline instead of quitting on the first sight.
-      if (!along || horizontalDistance(along, first.origin) < 8) {
+      const minBaseline = sight === 3 ? 3 : 8;
+      if (!along || horizontalDistance(along, first.origin) < minBaseline) {
+        travel.rejected.clear();
         assert.ok(sight < 3, 'Could not form a dry baseline for a second Eye of Ender bearing');
         continue;
       }

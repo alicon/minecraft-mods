@@ -808,8 +808,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
-  if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
-      && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
+  const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
+    ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
+    : undefined;
+  const canopyPattern = leaveCanopy ? /_(?:leaves|log)$/ : /_leaves$/;
+  const dropCanopy = leaveCanopy ?? defaultDropCanopy;
+  if (dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
+      && cell.y === y - 1 && canopyPattern.test(cell.b)) && await dropCanopy(player)) return true;
   const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !isBedtime(player)
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
