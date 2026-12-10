@@ -4,6 +4,17 @@ const test = require('node:test');
 const mat = 'mushroom_yorkie:camp_mat';
 const stock = (...items) => ({ slots: items.map(([id, count]) => ({ id, count })) });
 
+test('a close zombified piglin or a ranged threat still blocks a camp interaction', async () => {
+  const { safeInteractionFooting } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 20 };
+  assert.equal(safeInteractionFooting({
+    ...player, threats: [{ type: 'minecraft:zombified_piglin', distance: 4 }],
+  }), false);
+  assert.equal(safeInteractionFooting({
+    ...player, threats: [{ type: 'minecraft:blaze', distance: 6.3 }],
+  }), false);
+});
+
 test('a carried mat is placed on a supported indoor tile within reach', async () => {
   const { prepareShelteredCampMat } = await import('./expedition-gear.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
