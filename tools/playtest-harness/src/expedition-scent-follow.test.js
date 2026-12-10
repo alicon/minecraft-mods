@@ -35,6 +35,54 @@ test('follow a current scent prompt toward the original Mushroom and end on its 
   assert.equal(phases[1].progressBlocks, 3);
 });
 
+test('the scent follower opens a nearby wall cued by the original Mushroom', async () => {
+  const { createScentFollower, isFollowingScent } = await import('./expedition-scent-follow.mjs');
+  const wall = [3, 64, 0];
+  const block = 'minecraft:stone_bricks';
+  const pickaxe = { slot: 0, id: 'minecraft:iron_pickaxe', count: 1, damage: 0, maxDamage: 250 };
+  let crosshair;
+  let noticedDog = 'someone-elses-dog';
+  let now = 10_000;
+  let player = owner(0);
+  const broken = [];
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'structure.mushroom_yorkie.stronghold_portal_room',
+      digWall: true, dog: noticedDog, digSpot: wall }),
+    action: async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...dog(2), distance: Math.abs(2 - player.position.x) }] };
+        case 'get_blocks': return { cells: [{ x: 3, y: 64, z: 0, b: block }], stats: { unloadedChunks: 0 } };
+        case 'look': crosshair = { pos: args.at, block }; return { crosshair };
+        case 'observe': return { ...player, crosshair };
+        case 'get_inventory': return { selectedSlot: 0, mainHand: pickaxe, slots: [pickaxe] };
+        case 'select_slot': return { mainHand: pickaxe };
+        case 'break_block':
+          assert.equal(isFollowingScent(), true);
+          broken.push(args.pos);
+          return { broken: true };
+        default: assert.fail(`Unexpected action ${name}`);
+      }
+    },
+    followMoving: async () => {
+      player = owner(0);
+      return { player, progressBlocks: 7, reason: 'caught up', fallback: false };
+    },
+    advance: async () => assert.fail('The player is already beside Mushroom'),
+    report: () => {},
+  });
+  await follow(owner(0), 'original');
+  assert.deepEqual(broken, []);
+  now += 1_500;
+  noticedDog = 'original';
+  await follow(owner(0), 'original');
+  assert.deepEqual(broken, [wall]);
+  now += 1_500;
+  player = owner(-7);
+  await follow(player, 'original');
+  assert.deepEqual(broken, [wall, wall], 'A distant cue should be retried immediately after catching up');
+});
+
 test('skip stale leads, unsafe travel, and dogs that are sitting', async () => {
   for (const [setup, player] of [
     [{ notices: [0] }, owner(0)],

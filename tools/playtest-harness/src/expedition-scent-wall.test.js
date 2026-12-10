@@ -58,3 +58,15 @@ test('mineScentDigCue refuses hazardous walls adjacent to lava and ignores cues 
   const farDog = { uuid: 'mush', distance: 9.0, custom: { scent: { state: 'dig_cue', digSpot: { x: 7, y: 64, z: 3 } } } };
   assert.equal(await mineScentDigCue(action, farDog), false);
 });
+
+test('mineScentDigCue surveys above the head block before opening a wall', async () => {
+  const { mineScentDigCue } = await import('./expedition-scent-wall.mjs');
+  const cells = [cell(7, 64, 3, 'stone_bricks'), cell(7, 65, 3, 'stone_bricks'), cell(7, 66, 3, 'water')];
+  const action = async (name, args) => {
+    assert.equal(name, 'get_blocks', 'A flooded wall should be rejected before the bot prepares a cut');
+    const bottom = args.center[1] - Math.floor(args.size[1] / 2);
+    return { cells: cells.filter(({ y }) => y >= bottom && y < bottom + args.size[1]),
+      stats: { unloadedChunks: 0 } };
+  };
+  assert.equal(await mineScentDigCue(action, { distance: 2 }, { noticedSpot: [7, 64, 3] }), false);
+});

@@ -70,8 +70,17 @@ final class ExpeditionScentNotice {
 			}
 			Path digWall = this.status.resolveSibling("scent-dig-wall-notice");
 			if (event.equals("dig_wall")) {
-				Files.writeString(digWall, System.currentTimeMillis() + "\n"
-						+ (this.tracking == null ? "" : this.tracking));
+				var args = content.getArgs();
+				if (args.length == 6 && args[1] instanceof Component target
+						&& target.getContents() instanceof TranslatableContents structure
+						&& args[2] instanceof String dog && args[3] instanceof Number x
+						&& args[4] instanceof Number y && args[5] instanceof Number z) {
+					Files.writeString(digWall, System.currentTimeMillis() + "\n" + structure.getKey() + "\n"
+							+ dog + "\n" + x.intValue() + "," + y.intValue() + "," + z.intValue());
+				} else {
+					Files.writeString(digWall, System.currentTimeMillis() + "\n"
+							+ (this.tracking == null ? "" : this.tracking));
+				}
 			} else {
 				Files.deleteIfExists(digWall);
 			}

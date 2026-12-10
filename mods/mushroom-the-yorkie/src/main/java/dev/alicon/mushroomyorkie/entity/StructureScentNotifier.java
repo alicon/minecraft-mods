@@ -36,6 +36,11 @@ final class StructureScentNotifier {
 		this.nextMessageTick = FOLLOW_MESSAGE_TICKS;
 		if (key.endsWith("start") || key.endsWith("arrived")) {
 			MushroomOwnerNotice.send(this.yorkie, key, 0, Component.translatable(scent.target().descriptionKey()));
+		} else if (key.endsWith("dig_wall") && this.yorkie.structureScent.digSpot() != null) {
+			var wall = this.yorkie.structureScent.digSpot();
+			// The owner sees the usual nickname and cue. The QA client can read the remaining arguments.
+			MushroomOwnerNotice.send(this.yorkie, key, 0, Component.translatable(scent.target().descriptionKey()),
+					this.yorkie.getStringUUID(), wall.getX(), wall.getY(), wall.getZ());
 		} else {
 			MushroomOwnerNotice.send(this.yorkie, key, 0);
 		}
