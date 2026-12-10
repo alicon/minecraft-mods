@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 5
+VERSION = 6
 
 
 def instant(value):
@@ -258,8 +258,9 @@ def cycles(rows):
 def hollow_arrivals(rows):
     found = {}
     streak = {}
+    progress = {}
     for row in rows:
-        if row['action'] not in ACTIVE:
+        if row['action'] not in ACTIVE and not advancing_objective_progress(row, progress):
             continue
         observation = row.get('observation') if isinstance(row.get('observation'), dict) else {}
         target = signature(row)[1]

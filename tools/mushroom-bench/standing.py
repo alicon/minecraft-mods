@@ -53,6 +53,7 @@ from bench_mix import request_work
 
 
 HOSTS = ('mac', 'windows', 'linux')
+TRIAL_MIX_SHARES = {'balanced': 65, 'noelle-first': 75, 'bug-hunter': 85, 'dragon-push': 20}
 NATURAL_ROUTE = 'expedition-from-scratch'
 NATURAL_WITNESS = 'Expedition Survival dragon victory reopened and archived:'
 NATURAL_DEFINITION = {
@@ -140,7 +141,7 @@ def creative_eligibility(qa, plan):
 
 
 class Backlog:
-    def __init__(self, qa, state_dir, plan_path, *, creative_share=None):
+    def __init__(self, qa, state_dir, plan_path, *, creative_share=None, trial_mix_file=None):
         self.qa = qa
         self.bench = qa / 'bench'
         self.pool = qa / 'dads-beast'
@@ -221,6 +222,7 @@ class Backlog:
         self.native_revisions = {}
         self.world_variety = plan.get('world_variety', True)
         self.creative_share = creative_share
+        self.trial_mix_file = trial_mix_file
         if creative_share is not None and (not 0 < creative_share < 100
                                            or not (self.creative and self.information_value and self.world_variety)):
             raise ValueError('A creative share requires a percentage from 1 to 99 and a fresh-world creative roster')
@@ -402,11 +404,21 @@ class Backlog:
                            {'status': 'rejected', 'reason': str(error)})
                 del pending[run_id]
 
-    def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
+    def target_creative_share(self):
+        fallback = getattr(self, 'creative_share', None)
+        if fallback is not None and getattr(self, 'trial_mix_file', None) is not None:
+            with suppress(OSError, ValueError, TypeError):
+                settings = read_json(self.trial_mix_file)
+                if isinstance(settings, dict) and isinstance(settings.get('trial_mix'), str):
+                    return TRIAL_MIX_SHARES.get(settings['trial_mix'], fallback)
+        return fallback
+
+    def information_trial(self, host, state, trials, selected, run_id, inputs_cache, *, share=None):
         if host in getattr(self, 'ladders', {}):
             return self.rung_trial(host, state, trials, run_id, inputs_cache)
         prefer_creative = None
-        share = getattr(self, 'creative_share', None)
+        if share is None:
+            share = getattr(self, 'creative_share', None)
         if share is not None and host in self.creative_hosts:
             prefer_creative = state.get('creative_credit', 0) + share >= 100
             if selected is None:
@@ -633,7 +645,6 @@ class Backlog:
         if host in getattr(self, 'practice_hosts', set()):
             identity['practice_catalog'] = self.ladders[host].definitions_digest
         creative = self.creative if host in getattr(self, 'creative_hosts', {'mac'}) else None
-        share = getattr(self, 'creative_share', None) if creative else None
         if creative:
             identity['creative_catalog_sha256'] = sha256(SCENARIO_CATALOG)
         state = (read_json(state_path) if state_path.exists() else
@@ -720,6 +731,7 @@ class Backlog:
                         claims = []
                     for slot, lease in claims:
                         index = state['next']
+                        share = self.target_creative_share() if creative else None
                         selected = creative.next_selection(state.get('creative_cycle', -1)) if creative else None
                         run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
                         if information:
@@ -727,7 +739,8 @@ class Backlog:
                                 lease.close()
                                 continue
                             try:
-                                admitted = self.information_trial(host, state, trials, selected, run_id, inputs_cache)
+                                admitted = self.information_trial(host, state, trials, selected, run_id, inputs_cache,
+                                                                  share=share)
                             except sqlite3.Error as error:
                                 lease.close()
                                 information_retry_at = time.monotonic() + 15
@@ -794,6 +807,7 @@ def main():
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--creative-eligibility', action='store_true')
     parser.add_argument('--creative-share', type=int, help='Target percentage of standing starts for creative scenarios')
+    parser.add_argument('--trial-mix-file', type=Path, help='Read the trial mix for each fresh admission')
     args = parser.parse_args()
     if args.creative_eligibility:
         print(json.dumps(creative_eligibility(args.qa_home, read_json(args.plan))))
@@ -801,7 +815,8 @@ def main():
     args.state_dir.mkdir(parents=True, exist_ok=True)
     with (args.state_dir / 'standing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        backlog = Backlog(args.qa_home, args.state_dir, args.plan, creative_share=args.creative_share)
+        backlog = Backlog(args.qa_home, args.state_dir, args.plan, creative_share=args.creative_share,
+                          trial_mix_file=args.trial_mix_file)
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)

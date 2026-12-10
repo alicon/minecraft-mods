@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -21,9 +22,17 @@ func run() error {
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
+	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
+	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
 	if *walk && *port <= 0 {
 		return errors.New("-walk-forward requires a disposable loopback BDS")
+	}
+	if *forwardTicks < 1 || *forwardTicks > 20 || (!*walk && *forwardTicks != 20) {
+		return errors.New("-forward-ticks requires -walk-forward and a value from 1 to 20")
+	}
+	if *hold < 0 || *hold > 30*time.Second || (*hold > 0 && *port <= 0) {
+		return errors.New("-hold-open requires a disposable loopback BDS and a duration up to 30 seconds")
 	}
 	if *setup && *port == 0 && *realm == 0 && flag.NArg() == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -46,7 +55,11 @@ func run() error {
 		}
 		defer stop()
 	} else {
-		d := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "PicklesBot", Identity: "bb853193-b7fb-461f-9e20-c46d4ef0171f"}}
+		d := minecraft.Dialer{
+			IdentityData: login.IdentityData{DisplayName: "PicklesBot", Identity: "bb853193-b7fb-461f-9e20-c46d4ef0171f"},
+			// Keep the same local profile across separate loopback visits.
+			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
+		}
 		conn, err = d.DialContextNetwork(ctx, minecraft.NetherNet{Dialer: nethernet.Dialer{AllowIdentitylessServer: true}}, fmt.Sprintf("http://127.0.0.1:%d", *port))
 		if err != nil {
 			return fmt.Errorf("loopback BDS join: %w", err)
@@ -54,7 +67,10 @@ func run() error {
 	}
 	observation, err := observe(ctx, conn, route)
 	if err == nil && *walk {
-		err = walkForward(ctx, conn)
+		err = walkForward(ctx, conn, *forwardTicks)
+	}
+	if err == nil && *hold > 0 {
+		err = holdConnection(ctx, conn, *hold)
 	}
 	closeErr := conn.Close()
 	if err != nil {
@@ -64,6 +80,25 @@ func run() error {
 		return fmt.Errorf("disconnect: %w", closeErr)
 	}
 	return json.NewEncoder(os.Stdout).Encode(observation)
+}
+
+func holdConnection(ctx context.Context, conn *minecraft.Conn, duration time.Duration) error {
+	deadline := time.Now().Add(duration)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return err
+	}
+	for {
+		if _, err := conn.ReadPacket(); err != nil {
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) {
+				return ctx.Err()
+			}
+			return fmt.Errorf("hold loopback BDS connection: %w", err)
+		}
+	}
 }
 
 func observe(ctx context.Context, conn *minecraft.Conn, route string) (map[string]any, error) {

@@ -91,14 +91,17 @@ def expect_phase(session, name, label, *, seconds=55, advanced=None):
 def seeded_trail(archive, output, seed):
     probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
     marker = b"const TRAIL_SEED = -1;"
-    with ZipFile(archive) as source, ZipFile(output, "w") as trial:
+    script = Path(__file__).with_name("companion-trail.js").read_bytes()
+    if script.count(marker) != 1:
+        raise Blocked("The installed trail probe has no unique seed marker.")
+    script = script.replace(marker, f"const TRAIL_SEED = {seed};".encode())
+    with ZipFile(archive) as source:
         if source.namelist().count(probe) != 1 or source.read(probe).count(marker) != 1:
             raise Blocked("The pinned retail fixture has no unique trail configuration.")
-        for entry in source.infolist():
-            content = source.read(entry)
-            if entry.filename == probe:
-                content = content.replace(marker, f"const TRAIL_SEED = {seed};".encode())
-            trial.writestr(entry, content)
+        with ZipFile(output, "w") as trial:
+            for entry in source.infolist():
+                content = script if entry.filename == probe else source.read(entry)
+                trial.writestr(entry, content)
     return output
 
 
@@ -128,9 +131,26 @@ def exercise_trail(session):
     return ["same dog follows on three native trail legs", "trail position and original dog saved across reopening"]
 
 
+def adoption_use_key(session):
+    options = session.world.parent.parent / "minecraftpe/options.txt"
+    try:
+        settings = dict(line.split(":", 1) for line in options.read_text().splitlines() if ":" in line)
+    except OSError as error:
+        raise Blocked("The signed-in QA client's keyboard settings are unavailable.") from error
+    prefix = "keyboard_type_1_key." if settings.get("ctrl_fullkeyboardgameplay") == "1" else "keyboard_type_0_key."
+    keys = {"67": "c", "69": "e"}
+    use = keys.get(settings.get(prefix + "use"))
+    inventory = keys.get(settings.get(prefix + "inventory"))
+    if not use or use == inventory or inventory != session.config.get("inventory_key", "c"):
+        raise Blocked("Configure distinct QA bindings for Use and Inventory on C and E, "
+                      "and set the runner's inventory key to match.")
+    return use
+
+
 def exercise_adoption(session, assignment):
     if hashlib.sha256(assignment.fixture.read_bytes()).hexdigest() != assignment.sha256:
         raise Blocked("The retail assignment fixture failed its integrity check.")
+    use = adoption_use_key(session)
     trail = assignment.adapter == TRAIL
     fixture = (seeded_trail(assignment.fixture, session.out / "generated-trail.mcworld", assignment.seed)
                if trail else assignment.fixture)
@@ -138,16 +158,16 @@ def exercise_adoption(session, assignment):
     session.enter(expect_position=False)
     expect_phase(session, "ready", "TEST BED READY", seconds=110)
     session.publish("playing", "Placing the bed with the retail Survival controls.")
-    session.ui("key", "e")
+    session.ui("key", use)
     adopted = "TEST DOG ADOPTED"
     phase = expect_phase(session, "placed", "TEST BED PLACED", advanced=adopted)
     if phase != adopted:
         session.publish("playing", "Sleeping in the placed bed and checking adoption.")
-        session.ui("key", "e")
+        session.ui("key", use)
     phase = expect_phase(session, "adopted", adopted, advanced="TEST MEAL VERIFIED")
     if phase != "TEST MEAL VERIFIED":
         session.publish("playing", "Feeding the adopted Mushroom and checking that he healed.")
-        session.ui("key", "e")
+        session.ui("key", use)
     expect_phase(session, "fed", "TEST MEAL VERIFIED")
     session.save()
     session.enter(expect_position=False)

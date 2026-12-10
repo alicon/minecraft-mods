@@ -1075,7 +1075,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
-    const woundedUnderFire = ranged && player.health <= 14;
+    const woundedUnderFire = (ranged || threat.type === 'minecraft:witch') && player.health <= 14;
     const normalWarning = ranged ? skeletonWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
@@ -1155,7 +1155,20 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
 
 export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
   for (const pos of logs) {
-    const mined = await action('break_block', { pos, maxTicks: 100 });
+    let mined = await action('break_block', { pos, maxTicks: 100 });
+    if (mined?.status === 'blocked' && mined.blockedAt) {
+      const player = await action('observe');
+      const blocker = mined.blockedAt;
+      // Clear foliage in the mining ray without cutting away the player's footing.
+      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8
+          && blocker[1] >= Math.floor(player.position.y)) {
+        const survey = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
+        if (/_leaves$/.test(survey?.cells?.[0]?.b)
+            && (await action('break_block', { pos: blocker, maxTicks: 30 }))?.broken) {
+          mined = await action('break_block', { pos, maxTicks: 100 });
+        }
+      }
+    }
     if (mined?.broken) continue;
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
@@ -1563,11 +1576,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
-    // Leave time to finish and close the dugout before mobs arrive at night.
+    // cHcD4I: if darkness arrives before we have a bed, use a safe chance to dig in until dawn.
     if (player.dimension === 'minecraft:overworld' && player.onGround
-        && player.timeOfDay >= 10_500 && player.timeOfDay < 12_000 && player.gameTime >= nextDugoutSurvey) {
+        && player.timeOfDay >= 10_500 && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
       nextDugoutSurvey = player.gameTime + 200;
-      // A mob below the hillside cannot stop a scout from sheltering before dark.
+      // Distant mobs behind terrain leave a chance to dig.
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(isImmediateShelterThreat)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
@@ -1590,12 +1603,17 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     const canPursue = (entity, maxHeightDifference) => {
+      const [x, y, z] = entity.pos;
+      const heightGap = Math.abs(y - player.position.y);
+      const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
+      // bvL9ud: a distant sighting across a slope can guide scouting. The dry
+      // route planner still checks each step, including the approach to a cliff.
       if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
-          || Math.abs(entity.pos[1] - player.position.y) > maxHeightDifference) return false;
+          || heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
       const deferred = deferredAnimals.get(entity.id);
       // A different route can reach a closer approach even if the animal stayed put.
       return !deferred || entity.distance <= deferred.distance - 12
-        || (deferred.heightGap !== undefined && Math.abs(player.position.y - entity.pos[1]) <= deferred.heightGap - 2)
+        || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
@@ -2076,9 +2094,8 @@ async function prepareCamp(action, craft, table, bed) {
     if (player.timeOfDay >= CAMP_WORK_END || player.timeOfDay < 0 || player.health < 12) break;
     const inventory = await action('get_inventory');
     const pickaxe = inventory.slots.find(stack => stack.id === PICKAXE);
-    if (player.food < 18 && count(inventory, MUTTON) > 1) {
-      await hold(action, MUTTON);
-      await action('use_item', { ticks: 36 });
+    // 65t5M3: look away from camp fixtures to eat and continue only after a verified bite.
+    if (player.food < 18 && count(inventory, MUTTON) > 1 && await eatExpeditionMeal(action, player, MUTTON)) {
       continue;
     }
     if (!madeFurnace && count(inventory, 'minecraft:cobblestone') >= 8

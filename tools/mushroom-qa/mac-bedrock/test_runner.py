@@ -1,13 +1,16 @@
+import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 from ocr import fixture_coordinates
 import runner
+import retail_scenarios
 
 
 def tag(kind, name, data):
@@ -27,6 +30,66 @@ def make_fixture(path, *, valid=True):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_adoption_uses_the_active_keyboard_binding(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fixture = make_fixture(home / "fixture.mcworld")
+            settings = home / "minecraftpe/options.txt"
+            settings.parent.mkdir()
+            settings.write_text(
+                "ctrl_fullkeyboardgameplay:0\n"
+                "keyboard_type_0_key.use:67\nkeyboard_type_0_key.inventory:69\n"
+                "keyboard_type_1_key.use:69\nkeyboard_type_1_key.inventory:67\n")
+            assignment = retail_scenarios.Assignment("", "adopt", "Adopt", 1, fixture,
+                                                       hashlib.sha256(fixture.read_bytes()).hexdigest())
+            session = Mock(world=home / "minecraftWorlds" / runner.FOLDER,
+                           config={"inventory_key": "e"})
+            with patch.object(retail_scenarios, "expect_phase",
+                              side_effect=["TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
+                                           "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED"]):
+                retail_scenarios.exercise_adoption(session, assignment)
+            self.assertEqual([call.args for call in session.ui.call_args_list], [("key", "c")] * 3)
+
+            settings.write_text(settings.read_text().replace("key.use:67", "key.use:-98"))
+            session.reset_mock()
+            with self.assertRaisesRegex(retail_scenarios.Blocked, "distinct.*Use"):
+                retail_scenarios.exercise_adoption(session, assignment)
+            session.prepare_fixture.assert_not_called()
+            session.ui.assert_not_called()
+
+    def test_seeded_trail_replaces_the_legacy_probe_with_the_pinned_source(self):
+        probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
+        marker = b"const TRAIL_SEED = -1;"
+        with TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "template.mcworld"
+            output = Path(tmp) / "seeded.mcworld"
+            with zipfile.ZipFile(archive, "w") as template:
+                template.writestr(probe, marker + b"\nlegacy probe")
+                template.writestr("db/CURRENT", b"saved world")
+            retail_scenarios.seeded_trail(archive, output, 536861000)
+            with zipfile.ZipFile(output) as seeded:
+                script = Path(retail_scenarios.__file__).with_name("companion-trail.js").read_bytes()
+                self.assertEqual(seeded.read(probe), script.replace(marker, b"const TRAIL_SEED = 536861000;"))
+                self.assertEqual(seeded.read("db/CURRENT"), b"saved world")
+
+    def test_trail_saves_only_after_final_movement_has_settled(self):
+        labels = ["TEST WALK EAST", "TEST WALK SOUTH", "TEST WALK SOUTH", "TEST WALK WEST",
+                  "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED"]
+        session = Mock()
+        session.read_fixture.side_effect = [[{"text": label}] for label in labels]
+        with patch.object(retail_scenarios.time, "sleep"), patch.object(retail_scenarios, "expect_phase"):
+            retail_scenarios.exercise_trail(session)
+        self.assertEqual([call.args for call in session.ui.call_args_list],
+                         [("key", "w"), ("key", "d"), ("key", "s")])
+        session.save.assert_called_once_with()
+
+    def test_world_inspection_retries_one_read_timeout(self):
+        with patch.object(runner, "executable", side_effect=[
+            subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"
+        ]) as run:
+            self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
+        self.assertEqual(run.call_count, 2)
+
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
             size = (2400, 1368)
@@ -121,7 +184,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Screen & System Audio Recording", status["reason"])
 
-    def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
+    def test_world_alias_distinguishes_separate_fixtures_from_lookalikes(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
             session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
@@ -133,7 +196,11 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(session.fixture_row(frame), frame[1])
             neighbor = home / "other"
             neighbor.mkdir()
-            (neighbor / "levelname.txt").write_text("Mushroom Mac QA Copy")
+            (neighbor / "levelname.txt").write_text("Mushroom Mac Squirrel")
+            self.assertEqual(session.fixture_row(frame), frame[1])
+            (neighbor / "levelname.txt").write_text("Mushroom Mac OA Copy")
+            self.assertIsNone(session.fixture_row(frame))
+            (neighbor / "levelname.txt").write_text("Mushroom Mac QA-Copy")
             self.assertIsNone(session.fixture_row(frame))
             frame[1]["text"] = runner.TITLE
             self.assertIsNone(session.fixture_row(frame))
@@ -146,6 +213,29 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, "could not verify focus"):
                 session.enter()
         self.assertNotIn(("key", "enter"), [call.args for call in keyboard.call_args_list])
+
+    def test_worlds_header_does_not_start_title_keyboard_navigation(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            header = [{"text": "PLAY", "x": .50, "y": .073}]
+            worlds = [*header, {"text": "Worlds (3)", "x": .18, "y": .176},
+                      {"text": runner.TITLE, "x": .10, "y": .677, "selected": True}]
+            with patch.object(session, "frame", side_effect=[header] * 3 + [worlds] * 10), \
+                    patch.object(session, "attached", return_value=set()), \
+                    patch.object(session, "in_fixture", return_value=True), \
+                    patch.object(session, "ui") as keyboard, patch("runner.time.sleep"):
+                session.enter(expect_position=False)
+            keyboard.assert_called_once_with("key", "enter")
+
+    def test_only_anchored_title_play_has_a_focus_witness(self):
+        heading = {"text": "Play", "x": .50, "y": .073}
+        realms = {"text": "Realms", "x": .51, "y": .170}
+        play = {"text": "Play", "x": .50, "y": .535, "selected": False}
+        self.assertIsNone(runner.title_play_button([heading, realms]))
+        self.assertEqual(runner.title_play_button([play]), play)
 
     def test_native_capture_and_ocr_are_independently_bounded(self):
         with TemporaryDirectory() as folder:
@@ -238,7 +328,7 @@ class RunnerTest(unittest.TestCase):
             guard = {"witness": "visible-window", "client": [10, "original launch", "Retail"]}
             with patch("runner.client_pid", return_value=10), patch("runner.executable", return_value="original launch"), \
                     patch.object(session, "attached", side_effect=[{home / "other-world"}, set(), set()]), \
-                    patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                    patch.object(session, "frame", side_effect=[[], [{"text": "Play", "selected": False}]]) as capture, \
                     patch.object(session, "start_keys") as keys:
                 self.assertFalse(session.recovery_witness(guard))
                 capture.assert_not_called()
@@ -253,6 +343,40 @@ class RunnerTest(unittest.TestCase):
             with patch("runner.client_pid", return_value=None), patch.object(session, "frame") as capture:
                 self.assertTrue(session.recovery_witness(guard))
                 capture.assert_not_called()
+
+    def test_a_client_that_failed_at_play_does_not_release_its_own_hold(self):
+        with TemporaryDirectory() as folder:
+            session = runner.Session(Path(folder), {"worlds": folder, "profile_directory": folder, "client": "Retail"})
+            guard = {"witness": runner.CLIENT_LAUNCH, "client": None}
+            with patch("runner.client_pid", return_value=None), patch("runner.executable") as command:
+                self.assertFalse(session.recovery_witness(guard))
+                command.assert_not_called()
+
+    def test_managed_tick_launches_the_pinned_client_and_records_its_identity(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            runner.write_json(home / "config.json", {
+                "worlds": folder, "profile_directory": folder, "fixture": "unused",
+                "fixture_sha256": "fixture", "client": "Retail test client",
+                "profile_name": "Mushroom QA", "build_label": "1.26.70.3",
+                "scenario_fixtures": {"trail": "fixture"},
+            })
+            def play_fixture(session):
+                session.connect()
+                self.assertEqual(session.pid, 42)
+                return {}
+
+            with patch("runner.client_pid", side_effect=[None, None, 42]), \
+                    patch("runner.executable", side_effect=["true true", "", "first launch"]) as command, \
+                    patch.object(runner.Session, "attached", return_value=set()), \
+                    patch.object(runner.Session, "frame", return_value=[{"text": "Play", "selected": False}]), \
+                    patch.object(runner.Session, "exercise", autospec=True, side_effect=play_fixture):
+                runner.tick(home)
+
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+            self.assertEqual(command.call_args_list[1].args[1:], ("launch", "Mushroom QA", "1.26.70.3"))
+            self.assertEqual(runner.read_json(home / "rotation.json")["preflight"],
+                             [42, "first launch", "Retail test client"])
 
     def test_operator_world_wait_does_not_back_off_future_attempts(self):
         with TemporaryDirectory() as tmp:
@@ -273,7 +397,7 @@ class RunnerTest(unittest.TestCase):
         session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
                                         "fixture": str(archive)})
         with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
-                patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                patch.object(session, "frame", side_effect=[[], [{"text": "Play", "selected": False}]]) as capture, \
                 patch("runner.time.sleep"), patch("runner.stage_world") as reset, \
                 patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
             with self.assertRaisesRegex(runner.Blocked, "end of setup check"):

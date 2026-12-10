@@ -241,6 +241,72 @@ test('a missed observation after crafting the furnace does not lose the new camp
   assert.deepEqual(moves, [camp.bed]);
 });
 
+test('the new camp looks away from the bed to eat before continuing camp work', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const bedItem = 'minecraft:white_bed';
+  const meal = { id: 'minecraft:mutton', slot: 3, count: 3 };
+  const slots = [
+    { id: 'minecraft:white_wool', slot: 0, count: 3 },
+    { id: 'minecraft:birch_planks', slot: 1, count: 5 },
+    { id: table, slot: 2, count: 1 },
+    meal,
+  ];
+  // 65t5M3: the first use at food 16 and time 2320 targeted the new bed.
+  const player = { position: { x: 666.65, y: 69, z: -95.46 }, food: 16, health: 20, timeOfDay: 2320, pitch: 63 };
+  const blocks = [664, 665, 666, 667, 668].flatMap(x => [-98, -97, -96, -95, -94].map(z => cell(x, 68, z, 'grass_block')));
+  const placed = new Map();
+  let selected;
+  let uses = 0;
+  let returnedToBed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return { ...player };
+      case 'select_slot':
+        selected = slots.find(stack => stack.slot === args.slot);
+        return { mainHand: selected };
+      case 'get_blocks': return { cells: blocks };
+      case 'stop': return {};
+      case 'look':
+        player.pitch = args.pitch ?? 63;
+        return {};
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        placed.set(selected.id, args.pos);
+        blocks.push({ x, y, z, b: selected.id });
+        if (selected.id === bedItem) blocks.push({ x: x + 1, y, z, b: bedItem });
+        return { placed: true, blockAtPos: selected.id };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, placed.get(table));
+        return { screenOpened: 'CraftingScreen' };
+      case 'use_item':
+        assert.equal(selected.id, meal.id);
+        assert.equal(args.ticks, 36);
+        uses++;
+        if (player.pitch < 0) {
+          player.food += 2;
+          meal.count--;
+        }
+        return { completed: true, food: player.food };
+      case 'go_to':
+        assert.deepEqual(args.pos, placed.get(bedItem));
+        returnedToBed = true;
+        return { arrived: true };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  await prepareAdoptionCamp(action, async (item, count) => {
+    assert.equal(item, bedItem);
+    slots.push({ id: item, slot: 4, count });
+  }, () => assert.fail('The wool is already collected'));
+  assert.equal(uses, 1);
+  assert.equal(player.food, 18);
+  assert.equal(meal.count, 2);
+  assert.ok(returnedToBed);
+});
+
 test('an open door that blocks the walker at its hinge can be crossed on centered footing', async () => {
   const { enterShelter } = await import('./expedition-shelter.mjs');
   const player = { onGround: true, position: { x: 0.7, y: 64, z: 0.29 }, crosshair: { pos: door } };

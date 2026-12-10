@@ -100,12 +100,40 @@ class ActionTests(RuleTests):
         pause.write_text('Paused by the owner')
         steward.step(self.home, self.now, log=lambda _: None)
         (self.home / 'switch-supervisor/source/lane.py').write_text('v2')
+        result(self.home, 6, self.now + 60, 'passed', seed=12345)
         steward.step(self.home, self.now + 300, log=lambda _: None)
         self.assertEqual(pause.read_text(), 'Paused by the owner')
+
+    def test_resumes_when_an_in_flight_run_finishes_with_new_evidence(self):
+        self.loop()
+        steward.step(self.home, self.now, log=lambda _: None)
+        pause = self.home / 'switch-supervisor/paused'
+        self.assertTrue(pause.exists())
+
+        result(self.home, 6, self.now + 30, 'blocked', 'same block')
+        steward.step(self.home, self.now + 60, log=lambda _: None)
+        self.assertTrue(pause.exists())
+
+        result(self.home, 7, self.now + 90, 'passed', seed=12345)
+        state = steward.step(self.home, self.now + 120, log=lambda _: None)
+        self.assertFalse(pause.exists())
+        self.assertEqual(state['lanes'][LANE]['resumed_because'], 'new evidence after pause')
 
     def test_writes_a_heartbeat(self):
         steward.step(self.home, self.now, log=lambda _: None)
         self.assertIn('observed_at', json.loads((self.home / 'meta-supervisor/steward.json').read_text()))
+
+    def test_pause_notice_can_resume_the_desktop_chief_without_codex_on_path(self):
+        self.loop()
+        verdict = self.verdict()
+        state = {'lanes': {LANE: {'issue': 123}}}
+        with patch.object(steward.shutil, 'which', return_value=None), \
+                patch.object(steward.subprocess, 'run') as run:
+            steward.report(None, LANE, verdict, state, 'chief-thread')
+        command = run.call_args.args[0]
+        self.assertTrue(command[0].endswith('/CodexCLI.app/Contents/MacOS/codex'))
+        self.assertEqual(command[1:4], ['queue', '--thread', 'chief-thread'])
+        self.assertEqual(command[-1], '--resume')
 
     def test_paused_and_empty_lanes_do_not_send_a_review(self):
         result(self.home, 1, self.now - 60, 'passed')

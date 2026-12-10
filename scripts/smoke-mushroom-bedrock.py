@@ -104,7 +104,7 @@ def install_probe_in_behavior_pack(server_dir, separate_probe, source):
     with main_script.open("a", encoding="utf-8") as output:
         output.write(f'\nimport "./{fixture.name}";\n')
     separate_probe.write_text("export {};\n", encoding="utf-8")
-    yield
+    yield fixture
     # Successful probes can share a test world. Failures retain their exact
     # installed files for the caller's failure archive.
     manifest_path.write_bytes(original_manifest)
@@ -283,10 +283,11 @@ def main():
                 exercise_world(server_dir, "MUSHROOM_PARITY_PASS", timeout=90)
             if args.verify_fetch:
                 examples = json.dumps(json.loads(TREAT_CASES.read_text(encoding="utf-8")))
-                probe.write_text(PLAYER_PROBE_SOURCE.read_text(encoding="utf-8")
-                                 + f"\nconst TREAT_EXAMPLES = {examples};\n", encoding="utf-8")
-                exercise_world(server_dir, "MUSHROOM_SIM_PASS", timeout=180)
-                exercise_world(server_dir, "MUSHROOM_SIM_CARGO_SAVED")
+                with install_probe_in_behavior_pack(server_dir, probe, PLAYER_PROBE_SOURCE) as fetch_probe:
+                    with fetch_probe.open("a", encoding="utf-8") as output:
+                        output.write(f"\nconst TREAT_EXAMPLES = {examples};\n")
+                    exercise_world(server_dir, "MUSHROOM_SIM_PASS", timeout=180)
+                    exercise_world(server_dir, "MUSHROOM_SIM_CARGO_SAVED")
             if args.verify_adoption:
                 shutil.copyfile(ADOPTION_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_BEDROCK_WAKE_REPLACEMENT_PASS")

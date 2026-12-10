@@ -382,7 +382,9 @@ export function startAutoplay(seconds, seed, onlyCase) {
         if (!cycle.length) cycle = [...cases];
         const [name, run] = cycle.splice(Math.floor(random() * cycle.length), 1)[0];
         const index = Math.floor(random() * pairs.length);
-        const variant = random() < 0.5 || (!onlyCase && name === "guest-walk" && !counts[name]);
+        const first = !counts[name];
+        const needsCoverage = name === "survival-feed" || name === "creative-feed" || (!onlyCase && name === "guest-walk");
+        const variant = random() < 0.5 || (first && needsCoverage);
         const pair = pairs[index];
         const other = pairs[1 - index];
         active = { case: name, phase: "setup", round: ++round, index, variant, tick: system.currentTick };

@@ -12,9 +12,8 @@ import (
 
 // walkForward sends normal Bedrock player inputs with a predicted position on flat ground.
 // The disposable server checks the actual avatar location independently.
-func walkForward(ctx context.Context, conn *minecraft.Conn) error {
+func walkForward(ctx context.Context, conn *minecraft.Conn, walkTicks uint64) error {
 	const stride = 0.18
-	const walkTicks = 20
 	position := conn.GameData().PlayerPosition
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()

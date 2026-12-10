@@ -809,7 +809,8 @@ class MacWorkerTests(unittest.TestCase):
             request = {'pid': 42, 'wall_timeout_seconds': 600, 'revision': revision, 'seed': 1, 'stage': 'adoption'}
             write_json(root / 'launch.json', request)
             segment = {'pass': PASS, 'start': {'origin': 'natural'}}
-            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            build = f'Revision {revision}\nBaritone 1.17.0 SHA-256 {"b" * 64}\n'
+            (report / 'source-build.txt').write_text(build)
             (report / 'campaign-launch').write_text('mode=fresh\nstage=adoption\n')
             (report / 'status').write_text('finished')
             (report / 'game.log').write_text('Expedition Survival ready: seed=1 world=Survival\nNative milestone\n')
@@ -823,6 +824,12 @@ class MacWorkerTests(unittest.TestCase):
                 row = collect_mac_trial(root, request, segment, ('seed-1', 1, None), stop)
             stop.wait.assert_called_once_with(2)
             self.assertEqual((row['outcome'], row['returncode'], row['report']), ('pass', 0, str(report)))
+            with patch('worker.mac_launcher_alive', return_value=False):
+                for wrong_build in (f'Revision {"c" * 40}\n', build + f'Revision {"c" * 40}\n'):
+                    (report / 'source-build.txt').write_text(wrong_build)
+                    with self.assertRaisesRegex(ValueError, 'did not confirm the requested start'):
+                        collect_mac_trial(root, request, segment, ('seed-1', 1, None), Event())
+
 
     def test_an_occupied_previous_bridge_port_does_not_block_the_next_trial(self):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as previous_bridge:

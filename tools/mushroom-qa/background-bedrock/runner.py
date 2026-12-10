@@ -139,6 +139,8 @@ def verified_play(log, case, seed):
     rounds = len(records) - 2
     if goals != counts.keys() or finished.get("counts") != counts or finished.get("rounds") != rounds:
         return None
+    if any(summaries[name]["healed_rounds"] == 0 for name in FEED_CASES & goals):
+        return None
     if case == MIXED and "bystander" not in summaries["guest-walk"]["sample"]["observation"]:
         return None
     return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries}
@@ -154,9 +156,13 @@ def play_reason(proof):
         if name in FEED_CASES:
             inventory = ("one treat was consumed each time" if name == "survival-feed"
                          else "the treat count stayed unchanged each time")
+            healed_rounds = details["healed_rounds"]
+            full_health_rounds = rounds - healed_rounds
+            full_health = (f"The dog started at full health in {full_health_rounds} of {rounds} rounds. "
+                           if full_health_rounds else "")
             summaries.append(f"{PLAY_TITLES[name]} verified {rounds} feeding actions. "
-                             f"Health increased in {details['healed_rounds']} of {rounds} rounds and {inventory}. "
-                             f"Round {sample['round']} showed {outcome}")
+                             f"Health increased in {healed_rounds} of {rounds} rounds and {inventory}. "
+                             f"{full_health}Round {sample['round']} showed {outcome}")
             continue
         if "bystander" in observation:
             outcome += ", bystander stayed seated and unhurt"

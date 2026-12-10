@@ -30,7 +30,8 @@ FOLDER = "MushroomMacQAAutomation"
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
 RETRY_LIMIT = 2
 RECOVERY_PROBE_SECONDS = 120
-STARTUP_WITNESSES = {"dispatch", "visible-window"}
+CLIENT_LAUNCH = "client-launch"
+STARTUP_WITNESSES = {"dispatch", CLIENT_LAUNCH, "visible-window"}
 APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
 APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
 POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.I)
@@ -81,8 +82,12 @@ def client_pid():
 
 
 def open_files(pid):
-    return [Path(line[1:]) for line in executable("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn").splitlines()
-            if line.startswith("n/")]
+    command = ("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn")
+    try:
+        output = executable(*command)
+    except subprocess.TimeoutExpired:
+        output = executable(*command)
+    return [Path(line[1:]) for line in output.splitlines() if line.startswith("n/")]
 
 
 def open_worlds(paths):
@@ -99,6 +104,13 @@ def exact_label(frame, text):
 def worlds_menu(frame):
     return any(re.search(r"\bWorlds\b", word["text"], re.I)
                and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
+
+
+def title_play_button(frame):
+    play = exact_label(frame, "Play")
+    # The anchored title-button reader supplies a focus witness. The Worlds
+    # header also says Play, but it never has a keyboard focus witness.
+    return play if play and isinstance(play.get("selected"), bool) else None
 
 
 def position(frame):
@@ -336,10 +348,16 @@ class Session:
             raise Blocked("The disposable QA save is no longer the open world.")
         return self.frame(proof)
 
+    def client_identity(self, pid):
+        return [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), self.config["client"]]
+
     def connect(self):
         self.pid = client_pid()
         if not self.pid:
-            raise Blocked("The pinned Blockintosh client is closed. Waiting for a background client.")
+            self.progress = CLIENT_LAUNCH
+            executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
+            self.pid = self.waits_for(client_pid, "Blockintosh Play did not open the pinned Minecraft client.", seconds=80)
+            self.progress = "dispatch"
         worlds = self.attached()
         if worlds and worlds != {self.world}:
             raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
@@ -358,19 +376,19 @@ class Session:
         """Check the missing prerequisite without sending input or opening a save."""
         self.pid = client_pid()
         if not self.pid:
-            # The held client is gone. A closed client counts as a changed one: the next attempt starts a fresh client
-            # through the normal Play flow. Waiting for the old one would wait forever.
-            return True
+            # A closed client frees a hold on a former game window. A failed
+            # Play action needs evidence that a client can start before retrying.
+            return guard["witness"] != CLIENT_LAUNCH
         if self.attached():
             return False
-        client = [self.pid, executable("/bin/ps", "-p", str(self.pid), "-o", "lstart="), self.config["client"]]
+        client = self.client_identity(self.pid)
         if guard["witness"] not in STARTUP_WITNESSES and guard.get("client") in (None, client):
             return False
         with tempfile.TemporaryDirectory(prefix=".readiness-", dir=self.home) as folder:
             self.out = Path(folder)
             try:
                 frame = self.frame()
-                return bool(worlds_menu(frame) or exact_label(frame, "Play"))
+                return bool(worlds_menu(frame) or title_play_button(frame))
             finally:
                 self.close_ocr()
                 self.out = None
@@ -378,45 +396,49 @@ class Session:
     def fixture_row(self, frame):
         if not worlds_menu(frame):
             return None
-        # The pixel Q can look like O or D to Tesseract. Every accepted
-        # spelling requires that the fixture alone has the name prefix on disk.
+        # The pixel Q can look like O or D to Tesseract. Reject local names
+        # whose visible title could match any recognized fixture label.
         aliases = {TITLE.casefold(), "mushroom mac oa", "mushroom mac ofa", "mushroom mac da"}
         rows = [row for row in frame if row["text"].casefold() in aliases]
         if not rows or any(abs(row["x"] - rows[0]["x"]) > .035 or abs(row["y"] - rows[0]["y"]) > .025
                            for row in rows):
             return None
-        prefix = TITLE.rsplit(" ", 1)[0].casefold()
-        matches = [path.parent for path in self.world.parent.glob("*/levelname.txt")
-                   if path.read_text().strip().casefold().startswith(prefix)]
+        matches = []
+        for path in self.world.parent.glob("*/levelname.txt"):
+            name = path.read_text().strip().casefold()
+            if any(name.startswith(alias) for alias in aliases):
+                matches.append(path.parent)
         if matches != [self.world]:
             return None
         return rows[0]
 
     def enter(self, *, expect_position=True):
         def world_row():
-            frame = self.frame()
-            return self.fixture_row(frame)
+            return self.fixture_row(self.frame())
 
-        def title_play():
+        def ready_menu():
             frame = self.frame()
-            return exact_label(frame, "Play") if not worlds_menu(frame) else None
+            row = self.fixture_row(frame)
+            play = title_play_button(frame)
+            return (row, play) if row or play else None
 
-        row = world_row()
+        frame = self.frame()
+        row = self.fixture_row(frame)
         if not row:
-            if worlds_menu(self.frame()):
+            if worlds_menu(frame):
                 # Back out to clear a scrolled list before seeking the named row.
                 self.ui("key", "escape")
-            play = self.waits_for(title_play, "Minecraft must be on its main menu or local Worlds list.")
+            row, play = self.waits_for(ready_menu, "Minecraft must be on its main menu or local Worlds list.")
             for _ in range(4):
-                if (play or {}).get("selected"):
+                if row or play["selected"]:
                     break
                 self.ui("key", "up")
-                play = title_play()
-            if not (play or {}).get("selected"):
-                raise Blocked("Keyboard navigation could not verify focus on Play.")
-            self.ui("key", "enter")
-            self.waits_for(lambda: worlds_menu(self.frame()), "Targeted Play input did not open Worlds.", seconds=12)
-            row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
+                row, play = self.waits_for(ready_menu, "Minecraft lost its verified Play button or local Worlds list.")
+            if not row:
+                if not play["selected"]:
+                    raise Blocked("Keyboard navigation could not verify focus on Play.")
+                self.ui("key", "enter")
+                row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
         if self.attached():
             raise Blocked("Another world opened before the test started.")
         # Bedrock's focus advances across both the play and edit buttons for
@@ -461,7 +483,7 @@ class Session:
         self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
         def at_menu():
             frame = self.frame()
-            return exact_label(frame, "Play") or worlds_menu(frame)
+            return title_play_button(frame) or worlds_menu(frame)
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
@@ -476,7 +498,7 @@ class Session:
             if worlds:
                 return True
             frame = self.frame()
-            return worlds_menu(frame) or exact_label(frame, "Play")
+            return worlds_menu(frame) or title_play_button(frame)
 
         self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
         if self.in_fixture():
@@ -567,11 +589,9 @@ def tick(home):
     if managed:
         try:
             pid = client_pid()
-            if pid is None:
-                session.publish("blocked", "The pinned Blockintosh client is closed. Waiting for a background client.")
-                return
-            identity = [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), session.config["client"]]
-            if preflight == identity:
+            if pid is not None:
+                identity = session.client_identity(pid)
+            if identity is not None and preflight == identity:
                 session.assignment = pending_assignment(home, session.config["scenario_fixtures"])
                 if session.assignment is None:
                     session.assignment = generated_trail(session.config["scenario_fixtures"])
@@ -601,7 +621,7 @@ def tick(home):
             detail = session.exercise()
             status, reason = "passed", "Retail Survival movement, inventory, and saved position verified after reopen."
             if managed:
-                preflight = identity
+                preflight = session.client_identity(session.pid)
     except OtherWorldOpen:
         with suppress(OSError):
             session.out.rmdir()

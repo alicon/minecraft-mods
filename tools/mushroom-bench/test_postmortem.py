@@ -192,6 +192,20 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(kinds(report), ['hollow-arrival', 'hollow-arrival'])
         self.assertEqual(report['dumb_seconds'], 36)
 
+    def test_only_advancing_objective_progress_breaks_repeated_arrivals(self):
+        def trace(counters):
+            rows = []
+            for t, counter in zip((0, 9, 18, 27), counters):
+                rows.extend([
+                    go_to(t, (6, 64, 0), 6),
+                    {'at': at(t + 0.1), 'action': 'objective_progress',
+                     'objective': 'waypoints', 'completed': counter},
+                ])
+            return rows
+
+        self.assertNotIn('hollow-arrival', kinds(run(trace([1, 2, 3, 4]))))
+        self.assertIn('hollow-arrival', kinds(run(trace([1, 1, 1, 1]))))
+
     def test_large_box_pacing_with_varied_waypoints_is_detected(self):
         # Mirrors 9uoYx3: 8x12 pacing area with >6 distinct waypoints and no inventory progress.
         waypoints = [

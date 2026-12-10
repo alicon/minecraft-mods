@@ -125,20 +125,25 @@ async function testWaterFetch(dimension, owner, pupil) {
   await waitFor(() => !pupil.getProperty("mushroom_yorkie:fetch_busy"), "the water retrieval to finish");
   console.warn("MUSHROOM_SIM_SHALLOW_FETCH");
 
-  dimension.fillBlocks(new BlockVolume({ x: 8, y: 232, z: 24 }, { x: 14, y: 232, z: 27 }), "minecraft:glass");
-  dimension.setBlockType({ x: 10, y: 231, z: 25 }, "minecraft:glass");
-  dimension.setBlockType({ x: 12, y: 231, z: 25 }, "minecraft:glass");
-  dimension.setBlockType({ x: 11, y: 231, z: 24 }, "minecraft:glass");
-  dimension.setBlockType({ x: 11, y: 231, z: 26 }, "minecraft:glass");
+  const roof = new BlockVolume({ x: 8, y: 232, z: 24 }, { x: 14, y: 232, z: 27 });
+  const cover = [{ x: 10, y: 231, z: 25 }, { x: 12, y: 231, z: 25 },
+    { x: 11, y: 231, z: 24 }, { x: 11, y: 231, z: 26 }];
+  dimension.fillBlocks(roof, "minecraft:glass");
+  for (const block of cover) dimension.setBlockType(block, "minecraft:glass");
   owner.teleport(start);
   pupil.teleport({ ...start, x: 7.2 });
-  const covered = placeFetchTarget(dimension, owner, "Covered pool ball", { x: 11.5, y: 231.2, z: 25.5 });
+  const coveredName = "Covered pool ball";
+  const covered = placeFetchTarget(dimension, owner, coveredName, { x: 11.5, y: 231.2, z: 25.5 });
   for (let tick = 0; tick < 60; tick += 2) {
     if (!covered.isValid || carried(pupil) || pupil.getProperty("mushroom_yorkie:fetch_busy")) {
       throw new Error("Mushroom tried to collect the ball under the pool roof");
     }
     await system.waitTicks(2);
   }
+  dimension.fillBlocks(roof, "minecraft:air");
+  for (const block of cover) dimension.setBlockType(block, "minecraft:water");
+  await waitFor(() => !covered.isValid && !carried(pupil) && inventoryCount(owner, TOY, coveredName) === 1,
+    "the same ball to be returned after opening the pool route", 260);
   console.warn("MUSHROOM_SIM_COVERED_WATER");
 }
 
@@ -148,6 +153,8 @@ async function testLedgeFetch(dimension, owner, pupil) {
   dimension.fillBlocks(new BlockVolume({ x: 10, y: 226, z: 2 }, { x: 15, y: 226, z: 4 }), "minecraft:stone");
   owner.teleport(start);
   pupil.teleport({ ...start, x: 8.5 });
+  await waitFor(() => !carried(pupil) && !pupil.getProperty("mushroom_yorkie:fetch_busy"),
+    "the previous fetch to finish before staging the ledge toy");
   const dropped = placeFetchTarget(dimension, owner, "Ball at the foot of a ledge", { x: 12.5, y: 227.2, z: 3.5 });
   await waitFor(() => pupil.getProperty("mushroom_yorkie:fetch_busy"), "Mushroom to notice a ball below the ledge");
   await waitFor(() => !pupil.getProperty("mushroom_yorkie:fetch_busy"), "Mushroom to give up on the unsafe drop");

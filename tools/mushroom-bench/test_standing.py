@@ -252,6 +252,43 @@ class StandingBacklogTests(unittest.TestCase):
                 trial, _ = backlog.information_trial('linux', state, [ordinary], None, 'second', {})
                 self.assertFalse(trial.creative)
 
+    def test_trial_mix_changes_the_next_start_without_restarting_the_roster(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            backlog.bridge_digest = 'bridge'
+            backlog.native_revisions = {revision: revision}
+            backlog.observer_thread = None
+            backlog.world_variety = backlog.new_inputs_only = True
+            backlog.creative_share = 75
+            backlog.creative_hosts = {'mac', 'linux'}
+            backlog.trial_mix_file = root / 'strategy.json'
+            backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
+            backlog.definitions = {'S1': {'stage': 'stone', 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+            write_json(backlog.creative.selection_path, {
+                'catalog_version': backlog.creative.version, 'cycle': 42,
+                'scenario': 'companion-feed', 'platform': 'Mac · Java', 'adapter': 'java:feeding',
+            })
+            state = {'next': 0, 'live': {}, 'creative_cycle': 42, 'creative_credit': 35}
+            ordinary = Trial('ordinary', revision, 20, 'S1', ('seed-1', 1, None))
+            self.assertEqual(backlog.target_creative_share(), 75)
+            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
+                  patch('standing.fresh_seed', side_effect=[522, 523, 524, 525])):
+                write_json(backlog.trial_mix_file, {'strategy': 'tight-loop-fleet', 'trial_mix': 'dragon-push'})
+                share = backlog.target_creative_share()
+                self.assertEqual(share, 20)
+                trial, _ = backlog.information_trial('linux', state, [ordinary], None, 'first', {}, share=share)
+                self.assertFalse(trial.creative)
+                write_json(backlog.trial_mix_file, {'strategy': 'tight-loop-fleet', 'trial_mix': 'bug-hunter'})
+                share = backlog.target_creative_share()
+                self.assertEqual(share, 85)
+                trial, _ = backlog.information_trial('linux', state, [ordinary], None, 'second', {}, share=share)
+                self.assertEqual(trial.creative, 'companion-feed')
+            write_json(backlog.trial_mix_file, {'trial_mix': ['unknown']})
+            self.assertEqual(backlog.target_creative_share(), 75)
+
     def test_scout_cycle_runs_once_and_imports_native_proof_outside_benchmark_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
