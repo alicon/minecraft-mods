@@ -5,10 +5,13 @@ import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, sett
 import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
 import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
+import { endWaterInReach, keepLandingBucketOnHotbar, refillEndBucket } from './expedition-end-water.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
 import { movingBowAim } from './expedition-ballistics.mjs';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { approachEndTrail, climbEndTrailWithCompanion, walkBackToEndCamp } from './expedition-end-route.mjs';
+
+export { keepLandingBucketOnHotbar, refillEndBucket } from './expedition-end-water.mjs';
 
 const END = 'minecraft:the_end';
 const DRAGON = 'minecraft:ender_dragon';
@@ -224,75 +227,6 @@ export function perchApproach(player, head, fountain, clouds) {
   return { target: best === here ? null : best, waiting: true };
 }
 
-export async function keepLandingBucketOnHotbar(action, stock) {
-  const buckets = stock.slots.filter(stack => stack.id === WATER_BUCKET);
-  if (!buckets.length) return;
-  if (buckets.some(stack => stack.slot < 9)) {
-    if (buckets.some(stack => stack.slot === stock.selectedSlot)) {
-      const next = Array.from({ length: 8 }, (_, offset) => (stock.selectedSlot + 1 + offset) % 9)
-        .find(slot => !buckets.some(bucket => bucket.slot === slot));
-      if (next !== undefined) await action('select_slot', { slot: next });
-    }
-    return;
-  }
-  const hotbar = Array.from({ length: 9 }, (_, slot) => stock.slots.find(stack => stack.slot === slot));
-  const free = hotbar.findIndex(stack => !stack);
-  const replacement = free >= 0 ? free : hotbar.findIndex(stack =>
-    ['minecraft:bucket', 'minecraft:arrow', 'minecraft:cobblestone'].includes(stack.id));
-  const slot = replacement >= 0 ? replacement : stock.selectedSlot;
-  await action('select_slot', { slot });
-  await hold(action, WATER_BUCKET);
-  const workingSlot = slot === stock.selectedSlot ? (slot + 1) % 9 : stock.selectedSlot;
-  await action('select_slot', { slot: workingSlot });
-}
-
-export async function refillEndBucket(action, inventory, water, { fillAdditional = false } = {}) {
-  const previousFull = inventory.slots.filter(stack => stack.id === WATER_BUCKET).length;
-  if (previousFull && !fillAdditional) {
-    await keepLandingBucketOnHotbar(action, inventory);
-    return false;
-  }
-  if (!inventory.slots.some(stack => stack.id === BUCKET)) return false;
-  await hold(action, BUCKET);
-  await action('look', water ? { at: water } : { pitch: 90 });
-  const scooped = await action('use_item');
-  if (!water && scooped?.success === false) {
-    const source = await reachNearbyEndWater(action);
-    if (source) {
-      await action('look', { at: source, fastAim: true });
-      await action('use_item');
-    }
-  }
-  const after = await action('get_inventory');
-  if (after.slots.filter(stack => stack.id === WATER_BUCKET).length <= previousFull) return false;
-  const selected = after.selectedSlot;
-  const workSlot = selected === inventory.selectedSlot ? (selected + 1) % 9 : inventory.selectedSlot;
-  await action('select_slot', { slot: workSlot });
-  await keepLandingBucketOnHotbar(action, await action('get_inventory'));
-  return true;
-}
-
-async function reachNearbyEndWater(action) {
-  const player = await action('observe');
-  if (!player?.inWorld || player.dead || !player.inWater) return;
-  const scan = await action('scan_blocks', { blocks: ['water'], radius: 5, max: 32, waterSourcesOnly: true });
-  if (!scan?.waterSourcesOnly) return;
-  const sources = scan.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
-  const reachable = sources.find(source => endWaterInReach(source, player));
-  if (reachable || !sources.length) return reachable;
-
-  // The current can carry us a few blocks away while we wait in a refuge.
-  const { x, y, z } = player.position;
-  const [sx, sy, sz] = sources[0];
-  if (Math.hypot(sx + 0.5 - x, sy + 0.5 - y - 1.62, sz + 0.5 - z) > 5.2) return;
-  const yaw = Math.atan2(x - sx - 0.5, sz + 0.5 - z) * 180 / Math.PI;
-  await action('look', { yaw, pitch: 0, fastAim: true });
-  await action('move', { yaw, forward: true, jump: true, ticks: 8 });
-  const closer = await action('observe');
-  return closer?.inWorld && !closer.dead && closer.inWater && endWaterInReach(sources[0], closer)
-    ? sources[0] : undefined;
-}
-
 export function planEndWaterWell(area, start, fountain) {
   if (!area?.cells || area.stats?.unloadedChunks) return null;
   const blocks = new Map(area.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
@@ -381,10 +315,6 @@ export async function prepareEndWaterWell(action, player, fountain, stock, repor
       || (await sourcesInBasin()).length !== 4) return [];
   await report('water_well_prepared', { basin: plan.basin });
   return plan.basin;
-}
-
-function endWaterInReach([wx, wy, wz], { position: { x, y, z } }) {
-  return Math.hypot(wx + 0.5 - x, wy + 0.5 - y - 1.62, wz + 0.5 - z) <= 4.15;
 }
 
 export function chooseEndWater(scan, player, fountain, triedWater,

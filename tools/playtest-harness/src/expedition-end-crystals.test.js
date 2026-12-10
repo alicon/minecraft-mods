@@ -607,6 +607,42 @@ test('a displaced climber leaves native landing water in place during the fall',
   assert.equal(observations.length, 0);
 });
 
+test('a grounded crystal fighter scoops the landing source before it floods camp (MDL7Os)', async () => {
+  const { catchEndFall } = await import('./expedition-end-cage.mjs');
+  const bow = { id: 'minecraft:bow', slot: 0 };
+  const full = [8, 9, 10, 11].map(slot => ({ id: 'minecraft:water_bucket', slot }));
+  const empty = { id: 'minecraft:bucket', slot: 8 };
+  const airborne = { inWorld: true, onGround: false, inWater: false, health: 17.75,
+    position: { x: 52.595, y: 72.207, z: 7.383 }, gameTime: 1344 };
+  const landed = { ...airborne, onGround: true, inWater: true, health: 17.917,
+    position: { x: 51.443, y: 60, z: 7.771 }, gameTime: 1353 };
+  const source = [51, 60, 7];
+  let slots = [bow, ...full];
+  let selectedSlot = bow.slot;
+  let pitch;
+  let scoops = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return { waterLanding: true };
+      case 'get_inventory': return { slots, selectedSlot };
+      case 'observe': slots = [bow, empty, ...full.slice(1)]; return landed;
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(stack => stack.slot === selectedSlot) };
+      case 'look': pitch = args.pitch; return {};
+      case 'use_item':
+        assert.equal(selectedSlot, empty.slot);
+        assert.equal(pitch, 90);
+        assert.deepEqual(Object.values(landed.position).map(Math.floor), source);
+        scoops++;
+        slots = [bow, ...full];
+        return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await catchEndFall(action, airborne), true);
+  assert.equal(scoops, 1);
+  assert.equal(selectedSlot, bow.slot);
+});
+
 test('landing on the client one tick before a lethal server hit is not a recovery', async () => {
   const { catchEndFall } = await import('./expedition-end-cage.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 4 };
