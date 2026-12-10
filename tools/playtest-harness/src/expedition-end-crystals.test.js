@@ -684,3 +684,81 @@ test('an empty bucket sends an Enderman victim toward shallow water clear of the
   landing = { x: 22.5, y: 60.6, z: -8.5 };
   assert.equal(await enterEndermanRefuge(action, player, { camp }), false);
 });
+
+test('a close swooping dragon triggers retreat during crystal work even at full health (#266)', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const retreated = new Error('Retreated from swooping dragon at 20 HP');
+  const dog = { uuid: 'original', health: 12, pos: [0, 60, 20] };
+  const crystal = { uuid: 'c1', pos: [24, 80, 0] };
+  const dragon = { id: 9, type: 'minecraft:ender_dragon', distance: 11, pos: [11, 63, 0] };
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return { interruptOnDamage: true };
+    if (name === 'observe') {
+      return {
+        inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+        gameTime: 100, position: { x: 0.5, y: 60, z: 0.5 }, threats: [dragon],
+      };
+    }
+    if (name === 'get_entities') {
+      if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [dog] };
+      if (args.type === 'minecraft:end_crystal') return { entities: [crystal] };
+      if (args.type === 'minecraft:ender_dragon') return { entities: [dragon] };
+      return { entities: [] };
+    }
+    if (name === 'get_blocks') {
+      return { cells: Array.from({ length: 9 }, (_, x) => ({ x: -x, y: 59, z: 0, b: 'minecraft:end_stone' })) };
+    }
+    if (name === 'go_to') throw retreated;
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  await assert.rejects(
+    clearGeneratedCrystals(action, dog.uuid, () => assert.fail('Should retreat before shooting')),
+    error => error === retreated,
+  );
+});
+
+test('an attacking Enderman triggers sword defense during crystal work when water refuge fails (#266)', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const struck = new Error('Defended against pursuing Enderman');
+  const dog = { uuid: 'original', health: 12, pos: [0, 60, 20] };
+  const crystal = { uuid: 'c1', pos: [24, 80, 0] };
+  const enderman = { id: 77, type: 'minecraft:enderman', distance: 2.4, pos: [2.4, 60, 0.5] };
+  const sword = { slot: 0, id: 'minecraft:iron_sword', count: 1 };
+  const bow = { slot: 1, id: 'minecraft:bow', count: 1 };
+  let obsCount = 0;
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return { interruptOnDamage: false };
+    if (name === 'observe') {
+      obsCount++;
+      // First observe (health 20) sets lastHealth; second observe (health 17) triggers endermanThatHit.
+      return {
+        inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+        health: obsCount === 1 ? 20 : 17, food: 20, attackStrength: 1, gameTime: obsCount * 20,
+        position: { x: 0.5, y: 60, z: 0.5 }, mainHand: sword,
+        threats: obsCount === 1 ? [] : [enderman],
+        crosshair: { type: 'entity', id: enderman.id },
+      };
+    }
+    if (name === 'get_entities') {
+      if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [dog] };
+      if (args.type === 'minecraft:end_crystal') return { entities: [crystal] };
+      return { entities: [] };
+    }
+    if (name === 'get_inventory') return { slots: [sword, bow], mainHand: sword, selectedSlot: 0 };
+    if (name === 'select_slot') return { mainHand: args.slot === 0 ? sword : bow, selectedSlot: args.slot };
+    if (name === 'can_reach') return { error: 'unknown tool: can_reach' };
+    if (name === 'use_item') return { completed: false };
+    if (name === 'get_blocks') return { cells: [{ x: 0, y: 59, z: 0, b: 'minecraft:end_stone' }], stats: { unloadedChunks: 0 } };
+    if (name === 'look') return {};
+    if (name === 'go_to') return { arrived: false };
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, enderman.id);
+      throw struck;
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  await assert.rejects(
+    clearGeneratedCrystals(action, dog.uuid, () => {}),
+    error => error === struck,
+  );
+});
