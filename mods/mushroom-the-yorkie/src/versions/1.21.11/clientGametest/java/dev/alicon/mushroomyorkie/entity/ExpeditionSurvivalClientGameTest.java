@@ -86,7 +86,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "nether-powder" -> NETHER_POWDER_WINDOW_TICKS;
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
-			case "end-kit", "defense", "feeding", "noelle-play", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
+			case "end-kit", "defense", "feeding", "noelle-play", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "dugout-night", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
 					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo", "strip-mining", "cave-expedition", "forest-fire", "deep-dive", "prepared-smelt", "prepared-craft", "prepared-nether-portal", "prepared-iron-vein", "prepared-iron-field", "prepared-adoption", "prepared-starter-gather", "prepared-portal-bank", "prepared-fortress", "prepared-end-kit", "prepared-end-portal", "prepared-stronghold", "prepared-end-arena", "prepared-end-camp" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};

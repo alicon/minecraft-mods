@@ -249,6 +249,7 @@ final class ExpeditionClientLifecycle {
 				ExpeditionPortalClientScenario.run(context, server, ownerId, status, !"portal".equals(stage),
 					"nether-distant-supplies".equals(stage), originalDog);
 			case "shelter" -> ExpeditionShelterClientScenario.run(context, server, ownerId, status);
+			case "dugout-night" -> ExpeditionShelterClientScenario.runDugoutNight(context, server, ownerId, status);
 			case "field-sleep" -> ExpeditionShelterClientScenario.runFieldSleep(context, server, ownerId, status);
 			case "scouted-trail" -> ExpeditionScoutedTrailClientScenario.run(context, server, ownerId, status);
 			case "camp-return" -> ExpeditionCampReturnClientScenario.run(context, server, ownerId, status);

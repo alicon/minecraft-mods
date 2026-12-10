@@ -124,6 +124,62 @@ final class ExpeditionShelterClientScenario {
 		throw new AssertionError("The sheltered Java adoption did not finish");
 	}
 
+	static void runDugoutNight(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status)
+			throws IOException {
+		var surface = server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			BlockPos center = owner.blockPosition().above(8);
+			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-7, -5, -7), center.offset(7, -1, 7))) {
+				level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+			}
+			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-7, 0, -7), center.offset(7, 5, 7))) {
+				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+			}
+			owner.teleportTo(center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
+			owner.getInventory().setItem(0, new ItemStack(Items.IRON_SHOVEL));
+			owner.getInventory().setItem(1, new ItemStack(Items.DIRT, 8));
+			level.setDayTime(22_000);
+			return center;
+		});
+		context.waitFor(client -> client.player.blockPosition().equals(surface)
+				&& client.level.getBlockState(surface.below()).is(Blocks.DIRT));
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		long closedAt = -1;
+		for (int tick = 0; tick < 3_200; tick += 5) {
+			var observed = server.computeOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				return new DugoutWitness(level.getDayTime(), owner.blockPosition(), owner.isAlive(),
+						owner.onGround(), level.getBlockState(surface.below()).is(Blocks.DIRT));
+			});
+			boolean covered = observed.roofClosed() && observed.position().equals(surface.below(3));
+			if (covered && closedAt < 0) closedAt = observed.time();
+			if (closedAt >= 0 && observed.time() < 24_000 && (!covered || !observed.alive())) {
+				throw new AssertionError("The dugout opened or the owner left before dawn");
+			}
+			String result = Files.readString(status);
+			if ("finished".equals(result)) {
+				if (closedAt < 0 || 24_000 - closedAt < 1_000 || observed.time() < 24_000
+						|| observed.position().getY() < surface.getY() || !observed.alive() || !observed.grounded()) {
+					throw new AssertionError("Expected a closed dugout through dawn and a safe surface exit");
+				}
+				System.out.printf("Expedition native dugout night passed: capTick=%d dawn=24000 exitTick=%d%n",
+						closedAt, observed.time());
+				context.takeScreenshot("expedition-survival-dugout-night");
+				return;
+			}
+			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The native dugout night did not finish");
+	}
+
+	private record DugoutWitness(long time, BlockPos position, boolean alive, boolean grounded, boolean roofClosed) {
+	}
+
 	static void runFieldSleep(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
