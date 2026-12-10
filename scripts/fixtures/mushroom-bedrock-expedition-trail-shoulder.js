@@ -66,6 +66,39 @@ async function verifyWestboundEntrance(fill, dog, owner) {
   }));
 }
 
+async function verifyIceLedge(fill, dog, owner) {
+  fill(6, 3, 9, 13, "minecraft:air");
+  fill(6, 8, 8, 9, "minecraft:packed_ice");
+  owner.teleport(at(4.15, 8.46));
+  // Match the off-axis westbound approach observed in the Switch rescue.
+  dog.teleport(at(10.41, 10.20));
+  dog.triggerEvent("mushroom_yorkie:home_idle");
+  await system.waitTicks(4);
+  dog.applyImpulse({ x: -0.18, y: 0, z: 0 });
+  await waitFor(dog, () => dog.getProperty(HOME) === "trail",
+    "Mushroom did not brake before the disconnected ice ledge", 30);
+  for (let tick = 0; tick < 30; tick++) {
+    if (dog.location.x < at(10, 0).x || dog.location.y < START.y - 0.02) {
+      throw new Error("Mushroom left the bank before the ice ledge was connected");
+    }
+    await system.waitTicks(1);
+  }
+  fill(9, 8, 9, 9, "minecraft:packed_ice");
+  for (let tick = 0; tick < 180; tick++) {
+    if (dog.location.y < START.y - 0.02 || dog.isInWater) {
+      throw new Error("Mushroom left the supported ice ledge");
+    }
+    if (dog.location.x < at(6, 0).x) {
+      console.warn("MUSHROOM_EXPEDITION_ICE_LEDGE_PASS " + dog.id);
+      return;
+    }
+    await system.waitTicks(1);
+  }
+  throw new Error("Mushroom stayed on the wrong bank beside the connected ice ledge: " + JSON.stringify({
+    position: dog.location, home: dog.getProperty(HOME),
+  }));
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
@@ -101,6 +134,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
       "Mushroom did not take the supported trail after the drop was filled", 120);
     await verifyNearbyWaterEdge(fill, dog, owner);
     await verifyWestboundEntrance(fill, dog, owner);
+    await verifyIceLedge(fill, dog, owner);
     if (dog.id !== id || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
       || dog.getComponent("minecraft:health")?.currentValue <= 0) {
       throw new Error("The original living dog or owner record changed on the trail");
