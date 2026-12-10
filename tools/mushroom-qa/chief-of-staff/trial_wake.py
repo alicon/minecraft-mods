@@ -1,4 +1,5 @@
-"""Deliver public deep-dive completions to the registered Codex chief."""
+"""Deliver public trial completions to the registered Codex chief."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,16 @@ QA = Path.home() / "Library/Application Support/MushroomQA"
 HERE = QA / "chief-of-staff"
 PUBLIC = QA / "feature-evidence/deep-dive-mode-191"
 STATE = HERE / "trial-wake.json"
+Queue = None
+if (HERE / "wake_queue.py").is_file():
+    sys.path[:0] = [str(HERE), str(HERE / "lib")]
+    from wake_queue import Queue
+
+WAKE = "Chief-of-staff wake. Continue the standing charter."
 CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 REVIEW = Path.home() / "Documents/Codex/claude-qa-handoff/deep/review_trial.sh"
+FALLBACK_SECONDS = 1500
+BATCH = 8
 
 
 def save(state):
@@ -34,6 +43,37 @@ def register():
     temp.replace(HERE / "wake-thread")
 
 
+def standing_trials(offset, since, limit):
+    """Read only completed public standing trials from the existing review ledger."""
+    ledger = QA / 'tight-loop/ledger.jsonl'
+    if not limit or not ledger.is_file():
+        return [], offset
+    if offset is None or offset > ledger.stat().st_size:
+        offset = 0
+    reports = []
+    roots = [(QA / leaf).resolve() for leaf in ('bench/runs', 'bench/creative')]
+    with ledger.open('rb') as stream:
+        stream.seek(offset)
+        while len(reports) < limit:
+            line = stream.readline()
+            if not line.endswith(b'\n'):
+                break
+            offset = stream.tell()
+            try:
+                row = json.loads(line)
+                if not isinstance(row, dict) or row.get('event') != 'trial':
+                    continue
+                completed = datetime.fromisoformat(row['completed_at']).timestamp()
+                report = Path(row['trial']).resolve()
+            except (ValueError, TypeError, KeyError):
+                continue
+            if (completed >= since and report.parent.name.endswith(('-standing-mac', '-standing-linux'))
+                    and report.name.startswith('expedition-survival.') and report.is_dir()
+                    and any(report.is_relative_to(root) for root in roots)):
+                reports.append(report)
+    return reports, offset
+
+
 def tick():
     if not STATE.exists() or not (HERE / "wake-thread").exists():
         return
@@ -42,14 +82,31 @@ def tick():
         return
     state = json.loads(STATE.read_text())
     seen = set(state["seen"])
-    pending = sorted(p for p in PUBLIC.glob("*.complete.json") if p.name not in seen)
-    if not pending and time.time() - state["last_wake"] < 1500:
+    pending = sorted((p for p in PUBLIC.glob("*.complete.json") if p.name not in seen), reverse=True)[:BATCH]
+    old_offset = state.get('standing_offset')
+    since = state['last_wake'] - FALLBACK_SECONDS if old_offset is None else 0
+    standing, offset = standing_trials(old_offset, since, BATCH - len(pending))
+    if not pending and not standing and time.time() - state["last_wake"] < FALLBACK_SECONDS:
+        if offset != old_offset:
+            state['standing_offset'] = offset
+            save(state)
         return
-    prompt = ["Chief-of-staff wake. Continue the standing charter."]
+    if time.time() < state.get("backoff_until", 0):  # #874: no 15 s retry storms
+        return
+    thread = (HERE / "wake-thread").read_text().strip()
+    # Keep completions on disk while an earlier wake is still queued.
+    if Queue is not None:
+        with Queue(thread) as queue:
+            pending_submissions = list(queue.submissions())
+        if len(pending_submissions) >= 50 or any(
+                len(item['input']) == 1 and item['input'][0].get('type') == 'text'
+                and item['input'][0]['text'].split('\n', 1)[0] == WAKE for item in pending_submissions):
+            return
+    prompt = [WAKE]
     digest = QA / "meta-supervisor/owner-digest.json"
     if digest.is_file():
         prompt.append(f"Read the current ship, measurement and public frame evidence in {digest}.")
-    for path in pending[:8]:
+    for path in pending:
         receipt = json.loads(path.read_text())
         report = Path(receipt["report"]).resolve()
         if not report.is_relative_to((QA / "bench/runs").resolve()):
@@ -59,9 +116,20 @@ def tick():
         prompt.append(f"Read every reported sheet and the public receipt {path.name} before commenting. "
                       + result.stdout.strip())
         seen.add(path.name)
-    subprocess.run([CODEX, "queue", "--thread", (HERE / "wake-thread").read_text().strip(), "--message", "\n".join(prompt),
-                    "--resume"], check=True, timeout=30)
-    state.update(seen=sorted(seen), last_wake=time.time())
+    for report in standing:
+        result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
+                                check=True, timeout=120)
+        prompt.append(f"Read the standing trial report at {report} and its sheet before commenting. "
+                      + result.stdout.strip())
+    try:
+        subprocess.run([CODEX, "queue", "--thread", thread, "--message", "\n".join(prompt),
+                        "--resume"], check=True, timeout=30)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        delay = min(1800, max(60, state.get("backoff", 30) * 2))
+        state.update(backoff=delay, backoff_until=time.time() + delay)
+        save(state)
+        raise
+    state.update(seen=sorted(seen), standing_offset=offset, last_wake=time.time(), backoff=30, backoff_until=0)
     save(state)
 
 
