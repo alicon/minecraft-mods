@@ -234,7 +234,8 @@ class WheelTests(unittest.TestCase):
                 if method == 'tools/list':
                     return {'tools': []}
                 if params['name'] == 'observe':
-                    return {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld'}}
+                    return {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld',
+                                                  'position': {'x': -150, 'y': 99, 'z': -255}}}
                 if params['name'] == 'get_blocks':
                     x, y, z = params['arguments']['center']
                     block = 'minecraft:lava' if [x, y, z] == lava['pos'] else 'minecraft:air'
@@ -257,6 +258,46 @@ class WheelTests(unittest.TestCase):
             dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
                           if item.args[1].get('name') in ('go_to', 'batch')]
             self.assertEqual(dispatched, [{'name': 'go_to', 'arguments': dry}])
+
+    def test_avatar_refuses_blind_long_walks_and_accepts_a_nearby_step(self):
+        # ncPuUD: this native straight-line walk left the hillside and fell into a water pocket.
+        player = {'inWorld': True, 'dimension': 'minecraft:overworld',
+                  'position': {'x': -566.3, 'y': 66, 'z': 293.7}}
+        far = {'pos': [-500, 66, 340], 'stopDistance': 2}
+        near = {'pos': [-565, 66, 294], 'stopDistance': 1}
+        moves = [('go_to', far), ('batch', {'steps': [{'tool': 'go_to', 'args': far}]}), ('go_to', near)]
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem'), patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            (report / wheel.GRANT).touch()
+            ask.return_value = lambda: None
+
+            def call(method, params, **kwargs):
+                if method == 'tools/list':
+                    return {'tools': []}
+                if params['name'] == 'observe':
+                    return {'structuredContent': player}
+                if params['name'] == 'get_blocks':
+                    return {'structuredContent': {'cells': []}}
+                return {'structuredContent': {'arrived': True}}
+
+            connection.return_value.call.side_effect = call
+            chat.side_effect = [
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': str(i), 'function': {'name': name, 'arguments': json.dumps(args)}}
+                    for i, (name, args) in enumerate(moves)
+                ]},
+                {'role': 'assistant', 'tool_calls': []},
+            ]
+            wheel.drive(report, 'key', 'm', 'walk toward the grass', lambda: None, print)
+            actions = [row for row in wheel.tail(report / 'actions.jsonl', 10)
+                       if row['action'] in ('go_to', 'batch')]
+            self.assertEqual([False, False, True], [row['ok'] for row in actions])
+            self.assertTrue(all('hand_back' in row['observation']['error'] for row in actions[:2]))
+            dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
+                          if item.args[1].get('name') in ('go_to', 'batch')]
+            self.assertEqual(dispatched, [{'name': 'go_to', 'arguments': near}])
 
     def test_avatar_hands_back_when_the_player_dies_or_changes_dimension(self):
         healthy = {'inWorld': True, 'dead': False, 'dimension': 'minecraft:the_end'}
