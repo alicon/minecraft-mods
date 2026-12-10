@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { isBedtime } from './expedition-home.mjs';
+import { mineScentDigCue, scentDigCueTarget } from './expedition-scent-wall.mjs';
 import { knownWalkGoals } from './walk-progress.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -48,14 +49,24 @@ export function createScentFollower({ action, advance, followMoving, readNotice,
     const allowed = scentTargets.getStore();
     if (allowed && !allowed.includes(target)) return player;
     const lead = await findDog(uuid);
-    if (!lead || gap(player, lead.pos) <= 2.5) return player;
+    if (!lead) return player;
+    const goals = knownWalkGoals();
+    const toGoal = pos => Math.min(...goals.map(([gx, gy, gz]) => Math.hypot(pos[0] - gx, pos[1] - gy, pos[2] - gz)));
+    const ownerPos = [player.position.x, player.position.y, player.position.z];
+    if (leadNotice?.digWall) {
+      const noticedSpot = leadNotice.dog === uuid ? leadNotice.digSpot : undefined;
+      const digSpot = scentDigCueTarget(lead, undefined, noticedSpot);
+      if (digSpot && (!goals || toGoal(digSpot) < toGoal(ownerPos))
+          && await followPhase.run(true, () => mineScentDigCue(action, lead, { noticedSpot }))) {
+        reachedLead = undefined;
+        report('scent_wall_opened', { dog: uuid, target, digSpot });
+        return (await action('observe')) ?? player;
+      }
+    }
+    if (gap(player, lead.pos) <= 2.5) return player;
     // Once the player can see where it is going, the nose only helps while Mushroom is ahead (02oTYo: the player
     // tunnelled to 8 blocks from the portal room and was pulled back to him 14 blocks out, over and over, for 12 minutes).
-    const goals = knownWalkGoals();
-    if (goals) {
-      const toGoal = pos => Math.min(...goals.map(([gx, gy, gz]) => Math.hypot(pos[0] - gx, pos[1] - gy, pos[2] - gz)));
-      if (toGoal(lead.pos) >= toGoal([player.position.x, player.position.y, player.position.z]) - 1) return player;
-    }
+    if (goals && toGoal(lead.pos) >= toGoal(ownerPos) - 1) return player;
     // A fresh notice for the same stationary lead must not pull the player back after catching up.
     if (reachedLead?.uuid === uuid && reachedLead.target === target
         && Math.hypot(...lead.pos.map((value, axis) => value - reachedLead.pos[axis])) < 2) return player;

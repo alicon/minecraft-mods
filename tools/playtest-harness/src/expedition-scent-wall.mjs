@@ -4,22 +4,21 @@ const HAZARD = /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/;
 const UNBREAKABLE = /:(?:bedrock|end_portal_frame|end_portal|barrier|spawner|reinforced_deepslate)$/;
 const AIR = /:(?:air|cave_air|void_air)$/;
 
-export function scentDigCueTarget(dog, maxDistance = 6.5) {
+export function scentDigCueTarget(dog, maxDistance = 6.5, noticedSpot) {
+  if (!dog || (Number.isFinite(dog.distance) && dog.distance > maxDistance)) return null;
   const scent = dog?.custom?.scent ?? dog?.scent;
-  if (!scent || scent.state !== 'dig_cue' || !scent.digSpot) return null;
-  if (Number.isFinite(dog.distance) && dog.distance > maxDistance) return null;
-  const spot = Array.isArray(scent.digSpot)
-    ? scent.digSpot
-    : [scent.digSpot.x, scent.digSpot.y, scent.digSpot.z];
+  const target = scent?.state === 'dig_cue' ? scent.digSpot : noticedSpot;
+  if (!target) return null;
+  const spot = Array.isArray(target) ? target : [target.x, target.y, target.z];
   if (spot.length !== 3 || !spot.every(Number.isInteger)) return null;
   return spot;
 }
 
-export async function mineScentDigCue(action, dog, { maxDistance = 6.5 } = {}) {
-  const spot = scentDigCueTarget(dog, maxDistance);
+export async function mineScentDigCue(action, dog, { maxDistance = 6.5, noticedSpot } = {}) {
+  const spot = scentDigCueTarget(dog, maxDistance, noticedSpot);
   if (!spot) return false;
   const [x, y, z] = spot;
-  const survey = await action('get_blocks', { center: spot, size: [3, 4, 3], format: 'json' });
+  const survey = await action('get_blocks', { center: spot, size: [3, 5, 3], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
   const blocks = new Map(survey.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
   const targets = [

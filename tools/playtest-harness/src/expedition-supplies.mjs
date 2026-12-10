@@ -233,7 +233,13 @@ const followScent = createScentFollower({
       : player.dimension === 'minecraft:overworld' ? 'surface' : undefined,
     rejected, undefined, undefined, 28, { stayNear }),
   readNotice: async () => {
-    const [at, target] = (await readNotice('scent-follow-notice')).split('\n');
+    const [follow, wall] = await Promise.all([readNotice('scent-follow-notice'), readNotice('scent-dig-wall-notice')]);
+    const [at, target] = follow.split('\n');
+    const [wallAt, wallTarget, dog, coordinates] = wall.split('\n');
+    if (Number(wallAt) >= Number(at) && Number(wallAt) > 0) {
+      const digSpot = /^-?\d+,-?\d+,-?\d+$/.test(coordinates) ? coordinates.split(',').map(Number) : undefined;
+      return { at: Number(wallAt), target: wallTarget || undefined, digWall: true, dog, digSpot };
+    }
     return { at: Number(at), target: target || undefined };
   },
   report: (name, evidence) => {
