@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from fixtures import write_json
 from linux_job import inspect_job, owner_frame
-from linux_storage import linux_disk_has_room, sweep
+from linux_storage import RETENTION_TARGET_PERCENT, linux_disk_has_room, sweep
 
 
 class LinuxRetentionTests(unittest.TestCase):
@@ -53,10 +53,14 @@ class LinuxRetentionTests(unittest.TestCase):
                            {'job': name, 'finished_at': f'2026-12-0{day}T00:00:00Z'})
             (jobs / 'old/reports/fixture-world').mkdir()
             above_stop = SimpleNamespace(f_blocks=100, f_bfree=15, f_bavail=15)
-            below_target = SimpleNamespace(f_blocks=100, f_bfree=31, f_bavail=31)
-            with patch('mac_disk.os.statvfs', return_value=above_stop):
+            available = 101 - RETENTION_TARGET_PERCENT
+            below_target = SimpleNamespace(f_blocks=100, f_bfree=available, f_bavail=available)
+
+            def disk_space(_path):
+                return above_stop if (jobs / 'old/work').exists() else below_target
+
+            with patch('mac_disk.os.statvfs', side_effect=disk_space):
                 self.assertFalse(linux_disk_has_room(bench))
-            with patch('mac_disk.os.statvfs', side_effect=[above_stop, above_stop, below_target, below_target, below_target]):
                 self.assertTrue(sweep(bench))
             self.assertFalse((jobs / 'old/work').exists())
             self.assertFalse((jobs / 'old/reports/fixture-world').exists())
