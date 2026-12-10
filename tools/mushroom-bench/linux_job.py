@@ -277,7 +277,10 @@ def host_capacity(bench):
                 starting += 1
             if LIVE_JOB.fullmatch(job.name):
                 native_jobs.append({'job': job.name, 'native': native})
-    return {'available_bytes': available, 'bench_active_count': active, 'starting_count': starting,
+    volume = os.statvfs(bench)
+    used_blocks = volume.f_blocks - volume.f_bfree
+    disk = {'used_bytes': used_blocks * volume.f_frsize, 'available_bytes': volume.f_bavail * volume.f_frsize}
+    return {'available_bytes': available, 'bench_active_count': active, 'starting_count': starting, 'disk': disk,
             'disk_admission': linux_disk_has_room(bench), 'native_jobs': sorted(native_jobs, key=lambda row: row['job'])}
 
 

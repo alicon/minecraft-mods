@@ -3,8 +3,8 @@
 The Mac collects each scored Linux job (everything but scratch) into its run folder, and record() notes it in
 QA_HOME/bench/linux-collected.jsonl. After every collection, release_due() takes the oldest unreleased jobs
 collected more than RELEASE_AFTER_SECONDS ago (Linux's sleep and triage read reports in that window), sends Linux
-a digest per report file, and Linux deletes only the files whose bytes match (linux_job.py release). A failure
-never affects the trial that triggered it; the job is retried after the next collection.
+a digest per report file, and Linux deletes only the files whose bytes match (linux_job.py release). The collector
+periodically recovers scores written before an interrupted index update. A failure never affects the trial.
 
   linux_release.py backfill   note jobs collected before this existed (scans run folders for linux-job.json)
   linux_release.py release    release everything due now
@@ -22,6 +22,7 @@ from worker import LinuxBenchmark
 
 RELEASE_AFTER_SECONDS = 3 * 3600
 BATCH = 20
+INDEX_RECOVERY_SECONDS = 3600
 
 
 def ledger(bench):
@@ -69,6 +70,10 @@ def release_due(worker, bench, batch=BATCH):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return []  # another collector is already releasing
+        marker = bench / 'linux-collection-recovery'
+        if not marker.exists() or time.time() - marker.stat().st_mtime >= INDEX_RECOVERY_SECONDS:
+            backfill(bench, retention_roots(bench))
+            marker.touch()
         results = []
         for row in pending(bench)[:batch]:
             root = Path(row['root'])
@@ -85,19 +90,29 @@ def release_due(worker, bench, batch=BATCH):
         return results
 
 
+def retention_roots(bench):
+    home = bench.parent
+    return (bench, home / 'feature-evidence', home / 'releases/main-qualification', home / 'knowledge/replays')
+
+
 def backfill(bench, runs_roots):
-    known = {row['job'] for row in pending(bench, now_seconds=float('inf'))}
+    known = set()
     with suppress(OSError):
-        known |= {json.loads(line)['job'] for line in ledger(bench).read_text().splitlines() if line.strip()}
+        for line in ledger(bench).read_text().splitlines():
+            with suppress(TypeError, ValueError, KeyError):
+                known.add(json.loads(line)['job'])
     added = 0
     for runs in runs_roots:
         for identity in runs.rglob('linux-job.json'):
-            with suppress(OSError, ValueError, KeyError):
+            with suppress(OSError, TypeError, ValueError, KeyError):
                 job = json.loads(identity.read_text())['job']
-                if job not in known and (identity.parent / 'scored.json').is_file():
+                if job not in known:
+                    score = identity.with_name('scored.json')
+                    if json.loads(score.read_text())['job'] != job:
+                        continue
                     with ledger(bench).open('a') as log:
                         log.write(json.dumps({'job': job, 'root': str(identity.parent),
-                                              'at': identity.stat().st_mtime}) + '\n')
+                                              'at': score.stat().st_mtime}) + '\n')
                     known.add(job)
                     added += 1
     return added
@@ -111,7 +126,7 @@ def main():
     args = parser.parse_args()
     bench = args.qa_home / 'bench'
     if args.operation == 'backfill':
-        print(f'noted {backfill(bench, [bench])} collected Linux jobs')
+        print(f'noted {backfill(bench, retention_roots(bench))} collected Linux jobs')
         return 0
     worker = LinuxBenchmark(json.loads((args.qa_home / 'dads-beast/pool-config.json').read_text())['linux_benchmark'])
     total = files = 0

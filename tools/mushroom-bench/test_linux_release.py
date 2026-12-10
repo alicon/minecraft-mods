@@ -187,6 +187,29 @@ class FixtureSourceRetentionTests(unittest.TestCase):
 
 
 class MacLedgerTests(unittest.TestCase):
+    def test_release_recovers_a_scored_copy_outside_the_bench_tree_after_an_interruption(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bench = home / 'bench'
+            bench.mkdir()
+            root = home / 'feature-evidence' / 'canary' / 'run'
+            (root / 'reports/r').mkdir(parents=True)
+            (root / 'reports/r/actions.jsonl').write_text('preserved terrain evidence')
+            for name in ('linux-job.json', 'scored.json'):
+                write_json(root / name, {'job': 'linux-recovered'})
+            old = time.time() - RELEASE_AFTER_SECONDS - 1
+            os.utime(root / 'scored.json', (old, old))
+            os.utime(root / 'linux-job.json', (old, old))
+
+            class Worker:
+                def worker(self, operation, job, inputs=None, timeout=None):
+                    return {'job': job, 'files': len(inputs), 'bytes': 26, 'kept': 0}
+
+            recovered = linux_release.release_due(Worker(), bench)
+            self.assertEqual([result['job'] for result in recovered], ['linux-recovered'])
+            self.assertEqual(linux_release.release_due(Worker(), bench), [])
+            self.assertTrue((root / 'reports/r/actions.jsonl').is_file())
+
     def test_releases_due_jobs_once_and_retries_too_recent_ones(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
@@ -217,7 +240,9 @@ class MacLedgerTests(unittest.TestCase):
             run = bench / 'runs/rev/S1/seed/t'
             run.mkdir(parents=True)
             write_json(run / 'linux-job.json', {'job': 'linux-z', 'request': {}})
-            write_json(run / 'scored.json', {})
+            write_json(run / 'scored.json', {'job': 'linux-other'})
+            self.assertEqual(linux_release.backfill(bench, [bench]), 0)
+            write_json(run / 'scored.json', {'job': 'linux-z'})
             self.assertEqual(linux_release.backfill(bench, [bench]), 1)
             self.assertEqual(linux_release.backfill(bench, [bench]), 0)
 
