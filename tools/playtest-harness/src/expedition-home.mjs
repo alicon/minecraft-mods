@@ -1576,11 +1576,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
-    // Leave time to finish and close the dugout before mobs arrive at night.
+    // cHcD4I: if darkness arrives before we have a bed, use a safe chance to dig in until dawn.
     if (player.dimension === 'minecraft:overworld' && player.onGround
-        && player.timeOfDay >= 10_500 && player.timeOfDay < 12_000 && player.gameTime >= nextDugoutSurvey) {
+        && player.timeOfDay >= 10_500 && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
       nextDugoutSurvey = player.gameTime + 200;
-      // A mob below the hillside cannot stop a scout from sheltering before dark.
+      // Distant mobs behind terrain leave a chance to dig.
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(isImmediateShelterThreat)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
