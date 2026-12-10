@@ -60,7 +60,8 @@ class RestartTest(unittest.TestCase):
             trial = runs / 'rev/rung/seed/stamp/expedition-survival.sample'
             trial.mkdir(parents=True)
             (trial / 'status').write_text('failed')
-            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
+                    patch.object(tl, 'CREATIVE', root / 'creative'):
                 loop = tl.Loop()
                 with patch.object(loop, 'review', return_value=FAILED_LINE):
                     loop.scan()

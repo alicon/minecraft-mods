@@ -416,10 +416,44 @@ class Loop:
                                           env={**os.environ, 'MUSHROOM_GH': GH}, stdout=log,
                                           stderr=subprocess.STDOUT, start_new_session=True)
 
+    def post_digest(self, now=None):
+        """#881: once a day, a short digest comment on #699 for the owner. Failures never block the tick."""
+        import digest
+        from datetime import datetime
+        now = now or datetime.now()
+        marker = STATE / 'digest-posted.txt'
+        last = marker.read_text().strip() if marker.exists() else None
+        if not digest.due(last, now):
+            return
+        try:
+            cutoff = digest.cutoff_iso(now)
+            ledger = STATE / 'ledger.jsonl'
+            rows = []
+            for line in ledger.read_text().splitlines() if ledger.exists() else ():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+            day = (now - __import__('datetime').timedelta(days=1)).strftime('%Y-%m-%d')
+            listing = lambda *args: json.loads(gh(*args, '-R', PROJECT, '--limit', '100', '--json', 'number,title'))
+            merged = listing('pr', 'list', '--state', 'merged', '--search', f'merged:>={day}')
+            opened = listing('issue', 'list', '--label', 'mushroom-bug', '--state', 'all', '--search', f'created:>={day}')
+            closed = listing('issue', 'list', '--label', 'mushroom-bug', '--state', 'closed', '--search', f'closed:>={day}')
+            plateaus = sorted(json.loads((STATE / 'plateaus.json').read_text())) if (STATE / 'plateaus.json').exists() else []
+            body = STATE / 'digest.md'
+            body.write_text(digest.compose(digest.since(rows, cutoff), merged, opened, closed, plateaus, now))
+            gh('issue', 'comment', '699', '-R', PROJECT, '--body-file', str(body))
+            marker.write_text(now.strftime('%Y-%m-%d'))
+            self.log(event='digest', day=now.strftime('%Y-%m-%d'))
+        except (subprocess.SubprocessError, OSError, ValueError) as error:
+            self.log(event='digest-failed', error=str(error)[:200])
+            marker.write_text(now.strftime('%Y-%m-%d'))  # try again tomorrow rather than every tick
+
     def tick(self):
         self.scan()
         self.dispatch()
         self.file_violations()
+        self.post_digest()
         save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'), strategy=self.strategy,
              deferred='paused' if (STATE / 'PAUSE').exists() else ('strategy off' if not read_strategy()[1] else None),
              queued=len(self.queue), plateaus=sorted(json.loads((STATE / 'plateaus.json').read_text()))
