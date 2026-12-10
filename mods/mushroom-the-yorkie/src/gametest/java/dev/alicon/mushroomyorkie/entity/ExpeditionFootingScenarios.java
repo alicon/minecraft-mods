@@ -2,10 +2,14 @@ package dev.alicon.mushroomyorkie.entity;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.function.BiConsumer;
 
 final class ExpeditionFootingScenarios {
 	private ExpeditionFootingScenarios() {
@@ -192,6 +196,52 @@ final class ExpeditionFootingScenarios {
 				.thenExecute(() -> {
 					dog.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void arrowKnockbackStopsAtLedge(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		// HQOMaV: the third 2.8 HP arrow hit at y=66, with the ravine floor at y=54.
+		for (int x = 1; x <= 7; x++) {
+			for (int z = 1; z <= 9; z++) {
+				helper.setBlock(x, 0, z, Blocks.NETHERRACK);
+				if (z <= 5 && x >= 3) {
+					helper.setBlock(x, x == 3 ? 11 : 12, z, Blocks.CRIMSON_NYLIUM);
+				}
+			}
+		}
+		helper.setBlock(4, 11, 6, Blocks.CRIMSON_NYLIUM);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(5.50, 13, 4.21)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 4, 13, 4);
+		dog.claimFor(owner);
+		dog.setHealth(6.4F);
+		var start = helper.absoluteVec(new Vec3(4.06, 13, 4.67));
+		var piglin = helper.spawn(EntityType.PIGLIN, 5, 13, 1);
+		piglin.setNoAi(true);
+		piglin.setImmuneToZombification(true);
+		piglin.setPos(helper.absoluteVec(new Vec3(5.70, 14, 0.30)));
+		helper.startSequence().thenWaitUntil(() -> helper.assertTrue(dog.onGround(), "Mushroom did not reach the ledge"))
+				.thenExecute(() -> {
+					dog.setPos(start);
+					var arrow = helper.spawn(EntityType.ARROW, 4, 13, 4);
+					arrow.setOwner(piglin);
+					arrow.setPos(start.add(0.15, 0.3, -0.4));
+					arrow.setDeltaMovement(-0.36, -0.04, 1.0);
+					hurt.accept(dog, level.damageSources().arrow(arrow, piglin));
+					arrow.discard();
+					helper.assertTrue(Math.abs(dog.getHealth() - 3.6F) < 0.01F,
+							"The Piglin arrow did not leave Mushroom at 3.6 HP");
+				})
+				.thenExecuteAfter(3, () -> helper.assertTrue(dog.position().subtract(start).horizontalDistanceSqr() > 0.01,
+						"The arrow did not knock Mushroom back on supported ground"))
+				.thenExecuteFor(35, () -> helper.assertTrue(dog.isAlive() && dog.getY() >= start.y - 1.01,
+						"Arrow knockback carried Mushroom off the ledge at " + dog.position()))
+				.thenExecute(() -> {
+					dog.discard();
+					piglin.discard();
+					level.getServer().getPlayerList().remove(owner);
 					helper.succeed();
 				});
 	}

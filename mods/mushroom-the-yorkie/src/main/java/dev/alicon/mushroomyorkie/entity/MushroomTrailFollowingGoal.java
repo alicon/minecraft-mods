@@ -90,13 +90,13 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 	}
 
 	Vec3 guardStride(Vec3 movement) {
-		if (this.dog.isOrderedToSit() || this.dog.isPassenger()
-				|| this.preserveHurtMovement() || movement.horizontalDistanceSqr() == 0
+		if (this.dog.isPassenger() || movement.horizontalDistanceSqr() == 0
 				|| !(this.dog.level() instanceof ServerLevel level)) {
 			return movement;
 		}
 		Player owner = this.survivalOwner();
-		if (owner == null) {
+		boolean recentlyHit = this.isInHurtMotion();
+		if (owner == null || this.dog.isOrderedToSit() && !recentlyHit) {
 			return movement;
 		}
 		double x = this.dog.getX();
@@ -104,7 +104,8 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		double z = this.dog.getZ();
 		double fallDistance = this.dog.onGround() ? 0.0D : this.dog.fallDistance;
 		double allowedDrop = MushroomExpeditionFooting.SAFE_DROP;
-		if (this.dog.getHealth() <= 8.0F && this.dog.distanceToSqr(owner) <= 36.0D) {
+		// HQOMaV: let a hit move Mushroom across safe footing, but brake before a dangerous drop.
+		if (!recentlyHit && this.dog.getHealth() <= 8.0F && this.dog.distanceToSqr(owner) <= 36.0D) {
 			// A nearby injured dog can descend to the owner, but a lower shortcut may strand him.
 			boolean movingAway = (x - owner.getX()) * movement.x + (z - owner.getZ()) * movement.z > 0;
 			allowedDrop = movingAway ? NEARBY_OWNER_SHELF_MARGIN
@@ -116,15 +117,17 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 				fallDistance, MushroomExpeditionFooting.SAFE_DROP)) {
 			return movement;
 		}
-		BlockPos ahead = BlockPos.containing(x + movement.x, footY, z + movement.z);
-		this.blockedStep = ahead;
-		this.ownerAtWarning = owner.position();
-		warn(this.dog, level, owner, ahead);
+		if (!recentlyHit) {
+			BlockPos ahead = BlockPos.containing(x + movement.x, footY, z + movement.z);
+			this.blockedStep = ahead;
+			this.ownerAtWarning = owner.position();
+			warn(this.dog, level, owner, ahead);
+		}
 		pauseWalking(this.dog);
 		return new Vec3(0, movement.y, 0);
 	}
 
-	private boolean preserveHurtMovement() {
+	private boolean isInHurtMotion() {
 		if (this.dog.hurtTime == 0) {
 			return false;
 		}
