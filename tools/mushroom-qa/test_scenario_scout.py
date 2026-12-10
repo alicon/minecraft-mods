@@ -23,21 +23,22 @@ class CreativeScenarioTests(unittest.TestCase):
             results = []
             cases = mac_creative_cases()
             noelle = [case for case in cases if case.startswith('noelle-')]
-            # Noelle first: even cycles play a noelle-* case, odd cycles rotate the whole catalog.
-            pick = lambda cycle: noelle[cycle // 2 % len(noelle)] if cycle % 2 == 0 else cases[cycle // 2 % len(cases)]
-            expected = [pick(cycle) for cycle in range(2 * len(cases))]
-            for cycle in range(len(expected)):
+            for cycle in range(4 * len(cases)):
                 start = cycle * CREATIVE_CYCLE_SECONDS
                 selected = tick(home, start, creative_only=True)
                 self.assertEqual(tick(home, start + 300, creative_only=True), selected)
                 results.append(selected)
-            self.assertEqual([row['scenario'] for row in results], expected)
+            selected_cases = [row['scenario'] for row in results]
+            self.assertEqual(selected_cases[3::4], cases)
+            play_turns = [case for index, case in enumerate(selected_cases) if index % 4 != 3]
+            self.assertEqual(play_turns, [noelle[index % len(noelle)] for index in range(3 * len(cases))])
             self.assertTrue(all(row['platform'] == 'Mac · Java' and row['adapter'].startswith('java:')
                                 for row in results))
-            self.assertEqual({row['id'] for row in scenario_browser(home, {'cases': []})['proposals']},
-                             {row['proposal'] for row in results})
-            wrapped = tick(home, len(expected) * CREATIVE_CYCLE_SECONDS, creative_only=True)
-            self.assertEqual(wrapped['scenario'], pick(len(expected)))
+            proposals = scenario_browser(home, {'cases': []})['proposals']
+            self.assertEqual([row['id'] for row in proposals],
+                             [row['proposal'] for row in reversed(results[-len(proposals):])])
+            wrapped = tick(home, (len(results) + 3) * CREATIVE_CYCLE_SECONDS, creative_only=True)
+            self.assertEqual(wrapped['scenario'], cases[0])
             self.assertTrue(set(cases) <= {row['scenario'] for row in results}, 'every case still gets a turn')
             research.assert_not_called()
 
@@ -55,9 +56,7 @@ class CreativeScenarioTests(unittest.TestCase):
             home = Path(directory)
             (home / 'meta-supervisor').mkdir()
             cases = mac_creative_cases()
-            # Odd cycles rotate the full catalog, so pick the odd cycle that lands on each case.
-            odd = lambda index: 2 * index + 1
-            hard_starts = [tick(home, odd(cases.index(case)) * CREATIVE_CYCLE_SECONDS, creative_only=True)
+            hard_starts = [tick(home, (4 * cases.index(case) + 3) * CREATIVE_CYCLE_SECONDS, creative_only=True)
                            for case in ('creative-desert-escape', 'creative-island-escape')]
             self.assertEqual({item['adapter'] for item in hard_starts}, {'java:resource-start'})
             self.assertEqual({item['variation'] for item in hard_starts}, {'desert', 'island'})

@@ -156,10 +156,13 @@ def creative_cycle(home, now):
                      'scenario': None, 'reason': 'No unsettled creative case is due'}
         write_json(path, selection)
         return selection
-    # Noelle first (#875/#876): every other cycle plays a kid-style noelle-* case, the rest rotate the catalog.
+    # Reserve three turns for Noelle-style play and keep the fourth for the wider catalog.
     noelle = [case for case in cases if case['id'].startswith('noelle-')]
-    turn = cycle // 2 if noelle else cycle
-    case = noelle[turn % len(noelle)] if noelle and cycle % 2 == 0 else cases[turn % len(cases)]
+    turn, offset = divmod(cycle, 4)
+    if noelle and offset < 3:
+        case = noelle[(3 * turn + offset) % len(noelle)]
+    else:
+        case = cases[(turn if noelle else cycle) % len(cases)]
     lane = case['lanes'][CREATIVE_PLATFORM]
     proposal_id = f'creative-v{version}-{cycle}'
     if selection_input:
