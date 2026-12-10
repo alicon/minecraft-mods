@@ -827,7 +827,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress, escapeHazards = false,
+    guardProgress = false, finalGoal, onProgress, escapeHazards = false, rejectedClimbs,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -885,6 +885,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
+  // 9BYFJr: when scouting keeps circling an enclosure, cut supported steps to open ground.
+  if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
+    { survey: volume, allowHandRock: true })) return true;
   if (!exactTargets && (!pos || repeated)) {
     const obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined);
     if (obstruction) {
@@ -1275,13 +1278,15 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
-async function escapeScoutingLedge(action, player, rejectedClimbs, { bed, table, protectedGround } = {}) {
+async function escapeScoutingLedge(action, player, rejectedClimbs, {
+  bed, table, protectedGround, survey: observed, allowHandRock = false,
+} = {}) {
   const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
     && !observed.inWater && !observed.onFire && observed.health >= 14
     && !observed.threats?.some(threat => threat.distance <= 12);
   if (!safeToCut(player)) return false;
   const start = feet(player);
-  const survey = await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
+  const survey = observed ?? await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
   const campGround = new Set(protectedGround);
   if (bed && table) {
@@ -1294,7 +1299,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, { bed, table,
   if (!dogs) return false;
   const dog = dogs.find(entity => entity.health > 0);
   const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
-    { survey, onlyIfTrapped: true, protectedGround: campGround });
+    { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock });
   if (!stairs) return false;
 
   let expected = start;
@@ -1303,7 +1308,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, { bed, table,
     if (!safeToCut(current) || String(feet(current)) !== String(expected)) break;
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
-      anchor: landing, landing, allowCeiling: true, rejectedClimbs, protectedGround: campGround,
+      anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
       protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
     })) break;
     expected = landing;
