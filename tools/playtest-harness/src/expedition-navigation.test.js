@@ -9098,15 +9098,14 @@ test('a mounted spear zombie closing on an unarmored player triggers stand-and-f
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   let riderHp = 20;
   let riderX = 8.5;
+  let mountVisible = false;
   const attacks = [];
   const walksAway = [];
   const player = {
     inWorld: true, onGround: true, health: 20, armor: 0, timeOfDay: 15_000,
     dimension: 'minecraft:overworld', position: { x: 0.5, y: 64, z: 0.5 },
-    threats: [
-      { id: 401, type: 'minecraft:zombie', distance: 8, health: 20 },
-      { id: 402, type: 'minecraft:zombie_horse', distance: 8, health: 15 },
-    ],
+    // The native 423J47 observe reply included the rider only. The horse was in get_entities.
+    threats: [{ id: 401, type: 'minecraft:zombie', distance: 8, health: 20 }],
   };
   const action = async (name, args) => {
     switch (name) {
@@ -9114,7 +9113,8 @@ test('a mounted spear zombie closing on an unarmored player triggers stand-and-f
         return {
           entities: riderHp > 0 ? [
             { id: 401, type: 'minecraft:zombie', hostile: true, distance: riderX - 0.5, health: riderHp, pos: [riderX, 65.2, 0.5] },
-            { id: 402, type: 'minecraft:zombie_horse', hostile: false, distance: riderX - 0.5, health: 15, pos: [riderX, 64, 0.5] },
+            ...(mountVisible ? [{ id: 402, type: 'minecraft:zombie_horse', distance: riderX - 0.5,
+              health: 15, pos: [riderX, 64, 0.5] }] : []),
           ] : [],
         };
       case 'get_inventory':
@@ -9148,6 +9148,8 @@ test('a mounted spear zombie closing on an unarmored player triggers stand-and-f
         assert.fail(name);
     }
   };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false);
+  mountVisible = true;
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
   assert.deepEqual(walksAway, []);
   assert.deepEqual(attacks, [401, 401]);

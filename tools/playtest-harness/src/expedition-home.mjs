@@ -951,7 +951,7 @@ export function mountedThreatTarget(candidate, entities = []) {
     && Math.abs(a.pos[1] - b.pos[1]) <= 2.4;
   if (HOSTILE_MOUNT.test(candidate.type ?? '')) {
     return entities.find(entity => entity.id !== candidate.id && entity.hostile
-      && MOUNTED_RIDER.test(entity.type ?? '') && colocated(entity, candidate)) ?? candidate;
+      && MOUNTED_RIDER.test(entity.type ?? '') && colocated(entity, candidate)) ?? null;
   }
   if (MOUNTED_RIDER.test(candidate.type ?? '')
       && entities.some(entity => entity.id !== candidate.id
@@ -1011,32 +1011,31 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let pursuit;
   let hazards;
   let mountedTarget;
-  const hasMountThreat = player.threats?.some(threat => HOSTILE_MOUNT.test(threat.type ?? ''));
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
     const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
-    const mountedHint = HOSTILE_MOUNT.test(threat.type ?? '') || Boolean(threat.vehicle || threat.mounted)
-      || (hasMountThreat && MOUNTED_RIDER.test(threat.type ?? ''));
+    const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
+      || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
     const woundedUnderFire = ranged && player.health <= 14;
     const normalWarning = ranged ? skeletonWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
-    // Mounted spear zombies close faster than a walking player can outrun (#648).
-    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16)
-      : mountedHint ? Math.max(normalWarning, 12) : normalWarning;
-    if (threat.distance > (creeper ? creeperWarning : warning)
+    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
+    // Mounted spear zombies close fast. The native threat list can omit their horse (#648).
+    const surveyRange = couldBeMounted ? Math.max(warning, 12) : warning;
+    if (threat.distance > (creeper ? creeperWarning : surveyRange)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
     const surveyGroup = pursuit || warning > 7;
-    const surveyMounts = surveyGroup || mountedHint || MOUNTED_RIDER.test(threat.type ?? '');
-    const nearby = await action('get_entities', surveyMounts
-      ? { radius: Math.max(warning + 1, 13), max: 96 } : { type: threat.type, radius: 18, max: 16 });
+    const nearby = await action('get_entities', surveyGroup || couldBeMounted
+      ? { radius: surveyRange + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities.find(entity => entity.id === threat.id && isHazard(entity));
     if (!candidate || (creeper && await separatedByRock(action, player, candidate))) continue;
+    mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
+    if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
-    mountedTarget = mountedThreatTarget(danger, nearby?.entities);
     hazards = surveyGroup
       ? nearby.entities.filter(entity => isHazard(entity) && (entity.distance ?? 0) <= warning).map(entity => entity.pos)
       : danger.pos;
