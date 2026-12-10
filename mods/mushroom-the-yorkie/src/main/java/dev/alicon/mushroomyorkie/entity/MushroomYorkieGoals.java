@@ -19,6 +19,7 @@ final class MushroomYorkieGoals {
 				return !yorkie.diveSwim.diving() && super.canUse();
 			}
 		});
+		yorkie.addYorkieGoal(0, new MushroomFireEscapeGoal(yorkie));
 		yorkie.addYorkieGoal(0, new MushroomCampRetreatGoal(yorkie));
 		// A critical meal can wake a sleeping pet; routine bowl care keeps its lower priority.
 		yorkie.addYorkieGoal(1, new DomesticCareGoal(yorkie, true));
