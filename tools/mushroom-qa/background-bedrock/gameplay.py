@@ -1,4 +1,4 @@
-"""Run a pinned Bedrock companion circuit in an ordinary Linux QA seat."""
+"""Run a pinned Bedrock coverage circuit in a Linux QA exam seat."""
 
 from pathlib import Path
 import re
@@ -37,7 +37,6 @@ def run_linux(home, settings, bundle, case, seed, seconds, log):
     source = Path(settings["source_root"])
     sys.path.insert(0, str(source / "tools/mushroom-bench"))
     try:
-        from bench_mix import request_work
         from worker import admit_workers
     except ImportError as error:
         raise WorkerUnavailable("The launchd runner cannot load its installed Linux benchmark helpers") from error
@@ -51,11 +50,10 @@ def run_linux(home, settings, bundle, case, seed, seconds, log):
         args.extend(("--play-case", case))
     command = shlex.join(map(str, ["bash", "-c", RUN, "bedrock-gameplay", bundle, server,
                                    rejoin.ARCHIVE_SHA256, *args]))
-    with request_work(pool, "linux", "exploration"):
-        try:
-            (_, lock), = admit_workers(pool, 1, 15, "linux", defer_to_gate=True)
-        except TimeoutError as error:
-            raise WorkerUnavailable(str(error)) from error
+    try:
+        (_, lock), = admit_workers(pool, 1, 90, "linux", defer_to_gate=True, work_type="exam")
+    except TimeoutError as error:
+        raise WorkerUnavailable(str(error)) from error
     with lock, archive.open("rb") as payload, log.open("wb") as stream:
         return subprocess.run([*worker.ssh, command], stdin=payload, stdout=stream,
                               stderr=subprocess.STDOUT, timeout=305, check=False).returncode

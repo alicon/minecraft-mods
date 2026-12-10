@@ -6,7 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import gameplay
 from install import REPO, stage_gameplay_tools
@@ -48,6 +48,20 @@ PROOF = play_log()
 
 
 class BackgroundBedrockTest(unittest.TestCase):
+    def test_scheduled_gameplay_asks_for_exam_admission_and_yields_to_release_smoke(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "background-bedrock"
+            (home.parent / "dads-beast").mkdir()
+            admit = Mock(side_effect=TimeoutError("No capacity"))
+            worker = Mock(root=home)
+            with patch.dict(sys.modules, {"worker": Mock(admit_workers=admit)}), \
+                    patch.object(rejoin, "linux_worker", return_value=worker):
+                with self.assertRaisesRegex(gameplay.WorkerUnavailable, "No capacity"):
+                    gameplay.run_linux(home, {"source_root": str(REPO)}, "a" * 64,
+                                       "guest-walk", 3872, 45, home / "server.log")
+            admit.assert_called_once_with(home.parent / "dads-beast", 1, 90, "linux",
+                                          defer_to_gate=True, work_type="exam")
+
     def test_guest_walk_pass_requires_the_unleashed_dog_to_reach_its_owner(self):
         case = "guest-walk"
         valid = OBSERVATIONS[case]
