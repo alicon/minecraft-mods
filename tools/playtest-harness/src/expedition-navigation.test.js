@@ -4932,6 +4932,22 @@ test('regrouping surveys a connected route around a lower ledge after nearby ste
   assert.ok(connectedSteps[0][0] > 0, 'The way down starts by walking away from Mushroom');
 });
 
+test('a wool scout climbs only as far as the hillside survey shows headroom', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-159, 86, -421];
+  const player = { inWorld: true, onGround: true, position: { x: -158.5, y: 86, z: -420.73 } };
+  // Westward cross-section at z=-421 from yS6Y4E. The survey clipped the ridge at Y=90.
+  const floor = [85, 86, 86, 87, 88, 89, 90, 90, 90, 90, 90];
+  const cells = floor.map((y, i) => cell(-159 - i, y, -421, i < 6 ? 'grass_block' : i < 8 ? 'dirt' : 'stone'));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, origin: [-170, 82, -432], size: [23, 9, 23] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-163, 89, -421]);
+    return { arrived: true, position: args.pos };
+  };
+  assert.ok(await stepOut(action, player, [start], undefined, 'grass'));
+});
+
 test('a surveyed route will not assume headroom above the captured volume', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const cells = [cell(0, 63, 0), cell(1, 64, 0)];

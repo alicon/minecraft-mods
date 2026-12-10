@@ -856,8 +856,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
     && !chooseRoute && !avoidOverheadCover && !preferInland
     ? [player.position.x, player.position.z] : undefined;
+  // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
   const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
-    explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: longDryRoute ? volume : undefined };
+    explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside
