@@ -179,10 +179,14 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   return bed;
 }
 
-export const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
-  && player.health >= 14 && !player.threats?.some(threat =>
-    // Leave room for a zombified piglin's melee swing. It cannot attack at range.
-    threat.distance <= (threat.type === 'minecraft:zombified_piglin' ? 4 : 8));
+export const safeInteractionFooting = (player, { inPlace = false } = {}) =>
+  player?.inWorld && !player.dead && player.onGround && !player.inWater
+  && player.health >= 14 && !player.threats?.some(threat => {
+    // A wall gives time for a stationary click, but keep a buffer for threats rounding the corner.
+    const covered = inPlace && threat.lineOfSight === false;
+    const closeRange = covered || threat.type === 'minecraft:zombified_piglin';
+    return threat.distance <= (closeRange ? 4 : 8);
+  });
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
   const stock = await action('get_inventory');
@@ -249,7 +253,7 @@ export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = 
 }
 
 export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPlace = false } = {}) {
-  if (!safeInteractionFooting(await action('observe'))) return false;
+  if (!safeInteractionFooting(await action('observe'), { inPlace })) return false;
   const wanted = await aimAtDog(action, uuid, { inPlace });
   if (wanted === undefined) return false;
   if (!await selectEmptyHand(action, { optional: true })) return false;
@@ -257,7 +261,7 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
   const player = await action('observe');
   if (dog?.id !== wanted || dog.sleeping !== false) return false;
   if (dog.sitting === false) return true;
-  if (!awakeAndSeated(dog) || !safeInteractionFooting(player) || player.crosshair?.id !== wanted
+  if (!awakeAndSeated(dog) || !safeInteractionFooting(player, { inPlace }) || player.crosshair?.id !== wanted
       || !(await action('interact_entity', { entityId: wanted }))?.success) return false;
   for (let check = 0; check < 6; check++) {
     await setTimeout(150);
@@ -280,7 +284,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
       // An eased turn can outlast the chance to click a running dog.
       if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id, fastAim: !sleeping })) return;
       const owner = await action('observe');
-      if (!safeInteractionFooting(owner)) return;
+      if (!safeInteractionFooting(owner, { inPlace })) return;
       if (owner.crosshair?.id === dog.id) return dog.id;
       // Retarget a dog that moved across the crosshair while the camera turned.
       await setTimeout(35);
@@ -595,7 +599,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
 }
 
 export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false } = {}) {
-  if (inPlace && !safeInteractionFooting(await action('observe'))) return false;
+  if (inPlace && !safeInteractionFooting(await action('observe'), { inPlace })) return false;
   await selectEmptyHand(action);
   const entityId = await aimAtDog(action, uuid, { inPlace });
   // In-place aim already checked footing and the crosshair. Click while the dog is lined up.

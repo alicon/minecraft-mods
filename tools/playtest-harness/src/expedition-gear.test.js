@@ -15,6 +15,48 @@ test('a close zombified piglin or a ranged threat still blocks a camp interactio
   }), false);
 });
 
+test('a stationary stay command uses cover from the piglins in the fortress replay', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const position = { x: -2.512, y: 68, z: 17.5 };
+  const dog = { id: 61, uuid: 'original', distance: 3.3, health: 12, pos: [-1.67, 68, 20.7] };
+  for (const [lineOfSight, distance, exposeWhileAiming, allowed] of [
+    [false, 6, false, true],
+    [true, 6, false, false],
+    [undefined, 6, false, false],
+    [false, 3.8, false, false],
+    [false, 6, true, false],
+  ]) {
+    let aimed = false;
+    let clicks = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') return {
+        inWorld: true, onGround: true, health: 20, position,
+        crosshair: aimed ? { id: dog.id } : {},
+        threats: [
+          { id: 118, type: 'minecraft:piglin', distance, lineOfSight: aimed && exposeWhileAiming ? true : lineOfSight },
+          { id: 119, type: 'minecraft:piglin', distance: 6.6, lineOfSight: false },
+        ],
+      };
+      if (name === 'get_inventory') return { slots: [], selectedSlot: 0 };
+      if (name === 'select_slot') return { mainHand: null };
+      if (name === 'get_entities') return { entities: [dog] };
+      if (name === 'look') {
+        assert.equal(args.entityId, dog.id);
+        aimed = true;
+        return {};
+      }
+      if (name === 'interact_entity') {
+        assert.equal(args.entityId, dog.id);
+        clicks++;
+        return { success: true };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { inPlace: true }), allowed);
+    assert.equal(clicks, Number(allowed));
+  }
+});
+
 test('a carried mat is placed on a supported indoor tile within reach', async () => {
   const { prepareShelteredCampMat } = await import('./expedition-gear.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
