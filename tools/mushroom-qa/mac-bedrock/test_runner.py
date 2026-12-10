@@ -254,6 +254,40 @@ class RunnerTest(unittest.TestCase):
                 self.assertTrue(session.recovery_witness(guard))
                 capture.assert_not_called()
 
+    def test_a_client_that_failed_at_play_does_not_release_its_own_hold(self):
+        with TemporaryDirectory() as folder:
+            session = runner.Session(Path(folder), {"worlds": folder, "profile_directory": folder, "client": "Retail"})
+            guard = {"witness": runner.CLIENT_LAUNCH, "client": None}
+            with patch("runner.client_pid", return_value=None), patch("runner.executable") as command:
+                self.assertFalse(session.recovery_witness(guard))
+                command.assert_not_called()
+
+    def test_managed_tick_launches_the_pinned_client_and_records_its_identity(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            runner.write_json(home / "config.json", {
+                "worlds": folder, "profile_directory": folder, "fixture": "unused",
+                "fixture_sha256": "fixture", "client": "Retail test client",
+                "profile_name": "Mushroom QA", "build_label": "1.26.70.3",
+                "scenario_fixtures": {"trail": "fixture"},
+            })
+            def play_fixture(session):
+                session.connect()
+                self.assertEqual(session.pid, 42)
+                return {}
+
+            with patch("runner.client_pid", side_effect=[None, None, 42]), \
+                    patch("runner.executable", side_effect=["true true", "", "first launch"]) as command, \
+                    patch.object(runner.Session, "attached", return_value=set()), \
+                    patch.object(runner.Session, "frame", return_value=[{"text": "Play"}]), \
+                    patch.object(runner.Session, "exercise", autospec=True, side_effect=play_fixture):
+                runner.tick(home)
+
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+            self.assertEqual(command.call_args_list[1].args[1:], ("launch", "Mushroom QA", "1.26.70.3"))
+            self.assertEqual(runner.read_json(home / "rotation.json")["preflight"],
+                             [42, "first launch", "Retail test client"])
+
     def test_operator_world_wait_does_not_back_off_future_attempts(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
