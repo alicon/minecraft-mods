@@ -128,17 +128,21 @@ class BugTest(unittest.TestCase):
                   self.issue(3, 'Mushroom M0-death · was slain by Ender Dragon', ['a'])]
         self.assertEqual([i['number'] for i in sorted(issues, key=tl.bug_priority)], [3, 2, 1])
 
-    def test_bug_report_is_newest_existing(self):
-        issue = self.issue(1, 't', ['/old', '/new', '/gone'])
-        self.assertEqual(tl.bug_report(issue, exists=lambda p: str(p) != '/gone'), '/new')
-
     def test_open_bugs_become_one_job_each_and_never_repeat(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             runs = root / 'bench/runs'
             trial = runs / ('a' * 40) / 'defeat-ender-dragon' / 'seed-1' / 'stamp' / 'expedition-survival.Zz1'
             trial.mkdir(parents=True)
-            issues = [self.issue(886, 'Mushroom M0-death · was slain by Ender Dragon', [str(trial)]),
+            older = trial.with_name('expedition-survival.Older')
+            older.mkdir()
+            private = trial.with_name('expedition-survival.Private')
+            private.mkdir()
+            (private / '.mushroom-private-benchmark').touch()
+            outside = root / 'held-out'
+            outside.mkdir()
+            reports = [str(path) for path in (older, trial, private, outside)]
+            issues = [self.issue(886, 'Mushroom M0-death · was slain by Ender Dragon', reports),
                       self.issue(5, 'Mushroom M7-stay · x', ['/nowhere'])]
             with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs), \
                     patch.object(tl, 'CREATIVE', root / 'bench/creative'):
