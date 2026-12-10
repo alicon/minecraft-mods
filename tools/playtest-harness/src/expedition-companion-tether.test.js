@@ -10,7 +10,7 @@ function dog(distance, pos, extra = {}) {
   return { uuid: 'mushroom', distance, pos, health: 12, sitting: false, sleeping: false, ...extra };
 }
 
-async function rig(afterBackStep, cells = [], knownGoals, { dogAt, ...options } = {}) {
+async function rig(afterBackStep, cells = [], knownGoals, { dogAt, observedPlayer, ...options } = {}) {
   const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
   let time = 0;
   let player;
@@ -22,7 +22,7 @@ async function rig(afterBackStep, cells = [], knownGoals, { dogAt, ...options } 
       const observed = dogAt?.(time, pet) ?? pet;
       return { entities: observed ? [observed] : [] };
     }
-    if (name === 'observe') return player;
+    if (name === 'observe') return observedPlayer?.(player) ?? player;
     if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
     calls.push({ name, args, time });
     if (name === 'go_to' && afterBackStep) {
@@ -185,6 +185,17 @@ test('hold before a long next waypoint would widen an already near-limit gap', a
 
   await sample({ ...player, gameTime: 288 }, stable, [-1799, 87, -541]);
   assert.deepEqual(calls.map(call => call.name), ['stop', 'regroup']);
+});
+
+test('OV9DJ9 keeps swimming when the last dry observation predates pond entry', async () => {
+  const dry = owner(314, 15.9329, 85, 0.4999);
+  const wet = owner(346, 21.0172, 84.0455, 0.4999, { onGround: false, inWater: true });
+  const mushroom = dog(11.72, [9.57, 85, 3.5]);
+  const { sample, calls, states } = await rig(undefined, [], undefined, { observedPlayer: () => wet });
+
+  assert.equal(await sample(dry, mushroom, [28, 85, 0]), undefined);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(states, []);
 });
 
 
