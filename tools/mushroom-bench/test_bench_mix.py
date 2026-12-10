@@ -15,6 +15,27 @@ from worker import admit_workers
 
 
 class WorkMixTest(unittest.TestCase):
+    def test_mac_admission_waits_for_a_complete_sample_after_inspection_timeout(self):
+        with TemporaryDirectory() as folder:
+            pool = Path(folder)
+            slots = {'mac': 1}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots, 'mac_target_active': 3})
+            state = {'at_utc': now(), 'bench_slots': slots, 'mac': {'inspection_error': 'TimeoutExpired'}}
+            write_json(pool / 'pool-state.json', state)
+
+            def next_sample(_seconds):
+                self.assertFalse((pool / 'bench-mac-0.lock').exists())
+                write_json(pool / 'pool-state.json', {**state, 'mac': {'active_count': 2}})
+
+            with patch('worker.make_room_for_mac_trial', return_value=True), \
+                 patch('worker.mac_trial_disk_has_room', return_value=True), \
+                 patch('worker.mac_available_memory_gib', return_value=(64, 0)), \
+                 patch('worker.time.sleep', side_effect=next_sample) as wait:
+                ((slot, lease),) = admit_workers(pool, 1, 2, 'mac')
+                with lease:
+                    self.assertEqual(slot, 0)
+                wait.assert_called_once()
+
     def test_waiting_mac_release_gets_next_seat_ahead_of_background_trials(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
