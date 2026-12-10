@@ -132,8 +132,13 @@ final class StructureScentDigCueScenarios {
 		BlockPos target = helper.absolutePos(new BlockPos(27, 1, 3));
 		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.MINESHAFT, target));
 
-		helper.onEachTick(() -> helper.assertTrue(dog.distanceTo(owner) <= 6.0D,
-				"Mushroom left his owner more than six blocks behind: distance=" + dog.distanceTo(owner)));
+		var ownerLeft = new java.util.concurrent.atomic.AtomicBoolean();
+		helper.onEachTick(() -> {
+			if (!ownerLeft.get()) {
+				helper.assertTrue(dog.distanceTo(owner) <= 6.0D,
+						"Mushroom left his owner more than six blocks behind: distance=" + dog.distanceTo(owner));
+			}
+		});
 		helper.startSequence()
 				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) > 4.5D,
 						"Mushroom did not advance on the mineshaft scent: pos=" + dog.position()))
@@ -145,6 +150,14 @@ final class StructureScentDigCueScenarios {
 								&& dog.position().distanceToSqr(Vec3.atCenterOf(target))
 								< owner.position().distanceToSqr(Vec3.atCenterOf(target)),
 						"Mushroom did not resume toward the mineshaft when his owner caught up: pos=" + dog.position()))
+				.thenExecute(() -> {
+					ownerLeft.set(true);
+					// bxUVJz: the owner left the scent and walked about eleven blocks away.
+					owner.setPos(helper.absoluteVec(new Vec3(0.5, 1, 3.5)));
+					helper.assertTrue(dog.distanceTo(owner) >= 8.0D, "The owner did not leave the close lead");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.onGround() && dog.distanceTo(owner) <= 5.0D,
+						"Mushroom did not catch up after the owner left: distance=" + dog.distanceTo(owner)))
 				.thenExecute(() -> {
 					dog.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);
