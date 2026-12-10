@@ -39,6 +39,34 @@ export function intersectEyeBearings(first, second) {
   return { x: first.origin.x + a.x * alongFirst, z: first.origin.z + a.z * alongFirst };
 }
 
+export function bestBearingFix(bearings, origin) {
+  let best = null;
+  let bestScore = -1;
+  for (let i = 0; i < bearings.length; i++) {
+    for (let j = i + 1; j < bearings.length; j++) {
+      const first = bearings[i];
+      const second = bearings[j];
+      const cross = Math.abs(first.bearing.x * second.bearing.z - first.bearing.z * second.bearing.x);
+      if (cross < 0.025) continue;
+      const estimate = intersectEyeBearings(first, second);
+      if (!estimate) continue;
+      const distance = horizontalDistance(origin ?? second.origin, estimate);
+      if (distance >= 3_000) continue;
+      const baseline = horizontalDistance(first.origin, second.origin);
+      const score = cross * Math.min(baseline, 120);
+      if (score > bestScore) {
+        bestScore = score;
+        best = estimate;
+      }
+    }
+  }
+  return best;
+}
+
+const eyeCount = stock => (stock?.slots ?? [])
+  .filter(stack => stack.id === EYE)
+  .reduce((sum, stack) => sum + (stack.count ?? 0), 0);
+
 // Lost sight of the Eye (a stalled frame, a canopy)? A player just throws another one.
 export async function watchThrownEye(action, tries = 3) {
   for (let attempt = 1; ; attempt++) {
@@ -47,25 +75,53 @@ export async function watchThrownEye(action, tries = 3) {
     } catch (error) {
       if (attempt >= tries || !/usable horizontal bearing/.test(error?.message)) throw error;
       const stock = await action('get_inventory');
-      if (!stock?.slots?.some(stack => stack.id === EYE && stack.count > 2)) throw error;
+      if (eyeCount(stock) <= 2) throw error;
     }
   }
+}
+
+async function recoverDroppedEye(action, thrownPos) {
+  const player = await action('observe').catch(() => null);
+  if (!player?.inWorld || player.dead || player.inWater || player.health < 12) return false;
+  if (player.threats?.some(threat => (threat.distance ?? 0) <= 12)) return false;
+  const items = await action('get_entities', { type: 'minecraft:item', radius: 20, max: 16 }).catch(() => null);
+  const drop = items?.entities?.find(item => item.item?.id === EYE
+    && Array.isArray(item.pos)
+    && Math.abs(item.pos[1] - player.position.y) <= 2.5
+    && Math.hypot(item.pos[0] - (thrownPos?.[0] ?? player.position.x),
+      item.pos[2] - (thrownPos?.[2] ?? player.position.z)) <= 18);
+  if (!drop?.id) return false;
+  await action('go_to', { entityId: drop.id, stopDistance: 0.9, maxTicks: 60 }).catch(() => null);
+  return true;
 }
 
 async function watchOneThrownEye(action) {
   const args = { type: FLYING_EYE, radius: 28, max: 16 };
   const present = new Set((await action('get_entities', args))?.entities.map(eye => eye.uuid));
+  const beforeEyes = eyeCount(await action('get_inventory').catch(() => null));
+  let thrown;
+  let first;
+  let last;
+  let bearing;
   // Protecting Mushroom can cancel the throw (the action comes back null and no Eye flies). GQHI7U watched an empty
   // sky three times after a spider jumped him, and gave up. A player deals with the spider, then throws again.
   for (let tries = 0; ; tries++) {
     await hold(action, EYE);
     await action('look', { pitch: -14 });
-    if (await action('use_item') != null || tries >= 4) break;
+    const used = await action('use_item');
+    if (used != null || tries >= 4) break;
+    // Before retrying an interrupted throw, verify whether the previous throw already executed (#481).
+    const check = await action('get_entities', args).catch(() => null);
+    const launched = check?.entities?.find(eye => !present.has(eye.uuid));
+    if (launched) {
+      thrown = launched.uuid;
+      first = launched.pos;
+      last = launched.pos;
+      break;
+    }
+    const afterEyes = eyeCount(await action('get_inventory').catch(() => null));
+    if (beforeEyes > 0 && afterEyes < beforeEyes) break;
   }
-  let thrown;
-  let first;
-  let last;
-  let bearing;
   for (let sample = 0; sample < 66; sample++) {
     const seen = await action('get_entities', args);
     if (!seen) continue;
@@ -77,16 +133,21 @@ async function watchOneThrownEye(action) {
       }
       last = eye.pos;
       bearing = eyeBearing(first, eye.pos) ?? bearing;
-      if (bearing?.distance >= 4) return { ...bearing, eye: thrown };
+      if (bearing?.distance >= 4) {
+        await recoverDroppedEye(action, last);
+        return { ...bearing, eye: thrown };
+      }
     } else if (thrown || sample >= 20) break;
     await setTimeout(70);
   }
   // An Eye that rises and sinks straight back down is the game saying "it's right here" (JZDAi8: three Eyes in a row
   // dropped back within 0.2 blocks of where they were thrown, and the route gave up standing on the stronghold).
   if (first && last && Math.hypot(last[0] - first[0], last[2] - first[2]) < 1 && first[1] - last[1] >= 2) {
+    await recoverDroppedEye(action, last);
     throw new StrongholdBelow(first);
   }
   assert.ok(bearing, 'The thrown Eye of Ender did not provide a usable horizontal bearing');
+  await recoverDroppedEye(action, last);
   return { ...bearing, eye: thrown };
 }
 
@@ -809,17 +870,21 @@ async function navigateToStrongholdNow(action, uuid, report = logRoute, { strong
     await withCompanion(action, OVERWORLD, uuid);
     const here = (await action('observe'))?.position;
     if (here && !near(here)) await travelToward(action, spot, near, 30, walk);
-    // A diving Eye confirms the spot. If the Eye still leads sideways, cross it with the earlier throw.
-    const origin = (await action('observe'))?.position;
-    const bearing = await watchOneThrownEye(action).catch(() => null);
-    const refined = spot === nose && origin && bearing && travel.lastEye
-      && intersectEyeBearings(travel.lastEye, { origin, bearing });
-    if (refined && horizontalDistance(nose, refined) <= 32) {
-      await report('fix', refined);
-      const reached = await travelToward(action, refined, pos => horizontalDistance(pos, refined) <= 6, 30, walk);
-      if (reached) {
-        await withCompanion(action, OVERWORLD, uuid);
-        return refined;
+    // A diving Eye confirms the spot. If the Eye still leads sideways, cross it with the earlier throw unless a dive
+    // already confirmed it below or Eyes are down to the last pair (#481).
+    const remainingEyes = eyeCount(await action('get_inventory').catch(() => null));
+    if (!(error instanceof StrongholdBelow) && (remainingEyes === 0 || remainingEyes > 2)) {
+      const origin = (await action('observe'))?.position;
+      const bearing = await watchOneThrownEye(action).catch(() => null);
+      const refined = spot === nose && origin && bearing && travel.lastEye
+        && intersectEyeBearings(travel.lastEye, { origin, bearing });
+      if (refined && horizontalDistance(nose, refined) <= 32) {
+        await report('fix', refined);
+        const reached = await travelToward(action, refined, pos => horizontalDistance(pos, refined) <= 6, 30, walk);
+        if (reached) {
+          await withCompanion(action, OVERWORLD, uuid);
+          return refined;
+        }
       }
     }
     return spot;
@@ -829,6 +894,7 @@ async function navigateToStrongholdNow(action, uuid, report = logRoute, { strong
 async function followEyeBearings(action, uuid, report, travel) {
   const player = await withCompanion(action, OVERWORLD, uuid);
   let first = { origin: player.position, bearing: await watchThrownEye(action) };
+  const bearings = [first];
   for (let sight = 0; sight < 4; sight++) {
     travel.lastEye = first;
     await report('bearing', first);
@@ -891,8 +957,9 @@ async function followEyeBearings(action, uuid, report, travel) {
     }
     await withCompanion(action, OVERWORLD, uuid);
     const second = { origin, bearing: await watchThrownEye(action) };
+    bearings.push(second);
     await report('bearing', second);
-    const estimate = intersectEyeBearings(first, second);
+    const estimate = bestBearingFix(bearings, origin) ?? intersectEyeBearings(first, second);
     const distance = estimate ? horizontalDistance(origin, estimate) : Infinity;
     if (distance < 3_000) {
       await report('fix', estimate);
@@ -910,6 +977,7 @@ async function followEyeBearings(action, uuid, report, travel) {
         await withCompanion(action, OVERWORLD, uuid);
         if (!coarse) return estimate;
         first = { origin: reached, bearing: await watchThrownEye(action) };
+        bearings.push(first);
         continue;
       }
     }
@@ -920,6 +988,7 @@ async function followEyeBearings(action, uuid, report, travel) {
       ?? (await action('observe'))?.position;
     assert.ok(reached && horizontalDistance(reached, origin) >= 8, 'Could not get closer to refine the stronghold bearing');
     first = { origin: reached, bearing: await watchThrownEye(action) };
+    bearings.push(first);
   }
   throw new Error('The Eye of Ender bearings did not yield a reachable stronghold approach');
 }

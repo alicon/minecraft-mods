@@ -267,14 +267,37 @@ STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, figh
 
 
 EYE_SPACING = 24
+EYE_FIX_APPROACH = 40
 # Per game, across wheel sessions: each takeover used to get one free throw (SyedXt: 6 Eyes).
 LAST_EYE_THROW = {}
 
 
-def eye_throw_refusal(name, held, here, last_throw):
+def route_eye_state(actions):
+    """Return the latest Rules eye_route origin and stronghold fix from actions.jsonl."""
+    rows = [row for row in tail(actions, 20000) if row.get('action') == 'eye_route']
+    fix = next((row['value'] for row in reversed(rows) if row.get('kind') == 'fix'
+                and isinstance(row.get('value'), dict) and 'x' in row['value'] and 'z' in row['value']), None)
+    bearing = next((row['value'] for row in reversed(rows) if row.get('kind') == 'bearing'
+                    and isinstance(row.get('value'), dict) and isinstance(row['value'].get('origin'), dict)), None)
+    origin = bearing['origin'] if bearing else None
+    last_origin = (origin['x'], origin.get('y', 0), origin['z']) if origin and 'x' in origin and 'z' in origin else None
+    return last_origin, fix
+
+
+def eye_throw_refusal(name, held, here, last_throw, *, active_fix=None, reserve=None):
     """Eyes of Ender are the run's win condition: one throw, then travel well along it before the next."""
     if name not in ('use_item', 'throw') or not isinstance(held, dict) or held.get('id') != 'minecraft:ender_eye':
         return None
+    count = held.get('count')
+    if reserve is not None and isinstance(count, int) and count <= reserve:
+        return (f'Refused: only {count} Eyes of Ender remain (reserve {reserve}). '
+                'Do not spend more Eyes here; hand_back to Rules.')
+    if active_fix and here is not None:
+        to_fix = ((here[0] - active_fix['x']) ** 2 + (here[2] - active_fix['z']) ** 2) ** 0.5
+        if to_fix > EYE_FIX_APPROACH:
+            return (f"Refused: Eyes already cross at x={active_fix['x']:.0f}, z={active_fix['z']:.0f} "
+                    f'({to_fix:.0f} blocks away). Walk within {EYE_FIX_APPROACH} blocks of that fix with go_to '
+                    'before throwing another Eye.')
     if last_throw is None or here is None:
         return None
     moved = ((here[0] - last_throw[0]) ** 2 + (here[2] - last_throw[2]) ** 2) ** 0.5
@@ -666,10 +689,16 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         refusal = drop_refusal(args, here, yaw, cells)
                     elif steps is not None and 'move' in throws:
                         refusal = 'Refused: call move on its own so its footing can be checked just before it runs.'
-                    if any(tool in ('use_item', 'throw') for tool in throws):
+                    if steps is not None and any(tool in ('use_item', 'throw') for tool in throws):
+                        refusal = refusal or 'Refused: call use_item or throw on its own so the Eye of Ender guard can check it first.'
+                    elif name in ('use_item', 'throw'):
                         seen = (bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent')
                         held = seen.get('mainHand') if isinstance(seen, dict) else None
-                        refusal = refusal or eye_throw_refusal('use_item', held, where(seen), LAST_EYE_THROW.get(str(report)))
+                        rules_origin, active_fix = route_eye_state(actions)
+                        last_throw = LAST_EYE_THROW.get(str(report)) or rules_origin
+                        refusal = refusal or eye_throw_refusal(
+                            name, held, where(seen), last_throw, active_fix=active_fix, reserve=12,
+                        )
                         if not refusal and isinstance(held, dict) and held.get('id') == 'minecraft:ender_eye':
                             LAST_EYE_THROW[str(report)] = where(seen)
                     try:
