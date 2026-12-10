@@ -309,6 +309,12 @@ public final class FetchPersistenceGameTests {
 		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}
 
+	/** Mushroom leaves the current and rejoins his owner after a scent lead crosses water. */
+	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
+	public void scentYieldsToFollowInShallowCurrent(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsOwnerFromShallowCurrentDuringScentLead(helper);
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		CompoundTag data = yorkie.saveWithoutId(new CompoundTag());
 		yorkie.discard();
