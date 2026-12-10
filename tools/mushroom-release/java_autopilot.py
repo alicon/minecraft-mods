@@ -429,22 +429,25 @@ def reconcile(home, mode):
 
 
 def follow_live_pin(home):
-    """The loop runs the code it ships: once both hosts are live on one revision, move this checkout there."""
-    pins = {release.load(home / 'releases' / f'production-{lane}-java.json', {}).get('revision') for lane in ('mac', 'linux')}
-    if len(pins) != 1 or not all(pins):
+    """Advance the checkout to the newest production pin already included on both hosts."""
+    pins = [release.load(home / 'releases' / f'production-{lane}-java.json', {}).get('revision')
+            for lane in ('mac', 'linux')]
+    if not all(pins):
         return False
-    revision = pins.pop()
     run = lambda *argv: subprocess.run(['git', '-C', str(release.REPO), *argv], capture_output=True, text=True, check=False)
-    if run('rev-parse', 'HEAD').stdout.strip() == revision or run('status', '--porcelain').stdout.strip():
+    if run('status', '--porcelain').stdout.strip():
         return False
-    if run('cat-file', '-e', f'{revision}^{{commit}}').returncode:
+    if any(run('cat-file', '-e', f'{pin}^{{commit}}').returncode for pin in set(pins)):
         run('fetch', '-q', 'origin')
-    # Forward only: a pin that predates this checkout would drop the code that moves it.
+    revision = run('merge-base', *pins).stdout.strip()
+    # The shared revision must itself be a qualified pin. Diverged lanes can share an unqualified merge base.
+    if revision not in pins or run('rev-parse', 'HEAD').stdout.strip() == revision:
+        return False
     if run('merge-base', '--is-ancestor', 'HEAD', revision).returncode:
         return False
     if run('checkout', '-q', '--detach', revision).returncode:
         return False
-    print(f'release-autopilot source now follows the live pin {revision[:12]}', flush=True)
+    print(f'release-autopilot source now follows the shared live revision {revision[:12]}', flush=True)
     return True
 
 
