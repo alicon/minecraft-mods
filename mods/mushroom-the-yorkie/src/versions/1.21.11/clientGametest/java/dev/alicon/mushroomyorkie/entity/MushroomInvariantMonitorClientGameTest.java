@@ -52,6 +52,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				context.waitTicks(25);
 				assertObserved(report, "M2-identity");
 				server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
+				checkKidMonitors(context, server, report, dogId);
 				checkPhysicalAndCare(context, server, report, dogId, ownerId);
 				checkFollowAndPortal(context, server, report, dogId, ownerId);
 				checkStayAndExistence(context, server, report, dogId, ownerId);
@@ -166,6 +167,33 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			level.addFreshEntity(dog);
 			return dog.getUUID();
 		});
+	}
+
+	/** #877: Mushroom hurting a name-tagged pet, and Mushroom left badly hurt. */
+	private static void checkKidMonitors(ClientGameTestContext context, TestServerContext server, Path report, UUID dogId)
+			throws IOException {
+		MushroomInvariantMonitor.neglectTicks = 40;
+		server.runOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var dog = dog(level, dogId);
+			var sheep = Objects.requireNonNull(EntityType.SHEEP.create(level, EntitySpawnReason.EVENT));
+			sheep.setCustomName(net.minecraft.network.chat.Component.literal("Fluffy"));
+			sheep.setNoAi(true);
+			move(sheep, NEAR);
+			level.addFreshEntity(sheep);
+			sheep.hurtServer(level, level.damageSources().mobAttack(dog), 1);
+			dog.setHealth(dog.getMaxHealth() / 4);
+		});
+		context.waitTicks(30);
+		assertObserved(report, "M8-friendly-fire");
+		// Reported once at most 60 ticks after the drop; the next report would need another 40.
+		context.waitTicks(40);
+		assertObserved(report, "M9-hurt-neglected");
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.setHealth(dog.getMaxHealth());
+		});
+		MushroomInvariantMonitor.neglectTicks = 3 * 60 * 20;
 	}
 
 	private static void checkPhysicalAndCare(ClientGameTestContext context, TestServerContext server, Path report,
