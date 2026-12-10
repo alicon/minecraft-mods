@@ -140,7 +140,7 @@ def creative_eligibility(qa, plan):
 
 
 class Backlog:
-    def __init__(self, qa, state_dir, plan_path):
+    def __init__(self, qa, state_dir, plan_path, *, creative_share=None):
         self.qa = qa
         self.bench = qa / 'bench'
         self.pool = qa / 'dads-beast'
@@ -220,6 +220,10 @@ class Backlog:
         self.archives = {}
         self.native_revisions = {}
         self.world_variety = plan.get('world_variety', True)
+        self.creative_share = creative_share
+        if creative_share is not None and (not 0 < creative_share < 100
+                                           or not (self.creative and self.information_value and self.world_variety)):
+            raise ValueError('A creative share requires a percentage from 1 to 99 and a fresh-world creative roster')
         for revision in sorted(revisions):
             if (not re.fullmatch(r'[a-f0-9]{40}', revision)
                     or git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision):
@@ -401,6 +405,13 @@ class Backlog:
     def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
         if host in getattr(self, 'ladders', {}):
             return self.rung_trial(host, state, trials, run_id, inputs_cache)
+        prefer_creative = None
+        share = getattr(self, 'creative_share', None)
+        if share is not None and host in self.creative_hosts:
+            prefer_creative = state.get('creative_credit', 0) + share >= 100
+            if selected is None:
+                # The next scout update changes the activity. In the meantime its approved case can use another world.
+                selected = self.creative.next_selection(-1)
 
         def candidate_entries():
             if selected:
@@ -445,7 +456,8 @@ class Backlog:
                 seen, biomes, scenarios = recent_worlds(db, at)
             evidence = JavaEvidence(db, host, at, runtimes=self.native_revisions)
             target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
-                                  explore=heat_requests_variety(db, at), evidence=evidence)
+                                  explore=heat_requests_variety(db, at), evidence=evidence,
+                                  prefer_creative=prefer_creative)
             if target is None:
                 return None
             trial, entry, inputs, intent = target
@@ -621,6 +633,7 @@ class Backlog:
         if host in getattr(self, 'practice_hosts', set()):
             identity['practice_catalog'] = self.ladders[host].definitions_digest
         creative = self.creative if host in getattr(self, 'creative_hosts', {'mac'}) else None
+        share = getattr(self, 'creative_share', None) if creative else None
         if creative:
             identity['creative_catalog_sha256'] = sha256(SCENARIO_CATALOG)
         state = (read_json(state_path) if state_path.exists() else
@@ -749,6 +762,12 @@ class Backlog:
                             state['natural_at_rung'] = entry['natural_at_rung']
                         else:
                             state['next'] = entry['index'] + 1
+                        if share is not None:
+                            credit = state.get('creative_credit', 0) + share
+                            if trial.creative:
+                                credit -= 100
+                            # An unavailable lane can fall behind by one start without dominating the next wave.
+                            state['creative_credit'] = max(-100, min(100, credit))
                         state['live'][run_id] = {**entry, 'slot': slot, 'started_at': now()}
                         write_json(state_path, state)
                         jobs[executor.submit(self.native_trial, host, slot, lease, trial, run_id)] = (run_id, trial, lease)
@@ -774,6 +793,7 @@ def main():
     parser.add_argument('--state-dir', type=Path, required=True)
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--creative-eligibility', action='store_true')
+    parser.add_argument('--creative-share', type=int, help='Target percentage of standing starts for creative scenarios')
     args = parser.parse_args()
     if args.creative_eligibility:
         print(json.dumps(creative_eligibility(args.qa_home, read_json(args.plan))))
@@ -781,7 +801,7 @@ def main():
     args.state_dir.mkdir(parents=True, exist_ok=True)
     with (args.state_dir / 'standing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        backlog = Backlog(args.qa_home, args.state_dir, args.plan)
+        backlog = Backlog(args.qa_home, args.state_dir, args.plan, creative_share=args.creative_share)
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)

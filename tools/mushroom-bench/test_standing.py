@@ -223,6 +223,35 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual(read_json(root/'mac-trials.json')['next'], 3)
             self.assertEqual(backlog.publish.call_count, 3)
 
+    def test_noelle_can_take_another_fresh_creative_world_between_scout_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = 'a' * 40
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            backlog.bridge_digest = 'bridge'
+            backlog.native_revisions = {revision: revision}
+            backlog.observer_thread = None
+            backlog.world_variety = backlog.new_inputs_only = True
+            backlog.creative_share = 65
+            backlog.creative_hosts = {'mac', 'linux'}
+            backlog.creative = CreativeRotation(root, {'revision': revision, 'seed': 14721})
+            backlog.definitions = {'S1': {'stage': 'stone', 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+            write_json(backlog.creative.selection_path, {
+                'catalog_version': backlog.creative.version, 'cycle': 42,
+                'scenario': 'companion-feed', 'platform': 'Mac · Java', 'adapter': 'java:feeding',
+            })
+            ordinary = Trial('ordinary', revision, 20, 'S1', ('seed-1', 1, None))
+            state = {'next': 0, 'live': {}, 'creative_cycle': 42, 'creative_credit': 65}
+            with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
+                  patch('standing.fresh_seed', side_effect=[522, 523, 524, 525])):
+                trial, entry = backlog.information_trial('linux', state, [ordinary], None, 'first', {})
+                self.assertEqual(trial.creative, 'companion-feed')
+                self.assertEqual((entry['cycle'], trial.case[1]), (42, 522))
+                state['creative_credit'] = 30
+                trial, _ = backlog.information_trial('linux', state, [ordinary], None, 'second', {})
+                self.assertFalse(trial.creative)
+
     def test_scout_cycle_runs_once_and_imports_native_proof_outside_benchmark_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

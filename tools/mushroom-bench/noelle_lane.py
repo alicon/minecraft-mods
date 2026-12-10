@@ -20,6 +20,7 @@ LANE = QA / 'noelle-lane'
 HERE = Path(__file__).resolve().parent
 SEGMENTS = ['S0-adopt', 'S1-stone', 'S6-end-entry']
 CHECK_S = 60
+CREATIVE_SHARE = 65
 # The ship loop promotes every merge, often minutes apart. Switching pins drains the lane, so stay on a pin at least
 # this long; otherwise the lane restarts before any trial finishes.
 MIN_PIN_S = 2 * 3600
@@ -83,7 +84,8 @@ def sync_catalog(revision, qa=QA, checkout=HERE.parents[1]):
 def start(folder):
     log = (folder / 'standing.log').open('a')
     return subprocess.Popen([sys.executable, '-uB', str(HERE / 'standing.py'), '--plan', str(folder / 'plan.json'),
-                             '--state-dir', str(folder)], cwd=str(HERE), stdout=log, stderr=subprocess.STDOUT)
+                             '--state-dir', str(folder), '--creative-share', str(CREATIVE_SHARE)],
+                            cwd=str(HERE), stdout=log, stderr=subprocess.STDOUT)
 
 
 def update_checkout(checkout=HERE.parents[1]):
