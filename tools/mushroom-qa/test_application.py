@@ -117,7 +117,7 @@ class ApplicationTest(unittest.TestCase):
         runs = []
 
         def spawn(command, **options):
-            if command[2] == str(script):
+            if command[2] == str(script) and command[-1] == 'promote':
                 self.assertEqual(command[3:], ['--qa-home', str(self.home), '--mode', 'promote'])
                 self.assertEqual(Path(options['stdout'].name), release / 'promote.log')
                 self.assertIs(options['stderr'], subprocess.STDOUT)
@@ -139,6 +139,38 @@ class ApplicationTest(unittest.TestCase):
         app.children['ship'].code = 0
         app.tick(198)
         self.assertEqual(len(runs), 2)
+
+    def test_application_measures_releases_while_the_promoter_is_busy(self):
+        release = self.home / 'release-autopilot'
+        script = release / 'source/tools/mushroom-release/java_autopilot.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        modes = []
+
+        def spawn(command, **options):
+            if command[2] == str(script):
+                mode = command[-1]
+                self.assertEqual(command[3:], ['--qa-home', str(self.home), '--mode', mode])
+                self.assertEqual(Path(options['stdout'].name), release / f'{mode}.log')
+                modes.append(mode)
+            return Child(len(modes) + 1)
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        self.assertCountEqual(modes, ['promote', 'compare'])
+        app.tick(155)
+        self.assertCountEqual(modes, ['promote', 'compare'])
+        app.children['release_compare'].code = 0
+        app.tick(161)
+        self.assertCountEqual(modes, ['promote', 'compare'])
+        app.tick(162)
+        self.assertCountEqual(modes, ['promote', 'compare', 'compare'])
+        set_enabled(self.home, False)
+        app.children['release_compare'].code = 0
+        app.tick(224)
+        self.assertCountEqual(modes, ['promote', 'compare', 'compare'])
 
     def test_strategy_research_runs_under_the_coordinator_without_overlap(self):
         meta = self.home / 'meta-supervisor'
