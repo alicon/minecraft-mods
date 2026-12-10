@@ -532,11 +532,14 @@ export function saferHazardStep(hazards, from, to) {
 
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, stayOutsideHazards = false, smoothFrom,
+      preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
+      stayOutsideHazards = false, smoothFrom,
       searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
       minimumHazardClearance = 0 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const openGrass = (x, y, z) => block(x, y - 1, z) === 'minecraft:grass_block'
+    && [0, 1, 2, 3].every(dy => gap(block(x, y + dy, z)));
   const fix = strongholdFrontier?.surfaceFix;
   const surfaceFix = Array.isArray(fix) && Number.isFinite(fix[0]) && Number.isFinite(fix[2]) ? fix : undefined;
   const horizontalToFix = ([x, , z]) => Math.hypot(x - surfaceFix[0], z - surfaceFix[2]);
@@ -730,12 +733,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         if (escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         if (acceptEndpoint && !acceptEndpoint(step)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
-        const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
-          const px = tx + ox;
-          const pz = tz + oz;
-          return block(px, ty - 1, pz) === 'minecraft:grass_block'
-            && [0, 1, 2, 3].every(dy => gap(block(px, ty + dy, pz)));
-        }).length : 0;
+        const pasture = preferredGround === 'grass'
+          ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => openGrass(tx + ox, ty, tz + oz)).length : 0;
+        // Favor grass with room in both directions before descending. In IKqYX4 the lower route ended on a ledge.
+        const widePasture = preferPasture && openGrass(tx, ty, tz)
+          && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
+          && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -762,7 +765,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65 + (widePasture ? 24 : 0)
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
