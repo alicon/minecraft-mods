@@ -70,6 +70,18 @@
           "default": "ground",
           "client_sync": true
         },
+        "mushroom_yorkie:flight_trick": {
+          "type": "enum",
+          "values": ["none", "roll", "loop"],
+          "default": "none",
+          "client_sync": true
+        },
+        "mushroom_yorkie:flight_trick_progress": {
+          "type": "int",
+          "range": [0, 36],
+          "default": 0,
+          "client_sync": true
+        },
         "mushroom_yorkie:walking_after_stay": {
           "type": "bool",
           "default": false,
