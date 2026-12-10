@@ -21,9 +21,8 @@ function clearBody(dimension, feet) {
   return true;
 }
 
-function clearDockStep(dimension, from, to) {
-  if (Math.abs(from.y - to.y) > 0.75 || distanceSquared(from, to) > DOCK_RANGE ** 2
-    || !clearBody(dimension, from) || !clearBody(dimension, to)) return false;
+function clearDockPath(dimension, from, to) {
+  if (Math.abs(from.y - to.y) > 0.75 || !clearBody(dimension, from) || !clearBody(dimension, to)) return false;
   const steps = Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) * 8);
   for (let step = 0; step < steps; step++) {
     const fraction = step / steps;
@@ -52,11 +51,12 @@ function canBoard(pup, boat, owner) {
   if (!rideable || rideable.seatCount !== 2) return undefined;
   const riders = rideable.getRiders();
   if (riders.length !== 1 || riders[0].id !== owner.id) return undefined;
-  const seats = rideable.getSeats();
-  // Bedrock raises a Yorkie's feet above the local seat offset by 0.375
-  // blocks. The engine chooses the free seat, so check each candidate.
+  const countWithDog = riders.length + 1;
+  const seats = rideable.getSeats().filter(seat => seat.minRiderCount <= countWithDog && seat.maxRiderCount >= countWithDog);
+  // The board range is measured to the hull. The engine chooses the free
+  // seat, so check the path all the way to each position it can use.
   if (!seats.length || !seats.every(({ position }) =>
-    clearDockStep(pup.dimension, pup.location, seatAt(boat, position)))) return undefined;
+    clearDockPath(pup.dimension, pup.location, seatAt(boat, position)))) return undefined;
   return rideable;
 }
 
@@ -67,8 +67,8 @@ function leaveAtBank(pup, boat, owner) {
   for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [0, 0]]) {
     const spot = { x: center.x + dx, y: center.y, z: center.z + dz };
     // Step past the hull so the engine does not immediately pull him back in.
-    if (distanceSquared(boat.location, spot) < 1.4 ** 2 || !dryCampFooting(pup.dimension, spot)
-      || !clearDockStep(pup.dimension, pup.location, spot)) continue;
+    if (distanceSquared(boat.location, spot) < 1.4 ** 2 || distanceSquared(pup.location, spot) > DOCK_RANGE ** 2
+      || !dryCampFooting(pup.dimension, spot) || !clearDockPath(pup.dimension, pup.location, spot)) continue;
     boat.getComponent("minecraft:rideable")?.ejectRider(pup);
     pup.tryTeleport(spot, { checkForBlocks: true, keepVelocity: false });
     return;
