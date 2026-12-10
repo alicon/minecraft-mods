@@ -27,7 +27,7 @@ from bench_mix import waiting
 from fixtures import add_practice_fixtures, practice_cases, unpack
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark, launch_budget
-from linux_worker import collect_linux_trial, launch_linux_trial
+from linux_worker import collect_linux_trial, inspect_linux_trial, launch_linux_trial
 from mac_retention import make_room_for_mac_trial
 from worker import mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
@@ -227,6 +227,16 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
                 return None
         root = work / key
         launched = release.load(root / 'linux-job.json')
+        if launched and inspect_linux_trial(worker, launched['job'])['state'] == 'missing':
+            # A refused launch or an expired remote job can leave a local
+            # identity behind. Preserve any local evidence before retrying
+            # the same comparison arm and its frozen fixture.
+            recovery = work / 'recovery'
+            recovery.mkdir(exist_ok=True)
+            archive = Path(tempfile.mkdtemp(prefix=f'{key}-', dir=recovery))
+            root.rename(archive / root.name)
+            print(f"Retrying missing Linux comparison job {launched['job']} for {key}", flush=True)
+            launched = None
         if launched:
             result = collect_linux_trial(worker, launched['job'], launched['request'], root, Event(),
                                          home / 'bench/linux-live')
