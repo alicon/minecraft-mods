@@ -869,8 +869,7 @@ async function followEyeBearings(action, uuid, report, travel) {
       }
       // Stuck this time (PEi1mD: a riverbank cliff, every way a drop): keep the bearing and try the next,
       // wider baseline instead of quitting on the first sight.
-      const minBaseline = sight === 3 ? 3 : 8;
-      if (!along || horizontalDistance(along, first.origin) < minBaseline) {
+      if (!along || horizontalDistance(along, first.origin) < 8) {
         travel.rejected.clear();
         assert.ok(sight < 3, 'Could not form a dry baseline for a second Eye of Ender bearing');
         continue;
