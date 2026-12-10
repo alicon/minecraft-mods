@@ -632,12 +632,30 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   return exercisedRecall;
 }
 
-export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false } = {}) {
-  if (inPlace && !safeInteractionFooting(await action('observe'), { inPlace })) return false;
+export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, confirmSitChange = false } = {}) {
+  if ((inPlace || confirmSitChange) && !safeInteractionFooting(await action('observe'), { inPlace })) return false;
+  if (confirmSitChange && !inPlace) {
+    // A shown treat gets Mushroom's attention while the player closes the gap.
+    await showCompanionRecallFood(action);
+    if (await aimAtDog(action, uuid) === undefined) return false;
+  }
   await selectEmptyHand(action);
-  const entityId = await aimAtDog(action, uuid, { inPlace });
-  // In-place aim already checked footing and the crosshair. Click while the dog is lined up.
-  if (inPlace && entityId === undefined) return false;
+  const entityId = await aimAtDog(action, uuid, { inPlace: inPlace || confirmSitChange });
+  if (entityId === undefined) return false;
+  if (confirmSitChange) {
+    const facingDog = async () => (await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_USE_RANGE) }))
+      ?.entities?.find(dog => dog.uuid === uuid && dog.id === entityId);
+    const before = await facingDog();
+    const owner = await action('observe');
+    if (typeof before?.sitting !== 'boolean' || before.sleeping || owner.crosshair?.id !== entityId
+        || !safeInteractionFooting(owner, { inPlace }) || owner.onFire) return false;
+    await action('interact_entity', { entityId });
+    for (let check = 0; check < 6; check++) {
+      await setTimeout(100);
+      if ((await facingDog())?.sitting === !before.sitting) return true;
+    }
+    return false;
+  }
   const used = await action('interact_entity', { entityId });
   if (inPlace) return used?.success === true;
   assert.ok(used?.success, 'Mushroom did not accept the stay or recall interaction');
