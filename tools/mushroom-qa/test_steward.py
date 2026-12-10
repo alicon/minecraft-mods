@@ -100,8 +100,24 @@ class ActionTests(RuleTests):
         pause.write_text('Paused by the owner')
         steward.step(self.home, self.now, log=lambda _: None)
         (self.home / 'switch-supervisor/source/lane.py').write_text('v2')
+        result(self.home, 6, self.now + 60, 'passed', seed=12345)
         steward.step(self.home, self.now + 300, log=lambda _: None)
         self.assertEqual(pause.read_text(), 'Paused by the owner')
+
+    def test_resumes_when_an_in_flight_run_finishes_with_new_evidence(self):
+        self.loop()
+        steward.step(self.home, self.now, log=lambda _: None)
+        pause = self.home / 'switch-supervisor/paused'
+        self.assertTrue(pause.exists())
+
+        result(self.home, 6, self.now + 30, 'blocked', 'same block')
+        steward.step(self.home, self.now + 60, log=lambda _: None)
+        self.assertTrue(pause.exists())
+
+        result(self.home, 7, self.now + 90, 'passed', seed=12345)
+        state = steward.step(self.home, self.now + 120, log=lambda _: None)
+        self.assertFalse(pause.exists())
+        self.assertEqual(state['lanes'][LANE]['resumed_because'], 'new evidence after pause')
 
     def test_writes_a_heartbeat(self):
         steward.step(self.home, self.now, log=lambda _: None)

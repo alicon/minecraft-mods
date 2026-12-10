@@ -181,8 +181,8 @@ def report(github, lane, verdict, state, notify):
         created = github.call(f'/repos/{REPO}/issues', {
             'title': f"{lane} lane looped: {top['scenario']} {top['status']} ×{top['count']}"[:120],
             'body': (f"Parent: #{LANES[lane][4]} · filed by the fleet steward, which paused this lane.\n\n{body}\n\n"
-                     f"The lane resumes on its own when its installed code or config changes, or when this issue is "
-                     f"closed. If it loops again it is paused again and this issue is reopened.\n\n"
+                     f"The lane resumes when its installed code or config changes, an in-flight run contributes new "
+                     f"evidence, or this issue is closed. If it loops again, the steward pauses it and reopens this issue.\n\n"
                      f"Steward lane: `{lane}`")})
         entry['issue'] = issue = created['number']
     if notify and issue:
@@ -209,10 +209,18 @@ def step(home, now, github=None, notify=None, log=print):
                     closed = github.call(f"/repos/{REPO}/issues/{entry['issue']}").get('state') == 'closed'
                 except OSError:
                     pass
-            changed = fingerprint(home, lane) != entry.get('fingerprint')
-            if changed or closed:
+            resumed_because = None
+            if fingerprint(home, lane) != entry.get('fingerprint'):
+                resumed_because = 'code or config changed'
+            elif closed:
+                resumed_because = 'issue closed'
+            elif entry.get('paused_at'):
+                history = novelty(runs(home, lane, now - HISTORY))
+                if any(row['new'] and row['at'] > entry['paused_at'] for row in history):
+                    resumed_because = 'new evidence after pause'
+            if resumed_because:
                 pause.unlink(missing_ok=True)
-                entry.update(resumed_at=now, resumed_because='code or config changed' if changed else 'issue closed')
+                entry.update(resumed_at=now, resumed_because=resumed_because)
                 entry.pop('paused_at', None)
                 log(f"{lane}: relaunched ({entry['resumed_because']})")
             continue
