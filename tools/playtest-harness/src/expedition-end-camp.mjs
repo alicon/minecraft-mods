@@ -13,6 +13,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const COBBLE = 'minecraft:cobblestone';
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const NEIGHBORHOOD = [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => [dx, dz]));
 const tile = pos => pos.map(Math.floor);
 const offset = ([x, y, z], dx, dy, dz) => [x + dx, y + dy, z + dz];
 const close = (a, b) => Math.hypot(...a.map((n, i) => n - b[i]));
@@ -96,12 +97,15 @@ export function planLowerEndCamp(area, owner, dogPosition) {
   // through the landing shelf at Mushroom's height. Look for a lower terrace
   // away from the shelf that is reachable on ordinary supported steps.
   const initialHeight = Math.floor(dogPosition[1]);
-  for (const drop of [4, 3]) {
+  for (const drop of [4, 3, 2]) {
     const y = initialHeight - drop;
     const sites = new Map();
     for (const { x, y: ground, z, b } of area.cells) {
       if (ground !== y - 1 || b !== 'minecraft:end_stone'
           || Math.hypot(x + 0.5 - dogPosition[0], z + 0.5 - dogPosition[2]) < 8) continue;
+      // The dog may stop across a block boundary while following around the
+      // owner. Leave enough room to shelter the position where he stops.
+      if (!NEIGHBORHOOD.every(([dx, dz]) => open([x + dx, y, z + dz]))) continue;
       const site = [x, y, z];
       const camp = planEndCamp(area.cells, [x + 0.5, y, z + 0.5], site);
       if (camp) sites.set(String(site), { site, step: camp.mat });
