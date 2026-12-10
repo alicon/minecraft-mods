@@ -190,10 +190,19 @@ final class StructureScentDigCueScenarios {
 					helper.assertTrue(!dog.structureScentGoal.canContinueToUse(),
 							"The active scent must yield as soon as Mushroom enters the current");
 				})
-				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
-								&& dog.onGround() && dog.distanceToSqr(owner) <= 36,
-						"Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
-								+ ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state()))
+				.thenWaitUntil(() -> {
+					if (dog.isAlive() && dog.isOwnedBy(owner) && !dog.isInWater()
+							&& dog.onGround() && dog.distanceToSqr(owner) <= 36) return;
+					var navigation = dog.getNavigation();
+					var path = navigation.getPath();
+					var nextStep = path == null || path.isDone() ? null : path.getNextNode().asBlockPos();
+					helper.assertTrue(false, "Mushroom did not return to dry footing near the owner: distance=" + dog.distanceTo(owner)
+							+ ", dog=" + dog.position() + ", owner=" + owner.position() + ", dogTick=" + dog.tickCount
+							+ ", velocity=" + dog.getDeltaMovement() + ", health=" + dog.getHealth()
+							+ ", grounded=" + dog.onGround() + ", wet=" + dog.isInWater() + ", scent=" + dog.structureScent.state()
+							+ ", navigationTarget=" + navigation.getTargetPos() + ", nextStep=" + nextStep
+							+ ", warnedStep=" + dog.lastWarnedTrailStep);
+				})
 				.thenExecute(() -> {
 					dog.discard();
 					helper.getLevel().getServer().getPlayerList().remove(owner);
