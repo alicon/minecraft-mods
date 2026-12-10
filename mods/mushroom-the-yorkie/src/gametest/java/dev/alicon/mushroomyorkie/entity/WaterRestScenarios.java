@@ -14,6 +14,31 @@ final class WaterRestScenarios {
 	private WaterRestScenarios() {
 	}
 
+	static void nearbyPlayerDoesNotPushASeatedDog(GameTestHelper helper) {
+		RoomGameTestFixture.build(helper, 4, 4, false);
+		var yorkie = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 2, 2);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		try {
+			owner.setPos(yorkie.getX() - 0.3D, yorkie.getY(), yorkie.getZ());
+			yorkie.claimFor(owner);
+			yorkie.setMushroomOrderedToSit(true);
+			helper.assertTrue(yorkie.isOrderedToSit(), "Dry stay order was not accepted");
+			owner.push(yorkie);
+			yorkie.push(owner);
+			helper.assertTrue(yorkie.getDeltaMovement().horizontalDistanceSqr() == 0.0D,
+					"A passing player displaced Mushroom during a stay");
+
+			yorkie.setMushroomOrderedToSit(false);
+			owner.push(yorkie);
+			helper.assertTrue(yorkie.getDeltaMovement().horizontalDistanceSqr() > 0.0D,
+					"Mushroom should collide normally after the stay is released");
+			helper.succeed();
+		} finally {
+			yorkie.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+		}
+	}
+
 	static void waterClearsSleepAndRejectsRest(GameTestHelper helper) {
 		long priorTime = helper.getLevel().getDayTime();
 		RoomGameTestFixture.build(helper, 4, 4, false);
