@@ -3628,6 +3628,73 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
   assert.deepEqual(player.position, { x: 924.5, y: 87, z: 92.5 });
 });
 
+test('ZQMbbm: a hit while cutting a dugout stair does not invalidate a safe landing', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cap = [-108, 71, -97];
+  const firstStep = [-108, 70, -96];
+  const terrain = new Map();
+  for (let x = -111; x <= -105; x++) {
+    for (let z = -100; z <= -94; z++) {
+      for (let y = 68; y <= 71; y++) terrain.set(String([x, y, z]), cell(x, y, z, y === 71 ? 'grass_block' : 'dirt'));
+    }
+  }
+  // The east exit is covered, leaving the stairs toward positive Z as the open route.
+  terrain.set('-105,74,-97', cell(-105, 74, -97, 'jungle_log'));
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 48,
+    position: { x: -107.5, y: 72, z: -96.5 } };
+  const stack = { id: 'minecraft:jungle_planks', count: 5, slot: 8 };
+  const walks = [];
+  let aim;
+  let capped = false;
+  let landingSamples = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        return { cells: args.size.every(side => side === 1)
+          ? [terrain.get(String(args.center))].filter(Boolean) : [...terrain.values()] };
+      case 'get_inventory': return { mainHand: stack, slots: [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'look':
+        if (walks.length === 1) assert.ok(player.onGround && landingSamples >= 3, 'Verify stable footing before cutting again');
+        aim = args.at;
+        return {};
+      case 'observe': {
+        const block = terrain.get(String(aim));
+        if (walks.length === 1 && landingSamples++ === 1) {
+          player.onGround = true;
+          player.position = { x: -107.7101336274139, y: 70.1212968405392, z: -95.30000001192093 };
+        }
+        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block':
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!capped) player.position.y = args.pos[1];
+        if (String(args.pos) !== String(firstStep)) return { broken: true };
+        player.health = 19;
+        player.position = { x: -107.50039650380147, y: 69, z: -96.30000001192093 };
+        return { broken: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 19.0)' };
+      case 'place_block':
+        assert.deepEqual(args.pos, cap);
+        capped = true;
+        terrain.set(String(cap), cell(...cap, 'jungle_planks'));
+        return { blockAtPos: stack.id };
+      case 'go_to':
+        walks.push(args.pos);
+        if (walks.length === 1) {
+          assert.deepEqual(args.pos, firstStep);
+          player.onGround = false;
+          player.position = { x: -107.71645400619776, y: 70.7531999805212, z: -95.30000001192093 };
+          return { arrived: true, ticks: 0, player: { onGround: false } };
+        }
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.deepEqual(walks, [firstStep, [-108, 71, -95], [-108, 72, -94]]);
+});
+
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 5_850, health: 16,

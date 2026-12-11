@@ -5070,13 +5070,19 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       }
       assert.fail('Could not clear the emergency exit stair');
     }
+    // ZQMbbm: verify settled footing and use health after the cut to detect fresh damage on the step.
+    const beforeStep = await action('observe');
+    const stepHealth = beforeStep?.health;
+    assert.ok(beforeStep?.inWorld && !beforeStep.dead && !beforeStep.inWater && !beforeStep.onFire
+      && Number.isFinite(stepHealth) && stepHealth >= Math.min(coveredHealth, 8),
+    'Could not safely start climbing the emergency exit stair');
     // 3O6NDe: preserve the cut stair and jump if the native walk stops at its support.
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
     const [lx, ly, lz] = landing;
     if (!moved?.arrived && moved?.reason?.includes(` at ${lx},${ly - 1},${lz} (feet)`)) {
       const current = await action('observe');
       if (current?.inWorld && current.onGround && !current.dead && !current.inWater && !current.onFire
-          && current.health >= coveredHealth && String(feet(current)) === String(footing)) {
+          && current.health >= stepHealth && String(feet(current)) === String(footing)) {
         const fresh = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
         if (fresh?.cells && !fresh.stats?.unloadedChunks
             && String(dryWaypoint(fresh.cells, footing, [], undefined, 'surface', new Set(), undefined, [landing])) === String(landing)) {
@@ -5087,7 +5093,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       }
     }
     // 9BP11D: the creeper retreat interrupted the walk but landed on this same stair.
-    assert.ok(await settleOnDryStep(action, landing, setTimeout, !moved?.arrived, coveredHealth),
+    assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth),
       'Could not climb the emergency exit stair');
     footing = landing;
   }
