@@ -206,6 +206,53 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
   assert.deepEqual(calls, ['before-bed', 'sleep']);
 });
 
+test('KuS17p: advancing dusk at the placed bed keeps the first sleep attempt on course', async t => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { requestName, watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-bed-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const at = '2026-12-11T06:14:35.507Z';
+  const request = join(report, requestName);
+  const ask = id => writeFile(request, JSON.stringify({ at, id, intent: id }));
+  const handoffs = [];
+  const yieldWheel = watcherWheel(report, {
+    now: () => Date.parse(at), wait: () => rm(request), log: row => handoffs.push(row.state),
+  });
+  const bed = [492, 70, 326];
+  const position = { x: 492.52552815008397, y: 70, z: 328.5412954670165 };
+  const dusk = [12112, 12185, 12310, 12542];
+  let slept = false;
+  const action = async (name, args) => {
+    await yieldWheel();
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'look': return {};
+      case 'observe': {
+        if (slept) return pose(13179, { timeOfDay: 20, position });
+        const timeOfDay = dusk.shift();
+        const distance = timeOfDay === 12112 ? 9.1 : timeOfDay === 12185 ? 1.9 : undefined;
+        return pose(timeOfDay, { timeOfDay, position, health: 19, food: 17,
+          threats: distance ? [{ type: 'minecraft:zombie', distance }] : [] });
+      }
+      case 'get_entities': return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        assert.deepEqual(handoffs, ['declined'], 'The Rules still own the placed bed at the first sleep attempt');
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async (activity, player) => {
+    assert.equal(activity, 'before-bed');
+    if (player.timeOfDay === 12185) await ask('look for a lead and leash Mushroom');
+    return { job: 'survey' };
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older-dog', priorDog: 'mushroom' }),
+    'mushroom');
+  assert.ok(slept);
+});
+
 test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
