@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { showCompanionRecallFood } from './expedition-gear.mjs';
 import { settleOnDryStep } from './expedition-home.mjs';
-import { dryWaypoint } from './expedition-navigation.mjs';
+import { dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -69,18 +69,36 @@ function trailStops(start, route) {
   });
 }
 
+function includeFallingWater(cells, bottom) {
+  const occupied = new Set(cells.map(({ x, y, z }) => `${x},${y},${z}`));
+  const falling = [];
+  // CFKqBz: open space below a waterfall can fill while Noelle walks toward it.
+  for (const { x, y, z, b } of cells) {
+    if (!isWaterColumnBlock(b)) continue;
+    for (let below = y - 1; below >= bottom; below--) {
+      const key = `${x},${below},${z}`;
+      if (occupied.has(key)) break;
+      occupied.add(key);
+      falling.push({ x, y: below, z, b: 'minecraft:water' });
+    }
+  }
+  return [...cells, ...falling];
+}
+
 async function wanderAndReturn(action, wait) {
   const player = await action('observe');
   if (!onDryPlayGround(player)) throw new Error('Noelle needs dry footing before wandering away');
   const start = [player.position.x, player.position.y, player.position.z].map(Math.floor);
   const range = 40;
+  const verticalRadius = 6;
   const survey = await action('get_blocks', {
-    center: offset(start, [range / 2, 0, 0]), size: [63, 13, 63], format: 'json',
+    center: offset(start, [range / 2, 0, 0]), size: [63, 2 * verticalRadius + 1, 63], format: 'json',
   });
   let route;
   // yFyz3P: when leaving Mushroom behind, take a dry route you can walk back.
   if (survey?.cells && survey.stats?.unloadedChunks === 0) {
-    dryWaypoint(survey.cells, start, [], offset(start, [range, 0, 0]), 'grass', undefined, undefined, undefined, {
+    const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
+    dryWaypoint(terrain, start, [], offset(start, [range, 0, 0]), 'grass', undefined, undefined, undefined, {
       survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
     });
   }

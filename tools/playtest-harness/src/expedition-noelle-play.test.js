@@ -166,6 +166,7 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
   const home = [0, 44, 0];
   const seat = [0.50, 44, -0.12];
   const dry = new Set(Array.from({ length: 8 }, (_, z) => `0,44,${-z}`));
+  for (let z = -2; z >= -6; z--) dry.add(`-1,44,${z}`);
   for (let x = 1; x <= 10; x++) {
     const y = x >= 4 && x <= 8 ? 46 : x === 3 || x === 9 ? 45 : 44;
     dry.add(`${x},${y},-7`);
@@ -175,7 +176,7 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
     const [x, y, z] = tile.split(',').map(Number);
     return { x, y: y - 1, z, b: 'minecraft:grass_block' };
   });
-  cells.push(...[[13, 44, 7], [27, 44, -7], [40, 44, 7]].map(([x, y, z]) => (
+  cells.push(...[[13, 44, 7], [27, 44, -7], [40, 44, 7], [0, 47, -3]].map(([x, y, z]) => (
     { x, y, z, b: 'minecraft:water' }
   )));
   state.player = home;
@@ -191,6 +192,10 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
       aboveLanding = false;
       descended = true;
       return;
+    }
+    if (name === 'go_to' && args.pos[0] === 0 && state.player[0] === 0
+        && Math.min(args.pos[2], state.player[2]) <= -3 && Math.max(args.pos[2], state.player[2]) >= -3) {
+      return { arrived: false, reason: 'interrupted: swimming up for air' };
     }
     if (name === 'go_to' && state.sitting && !dry.has(String(args.pos))) {
       state.player = args.pos[0] === 13 ? [14.19, 63.07, 6.82] : [10.79, 63, 5.46];
