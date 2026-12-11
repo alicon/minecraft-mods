@@ -4795,7 +4795,8 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       assert.fail('Could not clear the emergency exit stair');
     }
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
-    assert.ok(moved?.arrived && await settleOnDryStep(action, landing, setTimeout, false, coveredHealth),
+    // 9BP11D: the creeper retreat interrupted the walk but landed on this same stair.
+    assert.ok(await settleOnDryStep(action, landing, setTimeout, !moved?.arrived, coveredHealth),
       'Could not climb the emergency exit stair');
   }
   return true;
