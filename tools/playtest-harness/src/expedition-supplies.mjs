@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3531,12 +3531,7 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
   if (!hasWood) await collectStarterLogs(action, start, timberToward, chooseTimberRoute, planks);
   else await recoverLooseLogs();
 
-  let player = await action('observe');
-  for (let descent = 0; descent < 6; descent++) {
-    const lower = await descendFromCanopy(player);
-    if (!lower) break;
-    player = lower;
-  }
+  await finishStarterCanopyDescent(action, await action('observe'));
   await ensurePlanks(action, craft, planks);
   if (stickBatches) await craft('stick', stickBatches * 4);
   if (needsTable) await craft('crafting_table', 1);
