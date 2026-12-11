@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -626,7 +626,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
   // Back off first; the caller sees an unfinished step and replans.
   const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
-    && lastPlayer.threats?.some(threat => threat.type === 'minecraft:creeper' && threat.distance <= 6);
+    && lastPlayer.threats?.some(isCloseCreeper);
   if (creeper) {
     dodgingCreeper = true;
     try {
