@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, hold } from './expedition-home.mjs';
+import { aimAtBlock, breakVisible, hold } from './expedition-home.mjs';
 
 const FIRE = 'minecraft:fire';
 
@@ -14,9 +14,11 @@ async function blockAt(action, pos) {
 async function useOnFloor(action, item, target) {
   const support = [target[0], target[1] - 1, target[2]];
   await hold(action, item);
-  // j2wSZU: a bucket pours through item use while aimed at the supporting block.
+  // A bucket uses the live hit face. Aiming at the floor can hit the near wall.
   if (item.endsWith('_bucket')) {
-    await action('look', { at: support });
+    const hit = await aimAtBlock(action, { at: support });
+    assert.ok(String(hit?.pos) === String(support) && hit.face === 'up',
+      `Could not aim the ${item} bucket at the floor below ${target}`);
     await action('use_item');
     return;
   }
