@@ -836,7 +836,24 @@ test('the starter scout takes the fresh grassy fork out of the dunes (7nXz2q)', 
   assert.deepEqual(firstStep, [-11, 65, -10]);
 });
 
-async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage = 'adoption' }) {
+test('a stalled starter scout retraces the climbable shelf before scouting farther (XHGu0y)', { timeout: 25_000 }, async t => {
+  const trail = [[-32, 131, 0], [-234, 91, 96], [-224, 92, 96], [-214, 94, 96],
+    [-204, 96, 96], [-194, 99, 96], [-184, 104, 96], [-184, 99, 107], [-184, 99, 106],
+    [-183, 99, 106], [-183, 96, 116], [-183, 95, 126], [-176, 94, 126],
+    [-172, 95, 126], [-171, 95, 126], [-171, 89, 136]];
+  // The two routes from the survey at 19:56:50.731 UTC. South includes a two-block drop.
+  const route = [[-171, 89, 136], [-171, 88, 137], [-171, 86, 138], [-171, 86, 139],
+    [-171, 85, 140], [-172, 83, 140], [-172, 84, 141], [-173, 83, 141],
+    [-171, 89, 135], [-171, 90, 134], [-171, 90, 133], [-171, 91, 132], [-171, 92, 131],
+    [-171, 93, 130], [-172, 92, 130], [-173, 91, 130], [-173, 90, 131], [-174, 89, 131]];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -31.5, y: 131, z: 0.5 }, yaw: 0, food: 15, replayedLandings: trail.slice(1),
+    cells: route.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:terracotta' })),
+  });
+  assert.deepEqual(next, [-171, 93, 130]);
+});
+
+async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage = 'adoption', replayedLandings = [] }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -847,6 +864,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage
     health: 20, food, gameTime: 3700, position, yaw, pitch: 4,
   };
   let firstStep;
+  const landings = [...replayedLandings];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
@@ -855,14 +873,25 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage
     let result = {};
     if (name === 'observe') result = player;
     if (name === 'get_inventory') result = { slots: [] };
-    if (name === 'get_blocks') result = { cells };
+    if (name === 'get_blocks') {
+      const { x, y, z } = player.position;
+      const floor = [Math.floor(x), Math.floor(x) + 1].map(x => ({
+        x, y: y - 1, z: Math.floor(z), b: 'minecraft:terracotta',
+      }));
+      result = { cells: landings.length ? floor : cells };
+    }
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
       const inRange = oak?.every((value, axis) => Math.abs(value - center[axis]) <= args.radius);
       result = { matches: inRange ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [] };
     }
     const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
-    if (name === 'go_to') {
+    if (name === 'go_to' && landings.length) {
+      const [x, y, z] = landings.shift();
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      reply.result.structuredContent = { arrived: true,
+        position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
+    } else if (name === 'go_to') {
       firstStep = args.pos;
       delete reply.result;
       reply.error = { code: -32603, message: 'Recorded the first timber scouting step' };
