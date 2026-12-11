@@ -7,6 +7,7 @@ import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
+import { sameTile, walkFlat } from './expedition-mine-route.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
 const VEST = 'mushroom_yorkie:padded_vest';
@@ -23,6 +24,7 @@ const GEAR = [HARNESS, VEST, MAT];
 const GEAR_SEARCH_ROUNDS = 160;
 export const COMPANION_WEARABLES = [HARNESS, VEST];
 export const COMPANION_USE_RANGE = 4.2;
+const CAMP_STAY_RADIUS = 4;
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const awakeAndSeated = dog => dog?.sitting === true && dog.sleeping === false;
@@ -739,6 +741,31 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
     }
   }
   return false;
+}
+
+export async function retryCompanionStay(action, camp, survey, uuid) {
+  // 9Exrre and ZCCpr1: after a missed Stay cue, step closer on dry ground before trying again.
+  const findDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities
+    .find(entity => entity.uuid === uuid);
+  const player = await action('observe');
+  const companion = await findDog();
+  if (!safeInteractionFooting(player) || player.onFire || !sameTile(feet(player), camp)
+      || !companion?.pos || companion.sleeping || companion.recentlyHurt || companion.health < 9) return false;
+  const distance = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
+  const fromCompanion = tile => distance(tile, companion.pos);
+  if (fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+  if (companion.sitting) return true;
+  const nearer = survey.nextSteps(camp).filter(tile => tile[1] === camp[1]
+    && fromCompanion(tile) < companion.distance && survey.nextSteps(tile).some(back => sameTile(back, camp)))
+    .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
+  if (!nearer || !await walkFlat(action, nearer)) return false;
+  try {
+    const ready = await findDog();
+    return ready?.pos && distance(camp, ready.pos) <= CAMP_STAY_RADIUS
+      && (ready.sitting || await askCompanionToStay(action, uuid));
+  } finally {
+    assert.ok(await walkFlat(action, camp), 'Could not return to the surveyed entrance');
+  }
 }
 
 export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false } = {}) {
