@@ -3692,9 +3692,8 @@ async function useNativeBed(action, bed, onMissing) {
 }
 
 export async function adoptAtNight(action, camp, craft,
-    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, beforeLeavingShelter } = {}) {
-  const { door, entrance } = camp;
-  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
+    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, beforeLeavingShelter, replaceFieldCamp } = {}) {
+  if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
   if (carriedBed) {
@@ -3710,14 +3709,15 @@ export async function adoptAtNight(action, camp, craft,
   const rejectedBedSteps = new Set();
   const triedBedDrops = new Set();
   // 2oVF9Y: a displaced field bed is still usable after a safe pickup and replacement.
-  const onMissingBed = door ? undefined : player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
+  const onMissingBed = player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
+  let nextDaylightBedCheck = 0;
   let attemptsRemaining = 180;
   let lastDaylight;
   let wakeBy;
   // s9LukS: Once sleep starts, give it its own bounded wait through waking.
   const sleepTimeoutMs = 90_000;
   while (attemptsRemaining > 0 || wakeBy !== undefined) {
-    const { bed } = camp;
+    const { bed, door, entrance } = camp;
     const player = await action('observe');
     const sleeping = player?.screen === 'InBedChatScreen';
     if (sleeping) wakeBy ??= performance.now() + sleepTimeoutMs;
@@ -3768,11 +3768,24 @@ export async function adoptAtNight(action, camp, craft,
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
         if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
-      } else if (bedtime && await useNativeBed(action, bed, onMissingBed)) {
+      } else if (bedtime && await useNativeBed(action, bed, door ? undefined : onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
         continue;
       } else if (safeWait && nearBed) {
+        // l3GDLq: verify the field bed still exists before spending the daylight waiting beside it.
+        if (!door && replaceFieldCamp && player.gameTime >= nextDaylightBedCheck) {
+          nextDaylightBedCheck = player.gameTime + 200;
+          const survey = await action('get_blocks', { center: bed, size: [1, 1, 1], format: 'json' });
+          if (survey?.cells && !survey.stats?.unloadedChunks && !survey.cells.some(cell => VANILLA_BED.test(cell.b))) {
+            await onMissingBed(player);
+            if (camp.bed === bed) {
+              const current = await action('observe');
+              if (safeCompanionWait(current) && !isBedtime(current)) await replaceFieldCamp(camp);
+            }
+            continue;
+          }
+        }
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }

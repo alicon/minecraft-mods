@@ -2106,15 +2106,16 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     checkpoint.phase = 'provision';
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
+  const prepareCampForAdoption = observedTrail => prepareAdoptionCamp(action, craft, descendFromCanopy, {
+    ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
+    tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
+    tendSupplies: fleetReview && reviewFleetBoundary,
+  });
   if (checkpoint.phase === 'provision') {
     await reviewFleetJob();
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
-    checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
-      ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
-      tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
-      tendSupplies: fleetReview && reviewFleetBoundary,
-    });
+    checkpoint.camp = await prepareCampForAdoption(observedTrail);
     if (checkpoint.timberSite) {
       const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);
       if (timberTrail.length >= 2 && campTrail(timberTrail)) checkpoint.timberTrail = timberTrail;
@@ -2143,6 +2144,12 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     let fedAtBed = false;
     checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
       priorDog, confirmReplacement, prepareStoneKit: stage !== 'adoption',
+      replaceFieldCamp: async camp => {
+        await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
+        const { bed, table, door, entrance } = await prepareCampForAdoption();
+        Object.assign(camp, { bed, table, door, entrance });
+        if (saveProgress) await writeCheckpoint(checkpoint);
+      },
       // o3W8U9: offer the first meal while Mushroom is still on this side of the door.
       beforeLeavingShelter: async uuid => {
         fedAtBed = await feedMushroom(uuid, checkpoint.camp.bed, 1, { inPlace: true });
