@@ -1343,12 +1343,23 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
     const key = String(pos);
     let supportsPlanks = surveyedCaps.get(key);
     if (supportsPlanks === undefined) {
+      const rise = 8;
       const overhead = await action('get_blocks', {
-        center: [logX, logY + 1, logZ], size: [1, 1, 1], format: 'json',
+        center: [logX, logY + rise, logZ], size: [1, 2 * rise + 1, 1], format: 'json',
       });
       if (!overhead?.cells || overhead.stats?.unloadedChunks) return pos;
-      supportsPlanks = overhead.cells.some(({ b }) => /^minecraft:\w+_planks$/.test(b));
-      surveyedCaps.set(key, supportsPlanks);
+      const column = new Map(overhead.cells.map(({ y, b }) => [y, b]));
+      const log = column.get(logY);
+      if (!WOOD_LOGS.includes(log?.replace(/^minecraft:/, ''))) return pos;
+
+      // zbwjjU: a mineshaft post may have several contiguous logs under its cap.
+      let top = logY;
+      while (column.get(top + 1) === log) top++;
+      if (top === logY + 2 * rise) return pos;
+      supportsPlanks = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '');
+      for (let height = logY; height <= top; height++) {
+        surveyedCaps.set(String([logX, height, logZ]), supportsPlanks);
+      }
     }
     if (!supportsPlanks) return pos;
   }

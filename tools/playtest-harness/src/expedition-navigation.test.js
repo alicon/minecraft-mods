@@ -503,16 +503,44 @@ test('starter scouting skips a mineshaft support and keeps the lower hillside tr
   const surveys = [];
   const action = async (name, { center, size }) => {
     assert.equal(name, 'get_blocks');
-    assert.deepEqual(size, [1, 1, 1]);
+    assert.deepEqual(size, [1, 17, 1]);
     surveys.push(center);
-    const abovePost = center[0] === post[0];
-    return { cells: [cell(...center, abovePost ? 'oak_planks' : 'oak_log')], stats: { unloadedChunks: 0 } };
+    const base = center[0] === post[0] ? post : tree;
+    const cap = [base[0], base[1] + 1, base[2]];
+    return { cells: [cell(...base, 'oak_log'), cell(...cap, base === post ? 'oak_planks' : 'oak_leaves')],
+      stats: { unloadedChunks: 0 } };
   };
   const surveyedCaps = new Map();
   assert.deepEqual(await chooseDistantStarterLog(action, [tree, post], player, surveyedCaps), tree);
   assert.deepEqual(await chooseDistantStarterLog(action, [post], player, surveyedCaps), undefined);
   assert.deepEqual(await chooseDistantStarterLog(action, [post], { ...player, y: 39 }, surveyedCaps), post);
-  assert.deepEqual(surveys, [[-461, 39, -99], [-483, 60, -96]]);
+  assert.deepEqual(surveys, [[-461, 46, -99], [-483, 67, -96]]);
+});
+
+test('starter scouting skips the entire dark oak support below the badlands', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: -20, y: 99, z: 53 };
+  const post = [-10, 68, 64];
+  const upperLog = [-10, 71, 64];
+  const tree = [-35, 75, 65];
+  const blocks = [
+    ...[68, 69, 70, 71, 72].map(height => cell(-10, height, 64, 'dark_oak_log')),
+    cell(-10, 73, 64, 'dark_oak_planks'),
+    cell(...tree, 'oak_log'),
+    cell(-35, 76, 65, 'oak_leaves'),
+  ];
+  const surveys = [];
+  const action = async (name, { center, size }) => {
+    assert.equal(name, 'get_blocks');
+    surveys.push(center);
+    const radius = Math.floor(size[1] / 2);
+    const cells = blocks.filter(({ x, y, z }) => x === center[0] && z === center[2] && Math.abs(y - center[1]) <= radius);
+    return { cells, stats: { unloadedChunks: 0 } };
+  };
+  const surveyedCaps = new Map();
+  assert.deepEqual(await chooseDistantStarterLog(action, [post, upperLog, tree], player, surveyedCaps), tree);
+  assert.deepEqual(await chooseDistantStarterLog(action, [upperLog], player, surveyedCaps), undefined);
+  assert.equal(surveys.length, 2);
 });
 
 test('starter timber above lava is approached along surveyed dry ground', async () => {
