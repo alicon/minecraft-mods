@@ -2282,28 +2282,30 @@ test('the wool scout verifies an emergency meal before taking the next scouting 
 test('ewQ7hf: the wool scout eats its last ration when it can start healing', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const flesh = { id: 'minecraft:rotten_flesh', count: 1, slot: 4 };
-  const player = { inWorld: true, onGround: true, health: 13, food: 16, saturation: 0,
-    position: { x: 35.4998, y: 72, z: 315.5120 }, threats: [] };
   const resumed = new Error('Resumed looking for sheep');
-  const action = async (name, args) => {
-    if (name === 'get_inventory') return { slots: player.food === 16 ? [flesh] : [] };
-    if (name === 'observe') return { ...player };
-    if (name === 'get_entities' && args.type === 'sheep') {
-      assert.equal(player.food, 20, 'Eat while the hostile mobs are clear so health can regenerate');
-      throw resumed;
-    }
-    if (name === 'look') return {};
-    if (name === 'select_slot') {
-      assert.equal(args.slot, flesh.slot);
-      return { mainHand: flesh };
-    }
-    if (name === 'use_item') {
-      player.food += 4;
-      return { completed: true, food: player.food };
-    }
-    assert.fail(name);
-  };
-  await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground')), error => error === resumed);
+  for (const food of [16, 17]) {
+    const player = { inWorld: true, onGround: true, health: 13, food, saturation: 0,
+      position: { x: 35.4998, y: 72, z: 315.5120 }, threats: [] };
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: player.food === food ? [flesh] : [] };
+      if (name === 'observe') return { ...player };
+      if (name === 'get_entities' && args.type === 'sheep') {
+        assert.equal(player.food, 20, 'Eat while the hostile mobs are clear so health can regenerate');
+        throw resumed;
+      }
+      if (name === 'look') return {};
+      if (name === 'select_slot') {
+        assert.equal(args.slot, flesh.slot);
+        return { mainHand: flesh };
+      }
+      if (name === 'use_item') {
+        player.food = Math.min(20, player.food + 4);
+        return { completed: true, food: player.food };
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground')), error => error === resumed);
+  }
 });
 
 test('a wool scout looks for overnight cover in late daylight while hostiles are still clear', async () => {
