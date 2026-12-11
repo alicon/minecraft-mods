@@ -3530,10 +3530,14 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
   if (stickBatches) await craft('stick', stickBatches * 4);
   if (needsTable) await craft('crafting_table', 1);
   if (!tools.length) return;
-  const pos = await placeBeside(action, 'minecraft:crafting_table');
-  const opened = await action('interact_block', { pos });
-  assert.equal(opened?.screenOpened, 'CraftingScreen');
-  for (const [item] of tools) await craft(item, 1);
-  await action('stop', { closeScreen: true });
+  // LKlm85: finish the tools you set the workbench down to make before switching tasks.
+  const pos = await withControllerWheel('finish crafting the starter tools', async () => {
+    const table = await placeBeside(action, 'minecraft:crafting_table');
+    const opened = await action('interact_block', { pos: table });
+    assert.equal(opened?.screenOpened, 'CraftingScreen');
+    for (const [item] of tools) await craft(item, 1);
+    await action('stop', { closeScreen: true });
+    return table;
+  });
   await packStarterTable(pos);
 }

@@ -641,6 +641,98 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
   assert.equal(timberSweeps, 1);
 });
 
+test('the player finishes starter tools before a timber watcher can take over (LKlm85)', { timeout: 25_000 }, async t => {
+  const { grantName, requestName } = await import('./expedition-wheel.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'expedition-starter-workbench-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const request = join(root, requestName);
+  const table = 'minecraft:crafting_table';
+  const tablePos = [-1, 78, -7];
+  const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    health: 20, food: 20, gameTime: 552, position: { x: -0.0998743433527618, y: 78, z: -5.377321724159548 } };
+  const supplies = [{ id: table, count: 1, slot: 6 }, { id: 'minecraft:stick', count: 4, slot: 7 },
+    { id: 'minecraft:birch_planks', count: 6, slot: 8 }];
+  const crafted = [];
+  let placed = false;
+  let screenOpen = false;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const reply = { jsonrpc: '2.0', id };
+    let result = {};
+    switch (name) {
+      case 'observe': result = player; break;
+      case 'get_inventory': result = { slots: supplies }; break;
+      case 'get_entities': result = { entities: [] }; break;
+      case 'scan_blocks': result = { matches: [] }; break;
+      case 'select_slot': result = { mainHand: supplies.find(stack => stack.slot === args.slot) }; break;
+      case 'get_blocks':
+        result = { cells: args.size.every(length => length === 1)
+          ? (placed ? [{ x: -1, y: 78, z: -7, b: table }] : [])
+          : [{ x: -1, y: 77, z: -6, b: 'minecraft:dirt' }, { x: -1, y: 77, z: -7, b: 'minecraft:grass_block' }] };
+        break;
+      case 'place_block':
+        placed = String(args.pos) === String(tablePos);
+        result = { placed, blockAtPos: placed ? table : undefined };
+        break;
+      case 'interact_block':
+        screenOpen = placed && String(args.pos) === String(tablePos);
+        result = screenOpen ? { screenOpened: 'CraftingScreen' } : { error: 'there is no block at -1, 78, -7' };
+        break;
+      case 'craft':
+        if (screenOpen && placed) crafted.push(args.item);
+        result = { success: screenOpen && placed, crafted: screenOpen && placed ? args.count : 0 };
+        break;
+      case 'stop':
+        if (args.closeScreen && crafted.length === 2) reply.error = { code: -32603, message: 'Starter tools finished' };
+        break;
+    }
+    if (placed && name === 'get_blocks' && args.size.every(length => length === 1)) {
+      await writeFile(request, JSON.stringify({ id: 'timber', at: new Date().toISOString(), intent: 'Cut the next trunk block' }));
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    res.end(JSON.stringify(reply));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const watcher = setInterval(async () => {
+    if (!await readFile(join(root, grantName), 'utf8').catch(() => '')) return;
+    // Replay the watcher breaking the table and then returning control.
+    placed = false;
+    await rm(request, { force: true });
+  }, 25);
+  t.after(async () => {
+    clearInterval(watcher);
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'held');
+  await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({
+    owner: player.name, gameTime: player.gameTime, stage: 'adoption', phase: 'starter',
+    bridgeFingerprint: createHash('sha256').update('loopback-test').digest('hex'),
+  }));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
+      MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.match(error.stderr, /Starter tools finished/, error.stderr || error.message);
+    const handoffs = error.stdout.split('\n').filter(line => line.includes('"action":"watcher_wheel"')).map(JSON.parse);
+    assert.deepEqual(handoffs.map(({ state }) => state), ['declined']);
+    return true;
+  });
+  assert.deepEqual(crafted, ['wooden_pickaxe', 'wooden_sword']);
+});
+
 test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-horizon-'));
   const source = join(root, 'tools/playtest-harness/src');
