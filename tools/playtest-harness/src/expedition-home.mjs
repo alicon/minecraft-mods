@@ -942,6 +942,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const fence = !avoid && volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z && WOODEN_FENCE.test(cell.b));
   let routeRejections = rejectedSteps;
+  let routeFooting = footing;
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
@@ -949,6 +950,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, withoutReversal, avoid, exactTargets, footing);
     if (pos) routeRejections = withoutReversal;
+  }
+  // PtRGDa: take a ground route out of the current patch before climbing back onto the canopy.
+  if (!pos && preferredGround === 'grass' && !destination && !exactTargets) {
+    const ground = { ...footing, avoidCanopy: true, minimumRange: 4 };
+    pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, ground);
+    if (pos) routeFooting = ground;
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
@@ -980,7 +987,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         surface: volume.cells.find(cell => cell.x === x && cell.y === y - 1 && cell.z === z)?.b,
       });
       exits.add(dryStepKey(center, route));
-      route = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, avoid, undefined, footing);
+      route = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, avoid, undefined, routeFooting);
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
