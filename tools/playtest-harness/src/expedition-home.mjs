@@ -236,13 +236,12 @@ async function collectFlower(action, player, flower) {
   const dy = fy + 0.2 - player.position.y - 1.62;
   await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
   await setTimeout(100);
-  if ((await action('observe'))?.crosshair?.pos?.join(',') !== pos.join(',')) return false;
-  if (!(await action('break_block', { pos, maxTicks: 25 }))?.broken) return false;
+  if ((await action('observe'))?.crosshair?.pos?.join(',') !== pos.join(',')) return;
+  if (!(await action('break_block', { pos, maxTicks: 25 }))?.broken) return;
   await setTimeout(180);
   const drops = await action('get_entities', { type: 'item', radius: 5 });
   const item = drops?.entities.find(candidate => candidate.item?.id === flower.name);
   if (item) await action('go_to', { entityId: item.id, stopDistance: 0.3, maxTicks: 30 });
-  return true;
 }
 
 export async function hold(action, item, { allowConsumed = false } = {}) {
@@ -1884,7 +1883,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (distance < 3.6) {
         dyeTarget = undefined;
         triedFlowers.add(String(flower.pos));
-        if (await collectFlower(action, player, flower)) continue;
+        // Jay5GL: check the remaining dye sources before walking away after a missed harvest.
+        await collectFlower(action, player, flower);
+        continue;
       } else {
         // The small scan can change as we move along a hillside. Keep using the
         // observed position until we reach it or stop getting any closer.
