@@ -267,14 +267,20 @@ class Session:
         self.keys = None
         self.assignment = None
         self.progress = "dispatch"
+        self.verified_progress_at = None
         self.fixture_packs = None
 
-    def publish(self, status, reason, *, scenario=None, **detail):
+    def publish(self, status, reason, *, scenario=None, verified_progress=False, **detail):
+        observed_at = utc()
+        if verified_progress:
+            self.verified_progress_at = observed_at
+        if self.verified_progress_at:
+            detail["verified_progress_at"] = self.verified_progress_at
         if status == "playing":
             detail.update(pid=self.pid, world=str(self.world))
         if status != "awaiting_work":
             detail["scenario"] = scenario or (self.assignment.title if self.assignment else SCENARIO)
-        write_json(self.home / "status.json", dict(status=status, reason=reason, observed_at=utc(),
+        write_json(self.home / "status.json", dict(status=status, reason=reason, observed_at=observed_at,
                    **(self.assignment.metadata if self.assignment else {}),
                    **({"run": self.run} if self.run else {}), **detail))
 
@@ -613,6 +619,7 @@ class Session:
         self.progress = "save-closed"
         if self.fixture_packs is not None and fixture_pack_lists(self.world) != self.fixture_packs:
             raise Blocked("The retail client saved different pack references than the staged fixture.")
+        self.publish("starting", "The disposable world saved and returned to the menu.", verified_progress=True)
 
     def prepare_fixture(self, archive):
         self.connect()
@@ -656,7 +663,8 @@ class Session:
     def exercise(self):
         self.prepare_fixture(Path(self.config["fixture"]))
         first = self.enter()
-        self.publish("playing", "Retail Bedrock rendered the coordinate HUD in the disposable Mushroom world.")
+        self.publish("playing", "Retail Bedrock rendered the coordinate HUD in the disposable Mushroom world.",
+                     verified_progress=True)
         moved = first
         for key in ("w", "d", "s", "a"):
             if not self.in_fixture():
@@ -669,18 +677,20 @@ class Session:
                 break
         if moved == first:
             raise Blocked("Keyboard movement did not change the rendered coordinates.")
-        self.publish("playing", "Retail Bedrock movement changed the rendered coordinates.")
+        self.publish("playing", "Retail Bedrock movement changed the rendered coordinates.", verified_progress=True)
         inventory_key = self.config.get("inventory_key", "c")
         self.ui("key", inventory_key)
         self.waits_for(lambda: exact_label(self.read_fixture("inventory"), "Crafting"),
                        "The Survival inventory did not open.", seconds=35)
         self.ui("key", inventory_key)
         moved = self.wait_for_position("The inventory did not return to gameplay.", seconds=30, proof="played")
-        self.publish("playing", "Native movement and Survival inventory verified. Saving the disposable world.")
+        self.publish("playing", "Native movement and Survival inventory verified. Saving the disposable world.",
+                     verified_progress=True)
         self.save()
         restored = self.enter(proof="reopened")
         if restored != moved:
             raise Blocked(f"The reopened position {restored} differed from the last played position {moved}.")
+        self.publish("playing", "The reopened world kept the last played position.", verified_progress=True)
         self.save()
         return {"start_position": first, "played_position": moved, "reopened_position": restored,
                 "verified": ["native movement", "Survival inventory", "save and quit", "reopen and retained position"]}

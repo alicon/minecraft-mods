@@ -370,10 +370,13 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
     for label, lane in running.items():
         run = lane['run']
         key = f'{label}|{run}'
-        past = progress.setdefault(key, int(timestamp(lane.get('observed_at')) or now))
+        progress.setdefault(key, int(timestamp(lane.get('observed_at')) or now))
+        verified = timestamp(lane.get('verified_progress_at'))
+        if progress[key] < verified <= now:
+            progress[key] = verified
         observed = lane.get('gameplay') or {}
         if observed.get('run') == run and observed.get('state') == 'active':
-            progress[key] = max(past, observed['seen'])
+            progress[key] = max(progress[key], observed['seen'])
         if now - progress[key] >= START_TIMEOUT:
             events.append({'key': f'{key}|deadline', 'platform': label, 'run': run, 'at': now,
                 'scenario': lane.get('scenario') or 'Native test', 'status': 'blocked', 'scope': 'scenario',
