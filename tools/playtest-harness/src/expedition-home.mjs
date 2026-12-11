@@ -2101,22 +2101,33 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const liveTarget = target && target !== flower && here.onGround && !here.inWater && !here.onFire ? target : undefined;
-    const distance = liveTarget && (([x, y, z]) => Math.hypot(
-      x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]));
-    const closest = liveTarget && Math.min(pursuit?.closest ?? Infinity,
-      distance([here.position.x, here.position.y, here.position.z]));
     const [first, second, third] = scoutingTrail.slice(-3).map(String);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
       ? scoutingTrail.at(-2) : undefined;
-    let remaining = Infinity;
+    let landing;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, undefined, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, preferPasture: terrain === 'downhill', avoidReversal, rejectedClimbs,
-        onDryArrival: liveTarget && (position => { remaining = distance(position); }),
+        onDryArrival: liveTarget && (position => { landing = position; }),
       });
-    pursuit = liveTarget && { id: liveTarget.id, closest: Math.min(closest, remaining), advancing: remaining <= closest - 0.5 };
+    if (liveTarget) {
+      // y9ReYI: judge earlier footing and the new landing against the same sighting when the target moves.
+      const distance = ([x, y, z]) => Math.hypot(x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]);
+      const start = [here.position.x, here.position.y, here.position.z];
+      const earlier = pursuit?.footing ?? start;
+      const best = distance(earlier) < distance(start) ? earlier : start;
+      const closest = distance(best);
+      const remaining = landing ? distance(landing) : Infinity;
+      pursuit = {
+        id: liveTarget.id,
+        footing: remaining < closest ? landing : best,
+        advancing: remaining <= closest - 0.5,
+      };
+    } else {
+      pursuit = undefined;
+    }
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;
