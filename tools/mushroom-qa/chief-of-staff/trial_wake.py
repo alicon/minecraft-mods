@@ -1,8 +1,10 @@
 """Deliver public trial completions to the registered Codex chief."""
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import time
@@ -85,6 +87,33 @@ def has_visual_judgment(report):
     return True
 
 
+def standing_report(report):
+    parent = report.parent
+    if parent.name == 'reports':
+        parent = parent.parent
+    return (parent.name.endswith(('-standing-mac', '-standing-linux'))
+            and report.name.startswith('expedition-survival.') and report.is_dir()
+            and any(report.is_relative_to((QA / root).resolve()) for root in ('bench/runs', 'bench/creative')))
+
+
+def acknowledgment(report):
+    key = sha256(os.fsencode(report)).hexdigest()
+    return HERE / 'standing-reviews' / key
+
+
+def acknowledge_standing(reports):
+    reports = [Path(report).resolve() for report in reports]
+    if not reports or not all(map(standing_report, reports)):
+        raise ValueError('Expected standing trial report directories')
+    (HERE / 'standing-reviews').mkdir(exist_ok=True)
+    for report in reports:
+        acknowledgment(report).touch(exist_ok=True)
+
+
+def needs_standing_review(report):
+    return standing_report(report) and not acknowledgment(report).is_file() and not has_visual_judgment(report)
+
+
 def standing_trials(offset, since, limit):
     """Read only completed public standing trials from the existing review ledger."""
     ledger = QA / 'tight-loop/ledger.jsonl'
@@ -93,7 +122,6 @@ def standing_trials(offset, since, limit):
     if offset is None or offset > ledger.stat().st_size:
         offset = 0
     reports = []
-    roots = [(QA / leaf).resolve() for leaf in ('bench/runs', 'bench/creative')]
     with ledger.open('rb') as stream:
         stream.seek(offset)
         while len(reports) < limit:
@@ -109,16 +137,11 @@ def standing_trials(offset, since, limit):
                 report = Path(row['trial']).resolve()
             except (ValueError, TypeError, KeyError):
                 continue
-            parent = report.parent
-            if parent.name == 'reports':
+            if report.parent.name == 'reports':
                 # The judgment ledger records every Linux settlement. Wake on reviewable findings.
-                if not parent.parent.name.endswith('-standing-linux') or not row.get('why'):
+                if not report.parent.parent.name.endswith('-standing-linux') or not row.get('why'):
                     continue
-                parent = parent.parent
-            if (completed >= since and parent.name.endswith(('-standing-mac', '-standing-linux'))
-                    and report.name.startswith('expedition-survival.') and report.is_dir()
-                    and any(report.is_relative_to(root) for root in roots)
-                    and not has_visual_judgment(report)):
+            if completed >= since and report not in reports and needs_standing_review(report):
                 reports.append(report)
     return reports, offset
 
@@ -132,11 +155,25 @@ def tick():
     state = json.loads(STATE.read_text())
     seen = set(state["seen"])
     pending = sorted((p for p in PUBLIC.glob("*.complete.json") if p.name not in seen), reverse=True)[:BATCH]
+    now = time.time()
+    batch = state.get('standing_batch')
+    awaiting = [Path(report) for report in batch['reports'] if needs_standing_review(Path(report))] if batch else []
+    if batch and not awaiting:
+        state['standing_offset'] = batch['offset']
+        state.pop('standing_batch')
+        save(state)
+        batch = None
     old_offset = state.get('standing_offset')
     since = state['last_wake'] - FALLBACK_SECONDS if old_offset is None else 0
-    standing, offset = standing_trials(old_offset, since, BATCH - len(pending))
-    if not pending and not standing and time.time() - state["last_wake"] < FALLBACK_SECONDS:
-        if offset != old_offset:
+    available = BATCH - len(pending)
+    if batch:
+        due = now - batch['sent_at'] >= FALLBACK_SECONDS
+        standing = awaiting if due and len(awaiting) <= available else []
+        offset = batch['offset']
+    else:
+        standing, offset = standing_trials(old_offset, since, available)
+    if not pending and not standing and now - state["last_wake"] < FALLBACK_SECONDS:
+        if not batch and offset != old_offset:
             state['standing_offset'] = offset
             save(state)
         return
@@ -166,6 +203,9 @@ def tick():
     for report in standing:
         prompt.append(f"Read the standing trial report at {report} and its sheet before commenting. "
                       + review_trial(report))
+    if standing:
+        command = shlex.join([sys.executable, str(HERE / 'trial_wake.py'), 'acknowledge', *map(str, standing)])
+        prompt.append(f"After opening these standing reports and sheets, record their visual review with: {command}")
     try:
         subprocess.run([CODEX, "queue", "--thread", thread, "--message", "\n".join(prompt),
                         "--resume"], check=True, timeout=30)
@@ -174,12 +214,19 @@ def tick():
         state.update(backoff=delay, backoff_until=time.time() + delay)
         save(state)
         raise
-    state.update(seen=sorted(seen), standing_offset=offset, last_wake=time.time(), backoff=30, backoff_until=0)
+    sent_at = time.time()
+    if standing:
+        state['standing_batch'] = {'reports': list(map(str, standing)), 'offset': offset, 'sent_at': sent_at}
+    elif not batch:
+        state['standing_offset'] = offset
+    state.update(seen=sorted(seen), last_wake=sent_at, backoff=30, backoff_until=0)
     save(state)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["register"]:
         register()
+    elif sys.argv[1:2] == ['acknowledge']:
+        acknowledge_standing(sys.argv[2:])
     else:
         tick()
