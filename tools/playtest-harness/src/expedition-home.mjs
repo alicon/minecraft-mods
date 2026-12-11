@@ -2369,11 +2369,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
 export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
-  let player = await action('observe');
   // dRTMO1: lingering meal input placed the workbench as soon as it entered the player's hand.
-  if (player?.agent?.useTicksLeft > 0) await action('stop');
+  if ((await action('observe'))?.agent?.useTicksLeft > 0) await action('stop');
   await hold(action, item);
   const before = gravel ? count(await action('get_inventory'), item) : 0;
+  let player = await action('observe');
   if (table && player.inWater) {
     // Drops can take the player off a bank just before setting up the table.
     await swimToDryGround(action, player);
