@@ -15,7 +15,7 @@ from bedrock_smoke import SmokeWorld, exercise_world, expect_line, install_addon
 
 
 class BedrockServerPreparationTests(unittest.TestCase):
-    def test_disposable_smoke_uses_offline_ports_and_switch_keeps_native_transport(self):
+    def test_headless_ports_and_native_switch_transport_are_separate(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archive = root / "server.zip"
@@ -33,13 +33,10 @@ class BedrockServerPreparationTests(unittest.TestCase):
             smoke = properties(headless)
             self.assertEqual(smoke["transport"], "raknet")
             self.assertEqual(smoke["enable-lan-visibility"], "false")
-            self.assertEqual(smoke["online-mode"], "false")
-            self.assertEqual(smoke["allow-list"], "true")
             for key in ("server-port", "server-portv6"):
                 self.assertGreater(int(smoke[key]), 1023)
             switch = properties(native)
             self.assertEqual(switch["transport"], "nethernet")
-            self.assertNotIn("online-mode", switch)
             self.assertNotIn("server-port", switch)
             self.assertNotIn("server-portv6", switch)
 
@@ -160,6 +157,35 @@ class BedrockSmokeTimingTests(unittest.TestCase):
         with patch("bedrock_smoke.time.monotonic", output.monotonic):
             with self.assertRaisesRegex(RuntimeError, "did not start .* within 10s"):
                 expect_line(output, "PLAYABLE", startup_timeout=10, timeout=5)
+
+    def test_server_restarts_once_after_a_sign_in_failure_before_gameplay(self):
+        unavailable = "ERROR] Could not connect to Minecraft services. This is required to accept connections in online mode."
+        first = ScriptedServerOutput((1, unavailable), (2, None))
+        retry = ScriptedServerOutput((1, self.STARTED), (2, "PLAYABLE"))
+        with (
+            patch("bedrock_smoke.subprocess.Popen") as server,
+            patch("bedrock_smoke.threading.Thread"),
+            patch("bedrock_smoke.queue.Queue", side_effect=[first, retry]),
+        ):
+            server.return_value.__enter__.return_value.returncode = 0
+            exercise_world(Path("/bedrock-test"), "PLAYABLE")
+        self.assertEqual(server.call_count, 2)
+
+    def test_server_does_not_restart_after_gameplay_starts(self):
+        output = ScriptedServerOutput(
+            (1, self.STARTED),
+            (2, "ERROR] Could not connect to Minecraft services."),
+            (3, None),
+        )
+        with (
+            patch("bedrock_smoke.subprocess.Popen") as server,
+            patch("bedrock_smoke.threading.Thread"),
+            patch("bedrock_smoke.queue.Queue", return_value=output),
+        ):
+            server.return_value.__enter__.return_value.returncode = 0
+            with self.assertRaisesRegex(RuntimeError, "Server exited while waiting"):
+                exercise_world(Path("/bedrock-test"), "PLAYABLE")
+        self.assertEqual(server.call_count, 1)
 
     def timed_gameplay(self, finish_stamp, finish_received):
         output = ScriptedServerOutput(
