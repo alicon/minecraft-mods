@@ -5829,8 +5829,9 @@ export async function earnStoneKit(playerAction, craft, { table, bed },
     const work = chooseWork && !stairs.length && missedStone >= 4
       ? await chooseWork(player, { beforeNight, missedStone, cobblestone: count(inventory, COBBLESTONE), needed }, normalWork)
       : normalWork;
-    if (work === 'camp') break;
-    if (!surfaceOnly && (stairs.length || work === 'quarry')) {
+    // zGdSX1: End the surface search when the next useful step is to dig and digging is unavailable.
+    if (work === 'camp' || (surfaceOnly && work === 'quarry')) break;
+    if (stairs.length || work === 'quarry') {
       const descent = stairs.length < 14
         ? await descendQuarry(action, player, bed, stairs, protectedGround, { wantedBlocks: ore })
         : 'unavailable';
