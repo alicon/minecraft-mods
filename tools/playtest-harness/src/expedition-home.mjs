@@ -2242,6 +2242,8 @@ async function prepareCamp(action, craft, table, bed) {
     if (player.timeOfDay >= CAMP_WORK_END || player.timeOfDay < 0 || player.health < 12) break;
     const inventory = await action('get_inventory');
     const pickaxe = inventory.slots.find(stack => stack.id === PICKAXE);
+    // xml42S: once the next kit is covered, leave the remaining daylight for stone work.
+    const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
     // 65t5M3: look away from camp fixtures to eat and continue only after a verified bite.
     if (player.food < 18 && count(inventory, MUTTON) > 1 && await eatExpeditionMeal(action, player, MUTTON)) {
       continue;
@@ -2261,7 +2263,8 @@ async function prepareCamp(action, craft, table, bed) {
     })).filter(({ b, pos, reach }) => wanted.test(b) && reach <= 4.25 && !checked.has(pos.join(','))
       // The bed head and foot need their supporting blocks at night.
       && (pos[1] >= bed[1] || Math.max(Math.abs(pos[0] - bed[0]), Math.abs(pos[2] - bed[2])) > 2)
-      && (b.endsWith('_log') || (pickaxe && pickaxe.maxDamage - (pickaxe.damage ?? 0) > 4 && !madeFurnace)))
+      && (b.endsWith('_log') ? wood < planksNeeded
+        : pickaxe && pickaxe.maxDamage - (pickaxe.damage ?? 0) > 4 && !madeFurnace))
       .sort((a, b) => a.reach - b.reach);
     let gathered = false;
     for (const target of nearby.slice(0, 8)) {
