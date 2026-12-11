@@ -1198,6 +1198,27 @@ test('canopy drops are measured to the top of the landing block and reject hazar
   assert.equal(canopyLanding([support, floor, cell(160, 75, 161, 'water')], start, 20), null);
 });
 
+test('KCaryl: keep the log that holds back water above the wool scout landing', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 9.500635, y: 63, z: 350.459836 } };
+  const cells = [cell(9, 61, 350, 'dirt'), cell(9, 62, 350, 'oak_log'),
+    cell(10, 62, 350, 'water'), cell(10, 62, 351, 'water')];
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(block => [block.x, block.y, block.z].every((axis, i) =>
+        Math.abs(axis - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    }
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: false };
+  };
+
+  assert.equal(await descendExpeditionCanopy(action, player), null);
+  assert.deepEqual(cuts, []);
+});
+
 test('the wool scout drops through wildflowers onto grass in 76OYeb', async () => {
   const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
   const support = [-128, 66, -84];
@@ -1209,7 +1230,7 @@ test('the wool scout drops through wildflowers onto grass in 76OYeb', async () =
     if (name === 'observe') return player;
     if (name === 'get_blocks') {
       assert.deepEqual(args.center, [-128, 65, -84]);
-      assert.deepEqual(args.size, [1, 7, 1]);
+      assert.deepEqual(args.size, [3, 7, 3]);
       return { cells };
     }
     assert.equal(name, 'break_block');
