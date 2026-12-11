@@ -3325,6 +3325,39 @@ test('a village camp harvests a nearby crop before bedtime and returns through i
   assert.equal(open, false);
 });
 
+test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [51, 96, 14], door: [53, 96, 13], entrance: [55, 95, 13] };
+  const inside = { x: 52.37568417651187, y: 96, z: 13.51305423622433 };
+  const slots = ['crafting_table', 'white_terracotta', 'terracotta', 'wooden_sword', 'wooden_pickaxe', 'stick', 'oak_planks']
+    .map((item, index) => ({ id: `minecraft:${item}`, slot: [0, 1, 2, 5, 6, 7, 8][index], count: index === 6 ? 5 : 1 }));
+  const meal = { id: 21, distance: 1, pos: [55.5, 95, 14.5], item: { id: 'minecraft:apple', count: 2 } };
+  const walked = [];
+  let position = inside;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+          timeOfDay: 1551, position, crosshair: { pos: camp.door }, threats: [] };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [meal] };
+      case 'go_to':
+        walked.push(args.pos ?? args.entityId);
+        if (args.entityId === meal.id) slots.push(meal.item);
+        else position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, camp.door);
+        return { success: true };
+      default: assert.fail(`The first-meal trip should skip stone work, got ${name}`);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('Only food is needed'), camp, { prepareStoneKit: false });
+  assert.deepEqual(walked, [camp.entrance, meal.id, [51, 96, 13]]);
+  assert.ok(slots.includes(meal.item));
+});
+
 test('a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: [4, 64, 1] };
