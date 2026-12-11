@@ -380,5 +380,86 @@ class JitterTest(unittest.TestCase):
                 self.assertEqual(tl.worker_harness(), 'agy')
 
 
+class BedrockTightLoopTest(unittest.TestCase):
+    def test_scan_bedrock_claims_failing_receipts_and_skips_passes_and_rig_holds(self):
+        rev = 'a' * 40
+        now = time.time()
+        finished = datetime.fromtimestamp(now - 60, timezone.utc).isoformat()
+        with tempfile.TemporaryDirectory() as folder:
+            qa = Path(folder)
+            ev_fail = qa / 'background-bedrock/evidence/bedrock-server-fail1'
+            ev_fail.mkdir(parents=True)
+            (ev_fail / 'server.log').write_text('MUSHROOM_TEST_FAIL\n')
+            ev_mac = qa / 'mac-bedrock/evidence/mac-bedrock-fail2'
+            ev_mac.mkdir(parents=True)
+            (ev_mac / 'failure.jpg').write_bytes(b'jpg')
+            ev_rig = qa / 'mac-bedrock/evidence/mac-bedrock-rig'
+            ev_rig.mkdir(parents=True)
+            ev_pass = qa / 'background-bedrock/evidence/bedrock-server-pass'
+            ev_pass.mkdir(parents=True)
+
+            results = qa / 'bench/results' / rev
+            results.mkdir(parents=True)
+            packets = [
+                ('bedrock-linux-bedrock-fail1.json', {
+                    'revision': rev, 'run_id': 'bedrock-server-fail1', 'platform': 'linux-bedrock',
+                    'lane': 'Windows · Bedrock server', 'scope': 'bedrock', 'finished_at': finished,
+                    'segments': {'owner-walk': {'runs': [{
+                        'outcome': 'fail-mushroom', 'report': str(ev_fail),
+                        'native_reason': 'dog stayed behind', 'category': 'dog stayed behind',
+                    }]}},
+                }),
+                ('bedrock-mac-bedrock-fail2.json', {
+                    'revision': rev, 'run_id': 'mac-bedrock-fail2', 'platform': 'mac-bedrock',
+                    'lane': 'Mac · Bedrock', 'scope': 'bedrock', 'finished_at': finished,
+                    'segments': {'adopt-feed-and-travel': {'runs': [{
+                        'outcome': 'fail-mushroom', 'report': str(ev_mac),
+                        'native_reason': 'TEST ERROR on HUD', 'category': 'test error',
+                    }]}},
+                }),
+                ('bedrock-mac-bedrock-rig.json', {
+                    'revision': rev, 'run_id': 'mac-bedrock-rig', 'platform': 'mac-bedrock',
+                    'lane': 'Mac · Bedrock', 'scope': 'bedrock', 'finished_at': finished,
+                    'segments': {'adopt-feed-and-travel': {'runs': [{
+                        'outcome': 'fail-harness', 'failure_scope': 'rig', 'report': str(ev_rig),
+                        'native_reason': 'capture stream error',
+                    }]}},
+                }),
+                ('bedrock-linux-bedrock-pass.json', {
+                    'revision': rev, 'run_id': 'bedrock-server-pass', 'platform': 'linux-bedrock',
+                    'lane': 'Windows · Bedrock server', 'scope': 'bedrock', 'finished_at': finished,
+                    'segments': {'owner-walk': {'runs': [{
+                        'outcome': 'pass', 'report': str(ev_pass),
+                    }]}},
+                }),
+            ]
+            for name, payload in packets:
+                (results / name).write_text(json.dumps(payload))
+
+            state = qa / 'tight-loop'
+            state.mkdir()
+            with patch.object(tl, 'QA', qa), patch.object(tl, 'STATE', state), \
+                    patch.object(tl, 'RUNS', qa / 'bench/runs'), patch.object(tl, 'CREATIVE', qa / 'bench/creative'):
+                loop = tl.Loop()
+                loop.scan()
+                loop.scan()  # idempotent
+                bedrock_jobs = sorted(
+                    (j for j in loop.jobs.values() if j.get('scope') == 'bedrock'),
+                    key=lambda j: j['platform'],
+                )
+                self.assertEqual([j['platform'] for j in bedrock_jobs], ['linux-bedrock', 'mac-bedrock'])
+                self.assertEqual(bedrock_jobs[0]['rung'], 'bedrock:linux-bedrock:owner-walk')
+                self.assertEqual(bedrock_jobs[1]['rung'], 'bedrock:mac-bedrock:adopt-feed-and-travel')
+                self.assertTrue(tl.trial_allowed(bedrock_jobs[0]))
+                self.assertTrue(tl.trial_allowed(bedrock_jobs[1]))
+                prompt = tl.worker_prompt(bedrock_jobs[0], Path('/tmp/wt'))
+                self.assertIn('linux-bedrock', prompt)
+                self.assertIn('npm --prefix tools/bedrock run check', prompt)
+                self.assertIn(f"mushroom-review-{bedrock_jobs[0]['claim']}", prompt)
+                self.assertIn('<!-- mushroom-rung-fix:bedrock:linux-bedrock:owner-walk -->', prompt)
+                outside = dict(bedrock_jobs[0], trial='/tmp')
+                self.assertFalse(tl.trial_allowed(outside))
+
+
 if __name__ == '__main__':
     unittest.main()
