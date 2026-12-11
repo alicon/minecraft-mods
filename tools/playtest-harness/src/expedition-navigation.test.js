@@ -3401,6 +3401,38 @@ test('daylight stone work stays within nine blocks of an established shelter por
     { beforeNight: true, surfaceOnly: true, returnPoint: porch }), error => error === planned);
 });
 
+test('zGdSX1: a surface-only stone search yields at the quarry decision', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const porch = [43, 67, 5];
+  const camp = { bed: [45, 68, 9], table: [42, 67, 4] };
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 1, maxDamage: 59 };
+  const slots = [pickaxe, { id: 'minecraft:cobblestone', slot: 1, count: 1 }];
+  const floor = Array.from({ length: 21 }, (_, dx) =>
+    Array.from({ length: 21 }, (_, dz) => cell(porch[0] + dx - 10, 66, porch[2] + dz - 10, 'grass_block'))).flat();
+  let at = porch;
+  let surveys = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 1511,
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'get_inventory': return { slots, mainHand: pickaxe };
+      case 'get_blocks':
+        if (args.size[0] === 11) surveys++;
+        assert.ok(surveys <= 8, 'continued scouting after stone work selected a quarry');
+        return { cells: floor };
+      case 'look': return {};
+      case 'go_to':
+        at = args.pos;
+        return { arrived: true, position: [at[0] + 0.5, at[1], at[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, () => assert.fail('Only one cobblestone is available'), camp,
+    { beforeNight: true, surfaceOnly: true, returnPoint: porch });
+  assert.equal(surveys, 8);
+  assert.ok(Math.hypot(...at.map((coordinate, axis) => coordinate - porch[axis])) <= 3);
+});
+
 test('a village camp harvests a nearby crop before bedtime and returns through its door', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const inside = [0, 64, 0];
