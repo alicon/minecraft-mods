@@ -1946,7 +1946,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (dyed) return dyed;
 
     const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && player.health > 4, 'Sheep search ran out of safe health');
+    if (!player?.inWorld || !player.position) throw new Error('The world closed during the wool search');
+    assert.ok(!player.dead && player.health > 4, 'Sheep search ran out of safe health');
     if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
     if (await tendSupplies?.(player)) {
       pursuit = undefined;
@@ -2205,6 +2206,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     const here = await action('observe');
+    if (!here?.inWorld || !here.position) throw new Error('The world closed during the wool search');
     const tile = feet(here);
     if (here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
