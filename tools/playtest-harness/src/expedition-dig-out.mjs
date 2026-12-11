@@ -21,11 +21,6 @@ export async function digOutIfBuried(act, player, targetBlock) {
 
 /** Clear powder snow occupying the player before continuing a route. */
 export async function clearPowderSnow(act, player) {
-  const hit = player?.crosshair;
-  if (hit?.block !== POWDER_SNOW || !player.position || !hit.pos) return false;
-  const { x, y, z } = player.position;
-  const [bx, by, bz] = hit.pos;
-  const feet = Math.floor(y + 0.01);
-  if (bx !== Math.floor(x) || bz !== Math.floor(z) || by < feet || by > feet + 1) return false;
+  // lhXdbH: check the occupied blocks before scouting even when the player is looking over the snow.
   return digOutIfBuried(act, player, POWDER_SNOW);
 }
