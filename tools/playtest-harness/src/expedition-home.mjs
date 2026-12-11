@@ -1459,8 +1459,19 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
   const center = feet(player);
   const [x, y, z] = center;
   const volume = await action('get_blocks', { center, size: [17, 9, 17], format: 'json' });
-  if (!volume?.cells || volume.stats?.unloadedChunks || !volume.cells.some(cell =>
-    cell.x === x && cell.y === y - 1 && cell.z === z && /_(?:leaves|log)$/.test(cell.b))) return false;
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const supports = volume.cells.filter(cell => cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b));
+  if (!supports.some(cell => cell.x === x && cell.z === z)) {
+    // The scout's collision box can still be resting on a leaf beside its feet column.
+    const support = supports.find(cell => Math.abs(cell.x + 0.5 - player.position.x) < 0.8
+      && Math.abs(cell.z + 0.5 - player.position.z) < 0.8
+      && !volume.cells.some(block => block.x === cell.x && block.z === cell.z && (block.y === y || block.y === y + 1)));
+    if (!support) return false;
+    const dx = support.x + 0.5 - player.position.x;
+    const dz = support.z + 0.5 - player.position.z;
+    await action('move', { forward: true, sneak: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 6 });
+    return settleOnDryStep(action, [support.x, y, support.z], setTimeout, true);
+  }
   // Ordinary surface scouting skips trees as footing. From an isolated branch,
   // the next supported limb can get us closer to the trunk or a shorter drop.
   return stepOut(action, player, visited, toward, undefined, rejectedSteps, undefined, undefined, 80,
