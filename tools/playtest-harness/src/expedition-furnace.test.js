@@ -145,6 +145,54 @@ test('a daylight batch uses its native deadline outside the menu and collects fr
   assert.ok(taken);
 });
 
+test('camp cooking stays close enough to reopen the furnace under low branches', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const furnace = [-72, 66, 17];
+  const cells = [-71, -70, -69, -68].map(x => ({ x, y: 65, z: 18, b: 'minecraft:grass_block' }));
+  const settledX = new Map([[-70, -69.731], [-69, -68.637], [-68, -67.560]]);
+  const walks = [];
+  let x = -70.11939187218863;
+  let gameTime = 4_888;
+  let opened = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_container': return { type: 'minecraft:furnace', containerId: opened ? 2 : 1, slots: opened
+        ? [{ id: 'minecraft:cooked_mutton', section: 'result', count: 2 }]
+        : [{ id: 'minecraft:mutton', section: 'player', slot: 5, count: 4 },
+          { id: 'minecraft:oak_planks', section: 'player', slot: 29, count: 4 }] };
+      case 'observe':
+        gameTime += 25;
+        return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+          threats: [], position: { x, y: 66, z: 18.540980519751443 }, timeOfDay: gameTime, gameTime };
+      case 'get_blocks': return { cells: args.size[0] === 1 ? [{ b: 'minecraft:furnace' }] : cells };
+      case 'get_entities': return { entities: [] };
+      case 'go_to':
+        walks.push(args.pos);
+        if (args.maxTicks === 25) return { arrived: false, reason: 'timed out 2.78 blocks away' };
+        x = settledX.get(args.pos[0]);
+        return { arrived: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, furnace);
+        assert.ok(Math.hypot(x + 71.5, 1.12, 1.040980519751443) <= 4);
+        opened = true;
+        return { screenOpened: 'FurnaceScreen' };
+      case 'transfer_items':
+        collected ||= args.item === 'minecraft:cooked_mutton';
+        return { moved: 2 };
+      case 'stop':
+      case 'click_slot':
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = (_, player, options) => doIdleWork(action, player, options);
+  await cookExpeditionMutton(action, furnace);
+  assert.ok(collected, 'The player gets the cooked batch without a return walk through the branches');
+  assert.deepEqual(walks, [[-70, 66, 18]]);
+});
+
 test('the idle work menu respects the dog, the clock, and the main task deadline', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const work = [];

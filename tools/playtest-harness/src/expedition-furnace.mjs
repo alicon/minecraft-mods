@@ -27,7 +27,8 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
   const due = pose.gameTime + 200 * amount;
   await action('stop', { closeScreen: true });
   pose = await scheduledIdleWait(action, { ...pose, screen: undefined }, {
-    activity, due, canContinue, wallDeadline: performance.now() + amount * 16_000,
+    // bsDoXD: do waiting chores within one block of the stance that opened the furnace.
+    activity, due, canContinue, leash: 1, wallDeadline: performance.now() + amount * 16_000,
   });
   if (!pose?.inWorld || pose.dead || pose.onFire || pose.inWater
       || pose.threats?.some(threat => threat.distance <= 6) || canContinue && !await canContinue()) return null;
