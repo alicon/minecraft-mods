@@ -651,7 +651,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom,
       searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
-      minimumHazardClearance = 0, checkDropExit = false } = {}) {
+      minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   // ybCGpa, Z9Fg4t: Leave a clear column beside fire and lava in case they spread.
@@ -881,6 +881,15 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         }
         if (covered || escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         if (acceptEndpoint && !acceptEndpoint(step)) continue;
+        // ofBqWW: Take the shortest dry approach to an exposed stone face before scouting more ground.
+        if (preferredGround === 'stone' && !destination && !survey?.stats?.unloadedChunks
+            && !visits.has(`${tx},${tz}`) && CARDINAL.some(([ox, oz]) =>
+              block(tx + ox, ty, tz + oz) === 'minecraft:stone'
+              || block(tx + ox, ty + 1, tz + oz) === 'minecraft:stone')) {
+          best = route;
+          break search;
+        }
+        if (requireStoneFace) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass'
           ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => openGrass(tx + ox, ty, tz + oz)).length : 0;
