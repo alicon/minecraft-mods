@@ -19,6 +19,7 @@ const FAR_POND_EDGE = 25;
 const NEARBY_CREEPER_RANGE = 10;
 const PLAY_SURVEY_RADIUS = [8, 4, 8];
 const NEXT_PLAY_DISTANCE = 12;
+const PLAY_TRAIL_SEGMENT = 8;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -56,6 +57,16 @@ async function walkPlayTrail(action, route, wait) {
   return true;
 }
 
+function trailStops(start, route) {
+  return [start, ...route].filter((pos, index, trail) => {
+    const previous = trail[index - 1];
+    const next = trail[index + 1];
+    return !previous || !next || index % PLAY_TRAIL_SEGMENT === 0
+      || previous[1] !== pos[1] || next[1] !== pos[1]
+      || pos.some((axis, i) => axis - previous[i] !== next[i] - axis);
+  });
+}
+
 async function wanderAndReturn(action, wait) {
   const player = await action('observe');
   if (!onDryPlayGround(player)) throw new Error('Noelle needs dry footing before wandering away');
@@ -72,15 +83,16 @@ async function wanderAndReturn(action, wait) {
     });
   }
   if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
-  if (!await walkPlayTrail(action, route, wait)) {
+  const stops = trailStops(start, route);
+  if (!await walkPlayTrail(action, stops.slice(1), wait)) {
     throw new Error('Noelle could not reach the next step on the way out');
   }
   await wait(3000);
-  if (!await walkPlayTrail(action, [start, ...route.slice(0, -1)].reverse(), wait)) {
+  if (!await walkPlayTrail(action, stops.slice(0, -1).reverse(), wait)) {
     throw new Error('Noelle could not walk back to the stay spot');
   }
   const next = route.findIndex(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= NEXT_PLAY_DISTANCE);
-  return route.slice(0, next + 1);
+  return trailStops(start, route.slice(0, next + 1)).slice(1);
 }
 
 async function visiblePlayCreepers(action, player) {

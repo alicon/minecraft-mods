@@ -204,6 +204,8 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
   const outward = [home, ...excursion.slice(0, excursion.length / 2)];
   assert.ok(Math.hypot(outward.at(-1)[0], outward.at(-1)[2]) >= 40);
   assert.deepEqual(excursion.slice(excursion.length / 2), outward.slice(0, -1).reverse());
+  assert.ok(outward.some(([x, , z], i) => i > 0
+    && Math.hypot(x - outward[i - 1][0], z - outward[i - 1][2]) > 1));
   assert.ok(state.walks.every(step => dry.has(String(step))));
   assert.ok(state.walks.length > excursion.length);
   assert.equal(state.sitting, false);
