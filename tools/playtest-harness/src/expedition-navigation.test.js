@@ -6613,6 +6613,40 @@ test('a sheep hunt collects drops by the supported approach around a cliff', asy
   assert.deepEqual(location, route.at(-1));
 });
 
+test('VdtAsT: a hunt follows falling wool onto the surveyed step below', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 5303, type: 'minecraft:sheep', pos: [43.24, 69, -103.68] };
+  const wool = { id: 5630, pos: [40.55, 69, -106.03], item: { id: 'minecraft:black_wool', count: 1 } };
+  const landing = [40, 68, -107];
+  const floor = [-104, -105, -106].map(z => cell(40, 68, z));
+  floor.push(cell(40, 67, -107));
+  let position = { x: 40.75766726521371, y: 69, z: -103.52335995779876 };
+  let struck = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: collected ? [wool.item] : [] };
+      case 'get_entities':
+        if (args.type === 'item') return { entities: collected ? [] : [wool] };
+        return { entities: struck ? [] : [sheep] };
+      case 'observe': return { inWorld: true, health: 20, onGround: true, crosshair: { id: sheep.id }, position };
+      case 'look': return {};
+      case 'attack_entity': struck = true; return {};
+      case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 } };
+      case 'go_to': {
+        if (args.entityId === sheep.id) return { arrived: true };
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        collected ||= args.pos.every((coordinate, axis) => coordinate === landing[axis]);
+        return { arrived: true, position: [position.x, position.y, position.z] };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await hunt(action, sheep, id => id === wool.item.id));
+  assert.deepEqual((await action('get_inventory')).slots, [wool.item]);
+});
+
 test('a hunt rechecks safety after approaching and can cancel the swing', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const blaze = { id: 11, type: 'minecraft:blaze' };

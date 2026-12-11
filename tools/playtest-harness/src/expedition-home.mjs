@@ -344,9 +344,11 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks) {
     if (String(here) === String(target)) return;
     const volume = await action('get_blocks', { center: here, size: [17, 13, 17], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return;
+    // VdtAsT: a falling drop can be one block above the safe footing where it will land.
+    const [x, y, z] = target;
     visited.push(here);
     if (!await stepOut(action, player, visited, item.pos, 'surface', rejectedSteps, undefined, undefined, maxTicks,
-      { volume, exactTargets: [target] })) return;
+      { volume, exactTargets: [target, [x, y - 1, z]] })) return;
     const drops = await action('get_entities', { type: 'item', radius: 12 });
     item = drops?.entities.find(entity => entity.id === drop.id);
   }
