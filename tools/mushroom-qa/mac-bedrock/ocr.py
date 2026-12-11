@@ -141,6 +141,12 @@ def read_frame(frame):
                     } for cutoff, invert in ((None, True), (165, True), (150, False)))):
                 return [marked("Play", .50, play_y, .39)]
 
+        # Treat the dialog as modal even when pause controls are visible behind it.
+        for bounds, cutoff in (((.405, .365, .595, .407), None), ((.44, .391, .56, .432), 210)):
+            loading = button(bounds, cutoff)
+            if re.fullmatch(r"loading[. ]*", loading):
+                return [{"text": "Loading", "x": .50, "y": .41}]
+
         resume = button((.20, .334, .395, .389), 170)
         if (resume in {"resume game", "fiesume game"}
                 and button((.20, .666, .395, .710), 170) == "save & quit"):
@@ -157,10 +163,6 @@ def read_frame(frame):
         hud = button((.0025, .213, .194, .25), 150, .6)
         if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*-?\d+", hud):
             return [{"text": hud, "x": .09, "y": .23}]
-        loading = button((.405, .365, .595, .407))
-        if re.fullmatch(r"loading[. ]*", loading):
-            return [{"text": "Loading", "x": .50, "y": .386}]
-
         words = []
         # The keyboard focus outline can cause full-window OCR to drop Worlds.
         # Require the neighboring tab and creation button before trusting the crop.

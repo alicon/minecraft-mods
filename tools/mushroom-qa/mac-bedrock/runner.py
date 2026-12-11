@@ -550,6 +550,14 @@ class Session:
         if not self.in_fixture():
             raise Blocked("Cannot save without the disposable world open.")
         frame = self.frame()
+        if exact_label(frame, "Loading"):
+            def ready_to_save():
+                current = self.read_fixture()
+                if position(current) or exact_label(current, "Crafting") or exact_label(current, "Save & Quit"):
+                    return current
+
+            frame = self.waits_for(ready_to_save, "Minecraft remained on the Loading dialog before Save & Quit.",
+                                   seconds=25)
         if exact_label(frame, "Crafting"):
             self.ui("key", self.config.get("inventory_key", "c"))
             self.waits_for(lambda: position(self.read_fixture()), "The inventory did not close.", seconds=25)
