@@ -288,26 +288,33 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
   return false;
 }
 
+async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true } = {}) {
+  const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const view = await action('get_entities', { type: DOG, radius: Math.ceil(useRange) });
+    const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
+    // An eased turn can outlast the chance to click a running dog.
+    if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id, fastAim: !sleeping })) return;
+    const owner = await action('observe');
+    if (!safeInteractionFooting(owner, { inPlace })) return;
+    if (owner.crosshair?.id === dog.id) return { dog, owner };
+    // Retarget a dog that moved across the crosshair while the camera turned.
+    await setTimeout(35);
+  }
+}
+
 async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
+  if (inPlace) return (await aimAtDogInPlace(action, uuid, { sleeping }))?.dog.id;
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const approachVisits = new Map();
   const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
-  const searchRadius = inPlace ? Math.ceil(useRange) : sleeping ? 8 : 24;
-  for (let attempt = 0; attempt < (inPlace ? 3 : sleeping ? 4 : 16); attempt++) {
+  const searchRadius = sleeping ? 8 : 24;
+  for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
-    if (inPlace) {
-      // An eased turn can outlast the chance to click a running dog.
-      if (!dog || dog.distance > useRange || !await action('look', { entityId: dog.id, fastAim: !sleeping })) return;
-      const owner = await action('observe');
-      if (!safeInteractionFooting(owner, { inPlace })) return;
-      if (owner.crosshair?.id === dog.id) return dog.id;
-      // Retarget a dog that moved across the crosshair while the camera turned.
-      await setTimeout(35);
-      continue;
-    }
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
@@ -342,7 +349,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
     }
     await setTimeout(325);
   }
-  if (!sleeping && !inPlace) throw new Error('Could not reach the original dog to use the expedition gear');
+  if (!sleeping) throw new Error('Could not reach the original dog to use the expedition gear');
 }
 
 async function craftCompanionGear(action, craft, wanted, allowPlacement = true) {
@@ -640,22 +647,22 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
     if (await aimAtDog(action, uuid) === undefined) return false;
   }
   await selectEmptyHand(action);
-  const entityId = await aimAtDog(action, uuid, { inPlace: inPlace || confirmSitChange });
-  if (entityId === undefined) return false;
   if (confirmSitChange) {
-    const facingDog = async () => (await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_USE_RANGE) }))
-      ?.entities?.find(dog => dog.uuid === uuid && dog.id === entityId);
-    const before = await facingDog();
-    const owner = await action('observe');
-    if (typeof before?.sitting !== 'boolean' || before.sleeping || owner.crosshair?.id !== entityId
-        || !safeInteractionFooting(owner, { inPlace }) || owner.onFire) return false;
-    await action('interact_entity', { entityId });
+    // VuOAb2: read Mushroom's pose before the final aim so Use follows the crosshair check immediately.
+    const target = await aimAtDogInPlace(action, uuid, { inPlace });
+    if (typeof target?.dog.sitting !== 'boolean' || target.dog.sleeping || target.owner.onFire) return false;
+    const { id, sitting } = target.dog;
+    await action('interact_entity', { entityId: id });
     for (let check = 0; check < 6; check++) {
       await setTimeout(100);
-      if ((await facingDog())?.sitting === !before.sitting) return true;
+      const view = await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_USE_RANGE) });
+      const after = view?.entities?.find(dog => dog.uuid === uuid && dog.id === id);
+      if (after?.sitting === !sitting) return true;
     }
     return false;
   }
+  const entityId = await aimAtDog(action, uuid, { inPlace });
+  if (entityId === undefined) return false;
   const used = await action('interact_entity', { entityId });
   if (inPlace) return used?.success === true;
   assert.ok(used?.success, 'Mushroom did not accept the stay or recall interaction');
