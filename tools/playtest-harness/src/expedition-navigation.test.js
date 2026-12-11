@@ -2014,6 +2014,36 @@ test('a grass scout takes a short dry turn after returning to a shoreline tile',
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('a wool scout keeps clear of a threat on the first walk after retreating (7jQkWy)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const creeper = { id: 2240, type: 'minecraft:creeper', pos: [-248.25, 72, 413.17],
+    distance: 13.2, hostile: true, lineOfSight: false };
+  const slope = [73, 73, 72, 72, 72, 72, 71];
+  const cells = slope.map((y, index) => cell(-253, y, 425 + index));
+  cells.push(cell(-252, 73, 426), cell(-252, 73, 425), cell(-251, 73, 426),
+    cell(-253, 73, 424), cell(-253, 76, 425, 'spruce_leaves'));
+  for (let x = -263; x <= -253; x++) cells.push(cell(x, 71, 431, 'stone'));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 18,
+      position: walks.length ? { x: -252.5, y: 72, z: 431.95 } : { x: -252.5, y: 74, z: 425.62 },
+      threats: walks.length ? [] : [creeper] };
+    if (name === 'get_entities') return { entities: args.type === creeper.type ? [creeper] : [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes' || name === 'look' || name === 'scan_blocks') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+    }
+    assert.fail(name);
+  };
+
+  assert.equal(await gatherWool(action, () => assert.fail('The slope is walkable')), 'white');
+  assert.deepEqual(walks, [[-253, 72, 431], [-263, 72, 431]]);
+});
+
 test('a wool scout takes the route toward open grass above the beach (2k5TDT)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // Reduced terrain from the 13:17:36 UTC survey. The beach descent starts at y=66.

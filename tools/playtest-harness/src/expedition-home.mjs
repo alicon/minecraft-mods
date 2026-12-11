@@ -1232,7 +1232,7 @@ export async function retreatFromCloseCreeper(action, player) {
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
-  warningDistance = 7, creeperWarning = 16, skeletonWarning) {
+  warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape } = {}) {
   // A scouting walk can cover ten blocks before the next observation.
   let danger;
   let pursuit;
@@ -1311,6 +1311,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       return true;
     }
     // A hit or reflex interruption can change health and footing even when the retreat barely moved.
+    if (moved) onEscape?.(danger.pos);
     if (moved || interruptedByCombat) return true;
   } finally {
     const restore = {};
@@ -1918,6 +1919,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let stalls = 0;
   let walksWithoutTarget = 0;
   let recoveredFromWater = false;
+  let escapedThreat;
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   const leaveCanopy = async player => {
@@ -1942,6 +1944,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   };
   // The first flock can come into range after several minutes of safe scouting.
   for (let round = 0; round < roundLimit; round++) {
+    const lastRetreat = escapedThreat;
+    escapedThreat = undefined;
     const inventory = await action('get_inventory');
     const color = woolColor(inventory);
     if (color) return color;
@@ -1979,7 +1983,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       scoutingTrail.length = 0;
       continue;
     }
-    if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) {
+    if (await retreatFromNearbyMob(action, player, visited, rejectedSteps,
+      undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } })) {
       pursuit = undefined;
       continue;
     }
@@ -2280,9 +2285,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
       ? scoutingTrail.at(-2) : undefined;
+    // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
+    const avoid = !target && !lastSeen ? lastRetreat : undefined;
     let landing;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
-      routeChoice ? chooseRoute : undefined, undefined, 90, {
+      routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, avoidReversal, rejectedClimbs,
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
