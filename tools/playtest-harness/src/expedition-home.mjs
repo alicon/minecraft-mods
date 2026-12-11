@@ -103,7 +103,10 @@ const WOOL_DYES = {
   yellow: { 'minecraft:dandelion': 1, 'minecraft:sunflower': 2 },
   red: { 'minecraft:poppy': 1, 'minecraft:red_tulip': 1, 'minecraft:rose_bush': 2 },
   light_gray: { 'minecraft:oxeye_daisy': 1, 'minecraft:azure_bluet': 1, 'minecraft:white_tulip': 1 },
+  brown: { 'minecraft:cocoa_beans': 1 },
 };
+// bcODq9: scout the harvestable block for each dye ingredient, even when its drop has a different ID.
+const DYE_SOURCE_BLOCKS = { 'minecraft:cocoa_beans': 'minecraft:cocoa' };
 
 const EARLIEST_NATIVE_BEDTIME = 12_542;
 const BED_REACH = 3;
@@ -210,41 +213,39 @@ export async function matchWoolWithDye(action, craft, inventory) {
   return recipe.color;
 }
 
-export async function findDyeFlower(action, player, stock, tried) {
-  const plants = Object.values(WOOL_DYES).flatMap(Object.keys).filter(item => item !== 'minecraft:bone_meal');
-  const scan = await action('scan_blocks', { blocks: plants, radius: 24, max: 12 });
+export async function findDyeSource(action, player, stock, tried) {
+  const sources = new Map();
+  for (const [color, ingredients] of Object.entries(WOOL_DYES)) {
+    for (const [drop, dyeYield] of Object.entries(ingredients)) {
+      if (drop === 'minecraft:bone_meal') continue;
+      sources.set(DYE_SOURCE_BLOCKS[drop] ?? drop, { drop, color, dyeYield });
+    }
+  }
+  const scan = await action('scan_blocks', { blocks: [...sources.keys()], radius: 24, max: 12 });
   const { x, y, z } = player.position;
-  return scan?.matches.flatMap(({ name, positions }) => positions.map(pos => ({ name, pos,
+  return scan?.matches.flatMap(({ name, positions }) => positions.map(pos => ({ name, pos, ...sources.get(name),
     distance: Math.hypot(pos[0] + 0.5 - x, pos[1] - y, pos[2] + 0.5 - z),
   }))).filter(item => Math.abs(item.pos[1] - y) < 3 && !tried.has(String(item.pos)))
     .sort((a, b) => {
-      const score = flower => {
-        const color = Object.keys(WOOL_DYES).find(key => WOOL_DYES[key][flower.name]);
+      const score = ({ color, dyeYield, distance }) => {
         const wool = count(stock, `minecraft:${color}_wool`);
-        const shortage = Math.max(0, 3 - wool - availableDye(stock, color) - WOOL_DYES[color][flower.name]);
-        return flower.distance + shortage * 5;
+        const shortage = Math.max(0, 3 - wool - availableDye(stock, color) - dyeYield);
+        return distance + shortage * 5;
       };
       return score(a) - score(b);
     })[0];
 }
 
-async function collectFlower(action, player, flower) {
+async function collectDyeSource(action, source) {
   // Either half of a tall flower can turn up in the scan. Harvest its base.
-  const [x, y, z] = flower.pos;
+  const [x, y, z] = source.pos;
   const below = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
-  const base = below?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z && block.b === flower.name);
-  const pos = base ? [x, y - 1, z] : flower.pos;
-  const [fx, fy, fz] = pos;
-  const dx = fx + 0.5 - player.position.x;
-  const dz = fz + 0.5 - player.position.z;
-  const dy = fy + 0.2 - player.position.y - 1.62;
-  await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
-  await setTimeout(100);
-  if ((await action('observe'))?.crosshair?.pos?.join(',') !== pos.join(',')) return;
-  if (!(await action('break_block', { pos, maxTicks: 25 }))?.broken) return;
+  const base = below?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z && block.b === source.name);
+  const pos = base ? [x, y - 1, z] : source.pos;
+  if (!(await action('break_block', { pos, maxTicks: 45 }))?.broken) return;
   await setTimeout(180);
   const drops = await action('get_entities', { type: 'item', radius: 5 });
-  const item = drops?.entities.find(candidate => candidate.item?.id === flower.name);
+  const item = drops?.entities.find(candidate => candidate.item?.id === source.drop);
   if (item) await action('go_to', { entityId: item.id, stopDistance: 0.3, maxTicks: 30 });
 }
 
@@ -1787,7 +1788,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   const triedAnimals = new Map();
-  const triedFlowers = new Set();
+  const triedDyeSources = new Set();
   const blockedShelters = new Set();
   const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
@@ -2011,18 +2012,18 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
-    const flower = mixed && (meal || player.food > 12) && target === sheep
-      ? dyeTarget ?? await findDyeFlower(action, player, inventory, triedFlowers) : null;
-    if (flower && (dyeTarget || !target || flower.distance < target.distance)) {
+    const dyeSource = mixed && (meal || player.food > 12) && target === sheep
+      ? dyeTarget ?? await findDyeSource(action, player, inventory, triedDyeSources) : null;
+    if (dyeSource && (dyeTarget || !target || dyeSource.distance < target.distance)) {
       pursuit = undefined;
-      const [fx, fy, fz] = flower.pos;
+      const [fx, fy, fz] = dyeSource.pos;
       const { x, y, z } = player.position;
       const distance = Math.hypot(fx + 0.5 - x, fy + 0.5 - y, fz + 0.5 - z);
       if (distance < 3.6) {
         dyeTarget = undefined;
-        triedFlowers.add(String(flower.pos));
+        triedDyeSources.add(String(dyeSource.pos));
         // Jay5GL: check the remaining dye sources before walking away after a missed harvest.
-        await collectFlower(action, player, flower);
+        await collectDyeSource(action, dyeSource);
         continue;
       } else {
         // The small scan can change as we move along a hillside. Keep using the
@@ -2030,11 +2031,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         const improved = distance < (dyeTarget?.best ?? Infinity) - 0.75;
         const stalled = improved ? 0 : (dyeTarget?.stalled ?? 0) + 1;
         if (stalled >= 6) {
-          triedFlowers.add(String(flower.pos));
+          triedDyeSources.add(String(dyeSource.pos));
           dyeTarget = undefined;
         } else {
-          dyeTarget = { ...flower, best: improved ? distance : dyeTarget.best, stalled };
-          target = flower;
+          dyeTarget = { ...dyeSource, best: improved ? distance : dyeTarget.best, stalled };
+          target = dyeSource;
         }
       }
     }
@@ -2085,7 +2086,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       && Math.hypot(...tile.map((axis, index) => axis - sheepSighting.pos[index])) > 6 ? sheepSighting.pos : undefined;
     const next = lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
-      : flower === target ? 'Looking for dye to make the wool match.'
+      : dyeSource === target ? 'Looking for dye to make the wool match.'
         : 'Looking for food before continuing the wool search.';
     await reportScouting?.(sheep && target === sheep
       ? `Saw a sheep about ${Math.round(sheep.distance)} blocks away. Following dry ground toward it.` : next);
@@ -2094,7 +2095,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (target) {
       const heightGap = Math.abs(target.pos[1] - here.position.y);
       terrain = undefined;
-      if (target === flower) terrain = 'elevation';
+      if (target === dyeSource) terrain = 'elevation';
       // yi7Yhq: favor the climb when it dominates the approach and the short survey cannot see the target's headroom.
       else if (heightGap * 3 >= target.distance && (heightGap > 8 || target.pos[1] >= tile[1] + 4)) terrain = 'elevation';
       // D8Xfyh: keep the wider survey for distant targets without steering uphill.
@@ -2103,7 +2104,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
-    const liveTarget = target && target !== flower && here.onGround && !here.inWater && !here.onFire ? target : undefined;
+    const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
     const [first, second, third] = scoutingTrail.slice(-3).map(String);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
