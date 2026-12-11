@@ -799,7 +799,10 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   }
   // Prefer a surveyed dry change of height before placing support underfoot.
   const heights = alignedStair ? [y + Math.sign(destination[1] - y)] : [y - 1, y + 1];
-  const landings = sides.flatMap(([sx, , sz]) => heights.map(height => [sx, height, sz]));
+  // A fallback step without a surveyed exit should still get closer to the known room.
+  // Walking up the slab behind us just makes the next recovery walk straight back (pybZVI).
+  const landings = sides.flatMap(([sx, , sz]) => heights.map(height => [sx, height, sz]))
+    .filter(pos => !masonry || !destination || distance(pos) < distance(center));
   const step = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejected,
     undefined, landings, { searchSteps: 2 });
   if (step) {
