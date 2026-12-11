@@ -248,6 +248,37 @@ test('the camp uses a bed in the backpack before scouting for wool', async () =>
   assert.deepEqual(crafted, ['minecraft:furnace']);
 });
 
+test('a camp uses the complete bed after the placement reply reports failure', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const item = 'minecraft:white_bed';
+  const stack = { id: item, slot: 4, count: 1 };
+  const player = { position: { x: -50.6313, y: 101, z: 37.8588 }, onGround: true };
+  const foot = [-53, 100, 39];
+  const head = [-54, 100, 39];
+  const terrain = [cell(-53, 99, 39, 'grass_block'), cell(-54, 99, 39, 'grass_block'),
+    cell(-53, 99, 38, 'grass_block'), cell(-53, 100, 40, 'grass_block')];
+  let placed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: placed ? [] : [stack] };
+      case 'select_slot':
+        assert.equal(args.slot, stack.slot);
+        return { mainHand: stack };
+      case 'observe': return player;
+      case 'get_blocks': return { cells: placed
+        ? [cell(...foot, 'white_bed'), cell(...head, 'white_bed')] : terrain };
+      case 'look': return {};
+      case 'place_block':
+        assert.equal(placed, false, 'Check the existing bed before trying another spot');
+        assert.deepEqual(args.pos, foot);
+        placed = true;
+        return { placed: false, result: 'Fail', clicked: [-53, 100, 40], face: 'north', blockAtPos: 'minecraft:air' };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, item), foot);
+});
+
 test('a missed observation after crafting the furnace does not lose the new camp', async () => {
   const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';

@@ -1989,12 +1989,14 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
     }
     const result = await action('place_block', { pos });
-    if ((!result?.placed || result.blockAtPos !== item) && !gravel) continue;
+    // CWJxLX: check for both bed halves before retrying, even if the click reported failure.
+    if (!bed && !gravel && (!result?.placed || result.blockAtPos !== item)) continue;
     if (!bed && !table && !gravel) return pos;
     // The server can remove a predicted placement or start a falling block on the next tick.
     await setTimeout(300);
     const placed = await action('get_blocks', { center: pos, size: bed ? [3, 1, 3] : [1, 1, 1], format: 'json' });
-    if (bed ? hasPlacedBed(placed.cells, pos, item) : placed?.cells?.some(block => block.b === item)) return pos;
+    const cells = placed?.cells ?? [];
+    if (bed ? hasPlacedBed(cells, pos, item) : cells.some(block => block.b === item)) return pos;
 
     const { entities } = await action('get_entities', { type: 'item', radius: 8 });
     const dropped = entities.find(entity => entity.item?.id === item && (!gravel
@@ -2018,7 +2020,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       if (bed) {
         // A bed is two blocks and can land facing either way: look for it before calling it lost (rCkiHW).
         const around = await action('get_blocks', { center: pos, size: [5, 3, 5], format: 'json' });
-        const found = around?.cells?.find(block => block.b === item);
+        const found = around?.cells?.find(({ x, y, z, b }) => b === item && hasPlacedBed(around.cells, [x, y, z], item));
         if (found) return [found.x, found.y, found.z];
       }
       // Optional placements (a field bed, a spare table) never end the run.
