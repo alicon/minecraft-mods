@@ -51,6 +51,28 @@ test('a desert scout leaves clearance at the cactus beside its turn', async () =
   assert.ok(route.every(([x, , z]) => Math.abs(x - 89) + Math.abs(z + 31) > 1));
 });
 
+test('a wool scout leaves clearance beside surveyed fire (ybCGpa)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [192, 62, 10];
+  const sheep = [225.78, 71, 28.66];
+  const flames = [[195, 62, 11], [194, 62, 12], [195, 62, 12], [193, 62, 13], [194, 62, 13]];
+  const cells = flames.map(([x, y, z]) => cell(x, y, z, 'fire'));
+  for (let x = 190; x <= 195; x++) {
+    for (let z = 10; z <= 17; z++) cells.push(cell(x, 61, z));
+  }
+  for (const smoothFrom of [undefined, [192.606, 10.5]]) {
+    let route;
+    const waypoint = dryWaypoint(cells, start, [start], sheep, 'surface', new Set(), undefined, undefined, {
+      smoothFrom,
+      plannedRoute: path => { route = path; },
+    });
+
+    assert.deepEqual(waypoint, smoothFrom ? [191, 62, 12] : [192, 62, 12]);
+    assert.ok(route.some(([x, , z]) => x < start[0] && z >= 13));
+    assert.ok(route.every(([x, , z]) => flames.every(([fx, , fz]) => Math.abs(x - fx) + Math.abs(z - fz) > 1)));
+  }
+});
+
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
   const { timberApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];
