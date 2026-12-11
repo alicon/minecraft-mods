@@ -200,11 +200,12 @@ export const safeInteractionFooting = (player, { inPlace = false } = {}) =>
 
 export async function showCompanionRecallFood(action) {
   const player = await action('observe');
-  if (!safeInteractionFooting(player, { inPlace: true }) || player.onFire) return;
+  if (!safeInteractionFooting(player, { inPlace: true }) || player.onFire) return false;
   const stock = await action('get_inventory');
   const food = companionRecallFood(stock);
+  if (!food) return false;
   // Holding meat or fish pauses a native scent lead while the owner finds a safe camp.
-  if (food && stock.mainHand?.id !== food) await hold(action, food, { allowConsumed: true });
+  return stock.mainHand?.id === food || hold(action, food, { allowConsumed: true });
 }
 
 export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
