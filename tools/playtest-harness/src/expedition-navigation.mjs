@@ -172,6 +172,25 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }
 
+export function shoreDropEntry(cells, [x, y, z], acceptBank) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx;
+    const tz = z + dz;
+    const at = height => blocks.get(String([tx, height, tz]));
+    if (!gap(at(y + 1)) || !gap(at(y)) || !gap(at(y - 1))) continue;
+    for (let surface = y - 2; surface >= y - 3; surface--) {
+      if (gap(at(surface))) continue;
+      if (isWaterColumnBlock(at(surface)) && isWaterColumnBlock(at(surface - 1))
+          && waterExitWaypoint(cells, [tx, surface, tz], y + 4, { acceptBank, requireContinuation: true })?.waypoint) {
+        return [tx, tz];
+      }
+      break;
+    }
+  }
+  return null;
+}
+
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
