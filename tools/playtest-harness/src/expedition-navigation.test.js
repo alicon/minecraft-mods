@@ -105,6 +105,20 @@ test('a timber scout walks out on supported red sand (JqtKrY)', async () => {
   assert.deepEqual(waypoint, [0, 64, 6]);
 });
 
+test('a wool scout can step down from a mossy cobblestone boulder (82GIBh)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-107, 116, 88];
+  const landing = [-106, 115, 88];
+  const cells = [
+    cell(-107, 115, 88, 'mossy_cobblestone'),
+    cell(-106, 114, 88, 'mossy_cobblestone'),
+    cell(-105, 113, 88, 'grass_block'),
+  ];
+
+  assert.deepEqual(dryWaypoint(cells, start, [start], landing, 'surface',
+    undefined, undefined, [landing]), landing);
+});
+
 test('a desert scout leaves clearance at the cactus beside its turn', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [90, 73, -30];
