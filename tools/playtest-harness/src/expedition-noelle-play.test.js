@@ -54,6 +54,36 @@ test('command spam presses ten times and stands Mushroom back up', async () => {
   assert.equal(state.pets, 10);
 });
 
+test('command spam gets back within reach after a missed cue before moving on', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-543.5, 86, 112.5];
+  state.player = home;
+  state.dog = [-541.5, 86, 113.56];
+  const pet = helpers.pet;
+  const presses = [];
+  const progress = [];
+  action.reportObjectiveProgress = (profile, count) => progress.push([profile, count]);
+  helpers.pet = async options => {
+    presses.push(options);
+    if (presses.length === 1) {
+      state.dog = [-543.24, 86, 121.44];
+      return false;
+    }
+    const gap = Math.hypot(...state.dog.map((axis, i) => axis - state.player[i]));
+    if (gap > 4.2) {
+      if (options.inPlace) return false;
+      state.player = [-543.5, 86, 119.5];
+    }
+    return pet();
+  };
+  await playLikeNoelle(action, UUID, home, 'command-spam', helpers);
+  assert.deepEqual(presses.slice(0, 3).map(press => press.inPlace), [false, false, true]);
+  assert.ok(presses.every(press => press.confirmSitChange));
+  assert.deepEqual(progress, Array.from({ length: 10 }, (_, i) => ['command-spam', i + 1]));
+  assert.equal(state.sitting, false);
+});
+
 test('the pet marathon approaches Mushroom, and retries only unconfirmed pats', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();

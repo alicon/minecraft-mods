@@ -149,15 +149,17 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
-  const repeatPats = async (target, minimumPause, randomPause, { retries = 0, confirmSitChange = false } = {}) => {
+  const repeatPats = async (target, minimumPause, randomPause) => {
+    const retries = 4;
     let accepted = 0;
     let inReach = false;
     for (let attempt = 0; attempt < target + retries && accepted < target; attempt++) {
-      inReach = await pet({ inPlace: !confirmSitChange || inReach, confirmSitChange });
+      // tT6zp2: get back within reach after a missed cue and count only a confirmed response.
+      inReach = await pet({ inPlace: inReach, confirmSitChange: true });
       if (inReach) {
         accepted++;
         action.reportObjectiveProgress?.(profile, accepted);
-      } else if (confirmSitChange && attempt - accepted >= retries) {
+      } else if (attempt - accepted >= retries) {
         break;
       }
       await wait(minimumPause + Math.floor(rand() * randomPause));
@@ -166,9 +168,10 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   };
   if (profile === 'command-spam') {
     // Sit! Up! Sit! Up! ... as fast as small hands click.
-    await repeatPats(10, 150, 450);
-    log('Spammed sit and stand ten times');
+    const accepted = await repeatPats(10, 150, 450);
     await release(action, uuid, pet);
+    if (accepted !== 10) throw new Error(`Mushroom accepted ${accepted} of 10 sit/follow cues`);
+    log('Spammed sit and stand ten times');
   } else if (profile === 'stay-wander') {
     if (!await stay()) {
       const dog = await findMushroom(action, uuid);
@@ -269,7 +272,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log(`Reached ${reached} of ${legs.length} chase waypoints around Cupcake with Mushroom`);
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
-    const accepted = await repeatPats(20, 800, 700, { retries: 4, confirmSitChange: true });
+    const accepted = await repeatPats(20, 800, 700);
     await release(action, uuid, pet);
     if (accepted !== 20) throw new Error(`Mushroom accepted ${accepted} of 20 pats`);
     log('Petted Mushroom twenty times');
