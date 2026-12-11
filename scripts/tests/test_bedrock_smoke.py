@@ -158,6 +158,35 @@ class BedrockSmokeTimingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not start .* within 10s"):
                 expect_line(output, "PLAYABLE", startup_timeout=10, timeout=5)
 
+    def test_server_restarts_once_after_a_sign_in_failure_before_gameplay(self):
+        unavailable = "ERROR] Could not connect to Minecraft services. This is required to accept connections in online mode."
+        first = ScriptedServerOutput((1, unavailable), (2, None))
+        retry = ScriptedServerOutput((1, self.STARTED), (2, "PLAYABLE"))
+        with (
+            patch("bedrock_smoke.subprocess.Popen") as server,
+            patch("bedrock_smoke.threading.Thread"),
+            patch("bedrock_smoke.queue.Queue", side_effect=[first, retry]),
+        ):
+            server.return_value.__enter__.return_value.returncode = 0
+            exercise_world(Path("/bedrock-test"), "PLAYABLE")
+        self.assertEqual(server.call_count, 2)
+
+    def test_server_does_not_restart_after_gameplay_starts(self):
+        output = ScriptedServerOutput(
+            (1, self.STARTED),
+            (2, "ERROR] Could not connect to Minecraft services."),
+            (3, None),
+        )
+        with (
+            patch("bedrock_smoke.subprocess.Popen") as server,
+            patch("bedrock_smoke.threading.Thread"),
+            patch("bedrock_smoke.queue.Queue", return_value=output),
+        ):
+            server.return_value.__enter__.return_value.returncode = 0
+            with self.assertRaisesRegex(RuntimeError, "Server exited while waiting"):
+                exercise_world(Path("/bedrock-test"), "PLAYABLE")
+        self.assertEqual(server.call_count, 1)
+
     def timed_gameplay(self, finish_stamp, finish_received):
         output = ScriptedServerOutput(
             (1, self.STARTED),

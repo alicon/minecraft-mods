@@ -1,5 +1,6 @@
 """Shared runner for Bedrock Dedicated Server tests in disposable worlds."""
 
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 import io
@@ -215,6 +216,10 @@ def collect_output(stream, lines):
     lines.put(None)
 
 
+class BedrockServicesUnavailable(RuntimeError):
+    pass
+
+
 def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=None):
     started = heartbeat is not None
     deadline = time.monotonic() + (timeout if started else startup_timeout)
@@ -230,6 +235,8 @@ def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=No
             break
         if line is None:
             raise RuntimeError(f"Server exited while waiting for {marker!r}")
+        if not started and "ERROR] Could not connect to Minecraft services." in line:
+            raise BedrockServicesUnavailable(line.strip())
         if "_TEST_FAIL" in line:
             raise RuntimeError(f"Bedrock scenario failed: {line.strip()}")
         if "ERROR" in line and any(
@@ -251,6 +258,14 @@ def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=No
 
 
 def exercise_world(server_dir, marker, *, timeout=150, play_seconds=None):
+    try:
+        _exercise_world(server_dir, marker, timeout=timeout, play_seconds=play_seconds)
+    except BedrockServicesUnavailable:
+        print("Retrying Bedrock startup after Minecraft services did not respond.", flush=True)
+        _exercise_world(server_dir, marker, timeout=timeout, play_seconds=play_seconds)
+
+
+def _exercise_world(server_dir, marker, *, timeout, play_seconds):
     prefix = shlex.split(os.environ.get("MUSHROOM_BEDROCK_SERVER_PREFIX", ""))
     with subprocess.Popen(
         [*prefix, str(server_dir / "bedrock_server")],
@@ -287,8 +302,9 @@ def exercise_world(server_dir, marker, *, timeout=150, play_seconds=None):
                 print(f"MUSHROOM_PLAY_OBSERVED_SECONDS {observed:.1f}", flush=True)
         finally:
             if server.poll() is None:
-                server.stdin.write("stop\n")
-                server.stdin.flush()
+                with suppress(BrokenPipeError):
+                    server.stdin.write("stop\n")
+                    server.stdin.flush()
                 try:
                     server.wait(timeout=45)
                 except subprocess.TimeoutExpired:
