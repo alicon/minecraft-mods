@@ -1046,7 +1046,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // 9BYFJr: when scouting keeps circling an enclosure, cut supported steps to open ground.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
     { survey: volume, allowHandRock: true })) return true;
-  if (!exactTargets && (!pos || repeated)) {
+  // 9TUUOL: clear a supported exit before walking back into the same dead end.
+  const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
+  if (!exactTargets && (!pos || repeated || repeatsDeadEnd)) {
     const obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined);
     if (obstruction) {
       const [x, y, z] = obstruction;
