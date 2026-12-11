@@ -250,20 +250,12 @@ class BedrockCiAlignmentTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         rejoin = (repo / "tools/mushroom-qa/background-bedrock/rejoin.py").read_text(encoding="utf-8")
         worker = (repo / "tools/mushroom-qa/background-bedrock/worker.sh").read_text(encoding="utf-8")
-        for text in (rejoin, worker):
+        workflow = (repo / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        for text in (rejoin, worker, workflow):
             self.assertIn(PINNED_BDS_ARCHIVE, text)
             self.assertIn(PINNED_BDS_SHA256, text)
-        for flag in (
-            "--verify-expedition-travel",
-            "--verify-expedition-vest",
-            "--verify-expedition-camp",
-            "--verify-expedition-trail",
-            "--verify-expedition-dragon",
-            "--verify-expedition-victory",
-            "--verify-boat",
-            "--verify-woodland",
-        ):
-            self.assertIn(flag, CI_MUSHROOM_SMOKE_FLAGS)
+        for flag in CI_MUSHROOM_SMOKE_FLAGS:
+            self.assertIn(flag, workflow)
 
 
 if __name__ == "__main__":
