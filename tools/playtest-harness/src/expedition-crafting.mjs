@@ -1,8 +1,27 @@
+import { setTimeout } from 'node:timers/promises';
+import { withControllerWheel } from './expedition-wheel.mjs';
+
 const PLAYER_STORAGE_START = new Map([
   ['inventory', 9],
   ['minecraft:crafting', 10],
 ]);
 const PLAYER_STORAGE_SLOTS = 36;
+
+export async function openWorkbench(action, pos) {
+  return withControllerWheel('opening the crafting table', async () => {
+    const clicked = await action('interact_block', { pos });
+    if (clicked?.screenOpened) return clicked.screenOpened === 'CraftingScreen';
+    if (!clicked?.success || clicked.blockAtPos !== 'minecraft:crafting_table') return false;
+
+    // A slow server can acknowledge the click before the crafting menu reaches the client.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await setTimeout(250);
+      const menu = await action('get_container');
+      if (menu?.open && menu.type !== 'inventory') return menu.type === 'minecraft:crafting';
+    }
+    return false;
+  });
+}
 
 export async function recoverBlockedCraft(action, args, failure) {
   if (failure?.reason === 'crafting menu was closed') {

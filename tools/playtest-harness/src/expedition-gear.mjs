@@ -1,3 +1,4 @@
+import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
@@ -133,7 +134,7 @@ export async function openExpeditionTable(action, craft, { allowPlacement = true
     await craft(TABLE, 1);
   }
   const pos = await placeBeside(action, TABLE);
-  assert.equal((await action('interact_block', { pos }))?.screenOpened, 'CraftingScreen');
+  assert.ok(await openWorkbench(action, pos), 'Could not open the crafting table');
   return true;
 }
 
@@ -172,7 +173,7 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
     if (!useCarriedTable || !count(await action('get_inventory'), TABLE)) return;
     placedTable = await placeBeside(action, TABLE, { required: false });
     if (!placedTable) return;
-    if ((await action('interact_block', { pos: placedTable }))?.screenOpened !== 'CraftingScreen') {
+    if (!await openWorkbench(action, placedTable)) {
       await recoverWorkbench(action, placedTable);
       return;
     }
@@ -221,7 +222,7 @@ export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
     if (!count(stock, TABLE)) return 0;
     placed = await placeBeside(action, TABLE, { required: false });
     if (!placed) return 0;
-    if ((await action('interact_block', { pos: placed }))?.screenOpened !== 'CraftingScreen') {
+    if (!await openWorkbench(action, placed)) {
       await packWorkbench?.(placed);
       return 0;
     }

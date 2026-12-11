@@ -8,7 +8,7 @@ import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
-import { recoverBlockedCraft } from './expedition-crafting.mjs';
+import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -1044,8 +1044,7 @@ try {
     const { item, count, table } = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-recipe.json'), 'utf8'));
     if (table) {
       await walk(table, 2);
-      const opened = await action('interact_block', { pos: table });
-      assert.equal(opened?.screenOpened, 'CraftingScreen', 'Could not open the prepared crafting table');
+      assert.ok(await openWorkbench(action, table), 'Could not open the prepared crafting table');
     }
     await craft(item, count);
     if (table) await action('stop', { closeScreen: true });
@@ -3552,8 +3551,7 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
     if (needsTable) await craft('crafting_table', 1);
     if (!tools.length) return;
     const table = await placeBeside(action, 'minecraft:crafting_table');
-    const opened = await action('interact_block', { pos: table });
-    assert.equal(opened?.screenOpened, 'CraftingScreen');
+    assert.ok(await openWorkbench(action, table), 'Could not open the crafting table');
     for (const [item] of tools) await craft(item, 1);
     await action('stop', { closeScreen: true });
     return table;

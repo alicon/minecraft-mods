@@ -1,3 +1,4 @@
+import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
@@ -2525,7 +2526,7 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
     }
     if (!prepareStoneKit) break;
     if (!madeFurnace && count(inventory, 'minecraft:cobblestone') >= 8
-        && (await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') {
+        && await openWorkbench(action, table)) {
       await craft('minecraft:furnace', 1);
       await action('stop', { closeScreen: true });
       madeFurnace = true;
@@ -3256,7 +3257,7 @@ async function placeCampCache(action, camp, survey, atCamp) {
     const pos = [table.x, table.y, table.z];
     const hit = await aimAtBlock(action, { at: pos });
     if (hit?.block !== table.b || String(hit.pos) !== String(pos)
-        || (await action('interact_block', { pos }))?.screenOpened !== 'CraftingScreen') return;
+        || !await openWorkbench(action, pos)) return;
     try {
       if (!(await action('craft', { item: CHEST, count: 1 }))?.success) return;
     } finally {
@@ -3569,13 +3570,13 @@ async function openTableForBed(action, craft, timberSite) {
     const distance = pos => Math.hypot(...pos.map((n, i) => n - origin[i]));
     for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
       await action('go_to', { pos, stopDistance: 2.5, maxTicks: 100 });
-      if ((await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return pos;
+      if (await openWorkbench(action, pos)) return pos;
     }
     await makeTable();
   }
   // 2fhCCM and YigNSJ: replace a lost workbench once, surveying the player's current footing again.
   const table = await placeBeside(action, item, { replaceTable: makeTable });
-  assert.equal((await action('interact_block', { pos: table }))?.screenOpened, 'CraftingScreen');
+  assert.ok(await openWorkbench(action, table), 'Could not open the crafting table');
   return table;
 }
 
@@ -3617,7 +3618,7 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
     if (dogMealCount(stock) >= 2) return;
     if (table && count(stock, HAY_BALE)) {
       if (await reachQuarryWorkbench(action, entrance, table)
-          && (await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') {
+          && await openWorkbench(action, table)) {
         try {
           await craft('minecraft:wheat', 9);
           await craft(BREAD, 3);
@@ -4683,7 +4684,7 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
   const open = async pos => await action('look', { at: pos })
     && String((await action('observe'))?.crosshair?.pos) === String(pos)
-    && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen';
+    && await openWorkbench(action, pos);
   for (const cell of area?.cells.filter(cell => cell.b === 'minecraft:crafting_table') ?? []) {
     const pos = [cell.x, cell.y, cell.z];
     if (await open(pos)) return pos;
@@ -4699,7 +4700,7 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
     const player = await action('observe');
     if (Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
       player.position.z - table[2] - 0.5) < 3.6) {
-      if ((await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') return true;
+      if (await openWorkbench(action, table)) return true;
       if (allowMissing) {
         const view = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
         if (view?.cells && !view.stats?.unloadedChunks && !view.cells.some(cell => cell.b === 'minecraft:crafting_table')) {
@@ -6282,7 +6283,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     toolTable ??= await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
     if (required) await openCampTable(action, toolTable, visited);
-    else if (!toolTable || (await action('interact_block', { pos: toolTable }))?.screenOpened !== 'CraftingScreen') {
+    else if (!toolTable || !await openWorkbench(action, toolTable)) {
       await hold(action, STONE_PICKAXE);
       return;
     }
