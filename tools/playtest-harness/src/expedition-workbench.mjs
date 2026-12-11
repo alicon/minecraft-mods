@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, WOOD_LOGS } from './expedition-home.mjs';
+import { breakVisible, clearPickupLeaves, WOOD_LOGS } from './expedition-home.mjs';
 
 const TABLE = 'minecraft:crafting_table';
 const hasTable = stock => stock.slots.some(stack => stack.id === TABLE);
@@ -57,12 +57,18 @@ export async function recoverWorkbench(action, pos) {
   if (hasTable(await action('get_inventory'))) return true;
 
   // The dropped table can roll off the tile where it was placed.
+  const triedLeaves = new Set();
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!safeToPack(await action('observe'))) return false;
     const drops = await action('get_entities', { type: 'item', radius: 8 });
     const table = drops?.entities.find(entity => entity.item?.id === TABLE);
     if (!table) break;
-    await action('go_to', { entityId: table.id, stopDistance: 0.3, maxTicks: 55 });
+    const pickup = { entityId: table.id, stopDistance: 0.3, maxTicks: 55 };
+    const approach = await action('go_to', pickup);
+    // saDGmp: clear the leaf blocking a nearby drop before retrying the pickup.
+    if (await clearPickupLeaves(action, approach, triedLeaves) && safeToPack(await action('observe'))) {
+      await action('go_to', pickup);
+    }
     await setTimeout(400);
     if (hasTable(await action('get_inventory'))) return true;
   }

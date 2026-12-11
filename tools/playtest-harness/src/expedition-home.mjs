@@ -2073,24 +2073,25 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   if (required) throw new Error(`No nearby supported position for ${item}`);
 }
 
+export async function clearPickupLeaves(action, result, triedLeaves) {
+  const obstruction = result?.reason?.match(/^blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
+  if (!obstruction || !Number.isFinite(result.position?.[1])) return false;
+  const pos = obstruction.slice(1).map(Number);
+  const key = String(pos);
+  // Clear leaf obstructions at feet or head height in front of us, never support below our feet.
+  if (pos[1] < Math.floor(result.position[1]) || triedLeaves.has(key)) return false;
+  triedLeaves.add(key);
+  return Boolean((await action('break_block', { pos, maxTicks: 30 }))?.broken);
+}
+
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
-  const brokenLeaves = new Set();
-  const clearBlockingLeaves = async result => {
-    const obstruction = result?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)(?: \((?:head|feet)\))?/);
-    if (!obstruction || !Number.isFinite(result.position?.[1])) return result;
-    const pos = obstruction.slice(1).map(Number);
-    const key = String(pos);
-    // Clear leaf obstructions at feet or head height in front of us, never support below our feet.
-    if (pos[1] >= Math.floor(result.position[1]) && !brokenLeaves.has(key)) {
-      brokenLeaves.add(key);
-      if ((await action('break_block', { pos, maxTicks: 30 }))?.broken) {
-        return action('go_to', approach);
-      }
-    }
-    return result;
+  const triedLeaves = new Set();
+  const walkToDrop = async () => {
+    const result = await action('go_to', approach);
+    return await clearPickupLeaves(action, result, triedLeaves) ? action('go_to', approach) : result;
   };
-  let result = await clearBlockingLeaves(await action('go_to', approach));
+  let result = await walkToDrop();
   if (result?.arrived) return true;
   const canDetour = /no block directly ahead|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
   const visited = [];
@@ -2113,7 +2114,7 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
     visited.push(feet(player));
     if (!await stepOut(action, player, visited, item.pos, 'elevation', rejected, undefined, undefined,
       Math.min(maxTicks, 30), { stayNear })) return false;
-    result = await clearBlockingLeaves(await action('go_to', approach));
+    result = await walkToDrop();
     if (result?.arrived) return true;
   }
   return Boolean(result?.arrived);
