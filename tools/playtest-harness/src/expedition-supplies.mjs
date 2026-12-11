@@ -3533,12 +3533,12 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
   else await recoverLooseLogs();
 
   await finishStarterCanopyDescent(action, await action('observe'));
-  await ensurePlanks(action, craft, planks);
-  if (stickBatches) await craft('stick', stickBatches * 4);
-  if (needsTable) await craft('crafting_table', 1);
-  if (!tools.length) return;
-  // LKlm85: finish the tools you set the workbench down to make before switching tasks.
+  // 5UQX39, LKlm85: finish the craft before switching tasks, starting with its materials.
   const pos = await withControllerWheel('finish crafting the starter tools', async () => {
+    await ensurePlanks(action, craft, planks);
+    if (stickBatches) await craft('stick', stickBatches * 4);
+    if (needsTable) await craft('crafting_table', 1);
+    if (!tools.length) return;
     const table = await placeBeside(action, 'minecraft:crafting_table');
     const opened = await action('interact_block', { pos: table });
     assert.equal(opened?.screenOpened, 'CraftingScreen');
@@ -3546,5 +3546,5 @@ async function gatherStarterTools(start, { combatOnly = false, includeShovel = f
     await action('stop', { closeScreen: true });
     return table;
   });
-  await packStarterTable(pos);
+  if (pos) await packStarterTable(pos);
 }
