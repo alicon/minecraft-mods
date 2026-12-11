@@ -9785,6 +9785,48 @@ test('an uncertain feeding response does not spend another meal after the origin
   assert.equal(meals, 2);
 });
 
+test('a feeding verifies one meal before handing the wheel to the watcher (lUCyo8)', async t => {
+  const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'feeding-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const request = join(report, requestName);
+  const at = '2026-12-11T12:08:07.608Z';
+  const dog = { id: 1913, uuid: 'original', health: 12, distance: 1.52, pos: [-26.5, 64.56, -3.5] };
+  const mutton = { id: 'minecraft:mutton', count: 7, slot: 1 };
+  const rows = [];
+  const yieldWheel = watcherWheel(report, {
+    now: () => Date.parse(at), log: row => rows.push(row), wait: async () => {
+      mutton.count--; // The watcher uses the still-selected mutton on Mushroom.
+      await rm(request);
+    },
+  });
+  const action = async (name, args) => {
+    await yieldWheel();
+    switch (name) {
+      case 'observe': return { onGround: true, health: 20, position: { x: -25.5, y: 64, z: -4.5 },
+        crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { mainHand: mutton, slots: [mutton] };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        mutton.count--;
+        await writeFile(request, JSON.stringify({ id: 'stale-bed-plan', at }));
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [-27, 64, -4], 1), true);
+  assert.equal(mutton.count, 6);
+  assert.deepEqual(rows.map(row => row.state), ['declined']);
+  await writeFile(request, JSON.stringify({ id: 'fresh-plan', at }));
+  assert.equal(await yieldWheel(), true);
+});
+
 test('a missing inventory sample after a successful feeding retries the read before offering more food', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { id: 22, uuid: 'original', health: 7, distance: 2, pos: [2, 64, 0] };
