@@ -10483,6 +10483,38 @@ test('collectDroppedLog clears a feet-level leaf obstruction once and collects t
   assert.equal(attempts, 2);
 });
 
+test('X7OFtt: clear the vine from the camp log and collect the wood', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const bed = [552, 68, -145];
+  const trunk = [547, 68, -152];
+  const vine = [547, 68, -151];
+  const log = { id: 1, pos: [547.5, 68, -151.5], item: { id: 'minecraft:jungle_log', count: 1 } };
+  const cuts = [];
+  let position = { x: 551.3150729629642, y: 67, z: -143.86996129211101 };
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 8378, position,
+          crosshair: cuts.length ? { pos: trunk, block: log.item.id } : { pos: vine, block: 'minecraft:vine' } };
+      case 'scan_blocks': return { matches: [{ name: log.item.id, positions: [trunk] }] };
+      case 'look': return {};
+      case 'go_to':
+        if (args.entityId === log.id) pickedUp = true;
+        else position = { x: 547.7356796665649, y: 68, z: -149.91370440780636 };
+        return { arrived: true };
+      case 'break_block':
+        cuts.push(args.pos);
+        return { broken: true };
+      case 'get_inventory': return { slots: pickedUp ? [log.item] : [] };
+      case 'get_entities': return { entities: cuts.length === 2 && !pickedUp ? [log] : [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await harvestReachableLog(action, bed, undefined, { attempts: 1 }), log.item.id);
+  assert.deepEqual(cuts, [vine, trunk]);
+});
+
 test('harvestReachableLog stops chasing a permanently blocked dropped log instead of repeating 4x (#508)', async () => {
   const { harvestReachableLog } = await import('./expedition-home.mjs');
   const trunk = [1, 65, 0];

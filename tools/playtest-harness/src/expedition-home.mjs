@@ -29,6 +29,7 @@ const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
+const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
 const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -2123,7 +2124,8 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         visibleLog = target.pos;
         break;
       }
-      if (!target?.block?.endsWith('_leaves')
+      // X7OFtt: Clear soft vegetation from the line to a log and aim again.
+      if (!target?.pos || !SOFT_VEGETATION.test(target.block)
           || !(await action('break_block', { pos: target.pos, maxTicks: 30 }))?.broken) break;
     }
     if (!visibleLog || !await selectBreakingTool(action, tree.name)) continue;
@@ -2476,7 +2478,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
       } else if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
           && attempt + 1 < attempts && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
         continue;
-      } else if (!inPlace && hit?.pos && /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/.test(hit.block) && clearedObstacles < 6
+      } else if (!inPlace && hit?.pos && SOFT_VEGETATION.test(hit.block) && clearedObstacles < 6
           && !aimed.threats?.some(threat => threat.distance < 6)) {
         const [x, y, z] = hit.pos;
         const supports = ([px, py, pz]) => x === Math.floor(px) && y === Math.floor(py) - 1 && z === Math.floor(pz);
