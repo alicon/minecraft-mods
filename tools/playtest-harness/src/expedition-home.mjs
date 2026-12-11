@@ -846,7 +846,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs,
+    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -898,9 +898,15 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
   }
   const fence = !avoid && volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z && WOODEN_FENCE.test(cell.b));
+  let routeRejections = rejectedSteps;
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
+  if (!pos && avoidReversal) {
+    const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
+    pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, withoutReversal, avoid, exactTargets, footing);
+    if (pos) routeRejections = withoutReversal;
+  }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
@@ -921,7 +927,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (!pos) return false;
   }
   if (chooseRoute) {
-    const exits = new Set(rejectedSteps);
+    const exits = new Set(routeRejections);
     const routes = [];
     for (let route = pos; route && routes.length < 3;) {
       const [x, y, z] = route;
@@ -1828,10 +1834,14 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]));
     const closest = liveTarget && Math.min(pursuit?.closest ?? Infinity,
       distance([here.position.x, here.position.y, here.position.z]));
+    const [first, second, third, fourth] = scoutingTrail.slice(-4).map(String);
+    // FbeqUB: after a switchback repeats, try a different surveyed exit from the ledge.
+    const avoidReversal = here.onGround && !here.inWater && fourth && first !== second && first === third && second === fourth
+      ? scoutingTrail.at(-2) : undefined;
     let remaining = Infinity;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, undefined, 90, {
-        leaveCanopy, preferPasture: terrain === 'downhill',
+        leaveCanopy, preferPasture: terrain === 'downhill', avoidReversal,
         onDryArrival: liveTarget && (position => { remaining = distance(position); }),
       });
     pursuit = liveTarget && { id: liveTarget.id, closest: Math.min(closest, remaining), advancing: remaining <= closest - 0.5 };
