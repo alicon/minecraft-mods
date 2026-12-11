@@ -2845,10 +2845,43 @@ test('a flower that finishes the available color is preferred over a closer new 
   const action = async name => {
     assert.equal(name, 'scan_blocks');
     return { matches: [{ name: 'minecraft:dandelion', positions: [[1, 64, 0]] },
-      { name: 'minecraft:poppy', positions: [[4, 64, 0]] }] };
+      { name: 'minecraft:poppy', positions: [[3, 64, 0]] }] };
   };
   const target = await findDyeSource(action, { position: { x: 0.5, y: 64, z: 0.5 } }, stock, new Set());
   assert.equal(target.name, 'minecraft:poppy');
+});
+
+test('the wool scout harvests the last dye beside it when the wide scan truncates it in siEeiN', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const bluet = 'minecraft:azure_bluet';
+  const nearby = [152, 104, 53];
+  const flowerHarvested = new Error('Harvested the nearby azure bluet');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [
+        { id: 'minecraft:white_wool', count: 2 },
+        { id: 'minecraft:light_gray_wool', count: 1 },
+        { id: 'minecraft:black_wool', count: 1 },
+        { id: bluet, count: 1 },
+      ] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19,
+        position: { x: 150.49997, y: 103, z: 54.41901 } };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks':
+        if (!args.blocks.includes(bluet)) return { matches: [] };
+        return { matches: [{ name: bluet,
+          positions: args.radius <= 4 ? [nearby] : [[166, 102, 45], [167, 102, 45], [168, 103, 45]] }] };
+      case 'get_blocks':
+        assert.deepEqual(args.center, [152, 103, 53], 'Check the nearby flower before planning another walk');
+        return { cells: [cell(152, 103, 53, 'grass_block')] };
+      case 'break_block':
+        assert.deepEqual(args.pos, nearby);
+        throw flowerHarvested;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground'), undefined,
+    () => assert.fail('The last flower must be harvested before crafting')), error => error === flowerHarvested);
 });
 
 test('nearby cocoa finishes two brown wool and one light gray wool in bcODq9', async () => {
@@ -3052,7 +3085,8 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
           crosshair: !crushed && { pos: flower, block: 'minecraft:lily_of_the_valley' } };
       case 'scan_blocks':
         if (args.blocks.some(block => block.endsWith('_bed'))) return { matches: [] };
-        assert.ok(!scanned, 'The scout dropped its reachable flower target between steps');
+        if (args.radius < 24) return { matches: [] };
+        assert.ok(!scanned, 'The scout dropped its known flower target between steps');
         scanned = true;
         return { matches: [{ name: 'minecraft:lily_of_the_valley', positions: [flower] }] };
       case 'get_entities':

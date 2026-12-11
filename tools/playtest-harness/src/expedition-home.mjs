@@ -120,6 +120,7 @@ const WOOL_DYES = {
 };
 // bcODq9: scout the harvestable block for each dye ingredient, even when its drop has a different ID.
 const DYE_SOURCE_BLOCKS = { 'minecraft:cocoa_beans': 'minecraft:cocoa' };
+const DYE_HARVEST_REACH = 3.6;
 
 const EARLIEST_NATIVE_BEDTIME = 12_542;
 const BED_REACH = 3;
@@ -226,7 +227,7 @@ export async function matchWoolWithDye(action, craft, inventory) {
   return recipe.color;
 }
 
-export async function findDyeSource(action, player, stock, tried) {
+export async function findDyeSource(action, player, stock, tried, currentTarget) {
   const sources = new Map();
   for (const [color, ingredients] of Object.entries(WOOL_DYES)) {
     for (const [drop, dyeYield] of Object.entries(ingredients)) {
@@ -234,19 +235,22 @@ export async function findDyeSource(action, player, stock, tried) {
       sources.set(DYE_SOURCE_BLOCKS[drop] ?? drop, { drop, color, dyeYield });
     }
   }
-  const scan = await action('scan_blocks', { blocks: [...sources.keys()], radius: 24, max: 12 });
   const { x, y, z } = player.position;
-  return scan?.matches.flatMap(({ name, positions }) => positions.map(pos => ({ name, pos, ...sources.get(name),
-    distance: Math.hypot(pos[0] + 0.5 - x, pos[1] - y, pos[2] + 0.5 - z),
-  }))).filter(item => Math.abs(item.pos[1] - y) < 3 && !tried.has(String(item.pos)))
-    .sort((a, b) => {
-      const score = ({ color, dyeYield, distance }) => {
-        const wool = count(stock, `minecraft:${color}_wool`);
-        const shortage = Math.max(0, 3 - wool - availableDye(stock, color) - dyeYield);
-        return distance + shortage * 5;
-      };
-      return score(a) - score(b);
-    })[0];
+  const score = ({ color, dyeYield, distance }) => {
+    const wool = count(stock, `minecraft:${color}_wool`);
+    const shortage = Math.max(0, 3 - wool - availableDye(stock, color) - dyeYield);
+    return distance + shortage * 5;
+  };
+  const scan = async (radius, maxDistance = Infinity) => {
+    const observed = await action('scan_blocks', { blocks: [...sources.keys()], radius, max: 12 });
+    return observed?.matches?.flatMap(({ name, positions }) => positions.map(pos => ({
+      name, pos, ...sources.get(name),
+      distance: Math.hypot(pos[0] + 0.5 - x, pos[1] - y, pos[2] + 0.5 - z),
+    }))).filter(item => item.distance < maxDistance && Math.abs(item.pos[1] - y) < 3
+      && !tried.has(String(item.pos))).sort((a, b) => score(a) - score(b))[0];
+  };
+  // siEeiN: check harvest distance before taking another step toward a distant dye source.
+  return await scan(Math.ceil(DYE_HARVEST_REACH), DYE_HARVEST_REACH) ?? currentTarget ?? await scan(24);
 }
 
 async function collectDyeSource(action, source) {
@@ -2253,13 +2257,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     const dyeSource = mixed && (meal || player.food > 12) && target === sheep
-      ? dyeTarget ?? await findDyeSource(action, player, inventory, triedDyeSources) : null;
+      ? await findDyeSource(action, player, inventory, triedDyeSources, dyeTarget) : null;
     if (dyeSource && (dyeTarget || !target || dyeSource.distance < target.distance)) {
       pursuit = undefined;
       const [fx, fy, fz] = dyeSource.pos;
       const { x, y, z } = player.position;
       const distance = Math.hypot(fx + 0.5 - x, fy + 0.5 - y, fz + 0.5 - z);
-      if (distance < 3.6) {
+      if (distance < DYE_HARVEST_REACH) {
         dyeTarget = undefined;
         triedDyeSources.add(String(dyeSource.pos));
         // Jay5GL: check the remaining dye sources before walking away after a missed harvest.
