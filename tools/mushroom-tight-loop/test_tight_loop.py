@@ -136,6 +136,39 @@ class RestartTest(unittest.TestCase):
                 unexpected = run.with_name('20261211T0032Z-replay-linux') / 'reports' / report.name
                 self.assertFalse(tl.public_trial(creative, unexpected))
 
+    def test_standing_mac_review_waits_for_native_failure_after_controller_finishes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            creative = root / 'bench/creative'
+            revision = 'a' * 40
+            run = creative / revision / 'creative-cave-expedition/seed-88/20261211T0032Z-standing-mac'
+            report = run / 'expedition-survival.mac'
+            report.mkdir(parents=True)
+            (report / 'status').write_text('finished')
+            finished = datetime.now(timezone.utc).isoformat()
+            failure = 'Cave expedition missed its native objective'
+            receipt = {
+                'revision': revision,
+                'finished_at': finished,
+                'segments': {'creative-scout': {'runs': [{
+                    'report': str(report), 'outcome': 'fail-bot', 'category': failure,
+                }]}},
+            }
+            with patch.multiple(tl, STATE=root / 'state', QA=root, RUNS=root / 'bench/runs', CREATIVE=creative):
+                loop = tl.Loop()
+                with patch.object(tl.Loop, 'review', return_value=QUICK_LINE) as review:
+                    loop.scan()
+                    review.assert_not_called()
+                    self.assertNotIn(str(report), loop.seen)
+                    (run / 'creative-result.json').write_text(json.dumps(receipt))
+                    loop.scan()
+                    tl.Loop().scan()
+                    review.assert_called_once_with(report)
+                event = json.loads((tl.STATE / 'ledger.jsonl').read_text())
+                self.assertEqual((event['status'], event['outcome'], event['why'], event['completed_at']),
+                                 ('failed', 'fail-bot', 'failed', finished))
+                self.assertEqual(tl.parse_review(event['review'])['error'], failure)
+
 
 class StrategyTest(unittest.TestCase):
     def test_strategy_sets_worker_count(self):

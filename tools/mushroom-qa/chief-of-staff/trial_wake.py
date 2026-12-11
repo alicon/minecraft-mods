@@ -51,6 +51,9 @@ def review_trial(report):
     result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
                             check=True, timeout=120)
     line = result.stdout.strip()
+    if bench_results is not None and (verdict := bench_results.mac_standing_verdict(report)):
+        outcome, _, category = verdict
+        return bench_results.review_with_verdict(line, outcome, category)
     stats, separator, summary = line.partition(' | ')
     error, sheet_separator, sheet = summary.partition(' | sheet: ')
     if (bench_results is not None and separator and sheet_separator and bench_results.TRANSPORT.search(error)

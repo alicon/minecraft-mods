@@ -98,7 +98,7 @@ try:
     import live_telemetry
 except ImportError:
     live_telemetry = None
-from results import startup_failure
+from results import mac_standing_verdict, review_with_verdict, startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
 from replay_receipts import REVISION, completed_time, discover_replays
@@ -590,11 +590,18 @@ class Loop:
             if claim_id(key) in self.jobs:
                 self.mark(trial)
                 continue
+            mac_standing = trial.parent.name.endswith('-standing-mac')
             if trial.parent.name == 'reports':
                 settlement = collected_result(trial)
                 if settlement is None:
                     continue
                 status, outcome, completed = settlement
+            elif mac_standing:
+                verdict = mac_standing_verdict(trial)
+                if verdict is None:
+                    continue
+                outcome, completed, category = verdict
+                status = 'finished' if outcome == 'pass' else 'failed'
             else:
                 try:
                     status_file = trial / 'status'
@@ -609,6 +616,8 @@ class Loop:
                 self.log(event='expired', trial=key, reason='discovered after 24 hours')
             else:
                 line = self.review(trial)
+                if mac_standing:
+                    line = review_with_verdict(line, outcome, category)
                 review = parse_review(line)
                 why = None if outcome == 'fail-harness' else worth_a_look(status, review)
                 revision, rung, ident = trial_parts(trial)
