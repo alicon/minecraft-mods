@@ -10,6 +10,19 @@ import trial_wake as wake
 
 
 class TrialWakeTest(unittest.TestCase):
+    def test_review_reports_verified_native_deadline_before_bridge_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            review = 'REVIEW trial failed | fetch failed | sheet: test.png'
+            (report / 'status').write_text('failed')
+            (report / 'controller.log').write_text('TypeError: fetch failed\n')
+            failure = 'The Survival controller did not finish the selected stage within its window'
+            (report / 'game.log').write_text('The bridge stopped during world close\n')
+            with patch.object(wake.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=review)):
+                self.assertEqual(wake.review_trial(report), review)
+                (report / 'game.log').write_text(f'Caused by: java.lang.AssertionError: {failure}\n')
+                self.assertEqual(wake.review_trial(report), f'REVIEW trial failed | {failure} | sheet: test.png')
+
     def test_queue_failure_retries_same_review_then_stays_quiet(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

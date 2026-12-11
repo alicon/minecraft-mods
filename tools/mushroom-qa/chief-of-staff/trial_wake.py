@@ -23,6 +23,29 @@ REVIEW = Path.home() / "Documents/Codex/claude-qa-handoff/deep/review_trial.sh"
 FALLBACK_SECONDS = 1500
 BATCH = 8
 
+bench = Path(__file__).resolve().parents[2] / 'mushroom-bench'
+if not (bench / 'results.py').is_file():
+    bench = QA / 'release-autopilot/source/tools/mushroom-bench'
+bench_results = None
+if (bench / 'results.py').is_file():
+    sys.path.insert(0, str(bench))
+    import results as bench_results
+
+
+def review_trial(report):
+    result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
+                            check=True, timeout=120)
+    line = result.stdout.strip()
+    stats, separator, summary = line.partition(' | ')
+    error, sheet_separator, sheet = summary.partition(' | sheet: ')
+    if (bench_results is not None and separator and sheet_separator and bench_results.TRANSPORT.search(error)
+            and bench_results.asserted_native_deadline(bench_results.read_log(report, 'game.log'))):
+        # Use the benchmark's precedence when the native game closes the bridge at its deadline.
+        outcome, reason = bench_results.classify(report, {'status': 'finished', 'log_markers': []}, 1)
+        if outcome == 'timeout':
+            return f'{stats}{separator}{reason}{sheet_separator}{sheet}'
+    return line
+
 
 def save(state):
     temp = STATE.with_suffix(".tmp")
@@ -117,16 +140,12 @@ def tick():
         report = Path(receipt["report"]).resolve()
         if not report.is_relative_to((QA / "bench/runs").resolve()):
             raise ValueError(f"unexpected public report in {path}")
-        result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
-                                check=True, timeout=120)
         prompt.append(f"Read every reported sheet and the public receipt {path.name} before commenting. "
-                      + result.stdout.strip())
+                      + review_trial(report))
         seen.add(path.name)
     for report in standing:
-        result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
-                                check=True, timeout=120)
         prompt.append(f"Read the standing trial report at {report} and its sheet before commenting. "
-                      + result.stdout.strip())
+                      + review_trial(report))
     try:
         subprocess.run([CODEX, "queue", "--thread", thread, "--message", "\n".join(prompt),
                         "--resume"], check=True, timeout=30)
