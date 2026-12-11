@@ -4084,12 +4084,13 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     // Extend the wait only for a player already supported in the verified
     // destination column. A drift out of it still invalidates the landing.
     if (attempt >= 7 && !previous) return false;
-    if (attempt === 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
+    if (attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
       const dx = landing[0] + 0.5 - player.position.x;
       const dz = landing[2] + 0.5 - player.position.z;
-      // The walker's stopping radius can leave part of the player's body
-      // supported by the old ledge. Walk into the verified opening.
-      if (Math.hypot(dx, dz) <= 0.45) {
+      const [x, , z] = feet(player);
+      // gHKuqU: the rim still supports a 0.6-block-wide player until their whole body fits.
+      // Take short steps toward the center of the verified opening while still on its rim.
+      if (x === landing[0] && z === landing[2] && (dx !== 0 || dz !== 0)) {
         await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: confirmStopped ? 1 : 2 });
       }
     }

@@ -9177,6 +9177,23 @@ test('a stair landing that drifts into the next column is not recorded as settle
   assert.equal(readings.length, 0);
 });
 
+test('a player supported by the rim walks into the verified dugout opening (gHKuqU)', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const landing = [575, 91, 157];
+  const position = { x: 575.0151047064609, y: 92, z: 157.69999998807907 };
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 19, position: { ...position } };
+    assert.equal(name, 'move');
+    assert.equal(args.forward, true);
+    const yaw = args.yaw * Math.PI / 180;
+    position.x -= Math.sin(yaw) * 0.18;
+    position.z += Math.cos(yaw) * 0.18;
+    // The player's west edge still overlaps the grass rim until x reaches 575.3.
+    if (position.x >= 575.3) position.y = 91;
+  };
+  assert.equal(await settleOnDryStep(action, landing, async () => {}, false, 0), true);
+});
+
 test('a grounded stair landing gets time for lateral drift to settle within its column', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [298, 57, 115];
