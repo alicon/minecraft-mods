@@ -14,6 +14,7 @@ from contextlib import suppress
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -95,6 +96,16 @@ def retention_roots(bench):
     return (bench, home / 'feature-evidence', home / 'releases/main-qualification', home / 'knowledge/replays')
 
 
+def job_identities(runs_roots):
+    for root in runs_roots:
+        for path, directories, files in os.walk(root):
+            if 'linux-job.json' in files:
+                yield Path(path) / 'linux-job.json'
+                directories.clear()  # Reports and disposable worlds belong to this job.
+            elif '.git' in files or '.git' in directories:
+                directories.clear()  # Source worktrees are not native job archives.
+
+
 def backfill(bench, runs_roots):
     known = set()
     with suppress(OSError):
@@ -102,19 +113,18 @@ def backfill(bench, runs_roots):
             with suppress(TypeError, ValueError, KeyError):
                 known.add(json.loads(line)['job'])
     added = 0
-    for runs in runs_roots:
-        for identity in runs.rglob('linux-job.json'):
-            with suppress(OSError, TypeError, ValueError, KeyError):
-                job = json.loads(identity.read_text())['job']
-                if job not in known:
-                    score = identity.with_name('scored.json')
-                    if json.loads(score.read_text())['job'] != job:
-                        continue
-                    with ledger(bench).open('a') as log:
-                        log.write(json.dumps({'job': job, 'root': str(identity.parent),
-                                              'at': score.stat().st_mtime}) + '\n')
-                    known.add(job)
-                    added += 1
+    for identity in job_identities(runs_roots):
+        with suppress(OSError, TypeError, ValueError, KeyError):
+            job = json.loads(identity.read_text())['job']
+            if job not in known:
+                score = identity.with_name('scored.json')
+                if json.loads(score.read_text())['job'] != job:
+                    continue
+                with ledger(bench).open('a') as log:
+                    log.write(json.dumps({'job': job, 'root': str(identity.parent),
+                                          'at': score.stat().st_mtime}) + '\n')
+                known.add(job)
+                added += 1
     return added
 
 
