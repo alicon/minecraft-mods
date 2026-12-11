@@ -2726,6 +2726,54 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
   assert.ok(scouting.some(message => message.startsWith('The route keeps returning')));
 });
 
+test('the wool scout cuts a supported step into hunt range when a ledge loops (LST70E)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [
+    [-328, 72, 216], [-328, 72, 215], [-326, 74, 215], [-326, 75, 216],
+    [-327, 74, 216], [-326, 75, 216], [-326, 74, 215],
+  ];
+  const landing = [-326, 76, 217];
+  const sheep = { id: 1550, type: 'minecraft:sheep', pos: [-328.46, 80, 220.20] };
+  let position = { x: -325.49975, y: 75, z: 216.51672 };
+  const cells = [
+    ...trail.map(([x, y, z]) => cell(x, y - 1, z, 'grass_block')),
+    cell(-326, 75, 217, 'dirt'), cell(-326, 76, 217, 'dirt'), cell(-326, 77, 217, 'grass_block'),
+  ];
+  const cut = [];
+  let lookedAt;
+  const huntStarted = new Error('Started the hunt from the upper foothold');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 2 }] };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 18, position,
+        crosshair: lookedAt && { pos: lookedAt, block: cells.find(({ x, y, z }) =>
+          String([x, y, z]) === String(lookedAt))?.b },
+      };
+      case 'get_entities':
+        if (args.radius === 16) {
+          assert.equal(position.y, landing[1]);
+          throw huntStarted;
+        }
+        return { entities: [{ ...sheep, distance: Math.hypot(...sheep.pos.map((value, axis) =>
+          value - Object.values(position)[axis])) }] };
+      case 'get_blocks': return { cells };
+      case 'look': lookedAt = args.at; return {};
+      case 'break_block': cut.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing, 'Climb onto the supported step before retracing');
+        assert.deepEqual(cut, [[-326, 77, 217], [-326, 76, 217]]);
+        position = { x: -325.5, y: 76, z: 217.5 };
+        return { arrived: true, position: Object.values(position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail), error => {
+    assert.equal(error, huntStarted);
+    return true;
+  });
+});
+
 test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ledge = { x: -194.514, y: 112, z: 1.356 };
