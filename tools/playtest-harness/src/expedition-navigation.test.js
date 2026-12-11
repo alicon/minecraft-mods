@@ -699,6 +699,28 @@ test('a quarry stair skips leaf litter above headroom and still removes the soli
     { landing: [318, 68, 288], clear: [[318, 69, 288], [318, 68, 288]] });
 });
 
+test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const start = [457, 59, 666];
+  const bed = [455, 64, 658];
+  const walked = [[457, 60, 665], [457, 61, 664], [457, 62, 663], [457, 63, 662]];
+  // MuNF5T, survey at 00:16:05.668 UTC. The south stair leads into andesite.
+  const columns = [
+    [456, 666, ['andesite', 'stone', 'dirt', 'dirt']],
+    [458, 666, ['stone', 'dirt', 'dirt', 'dirt']],
+    [457, 667, ['andesite', 'dirt', 'dirt', 'dirt']],
+  ];
+  const cells = columns.flatMap(([x, z, blocks]) => blocks.map((block, i) => cell(x, 57 + i, z, block)));
+  const options = { wantedBlocks: new Set(['minecraft:stone']) };
+  assert.deepEqual(quarryStep(cells, start, bed, walked, options), {
+    landing: [456, 58, 666],
+    clear: [[456, 60, 666], [456, 59, 666], [456, 58, 666]],
+  });
+  const westFooting = new Set(['456,58,666']);
+  assert.deepEqual(quarryStep(cells, start, bed, walked, { ...options, protectedGround: westFooting }).landing,
+    [457, 58, 667]);
+});
+
 test('a dry level turn at the quarry waterline preserves the stairs and opens another descent', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const here = [-218, 56, -84];

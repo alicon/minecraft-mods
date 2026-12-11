@@ -339,7 +339,8 @@ export function quarryBlock(id, masonry = false) {
 }
 
 export function quarryStep(cells, [x, y, z], bed, walked,
-  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false } = {}) {
+  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false,
+    wantedBlocks } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -379,7 +380,10 @@ export function quarryStep(cells, [x, y, z], bed, walked,
     .find(ore => candidates.some(step => distance(step.landing, ore) < distance(here, ore)));
   const destination = toward ?? (vein || undefined);
   const headingAngle = explorationState ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE : 0;
+  // MuNF5T: When quarrying for supplies, prefer safe cuts that yield the material we need.
+  const usefulCuts = ({ clear }) => wantedBlocks ? clear.filter(pos => wantedBlocks.has(at(pos))).length : 0;
   const direct = candidates.sort((a, b) => (destination ? distance(a.landing, destination) - distance(b.landing, destination) : 0)
+    || usefulCuts(b) - usefulCuts(a)
     || b.clear.length - a.clear.length
     || (explorationState
       ? ((b.landing[0] - x) * Math.cos(headingAngle) + (b.landing[2] - z) * Math.sin(headingAngle))
