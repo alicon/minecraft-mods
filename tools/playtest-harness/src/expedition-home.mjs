@@ -3419,12 +3419,20 @@ export async function adoptAtNight(action, camp, craft,
     }
     wakeBy = undefined;
     assert.ok(player.inWorld && !player.dead && player.health > 4, 'Lost a safe position beside the bed');
+    // The last crafting interaction can reopen its screen after a close (qgpO1c).
+    // Leave sleeping alone above and clear any other screen before taking the next camp action.
+    if (player.screen) {
+      if (attemptsRemaining-- <= 0) break;
+      await action('stop', { closeScreen: true });
+      await setTimeout(500);
+      continue;
+    }
     const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const expected = priorDog ?? fallen;
     const original = priorDog && dogs?.entities.find(entity => entity.uuid === priorDog && entity.health > 0);
     const pup = original || (expected ? ownedReplacement(dogs, expected, await confirmReplacement?.(expected))
       : dogs?.entities.find(entity => entity.name === 'Mushroom'));
-    const inventory = pup && !player.screen ? await action('get_inventory') : null;
+    const inventory = pup ? await action('get_inventory') : null;
     if (inventory && (priorDog || inventory.slots.some(stack => stack.id === FIELD_GUIDE))) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
@@ -3433,7 +3441,7 @@ export async function adoptAtNight(action, camp, craft,
     if (attemptsRemaining === 0) break;
     const bedtime = isBedtime(player);
     const safeWait = !bedtime && safeCompanionWait(player);
-    const canUseBed = !player.screen && (bedtime || safeWait);
+    const canUseBed = bedtime || safeWait;
     const { x, y, z } = player.position ?? {};
     const nearBed = canUseBed && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= 3;
     // A slow native server still needs to reach night. Count stalled waits and

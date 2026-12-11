@@ -2973,6 +2973,47 @@ test('a desert shelter turns harvested hay into bread at its nearby workbench', 
   assert.equal(open, false);
 });
 
+test('qgpO1c: dismiss the reopened crafting table before using the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [8, 69, 214];
+  const clicks = [];
+  let screen = 'CraftingScreen';
+  let slept = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return {};
+    if (name === 'stop') {
+      assert.deepEqual(args, { closeScreen: true });
+      assert.equal(screen, 'CraftingScreen');
+      clicks.push('close');
+      screen = undefined;
+      return {};
+    }
+    if (name === 'observe') {
+      const pose = { inWorld: true, onGround: true, health: 20, screen,
+        dimension: 'minecraft:overworld', gameTime: 18_497, timeOfDay: 18_497,
+        position: { x: 9.5, y: 69, z: 213.45 } };
+      if (screen === 'InBedChatScreen') {
+        slept = true;
+        screen = undefined;
+      }
+      return pose;
+    }
+    assert.notEqual(screen, 'CraftingScreen', 'close the stale screen before resuming camp actions');
+    if (name === 'get_entities') return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
+    if (name === 'interact_block') {
+      assert.deepEqual(args, { pos: bed });
+      clicks.push('sleep');
+      screen = 'InBedChatScreen';
+      return { screenOpened: screen };
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older', priorDog: 'mushroom' }), 'mushroom');
+  assert.deepEqual(clicks, ['close', 'sleep']);
+});
+
 test('s9LukS: an accepted bed gets time to finish sleeping after a long dusk wait', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-12, 70, -82];
