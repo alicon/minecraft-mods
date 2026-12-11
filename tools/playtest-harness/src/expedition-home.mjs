@@ -860,7 +860,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // The native standing height on a shallow support is still inside its block.
   const [centerX, centerY, centerZ] = center;
   const heightAboveBlockBase = player.position.y - centerY;
-  if (player.onGround && !player.inWater && !volume.stats?.unloadedChunks && heightAboveBlockBase > 0
+  if (player.onGround && !player.inWater && heightAboveBlockBase > 0
       && volume.cells.some(cell => cell.x === centerX && cell.y === centerY && cell.z === centerZ
         && heightAboveBlockBase >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1))) {
     center[1]++;
