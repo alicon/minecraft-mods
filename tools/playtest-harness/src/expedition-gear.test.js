@@ -553,6 +553,43 @@ test('a confirmed pat requires the same dog to change pose after the click', asy
   assert.equal(clicks, 2);
 });
 
+test('a confirmed pat uses the current aim before a walking Mushroom leaves the crosshair', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20,
+    position: { x: 239.5553, y: 77, z: 432.4979 } };
+  const dog = { id: 281, uuid: 'original', health: 12, distance: 1.86,
+    pos: [240.78, 77, 431.09], sitting: false, sleeping: false };
+  let aimedAt;
+  let clicks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 3, id: 'minecraft:mutton', count: 6 }] };
+      case 'get_entities':
+        if (aimedAt && !dog.sitting) {
+          dog.pos = [240.41, 77, 431.07];
+          dog.distance = 1.66;
+        }
+        return { entities: [{ ...dog }] };
+      case 'look':
+        assert.deepEqual(args, { entityId: dog.id, fastAim: true });
+        aimedAt = dog.pos;
+        return {};
+      case 'observe':
+        return { ...owner, crosshair: aimedAt === dog.pos ? { type: 'entity', id: dog.id }
+          : { type: 'block', pos: [240, 76, 430], block: 'minecraft:grass_block' } };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.equal(aimedAt, dog.pos);
+        clicks++;
+        dog.sitting = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { inPlace: true, confirmSitChange: true }), true);
+  assert.equal(clicks, 1);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
