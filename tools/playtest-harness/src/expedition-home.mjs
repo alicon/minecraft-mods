@@ -72,6 +72,8 @@ const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
 const FIELD_CAMP_WORK_END = 11_500;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
+const SWIM_STROKE_TICKS = 14;
+const SWIM_TICKS_PER_BLOCK = 8;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',
@@ -1772,7 +1774,12 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-        await action('move', { yaw, forward: true, jump: player.inWater, ticks: 14 });
+        // pHWCkK: shorten strokes to nearby waypoints in water so the next stroke can turn from the right column.
+        const ticksToWaypoint = Math.ceil(Math.hypot(dx, dz) * SWIM_TICKS_PER_BLOCK);
+        const shortStroke = player.inWater && ticksToWaypoint < SWIM_STROKE_TICKS && cells?.some(({ x, y, z, b }) =>
+          x === waypoint[0] && y === route.surface && z === waypoint[1] && isWaterColumnBlock(b));
+        const ticks = shortStroke ? ticksToWaypoint : SWIM_STROKE_TICKS;
+        await action('move', { yaw, forward: true, jump: player.inWater, ticks });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
         // bKLgX1: bobbing at the same bank lip is not a successful stroke.
@@ -1792,7 +1799,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       } else if (Number.isFinite(openWaterYaw) && route && player.inWater && player.air >= 270
           && player.position.y >= route.surface - 0.6 && player.health >= 8) {
         // Hold a bearing through breathing water until a surveyed bank becomes reachable.
-        await action('move', { yaw: openWaterYaw, forward: true, jump: true, ticks: 14 });
+        await action('move', { yaw: openWaterYaw, forward: true, jump: true, ticks: SWIM_STROKE_TICKS });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
         distanceInOpenWater += Math.hypot(advanced.position.x - player.position.x, advanced.position.z - player.position.z);
