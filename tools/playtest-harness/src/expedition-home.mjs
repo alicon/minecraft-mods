@@ -2742,27 +2742,32 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     const observed = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const dog = observed?.entities.find(entity => entity.uuid === uuid && entity.health !== 0);
     if (dog?.distance <= 4.4) {
-      const inventory = await readFeedingInventory(action);
-      const meal = DOG_FOOD.find(item => count(inventory, item));
-      if (!meal) return false;
-      const mealCount = count(inventory, meal);
-      if (inventory.mainHand?.id !== meal) await hold(action, meal);
-      const aimed = await aimAtEntity(action, dog.id);
-      const hit = aimed?.crosshair;
-      if (hit?.id === dog.id) {
-        const fed = await action('interact_entity', { entityId: dog.id });
+      // Finish and confirm a meal before giving up the controls (lUCyo8: the watcher spent a second mutton).
+      const { meal, aimed, fed } = await withControllerWheel('finish and verify Mushroom’s meal', async () => {
+        const inventory = await readFeedingInventory(action);
+        const meal = DOG_FOOD.find(item => count(inventory, item));
+        if (!meal) return { fed: false };
+        const mealCount = count(inventory, meal);
+        if (inventory.mainHand?.id !== meal) await hold(action, meal);
+        const aimed = await aimAtEntity(action, dog.id);
+        if (aimed?.crosshair?.id !== dog.id) return { meal, aimed };
+        const interaction = await action('interact_entity', { entityId: dog.id });
         await setTimeout(350);
         const remaining = count(await readFeedingInventory(action), meal);
-        if (remaining === mealCount - 1) {
-          if (fed?.success) return true;
-          // A missing bridge reply can arrive after the interaction took effect.
-          // Check the original dog before spending another meal.
-          const updated = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
-          const original = updated?.entities.find(entity => entity.uuid === uuid);
-          return Number.isFinite(dog.health) && original?.health > dog.health;
+        if (remaining !== mealCount - 1) {
+          assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
+          return { meal, aimed };
         }
-        assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
-      } else if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
+        if (interaction?.success) return { fed: true };
+        // A missing bridge reply can arrive after the interaction took effect.
+        // Check the original dog before spending another meal.
+        const updated = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
+        const original = updated?.entities.find(entity => entity.uuid === uuid);
+        return { fed: Number.isFinite(dog.health) && original?.health > dog.health };
+      });
+      if (fed !== undefined) return fed;
+      const hit = aimed?.crosshair;
+      if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
           && attempt + 1 < attempts && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
         continue;
       } else if (!inPlace && hit?.pos && SOFT_VEGETATION.test(hit.block) && clearedObstacles < 6
