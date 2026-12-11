@@ -791,20 +791,43 @@ async function replayStarterHandoff(t, { stage, gameTime, position, ground, tabl
 }
 
 test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 25_000 }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-horizon-'));
+  const oak = [40, 70, 302];
+  const cells = [[-14, 81, 299], [-13, 80, 299], [-12, 80, 299],
+    [-14, 81, 300], [-14, 80, 301], [-14, 79, 302]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' }));
+  const firstStep = await firstStarterScoutStep(t, {
+    position: { x: -13.630858, y: 82, z: 299.502709 }, yaw: -451.17395, food: 10, cells, oak,
+  });
+  assert.deepEqual(firstStep, [-12, 81, 299]);
+});
+
+test('the starter scout takes the fresh grassy fork out of the dunes (7nXz2q)', { timeout: 25_000 }, async t => {
+  // Dry forks from the survey centered at [-4, 65, -10].
+  const sand = [...Array.from({ length: 8 }, (_, i) => [i - 3, 64, -10]),
+    [5, 65, -10], [6, 65, -10], [7, 66, -10]];
+  const grass = [[-4, 64, -10], [-5, 64, -10], [-6, 64, -10], [-7, 64, -10],
+    [-8, 65, -10], [-9, 64, -10], [-10, 64, -10], [-11, 64, -10], [-12, 63, -10], [-13, 62, -10],
+    [-12, 63, -11], [-12, 63, -9], [-11, 64, -11], [-11, 64, -9]];
+  const cells = [
+    ...sand.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:sand' })),
+    ...grass.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' })),
+  ];
+  const firstStep = await firstStarterScoutStep(t, {
+    position: { x: -3.5, y: 65, z: -9.824 }, yaw: 180, food: 20, cells, stage: 'stone',
+  });
+  assert.deepEqual(firstStep, [-11, 65, -10]);
+});
+
+async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage = 'adoption' }) {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const report = join(root, 'report');
   const status = join(report, 'status');
   const player = {
     name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food: 10, gameTime: 3700, position: { x: -13.630858, y: 82, z: 299.502709 },
-    yaw: -451.17395, pitch: 4,
+    health: 20, food, gameTime: 3700, position, yaw, pitch: 4,
   };
-  const oak = [40, 70, 302];
-  const cells = [[-14, 81, 299], [-13, 80, 299], [-12, 80, 299],
-    [-14, 81, 300], [-14, 80, 301], [-14, 79, 302]]
-    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' }));
   let firstStep;
   const server = createServer(async (request, response) => {
     let body = '';
@@ -817,7 +840,7 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
     if (name === 'get_blocks') result = { cells };
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
-      const inRange = oak.every((value, axis) => Math.abs(value - center[axis]) <= args.radius);
+      const inRange = oak?.every((value, axis) => Math.abs(value - center[axis]) <= args.radius);
       result = { matches: inRange ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [] };
     }
     const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
@@ -844,11 +867,11 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
     // Leave startup time for the full suite's concurrent runners.
     cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
-      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Recorded the first timber scouting step/.test(error.stderr));
-  assert.deepEqual(firstStep, [-12, 81, 299]);
-});
+  return firstStep;
+}
 
 test('the timber scout leaves a shelf after the climb retraces its footing (CVhfgC)', { timeout: 25_000 },
   t => replayBlockedTimberClimb(t));

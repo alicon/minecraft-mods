@@ -3449,8 +3449,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           }
           await narrate('Decision', 'This direction has stopped reaching new ground. Scout another way for wood.');
         }
+        // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target, explorationSector: bearing.sector,
+          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             rejectedClimbs: sustainedSearch && !companion ? rejectedClimbs : undefined });
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),
