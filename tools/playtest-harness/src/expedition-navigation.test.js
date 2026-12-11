@@ -1810,6 +1810,45 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
+test('7HcYml: a hungry wool scout harvests and eats reachable berries before walking farther', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const bush = [-12, 64, -110];
+  const berries = 'minecraft:sweet_berries';
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+    position: { x: -10.624, y: 64, z: -109.479 }, health: 17, food: 11, timeOfDay: 6844, threats: [] };
+  const ground = [cell(...bush, 'sweet_berry_bush'), ...Array.from({ length: 5 }, (_, i) => cell(-11, 63, -110 + i))];
+  let aimedAt;
+  let stock = 0;
+  let moved = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: moved ? [{ id: 'minecraft:white_wool', count: 3 }]
+        : stock ? [{ id: berries, count: stock, slot: 0 }] : [{ id: 'minecraft:crafting_table', count: 1, slot: 1 }] };
+      case 'observe': return { ...player, crosshair: aimedAt && { pos: aimedAt, block: 'minecraft:sweet_berry_bush' } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: ground, stats: { unloadedChunks: 0 } };
+      case 'look': aimedAt = args.at; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, bush);
+        assert.deepEqual(aimedAt, bush);
+        stock = 2;
+        return { success: true };
+      case 'select_slot': return { mainHand: { id: berries } };
+      case 'use_item':
+        assert.ok(stock > 0);
+        stock--;
+        player.food += 2;
+        return { completed: true, food: player.food };
+      case 'go_to':
+        assert.equal(player.food, 15, 'Eat the reachable food before resuming the wool search');
+        moved = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+});
+
 test('a hungry wool scout retreats from observed polar bears even when the threat list is empty', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 14, food: 6,

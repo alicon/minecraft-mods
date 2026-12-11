@@ -1870,6 +1870,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rejectedClimbs = new Set();
   const triedAnimals = new Map();
   const triedDyeSources = new Set();
+  const triedNearbyFood = new Set();
   const blockedShelters = new Set();
   const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
@@ -1949,7 +1950,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     const safeToEat = player.onGround && !player.threats?.some(threat => threat.distance <= 12);
     const emergencyFood = 'minecraft:rotten_flesh';
-    const meal = [...COOKED_FOOD, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
+    const meal = [...COOKED_FOOD, BREAD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? (player.food <= 8 && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if (player.food <= 16 && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
@@ -2139,6 +2140,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           target = dyeSource;
         }
       }
+    }
+    // 7HcYml: pick up reachable food before walking farther on an empty pack.
+    if (!meal && player.food <= 15 && !count(inventory, MUTTON) && canRecoverDaylightFood(player)
+        && await gatherDaylightFood(action, triedNearbyFood)) {
+      pursuit = undefined;
+      continue;
     }
     const here = await action('observe');
     const tile = feet(here);
@@ -3019,13 +3026,12 @@ export function canRecoverDaylightFood(player) {
     && !player.threats?.some(threat => threat.distance <= 12);
 }
 
-async function gatherDaylightFood(action) {
+async function gatherDaylightFood(action, attempted = new Set()) {
   const initial = await action('observe');
   if (!canRecoverDaylightFood(initial)) return false;
   const origin = feet(initial);
   const nearAndSafe = player => canRecoverDaylightFood(player)
     && Math.hypot(...feet(player).map((axis, index) => axis - origin[index])) <= 5;
-  const attempted = new Set();
   for (let attempt = 0; attempt < 3; attempt++) {
     if (expeditionPlayerMeal(await action('get_inventory'))) return true;
     const player = await action('observe');
