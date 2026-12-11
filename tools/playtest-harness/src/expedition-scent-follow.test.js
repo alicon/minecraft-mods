@@ -129,6 +129,47 @@ test('a committed route follows scents for its own objective', async () => {
   }
 });
 
+test('stone quarrying keeps its footing when Mushroom leads to a ruined portal (uAwmim)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const approach = owner(91.502474, { position: { x: 91.502474, y: 68, z: 137.234737 },
+    timeOfDay: 4338, food: 6 });
+  const ledge = owner(94.746740, { position: { x: 94.746740, y: 65, z: 110.7 } });
+  const lead = { ...dog(94.51), pos: [94.51, 68, 118.21] };
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 2, maxDamage: 59, slot: 6 };
+  const slots = [pickaxe, { id: 'minecraft:cobblestone', count: 2 },
+    { id: 'minecraft:oak_planks', count: 5 }, { id: 'minecraft:stick', count: 1 }];
+  let player = approach;
+  let now = 10_000;
+  const follow = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'structure.mushroom_yorkie.ruined_portal' }),
+    action: async name => {
+      assert.equal(name, 'get_entities');
+      return { entities: [lead] };
+    },
+    followMoving: async () => {
+      player = ledge;
+      return { player, fallback: false, reason: 'caught up', progressBlocks: 26.48 };
+    },
+    report: () => {},
+  });
+  const surveyed = new Error('Stone survey reached');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { mainHand: pickaxe, slots };
+    if (name === 'observe') return follow(player, 'original');
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, [91, 68, 137], 'Survey stone from the original approach');
+      throw surveyed;
+    }
+    assert.fail(`Unexpected quarry action ${name}`);
+  };
+  await assert.rejects(earnStoneKit(action, async () => assert.fail('Crafting should follow mining'),
+    { table: [68, 67, 202], bed: [69, 67, 201] }), error => error === surveyed);
+  now += 2_000;
+  assert.equal(await follow(approach, 'original'), ledge, 'The same lead can resume after quarry work');
+});
+
 test('at the End portal no scent pulls the player away (cnZRR2)', async () => {
   const { withScentTargets } = await import('./expedition-scent-follow.mjs');
   // cnZRR2: Mushroom 10.8 blocks off smelled a mineshaft and the player followed 22 blocks away from the portal.
