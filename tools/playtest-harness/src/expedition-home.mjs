@@ -1025,6 +1025,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
   }
   const stoppedAtDrop = !result?.arrived && result?.reason?.includes('drop of more than 3 blocks');
+  // y4Qqxr: finish a checked one-block descent when the walker has already reached its rim.
+  if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
+      && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])
+      && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1)) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
@@ -4295,7 +4299,7 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   // The native lookahead can include the next column beyond this stair.
   // Recheck the actual landing before moving the last fraction of a block.
   const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-  if (!view || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
+  if (!view || view.stats?.unloadedChunks || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
