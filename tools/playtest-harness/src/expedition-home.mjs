@@ -5038,7 +5038,7 @@ async function waitAtShelterForDaylight(action, bed, report, {
 }
 
 export async function shelterUnderRangedFire(action, player, {
-  report, waitThroughNight = false, allowNearbySite = false, tendShelter,
+  report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout,
 } = {}) {
   if (!player.onGround || player.inWater) return false;
   let here = feet(player);
@@ -5092,11 +5092,11 @@ export async function shelterUnderRangedFire(action, player, {
 
   // Finish a committed shelter from dig to safe exit (vTQ2gz: the watcher jumped out between verified cuts).
   return withControllerWheel('finishing the dugout', () =>
-    useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter }));
+    useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter, wait }));
 }
 
 async function useEmergencyDugout(action, player, here, cells, plan, material, {
-  report, waitThroughNight, tendShelter,
+  report, waitThroughNight, tendShelter, wait,
 }) {
   const [x, , z] = here;
   let aligned = player;
@@ -5135,9 +5135,11 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     'Could not close the top of the emergency dugout');
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
   let coveredHealth;
-  let safeToLeave = false;
   let sawNight = !waitThroughNight;
-  for (let check = 0; check < 600; check++) {
+  let exitDeadline;
+  let lastTick = -Infinity;
+  let lastAdvanceAt = performance.now();
+  for (;;) {
     const hidden = await action('observe');
     assert.ok(hidden?.inWorld && !hidden.dead && Number.isFinite(hidden.health)
       && (coveredHealth === undefined || hidden.health >= coveredHealth)
@@ -5146,15 +5148,21 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     if (hidden.timeOfDay >= 12_000) sawNight = true;
     // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
     if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat =>
-      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat))) {
-      safeToLeave = true;
-      break;
+      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat))) break;
+    assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
+      'The player has no readable Overworld clock in the emergency dugout');
+    // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.
+    exitDeadline ??= hidden.gameTime + 24_000 - hidden.timeOfDay + 400;
+    if (hidden.gameTime > lastTick) {
+      lastTick = hidden.gameTime;
+      lastAdvanceAt = performance.now();
     }
+    assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
+    assert.ok(hidden.gameTime < exitDeadline, 'The emergency dugout exit stayed unsafe through daylight');
     await tendShelter?.(hidden);
     action.reportStationary?.('shelter', hidden.gameTime);
-    await setTimeout(2_500);
+    await wait(2_500);
   }
-  assert.ok(safeToLeave, 'The emergency dugout exit stayed unsafe through daylight');
   assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
