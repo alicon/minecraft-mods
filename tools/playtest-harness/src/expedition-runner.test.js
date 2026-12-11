@@ -943,14 +943,19 @@ async function replayBlockedTimberClimb(t, { solidFace = false } = {}) {
   assert.equal(nextStep[1], 66, `expected a dry step off the shelf, got ${nextStep}`);
 }
 
-test('a timber scout that stalls on the coast swims to a new bank nearer the known trees (XCnvcp)', { timeout: 25_000 }, async t => {
+test('a timber scout that stalls on the coast swims to a new bank nearer the known trees (XCnvcp)', { timeout: 25_000 }, t =>
+  assertStarterTimberCrossing(t, [[13, 63, 0]]));
+
+test('a timber scout leaves a searched shore for a surveyed new bank without a known tree', { timeout: 25_000 }, t =>
+  assertStarterTimberCrossing(t, []));
+
+async function assertStarterTimberCrossing(t, logs) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-crossing-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const status = join(root, 'status');
   const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
     health: 20, food: 14, air: 300, gameTime: 3000, timeOfDay: 3000, position: { x: 0.5, y: 63, z: 0.5 } };
-  const oak = [13, 63, 0];
   const cells = Array.from({ length: 17 }, (_, index) => {
     const x = index - 2;
     return { x, y: 62, z: 0, b: x > 0 && x < 10 ? 'minecraft:water' : 'minecraft:grass_block' };
@@ -967,7 +972,7 @@ test('a timber scout that stalls on the coast swims to a new bank nearer the kno
     if (name === 'get_inventory') result = { slots: [] };
     if (name === 'get_blocks') result = { cells };
     if (name === 'scan_blocks') {
-      result = { matches: [{ name: 'minecraft:oak_log', positions: [oak] }] };
+      result = { matches: logs.length ? [{ name: 'minecraft:oak_log', positions: logs }] : [] };
       if (crossed) reply.error = { code: -32603, message: 'Timber search resumed across the water' };
     }
     if (name === 'go_to') result = { arrived: false, reason: 'timed out 1 block away', position: [0.5, 63, 0.5] };
@@ -993,7 +998,7 @@ test('a timber scout that stalls on the coast swims to a new bank nearer the kno
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Timber search resumed across the water/.test(error.stderr));
   assert.equal(crossed, true);
-});
+}
 
 test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-short-harvest-'));

@@ -3386,11 +3386,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (target && !ascent && scoutApproachStalled(recent, target, positionAtStart.position)) {
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
         const distanceToTree = (px, pz) => Math.hypot(target[0] - px, target[2] - pz);
-        if (!companion && positionAtStart.health >= 12 && positionAtStart.food > 6 && positionAtStart.air >= 270
-            && !isBedtime(positionAtStart) && !positionAtStart.threats?.some(threat => threat.distance <= 12)
-            && await leaveSearchedShore(action, positionAtStart, ([bx, , bz]) =>
-              distanceToTree(bx, bz) < distanceToTree(x, z)
-                && visited.every(([vx, , vz]) => Math.hypot(bx - vx, bz - vz) >= 8))) {
+        if (await crossToFreshBank(positionAtStart, ([bx, , bz]) => distanceToTree(bx, bz) < distanceToTree(x, z))) {
           await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
           positionAtStart = await action('observe');
           continue;
@@ -3445,6 +3441,13 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
         if (!target && bearing.observe(here)) {
+          // On a searched coast, a surveyed bank can open new ground before any tree is visible.
+          if (sustainedSearch && await crossToFreshBank(positionAtStart)) {
+            await narrate('Decision', 'Crossed to a new dry bank to look for wood.');
+            walksWithoutTimber = 0;
+            positionAtStart = await action('observe');
+            continue;
+          }
           await narrate('Decision', 'This direction has stopped reaching new ground. Scout another way for wood.');
         }
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
@@ -3466,6 +3469,13 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     positionAtStart = next;
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
+
+  async function crossToFreshBank(player, towardTree = () => true) {
+    return !companion && player.health >= 12 && player.food > 6 && player.air >= 270
+      && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12)
+      && leaveSearchedShore(action, player, bank => towardTree(bank)
+        && visited.every(([x, , z]) => Math.hypot(bank[0] - x, bank[2] - z) >= 8));
+  }
 
   async function recoverTrunkDrops({ name, logs }) {
     const needsDrops = async () => {
