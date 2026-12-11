@@ -1214,6 +1214,38 @@ test('a wool scout clears snow before cutting the support over a surveyed landin
   assert.equal(landed?.position.y, 89);
 });
 
+test('starter crafting waits until verified short landings reach the ground below a tall trunk (mJqRvw)', async () => {
+  const { finishStarterCanopyDescent } = await import('./expedition-home.mjs');
+  const x = 14;
+  const z = -127;
+  const ground = 70;
+  const top = 85;
+  const trunk = new Set(Array.from({ length: top - ground }, (_, offset) => ground + offset));
+  let player = { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: top, z: z + 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      const bottom = args.center[1] - Math.floor(args.size[1] / 2);
+      const ceiling = bottom + args.size[1];
+      const cells = [...trunk].filter(y => y >= bottom && y < ceiling)
+        .map(y => cell(x, y, z, 'spruce_log'));
+      if (ground - 1 >= bottom && ground - 1 < ceiling) cells.push(cell(x, ground - 1, z, 'grass_block'));
+      return { cells };
+    }
+    assert.equal(name, 'break_block');
+    const nextY = player.position.y - 1;
+    assert.deepEqual(args.pos, [x, nextY, z]);
+    assert.ok(trunk.delete(nextY));
+    player = { ...player, position: { ...player.position, y: nextY } };
+    return { broken: true };
+  };
+
+  const landed = await finishStarterCanopyDescent(action, player);
+
+  assert.equal(landed?.position.y, ground);
+  assert.equal(trunk.size, 0);
+});
+
 test('a stranded full-health starter can drop from the spawn canopy to a verified forest floor', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [0, 80, 21];

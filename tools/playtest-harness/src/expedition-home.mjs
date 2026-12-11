@@ -1404,6 +1404,16 @@ export async function descendExpeditionCanopy(action, player, {
   return null;
 }
 
+export async function finishStarterCanopyDescent(action, player) {
+  // mJqRvw: a tall trunk can need more than six verified steps before reaching crafting ground.
+  while (player) {
+    const lower = await descendExpeditionCanopy(action, player);
+    if (!lower || lower.position.y >= player.position.y) break;
+    player = lower;
+  }
+  return player;
+}
+
 export async function escapePowderSnow(action, player) {
   if (!await clearPowderSnow(action, player)) return false;
   player = await action('observe');
