@@ -5060,6 +5060,38 @@ test('XZoSL4: start dinner with carried sticks when there are no logs near the b
     error => error === startedCooking);
 });
 
+test('QocMey: start dinner only when the batch fits before the camp work deadline', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-275, 119, 566];
+  const position = { x: -275.7721149258788, y: 120, z: 566.4338524651484 };
+  const slots = [
+    { id: 'minecraft:birch_log', count: 2, slot: 0 },
+    { id: 'minecraft:mutton', count: 8, slot: 1 },
+    { id: 'minecraft:stick', count: 3, slot: 7 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 8 },
+    { id: 'minecraft:furnace', count: 1, slot: 35 },
+  ];
+  for (const [timeOfDay, shouldCook] of [[10_440, true], [11_000, false]]) {
+    const startedCooking = new Error('Prepared fuel for dinner');
+    const waited = new Error('Started waiting by the bed');
+    const action = async name => {
+      switch (name) {
+        case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+          health: 20, food: 18, threats: [], timeOfDay, gameTime: timeOfDay, position };
+        case 'get_inventory': return { slots };
+        case 'look': throw waited;
+        default: assert.fail(name);
+      }
+    };
+    const craft = async (item, amount) => {
+      assert.deepEqual([item, amount], ['minecraft:birch_planks', 4]);
+      throw startedCooking;
+    };
+    await assert.rejects(adoptAtNight(action, { bed }, craft),
+      error => error === (shouldCook ? startedCooking : waited));
+  }
+});
+
 test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [125, 80, 120] };
