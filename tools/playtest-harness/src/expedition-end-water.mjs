@@ -25,7 +25,24 @@ export async function swimToEndBank(action, player, { allows, runoffOnly = false
   const restoreInterrupt = (await evade('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
   try {
-    return Boolean((await evade('move', move))?.completed);
+    if (!(await evade('move', move))?.completed) return false;
+    if (volume.cells.some(cell => cell.x === bankX && cell.y === route.surface
+        && cell.z === bankZ && hasDrySupport(cell.b))) {
+      // The jump can clear the bank vertically before the player crosses its edge.
+      // Keep steering toward that same verified bank while between water and ground.
+      const swimmer = await evade('observe');
+      if (swimmer?.inWorld && !swimmer.dead && !swimmer.onGround && !swimmer.inWater
+          && swimmer.position.y >= target[1]) {
+        const dx = bankX + 0.5 - swimmer.position.x;
+        const dz = bankZ + 0.5 - swimmer.position.z;
+        const range = Math.hypot(dx, dz);
+        if (range > 0.15 && range <= 2) {
+          await evade('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true,
+            ticks: Math.min(8, Math.ceil(range / 0.2)) });
+        }
+      }
+    }
+    return true;
   } finally {
     if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: true });
   }

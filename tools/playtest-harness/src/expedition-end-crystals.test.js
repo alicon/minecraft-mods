@@ -256,8 +256,11 @@ test('clearing crystals swims out of unsupported runoff before stopping to eat',
   ];
   const bankReached = new Error('Started swimming toward the bank');
   const interrupts = [];
+  let moved = false;
   const action = async (name, args) => {
-    if (name === 'observe') return player;
+    if (name === 'observe') return moved ? {
+      ...player, inWater: false, position: { x: 16.30, y: 42.28, z: 22.84 },
+    } : player;
     if (name === 'set_reflexes') {
       if (args && 'interruptOnDamage' in args) interrupts.push(args.interruptOnDamage);
       return { interruptOnDamage: interrupts.at(-1) ?? true };
@@ -272,9 +275,15 @@ test('clearing crystals swims out of unsupported runoff before stopping to eat',
   };
   action.evade = async (name, args) => {
     if (name === 'move') {
-      assert.ok(args.forward && args.jump);
+      assert.equal(args.forward, true);
       assert.ok(args.yaw > 45 && args.yaw < 135, 'Swim west to the dry bank instead of south with the current');
       assert.deepEqual(interrupts, [false]);
+      if (!moved) {
+        assert.equal(args.jump, true);
+        moved = true;
+        return { completed: true };
+      }
+      assert.equal(args.jump, undefined, 'Keep steering after clearing the lip without starting another jump');
       throw bankReached;
     }
     return action(name, args);
