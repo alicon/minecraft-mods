@@ -3400,10 +3400,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
+      const timberAbove = target && target[1] >= y + 4;
       if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor)) && recent.length === 8
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
-          && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {
+          && (higherTrail || target && ((!trunk && timberAbove) || await underRock(x, y, z)))) {
         // Leave hand-cut stone to the surveyed escape planner when no walkable route remains.
         ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
@@ -3435,7 +3436,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           await narrate('Decision', descendingRidge ? 'No timber in sight. Leave the high ground by a dry route.'
             : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
-        const terrain = descendingRidge ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
+        // dCSfaw: gain height on a dry route to timber above the scout before getting stuck below it.
+        const terrain = timberAbove ? 'elevation' : descendingRidge ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
