@@ -2766,7 +2766,12 @@ async function cookAtCamp(action, craft) {
   if (makePlanks) {
     await craft(log.id.replace(/_log$/, '_planks'), 4);
   }
-  const furnace = await placeBeside(action, FURNACE);
+  const furnace = await placeBeside(action, FURNACE, { required: false });
+  if (!furnace) {
+    // GLjByp: keep the furnace packed and finish setting up camp when dinner has no usable spot.
+    assert.ok(count(await action('get_inventory'), FURNACE), 'Could not retain the camp furnace after attempting placement');
+    return;
+  }
   try {
     if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
       await cookExpeditionMutton(action, furnace);
