@@ -73,7 +73,10 @@ def pending_assignment(home, fixtures):
 
 
 def expect_phase(session, name, label, *, seconds=55, advanced=None, allow_loading=False):
+    guide_dismissed = False
+
     def observed():
+        nonlocal guide_dismissed
         rows = session.read_fixture(f"scenario-{name}", allow_loading=allow_loading)
         for row in rows:
             text = " ".join(row["text"].upper().split())
@@ -81,6 +84,9 @@ def expect_phase(session, name, label, *, seconds=55, advanced=None, allow_loadi
                 raise GameplayFailure("The assigned retail fixture displayed a gameplay assertion failure.")
             if text == label or text == advanced:
                 return text
+            if text == "MUSHROOM FIELD GUIDE" and not guide_dismissed:
+                session.ui("key", "escape")
+                guide_dismissed = True
         return False
 
     result = session.waits_for(observed, f"Retail HUD did not confirm {label}.", seconds=seconds)

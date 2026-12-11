@@ -185,6 +185,24 @@ class RunnerTest(unittest.TestCase):
             rows = ocr.read_frame(frame)
         self.assertEqual(rows, [{"text": "TEST DOG ADOPTED"}])
 
+    def test_field_guide_is_dismissed_once_before_waiting_for_native_adoption(self):
+        qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
+        if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
+            self.skipTest("Requires the Mac Bedrock runner's pinned OCR dependencies")
+        frame = Path(__file__).with_name("test-fixtures") / "scenario-field-guide.jpg"
+        with patch.object(ocr, "__file__", str(qa / "ocr.py")):
+            guide = ocr.read_frame(frame)
+        self.assertEqual(guide, [{"text": "MUSHROOM FIELD GUIDE"}])
+
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
+        })
+        adopted = "TEST DOG ADOPTED"
+        with patch.object(session, "read_fixture", side_effect=[guide, guide, [{"text": adopted}]]), \
+                patch.object(session, "ui") as keyboard, patch("runner.time.sleep"):
+            self.assertEqual(retail_scenarios.expect_phase(session, "adopted", adopted), adopted)
+        keyboard.assert_called_once_with("key", "escape")
+
     def test_retail_ocr_recognizes_the_save_loading_dialog(self):
         qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
         if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
