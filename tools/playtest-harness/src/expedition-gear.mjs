@@ -622,18 +622,24 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       const waiting = await findDog();
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');
-      if ((await action('observe'))?.crosshair?.id !== dog.id) continue;
+      const owner = await action('observe');
+      if (!safeFooting(owner) || owner.crosshair?.id !== dog.id) continue;
+      // SF0IIN: call from the clear stance as soon as the crosshair confirms Mushroom.
       exercisedRecall = true;
+      assert.ok((await action('interact_entity', { entityId: dog.id }))?.success,
+        'Mushroom did not accept the stay or recall interaction');
       break;
     }
   } finally {
-    if (triedWalk && !exercisedRecall) {
-      const seated = await findDog();
-      const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
-        && await visible(action, seated.id);
-      assert.ok(canReleaseHere || await walkStance(here, seated?.pos), 'Could not find a safe stance to release Mushroom from stay');
+    if (!exercisedRecall) {
+      if (triedWalk) {
+        const seated = await findDog();
+        const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
+          && await visible(action, seated.id);
+        assert.ok(canReleaseHere || await walkStance(here, seated?.pos), 'Could not find a safe stance to release Mushroom from stay');
+      }
+      await useEmptyHandOnCompanion(action, uuid);
     }
-    await useEmptyHandOnCompanion(action, uuid);
   }
   if (exercisedRecall) await verify('followed');
   return exercisedRecall;
