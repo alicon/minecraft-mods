@@ -692,9 +692,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const ores = preferredGround === 'iron'
     ? cells.filter(cell => IRON_ORE.test(cell.b)).map(({ x, y, z }) => [x, y, z]) : [];
   const visits = new Map();
-  for (const [x, , z] of visited) {
+  let lowestScoutedY = start[1];
+  for (const [x, y, z] of visited) {
     const key = `${x},${z}`;
     visits.set(key, (visits.get(key) ?? 0) + 1);
+    if (preferredGround === 'downhill' && Math.hypot(x - start[0], z - start[2]) <= searchSteps) {
+      lowestScoutedY = Math.min(lowestScoutedY, y);
+    }
   }
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
@@ -824,7 +828,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65 + pastureBonus
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
-            + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
+            // vkKJV5: reward descents below the nearby trail, so climbing toward fresh ground stays viable.
+            + (preferredGround === 'downhill' ? Math.max(0, lowestScoutedY - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
