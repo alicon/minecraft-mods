@@ -5052,9 +5052,11 @@ test('an aimed starter harvest keeps the next log at foot height in the same tru
     crosshair: { type: 'block', pos: aimed, block: 'minecraft:oak_log' },
   };
   let lowerReachable = true;
+  let threats = [];
   const swings = [];
   let collected = 0;
   const action = async (name, { pos, center } = {}) => {
+    if (name === 'observe') return { ...player, threats };
     if (name === 'get_blocks') {
       assert.deepEqual(center, next);
       return { cells: [cell(...next, 'oak_log')] };
@@ -5069,6 +5071,9 @@ test('an aimed starter harvest keeps the next log at foot height in the same tru
   assert.equal(collected, 1);
   lowerReachable = false;
   assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), 'partial');
+  assert.equal(collected, 2);
+  threats = [{ distance: 8 }];
+  assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), false);
   assert.equal(collected, 2);
 });
 

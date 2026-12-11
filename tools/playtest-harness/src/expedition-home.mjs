@@ -1281,8 +1281,9 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       if (player?.inWorld && !player.dead) {
         await retreatFromNearbyMob(action, player, visited, rejectedSteps, 16);
       }
+      return false;
     }
-    if (!progressing) return false;
+    if (!progressing || !safeCompanionWait(await action('observe'))) return false;
     partialHarvest = true;
     break;
   }
