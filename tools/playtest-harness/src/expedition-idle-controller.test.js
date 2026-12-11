@@ -72,8 +72,8 @@ test('idle pickup queries use an integer radius and honor the fractional camp le
       case 'get_entities':
         assert.deepEqual(args, { type: 'item', radius: 4 });
         return { entities: [
-          { id: 10, pos: [3.4, 64, 0.5], item: apple },
-          { id: 11, pos: [1.5, 64, 0.5], item: apple },
+          { id: 10, pos: [3.6, 64, 0.5], item: apple },
+          { id: 11, pos: [1.3, 64, 0.5], item: apple },
         ] };
       case 'observe': return player;
       case 'get_inventory': return { slots: pickedUp ? [apple] : [] };
@@ -86,6 +86,38 @@ test('idle pickup queries use an integer radius and honor the fractional camp le
   };
   const result = await doIdleWork(action, player, { anchor: [0.5, 64, 0.5], due: 200, tried: new Set(), leash: 2.5 });
   assert.deepEqual(result, { job: 'gather', arrived: true, item: apple.id, gathered: 1 });
+});
+
+test('rfrYDZ: collect a birch drop from dry footing inside the camp leash', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6640, { timeOfDay: 6640, food: 20,
+    position: { x: 87.45439571737883, y: 69, z: 19.650569146958468 } });
+  const log = { id: 1647, pos: [90.34, 69, 19.05], item: { id: 'minecraft:birch_log', count: 1 } };
+  const cells = [
+    ...[87, 88, 90].map(x => ({ x, y: 68, z: 19, b: 'minecraft:grass_block' })),
+    { x: 89, y: 68, z: 19, b: 'minecraft:dirt' },
+    ...[88, 90].map(x => ({ x, y: 69, z: 19, b: 'minecraft:wildflowers' })),
+    { x: 89, y: 71, z: 19, b: 'minecraft:birch_log' },
+    { x: 86, y: 68, z: 19, b: 'minecraft:grass_block' },
+  ];
+  let carried = 6;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [log] };
+      case 'get_inventory': return { slots: [{ id: log.item.id, count: carried }] };
+      case 'observe': return player;
+      case 'go_to':
+        assert.deepEqual(args.pos, [89, 69, 19]);
+        assert.ok(args.stopDistance <= 0.15);
+        carried++;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await doIdleWork(action, player, { anchor: [85.5, 69, 19.5], due: 11_500,
+    tried: new Set(['89,69,19']), leash: 4 });
+  assert.deepEqual(result, { job: 'gather', arrived: true, item: log.item.id, gathered: 1 });
 });
 
 test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {

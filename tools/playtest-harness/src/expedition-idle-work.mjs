@@ -5,6 +5,7 @@ const naturalLog = /^minecraft:(?:oak|spruce|birch|jungle|acacia|dark_oak|pale_o
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 const coords = ({ position }) => [position.x, position.y, position.z];
 const range = (first, second) => Math.hypot(...first.map((axis, index) => axis - second[index]));
+const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
@@ -36,7 +37,7 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
   const area = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
   const viable = (tile, cells = area.cells) => {
-    const point = tile.map((value, axis) => value + (axis === 1 ? 0 : 0.5));
+    const point = tileCenter(tile);
     return tile[1] === origin[1] && range(point, anchor) <= leash
       && (!companion || range(point, companion.pos) <= 5)
       && String(dryWaypoint(cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
@@ -56,12 +57,20 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
   wanted.sort((first, second) => need(first) - need(second)
     || range(first.pos, coords(pose)) - range(second.pos, coords(pose)));
   for (const item of wanted) {
-    if (tried.has(item.id) || !viable(item.pos.map(Math.floor))) continue;
+    if (tried.has(item.id)) continue;
+    const drop = item.pos.map(Math.floor);
+    const [x, y, z] = drop;
+    const onDrop = viable(drop);
+    // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
+    const stance = onDrop ? drop : [x - 1, x, x + 1].flatMap(px =>
+      [z - 1, z, z + 1].map(pz => [px, y, pz]))
+      .find(tile => range(tileCenter(tile), item.pos) <= 1 && viable(tile));
+    if (!stance) continue;
     const fresh = await action('observe');
     if (!safeIdleWork(fresh) || fresh.gameTime + 18 >= due) return;
     tried.add(item.id);
     const before = await action('get_inventory');
-    const moved = await action('go_to', { pos: item.pos.map(Math.floor), stopDistance: 0.35, maxTicks: 18 });
+    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : 0.15, maxTicks: 18 });
     const after = await action('get_inventory');
     const count = stock => stock?.slots?.filter(stack => stack.id === item.item.id)
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
