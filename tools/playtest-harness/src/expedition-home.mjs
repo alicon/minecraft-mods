@@ -954,7 +954,7 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
+    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
   } = {}) {
@@ -991,7 +991,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     && !chooseRoute && !avoidOverheadCover && !preferInland
     ? [player.position.x, player.position.z] : undefined;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
-  const footing = { allowTwoBlockDrop, maxDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
+  const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {

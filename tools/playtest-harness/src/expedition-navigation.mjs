@@ -651,7 +651,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom,
       searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
-      minimumHazardClearance = 0 } = {}) {
+      minimumHazardClearance = 0, checkDropExit = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   // ybCGpa, Z9Fg4t: Leave a clear column beside fire and lava in case they spread.
@@ -791,6 +791,17 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let bestScore = -Infinity;
   let firstTargetLength = Infinity;
   const drops = [-1, -2, -3].slice(0, maxDrop);
+  const dropExits = new Map();
+  const hasDropExit = step => {
+    const key = String(step);
+    if (!dropExits.has(key)) {
+      // VLJ50Q: a supported landing can still strand the scout beneath a ridge.
+      const onward = dryWaypoint(cells, step, [], undefined, 'surface', rejectedSteps, avoid, undefined,
+        { survey, minimumRange: 3, searchSteps: 6, explorationSector: 0 });
+      dropExits.set(key, Boolean(onward));
+    }
+    return dropExits.get(key);
+  };
   const solidFooting = avoidCanopy || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround);
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
@@ -825,6 +836,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty <= y - 2 && !gap(block(tx, y, tz)))
             || (ty === y - 3 && (!gap(block(tx, y - 1, tz))
               || knownAir && (!knownAir.has(String([tx, y, tz])) || !knownAir.has(String([tx, y - 1, tz])))))) continue;
+        if (checkDropExit && ty === y - 2 && !hasDropExit(step)) continue;
         const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
         if (covered && !leavingCover) continue;
         const route = [...path, step];
