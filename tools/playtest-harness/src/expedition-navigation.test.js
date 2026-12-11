@@ -4598,6 +4598,31 @@ test('the quarry changes tools at the soil-to-stone boundary and keeps the picka
   assert.deepEqual(breaking, [shovel.id, pick.id, undefined]);
 });
 
+test('an animal masking a stair block can be avoided by aiming at its exposed edge (uXIBSa)', async () => {
+  const { breakVisible } = await import('./expedition-home.mjs');
+  const pos = [50, 87, 67];
+  const animal = { type: 'entity', id: 5021, entity: 'minecraft:trader_llama' };
+  const player = { inWorld: true, onGround: true, position: { x: 51.7, y: 85, z: 67.3 } };
+  const broken = [];
+  let edgeVisible = true;
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': aim = args; return {};
+      case 'observe': return { ...player, crosshair: edgeVisible && Math.abs(aim.pitch) < 22
+        ? { type: 'block', pos, block: 'minecraft:grass_block' } : animal };
+      case 'get_inventory': return { slots: [] };
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      default: assert.fail(`Unexpected control while an animal is in the way: ${name}`);
+    }
+  };
+  assert.ok((await breakVisible(action, pos))?.broken);
+  assert.deepEqual(broken, [pos]);
+  edgeVisible = false;
+  assert.equal(await breakVisible(action, pos), null);
+  assert.deepEqual(broken, [pos]);
+});
+
 test('packing a starter table can clear the leaf block actually in its sightline', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const table = [-461, 69, -292];
