@@ -94,6 +94,11 @@ def native_lane(home, name, steward, now):
                      + (f' · #{issue}' if issue else ''), link)
     if owner in ('owner', 'application'):
         return check(name, name, 'off', 'paused by you' if owner == 'owner' else 'paused with the whole QA app')
+    if folder.startswith('background-bedrock/'):
+        runner = read_json(home / 'background-bedrock/status.json')
+        observed = stamp(runner.get('observed_at'))
+        if runner.get('status') == 'coverage_complete' and observed is not None and now - observed < expected_gap:
+            return check(name, name, 'ok', runner.get('reason', 'Regular gameplay coverage complete.'))
     recent = [r for r in newest_results(home / folder, result_name, 12) if r.get('status') not in ('running', 'held')]
     if not recent:
         return check(name, name, 'warn', 'no results yet')

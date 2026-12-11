@@ -24,6 +24,7 @@ CASES = (
 LABEL = "Windows · Bedrock server"
 SECONDS = 45
 MIXED = "mixed"
+PASSES_PER_CASE = 5
 MIXED_PLAY_SECONDS = 150
 MIXED_TITLE = "Mixed Survival and Creative companion expedition circuit"
 PLAY_TITLES = {**dict(CASES), "creative-feed": "Creative feeding", "sleep-flight": "Sleep and dawn flight"}
@@ -283,6 +284,21 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
     write_json(directory / "result.json", result)
 
 
+def recorded_mixed_passes(home, bundle):
+    seeds = set()
+    for path in (home / "evidence").glob("*/result.json"):
+        result = read_json(path)
+        if (result.get("bundle_sha256") != bundle or result.get("case") != MIXED
+                or result.get("status") != "passed" or not result.get("gameplay_evidence")
+                or not isinstance(result.get("seed"), int)
+                or "incident_id" in result or "assignment_id" in result):
+            continue
+        seeds.add(result["seed"])
+        if len(seeds) == PASSES_PER_CASE:
+            break
+    return len(seeds)
+
+
 def tick(home):
     state_path = home / "status.json"
     rotation_path = home / "rotation.json"
@@ -325,9 +341,13 @@ def tick(home):
                       revision=linux["revision"], addon_sha256=linux["addon_sha256"],
                       server_archive=rejoin.ARCHIVE, server_sha256=rejoin.ARCHIVE_SHA256)
                  if linux else dict(worker="dads-beast-wsl", execution_platform="wsl"))
-    passes = rotation.get("passes", {}) if rotation.get("bundle_sha256") == bundle else {}
-    cases = [item for item in CASES if passes.get(item[0], 0) < 5]
-    case, title = (cases[index % len(cases)] if cases and index % 3 != 2 else (MIXED, MIXED_TITLE))
+    previous_bundle = rotation.get("bundle_sha256") == bundle
+    passes = rotation.get("passes", {}) if previous_bundle else {}
+    if MIXED not in passes:
+        passes = {**passes, MIXED: recorded_mixed_passes(home, bundle) if previous_bundle else 0}
+        if previous_bundle:
+            rotation = dict(rotation, passes=passes)
+            write_json(rotation_path, rotation)
     request_path, request = pending_incident(home, bundle)
     reference = {"incident_id": request_path.stem} if request_path else {}
     if request_path is None:
@@ -337,6 +357,17 @@ def tick(home):
     if request_path:
         case, seed = request["case"], request["seed"]
         title = MIXED_TITLE if case == MIXED else dict(CASES)[case]
+    else:
+        cases = [item for item in CASES if passes.get(item[0], 0) < PASSES_PER_CASE]
+        mixed_due = passes[MIXED] < PASSES_PER_CASE
+        if not cases and not mixed_due:
+            publish("coverage_complete", f"The regular scenarios each passed {PASSES_PER_CASE} times on this build.",
+                    bundle_sha256=bundle, passes=passes, rejoin_next_at=rotation.get("rejoin_next_at"), **execution)
+            return
+        if mixed_due and (not cases or index % 3 == 2):
+            case, title = MIXED, MIXED_TITLE
+        else:
+            case, title = cases[index % len(cases)]
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
@@ -394,7 +425,7 @@ def tick(home):
     write_json(directory / "result.json", result)
     if request_path:
         write_json(request_path, dict(request, run=run, finished=True))
-    if status == "passed" and case != MIXED:
+    if status == "passed" and request_path is None:
         passes[case] = passes.get(case, 0) + 1
     write_json(rotation_path, dict(rotation, next=index + int(request_path is None), reason=reason,
                                   bundle_sha256=bundle, passes=passes,
