@@ -3448,9 +3448,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           await narrate('Decision', 'This direction has stopped reaching new ground. Scout another way for wood.');
         }
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
-        // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
+        // qbmF5s: a verified route off a ledge stays usable after the solo scout changes direction.
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
+          { allowTwoBlockDrop: sustainedSearch && (!companion || bearing.sector === 0), checkDropExit: !companion,
             avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: !target,
