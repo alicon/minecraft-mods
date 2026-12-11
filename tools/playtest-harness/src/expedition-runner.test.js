@@ -801,6 +801,22 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
+  // The two dry routes in the survey centered at [22, 132, 145].
+  const ground = [[22, 131, 145],
+    [22, 131, 146], [22, 131, 147], [22, 130, 148], [22, 129, 149], [23, 129, 149],
+    [24, 129, 149], [25, 128, 149], [26, 128, 149], [27, 127, 149], [28, 126, 149],
+    [28, 125, 150],
+    [23, 132, 145], [24, 133, 145], [25, 133, 145], [26, 132, 145], [27, 132, 145],
+    [27, 133, 144], [27, 134, 143], [28, 134, 143], [28, 135, 142], [29, 135, 142],
+    [29, 136, 141], [30, 136, 141]];
+  const firstStep = await firstStarterScoutStep(t, {
+    position: { x: 22.459927, y: 132, z: 145.4999 }, yaw: -89.8789, food: 20, oak: [43, 139, 167],
+    cells: ground.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' })),
+  });
+  assert.deepEqual(firstStep, [27, 133, 145]);
+});
+
 test('the starter scout takes the fresh grassy fork out of the dunes (7nXz2q)', { timeout: 25_000 }, async t => {
   // Dry forks from the survey centered at [-4, 65, -10].
   const sand = [...Array.from({ length: 8 }, (_, i) => [i - 3, 64, -10]),
