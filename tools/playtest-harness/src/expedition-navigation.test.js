@@ -2043,6 +2043,25 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  // Reduced 17:49:18 UTC survey. The scout had just walked east from [104, 84, -79].
+  const cells = Array.from({ length: 12 }, (_, i) => cell(104 + i, 83, -79));
+  for (let z = -78; z <= -68; z++) cells.push(cell(115, 83, z));
+  cells.push(cell(104, 83, -80), cell(103, 83, -81), cell(104, 83, -81), cell(105, 83, -81),
+    cell(104, 84, -81, 'large_fern'), cell(104, 85, -81, 'large_fern'), cell(105, 84, -81, 'snow'),
+    cell(115, 84, -69, 'snow'), cell(115, 84, -68, 'snow'));
+  const player = { inWorld: true, onGround: true, position: { x: 114.65, y: 84, z: -78.50 } };
+  const visited = [[104, 84, -79], [114, 84, -79]];
+  const action = async (name, args) => {
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [115, 84, -79]);
+    return { arrived: true, position: [115.5, 84, -78.5] };
+  };
+  assert.equal(await stepOut(action, player, visited, undefined, 'grass', new Set(), undefined, undefined, 90,
+    { volume: { cells }, preferPasture: true }), true);
+});
+
 test('a grass scout takes a short dry turn after returning to a shoreline tile', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   // FNclhE, 15:30:37.090 UTC. The northbound climb is three blocks long.
