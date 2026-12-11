@@ -7737,6 +7737,46 @@ test('the tether descends past the rim before releasing Mushroom on a walkable r
   assert.deepEqual(walked, [[1, 77, 0], [2, 75, 0]]);
 });
 
+test('regrouping reaches Mushroom below a surveyed three-block canopy landing', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [113.51, 76, 259.49] };
+  const cells = [
+    ...[113, 114, 115, 116].flatMap(x => [258, 259].map(z => cell(x, 79, z))),
+    ...[[116, 76, 257], [116, 74, 258], [115, 74, 258], [114, 75, 258],
+      [115, 75, 259], [114, 75, 259], [113, 75, 259]].map(pos => cell(...pos, 'birch_leaves')),
+  ];
+  let position = [113.7005, 80, 259.2454];
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 1_000, dimension: 'minecraft:overworld',
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+      case 'get_blocks':
+        return { cells, stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+        return { slots: [] };
+      case 'go_to': {
+        walked.push(args.pos);
+        const [x, y, z] = args.pos;
+        if (!cells.some(block => block.x === x && block.y === y - 1 && block.z === z)) {
+          return { arrived: false, position, reason: 'drop of more than 3 blocks ahead, stopped' };
+        }
+        position = [x + 0.5, y, z + 0.5];
+        return { arrived: true, position };
+      }
+      default:
+        assert.fail(name);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
+  assert.equal(reunited.uuid, dog.uuid);
+  assert.deepEqual(walked.find(([, y]) => y < 80), [116, 77, 257]);
+  assert.ok(reunited.distance <= 2.5);
+});
+
 test('foraging can open one supported fence passage and leaves an unsafe bank intact', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const pig = { id: 251, type: 'minecraft:pig', pos: [3.5, 64, 0.5], distance: 3 };

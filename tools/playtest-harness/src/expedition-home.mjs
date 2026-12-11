@@ -862,7 +862,7 @@ export async function cutCobweb(action, pos) {
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
+    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal,
   } = {}) {
@@ -897,7 +897,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     && !chooseRoute && !avoidOverheadCover && !preferInland
     ? [player.position.x, player.position.z] : undefined;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
-  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
+  const footing = { allowTwoBlockDrop, maxDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
@@ -967,6 +967,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   // Waypoint-only callers can opt into shared recovery. Calls that manage
   // their own scouting, companion, or water recovery retain that policy.
+  if (maxDrop === 3 && y - pos[1] === 3) {
+    const landed = await reachQuarryLanding(action, pos, 3);
+    if (!landed) rejectedSteps.add(dryStepKey(center, pos));
+    return landed;
+  }
   const request = { pos, stopDistance: 0.3, maxTicks };
   const result = guardProgress
     ? await walkTowardGoal(action, request, rejectedSteps, player.position, finalGoal ?? exactTargets ?? destination)
@@ -5436,7 +5441,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
             'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
           wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile,
-            meetBeside: isolatedLowerTile && confirmWalkable, allowTwoBlockDrop: lowerLedgeDetour };
+            meetBeside: isolatedLowerTile && confirmWalkable, maxDrop: lowerLedgeDetour ? 3 : 1 };
         } else {
           wideSurvey = false;
         }
@@ -5452,9 +5457,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           const rise = y + 1 - dog.pos[1];
           return wideSurvey.meetBeside ? beside(distance, rise) : Math.abs(rise) <= 3 && distance <= 5.5;
         }).map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
+        // 0KqAM2: take the supported three-block step down to Mushroom when the route is clear.
         if (await stepOut(action, player, visited, dog.pos, wideSurvey.meetBeside ? undefined : 'surface',
           rejected, undefined, undefined, 52, { volume: wideSurvey.volume, exactTargets: landings,
-            longDryRoute: true, allowTwoBlockDrop: wideSurvey.allowTwoBlockDrop })) {
+            longDryRoute: true, maxDrop: wideSurvey.maxDrop })) {
           blocked = 0;
           approach--;
           continue;
