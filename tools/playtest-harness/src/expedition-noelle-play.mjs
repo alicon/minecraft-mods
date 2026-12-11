@@ -35,13 +35,29 @@ export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
   });
 }
 
-async function walk(action, pos, stopDistance = 1) {
+async function moveForPlay(action, waypoint, wait) {
+  const result = await action('go_to', waypoint);
+  const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
+  if (result?.arrived || !threatType) return result;
+  // 1nSRTb: let native defense finish before resuming the same play waypoint.
+  for (let second = 0; second < 30; second++) {
+    await wait(1000);
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead) break;
+    if (player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false)) {
+      return action('go_to', waypoint);
+    }
+  }
+  return result;
+}
+
+async function walk(action, pos, wait, stopDistance = 1) {
   const waypoint = { pos, stopDistance, maxTicks: 400 };
-  let result = await action('go_to', waypoint);
+  let result = await moveForPlay(action, waypoint, wait);
   // UEvWpT: after regrouping on another level, survey from the new footing before resuming play.
   if (result?.reason === 'interrupted: regrouped with Mushroom'
       && Math.floor(result.position?.[1]) === pos[1]) {
-    result = await action('go_to', waypoint);
+    result = await moveForPlay(action, waypoint, wait);
   }
   return result?.arrived === true;
 }
@@ -51,7 +67,7 @@ const onDryPlayGround = player => player?.position && player.inWorld && !player.
 
 async function walkPlayTrail(action, route, wait) {
   for (const pos of route) {
-    const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
+    const moved = await moveForPlay(action, { pos, stopDistance: 0.3, maxTicks: 55 }, wait);
     // kzX6On: settle into a planned step down when the walker stops over its edge.
     const atLanding = moved?.arrived || moved?.reason?.startsWith('landed at y ');
     if (!atLanding || !await settleOnDryStep(action, pos, wait)) return false;
@@ -127,12 +143,12 @@ async function visiblePlayCreepers(action, player) {
 }
 
 // Survey a change of level before moving. A free play destination can use a reachable alternative.
-async function reachPlayDestination(action, uuid, destination, { exact = false } = {}) {
+async function reachPlayDestination(action, uuid, destination, wait, { exact = false } = {}) {
   let player = await action('observe');
   if (!onDryPlayGround(player)) return false;
   let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   if (!creepers && destination[1] === Math.floor(player.position.y)) {
-    const arrived = await walk(action, destination);
+    const arrived = await walk(action, destination, wait);
     if (arrived) return true;
     player = await action('observe');
     if (!onDryPlayGround(player)) return false;
@@ -155,7 +171,7 @@ async function reachPlayDestination(action, uuid, destination, { exact = false }
       minimumRange: exact ? 0 : 3, searchSteps: 8, stayNear: { pos: dog.pos, distance: 8 },
       hazardsUseBlockCenters: true, plannedRoute: path => { route = path; },
     });
-  for (const step of route) if (!await walk(action, step, 0.4)) return false;
+  for (const step of route) if (!await walk(action, step, wait, 0.4)) return false;
   return route.length > 0;
 }
 
@@ -272,19 +288,19 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
         await showCompanionRecallFood(action);
         const player = await action('observe');
         if (onDryPlayGround(player) && atBank(player.position.x)) return true;
-        return await walk(action, waypoint);
+        return await walk(action, waypoint, wait);
       }),
     });
     const farBank = offset(home, [28, 0, 0]);
     const pondCenter = offset(home, POND);
     // Wait for Mushroom on the destination bank, whether he swims or takes the dry path around.
     for (const waypoint of [offset(home, [16, 0, 0]), pondCenter, farBank]) {
-      if (!await walk(action, waypoint)) throw new Error('Noelle could not reach the far bank');
+      if (!await walk(action, waypoint, wait)) throw new Error('Noelle could not reach the far bank');
     }
     if (!await waitOnBank(farBank, x => x >= home[0] + FAR_POND_EDGE)) {
       throw new Error('Mushroom did not make it across the pond');
     }
-    if (!await walk(action, pondCenter) || !await walk(action, home)) {
+    if (!await walk(action, pondCenter, wait) || !await walk(action, home, wait)) {
       throw new Error('Noelle could not return to the home bank');
     }
     if (!await waitOnBank(home, x => x < home[0] + NEAR_POND_EDGE)) {
@@ -295,16 +311,16 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     // Hide and seek: sprint away in sharp zigzags, then stop and see if he finds her.
     for (let leg = 1; leg <= 6; leg++) {
       const waypoint = offset(home, [leg * 5, 0, leg % 2 ? 7 : -7]);
-      if (!await walk(action, waypoint)) throw new Error(`Noelle did not reach zigzag leg ${leg}`);
+      if (!await walk(action, waypoint, wait)) throw new Error(`Noelle did not reach zigzag leg ${leg}`);
     }
     if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom lost Noelle in hide and seek');
-    if (!await walk(action, home)) throw new Error('Noelle did not return to the start after the zigzag');
+    if (!await walk(action, home, wait)) throw new Error('Noelle did not return to the start after the zigzag');
     log('Played hide and seek in zigzags');
   } else if (profile === 'circle-run') {
     const waypoints = circlePoints(home);
     let waypointsReached = 0;
     for (const pos of waypoints) {
-      if (await reachPlayDestination(action, uuid, pos, { exact: true })) {
+      if (await reachPlayDestination(action, uuid, pos, wait, { exact: true })) {
         waypointsReached++;
         action.reportObjectiveProgress?.(profile, waypointsReached);
       }
@@ -321,13 +337,13 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const sheep = view?.entities?.find(candidate => sheepId ? candidate.uuid === sheepId : candidate.name === 'Cupcake');
       if (!sheep?.pos) break;
       sheepId = sheep.uuid;
-      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), { exact: true })) {
+      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), wait, { exact: true })) {
         reached++;
         action.reportObjectiveProgress?.(profile, reached);
       }
     }
     if (reached === 0) throw new Error('Reached no waypoint around Cupcake during the sheep chase');
-    await reachPlayDestination(action, uuid, home);
+    await reachPlayDestination(action, uuid, home, wait);
     log(`Reached ${reached} of ${legs.length} chase waypoints around Cupcake with Mushroom`);
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
@@ -343,11 +359,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     if (!await regroup(position)) return false;
     // Hcad3d: after catching up, show Mushroom food so he follows when play moves on.
     await showCompanionRecallFood(action);
-    return reachPlayDestination(action, uuid, next);
+    return reachPlayDestination(action, uuid, next, wait);
   });
   const close = { wait, confirmations: 2 };
   const reachedNext = playTrail ? await walkPlayTrail(action, playTrail, wait)
-    : await reachPlayDestination(action, uuid, next);
+    : await reachPlayDestination(action, uuid, next, wait);
   if (reachedNext) {
     if (await cameAlong(action, uuid, { ...close, onStall })) return true;
     const dog = regroup && await findMushroom(action, uuid);

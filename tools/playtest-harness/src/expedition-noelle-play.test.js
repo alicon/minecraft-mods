@@ -271,6 +271,46 @@ test('a Mushroom who does not follow fails the run', async () => {
   await assert.rejects(playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), /did not follow/);
 });
 
+test('1nSRTb: resume the interrupted pond waypoint after the ranged threat clears', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [0, 76, 0];
+  const approach = [16, 76, 0];
+  const pillager = { id: 426, type: 'minecraft:pillager', distance: 12, health: 24, lineOfSight: true };
+  for (const clears of [true, false]) {
+    const { action, state, helpers } = world();
+    state.player = home;
+    state.dog = [-2.21, 76, -2.55];
+    const attempts = [];
+    let combat = false;
+    let samples = 0;
+    const skill = async (name, args) => {
+      if (name === 'go_to') {
+        attempts.push(args.pos);
+        if (attempts.length === 1) {
+          combat = true;
+          state.player = [8.16, 76, 0.5];
+          return { arrived: false, reason: 'interrupted: committed to minecraft:pillager', ticks: 30,
+            position: state.player, player: { threats: [pillager] } };
+        }
+        assert.equal(combat, false, 'movement must wait until the pillager is out of sight');
+      }
+      if (name === 'observe' && combat) {
+        assert.deepEqual(attempts, [approach]);
+        if (clears && ++samples === 2) combat = false;
+        return { ...await action(name, args), threats: [{ ...pillager, lineOfSight: combat }] };
+      }
+      return action(name, args);
+    };
+    if (clears) {
+      assert.equal(await playLikeNoelle(skill, UUID, home, 'pond-swim', helpers), true);
+      assert.deepEqual(attempts.slice(0, 3), [approach, approach, [21, 76, 0]]);
+    } else {
+      await assert.rejects(playLikeNoelle(skill, UUID, home, 'pond-swim', helpers), /could not reach the far bank/);
+      assert.deepEqual(attempts, [approach]);
+    }
+  }
+});
+
 test('a companion who stops closing the gap is regrouped before retrying the same play destination', async () => {
   const { playLikeNoelle } = await load();
   const home = [0, 71, 0];
