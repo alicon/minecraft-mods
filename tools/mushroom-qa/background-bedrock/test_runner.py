@@ -15,7 +15,7 @@ from zipfile import ZipFile
 import gameplay
 from install import REPO, stage_gameplay_tools
 import rejoin
-from runner import LABEL, MIXED, MIXED_CASES, play_reason, read_json, tick, verified_play, write_json
+from runner import CASES, LABEL, MIXED, MIXED_CASES, play_reason, read_json, tick, verified_play, write_json
 
 FEED = dict(healthBefore=14, healthAfter=17, maxHealth=20, treatsBefore=2, treatsAfter=1, orderedSit=False)
 OWNER_FOLLOW = dict(ownerAdvance=9.1, dogAdvance=7.4, ownerDistance=2.4, unleashed=True)
@@ -88,6 +88,50 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertIn("The dog started at full health in 1 of 2 rounds.", report["reason"])
         self.assertIn("Round 1 showed health 14 to 17, treats 2 to 1", report["reason"])
         self.assertIn("the treat count stayed unchanged each time", report["reason"])
+
+    def test_mixed_coverage_is_backfilled_for_the_pinned_bundle(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            date = 100
+            write_json(home / "config.json", {"bundle_sha256": bundle, "rejoin_revision": "b" * 40})
+            write_json(home / "rotation.json", {"next": 99, "bundle_sha256": bundle, "rejoin_next_at": date + 60,
+                       "passes": {case: 5 for case, _ in CASES}})
+            for seed in range(6):
+                receipt = home / f"evidence/fresh-{seed}/result.json"
+                receipt.parent.mkdir(parents=True)
+                write_json(receipt,
+                           {"bundle_sha256": bundle, "case": MIXED, "status": "passed", "seed": seed,
+                            "gameplay_evidence": {"rounds": 6}})
+            with patch("runner.time.time", return_value=date), patch("runner.run_remote") as run,                     patch("runner.tick_rejoin") as rejoin:
+                tick(home)
+                run.assert_not_called()
+                rejoin.assert_not_called()
+            self.assertEqual(read_json(home / "status.json")["status"], "coverage_complete")
+            self.assertEqual(read_json(home / "rotation.json")["passes"][MIXED], 5)
+            self.assertEqual(read_json(home / "rotation.json")["next"], 99)
+            with patch("runner.time.time", return_value=date + 60), patch("runner.tick_rejoin") as rejoin:
+                tick(home)
+                rejoin.assert_called_once()
+
+    def test_the_fifth_mixed_pass_finishes_ordinary_coverage(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            write_json(home / "config.json", {"bundle_sha256": bundle})
+            write_json(home / "rotation.json", {"next": 7, "bundle_sha256": bundle,
+                       "passes": {MIXED: 4, **{case: 5 for case, _ in CASES}}})
+
+            def exercise(_home, _bundle, case, seed, log):
+                self.assertEqual(case, MIXED)
+                log.write_text(play_log(case, seed))
+                return 0
+
+            with patch("runner.run_remote", side_effect=exercise) as run:
+                tick(home)
+                tick(home)
+                run.assert_called_once()
+            self.assertEqual(read_json(home / "status.json")["status"], "coverage_complete")
 
     def test_a_feeding_pass_requires_an_observed_heal_in_each_mode(self):
         for case in ("survival-feed", "creative-feed"):
