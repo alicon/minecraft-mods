@@ -2113,7 +2113,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, undefined, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
-        leaveCanopy, preferPasture: terrain === 'downhill', avoidReversal, rejectedClimbs,
+        leaveCanopy, avoidReversal, rejectedClimbs,
+        // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
+        preferPasture: !target && !lastSeen,
         onDryArrival: liveTarget && (position => { landing = position; }),
       });
     if (liveTarget) {
