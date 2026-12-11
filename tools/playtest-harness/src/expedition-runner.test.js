@@ -527,6 +527,19 @@ test('assisted benchmark restores enter their native campaign phases', {
   try {
     await mkdir(dirname(source), { recursive: true });
     await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+    const startupClock = join(root, 'startup-clock.mjs');
+    await writeFile(startupClock, `
+      let elapsed = 0;
+      const now = performance.now.bind(performance);
+      Object.defineProperty(performance, 'now', { value: () => now() + elapsed });
+      const fetchResponse = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        const response = await fetchResponse(url, options);
+        const request = JSON.parse(options.body);
+        if (request.params?.name === 'observe' && (await response.clone().json()).result?.isError) elapsed += 7000;
+        return response;
+      };
+    `);
     await mkdir(config, { recursive: true });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await writeFile(join(config, 'mcagent.json'), JSON.stringify({
@@ -544,7 +557,7 @@ test('assisted benchmark restores enter their native campaign phases', {
       await writeFile(join(report, 'restored-checkpoint.json'), JSON.stringify({
         benchmark_start: benchmarkStart, campaign,
       }));
-      await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+      await assert.rejects(run(process.execPath, ['--import', startupClock, join(source, 'expedition-supplies.mjs')], {
         cwd: root, timeout: restoreCaseTimeout, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
           MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_CHECKPOINTS: '1', MUSHROOM_EXPEDITION_LIVE: '0',
           MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(report, 'restore.json'), MUSHROOM_EXPEDITION_RESUME: '0' },
