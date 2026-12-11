@@ -3589,7 +3589,7 @@ async function useNativeBed(action, bed) {
 }
 
 export async function adoptAtNight(action, camp, craft,
-    { fallen, priorDog, confirmReplacement, prepareStoneKit = true } = {}) {
+    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, beforeLeavingShelter } = {}) {
   const { door, entrance } = camp;
   if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
@@ -3639,7 +3639,10 @@ export async function adoptAtNight(action, camp, craft,
     const inventory = pup ? await action('get_inventory') : null;
     if (inventory && (priorDog || inventory.slots.some(stack => stack.id === FIELD_GUIDE))) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
-      if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
+      if (door) {
+        await beforeLeavingShelter?.(pup.uuid);
+        assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
+      }
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
