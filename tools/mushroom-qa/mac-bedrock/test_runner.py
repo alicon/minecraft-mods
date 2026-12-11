@@ -456,6 +456,32 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(capture.call_count, 2)
                 ocr.assert_not_called()
 
+    def test_frame_recaptures_after_ocr_worker_fails_on_the_first_image(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.out = home
+            frames = iter([b"unreadable transition", b"readable pause menu"])
+            pause = [{"text": "Save & Quit", "selected": True}]
+            first_worker, next_worker = Mock(), Mock()
+
+            def capture(mode, path):
+                self.assertEqual(mode, "capture")
+                path.write_bytes(next(frames))
+
+            def recognize(image, *, timeout):
+                if Path(json.loads(image)).read_bytes() == b"unreadable transition":
+                    raise TimeoutError("Worker did not return a complete response.")
+                return json.dumps(pause).encode()
+
+            first_worker.request.side_effect = next_worker.request.side_effect = recognize
+            with patch.object(session, "ui", side_effect=capture) as ui, \
+                    patch("runner.LineWorker", side_effect=[first_worker, next_worker]):
+                self.assertEqual(session.frame("save-menu"), pause)
+            self.assertEqual(ui.call_count, 2)
+            first_worker.close.assert_called_once_with()
+            next_worker.request.assert_called_once()
+
     def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

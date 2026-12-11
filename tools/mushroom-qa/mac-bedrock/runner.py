@@ -338,9 +338,20 @@ class Session:
     def frame(self, proof=None):
         path = self.out / ((proof or "latest") + ".jpg")
         for attempt in range(2):
+            # Restart both the reader and its observation after an OCR failure.
+            self.capture_frame(path)
+            try:
+                return self.read_text(path)
+            except (BrokenPipeError, UnreadableFrame) as error:
+                self.close_ocr()
+                if attempt:
+                    raise UnreadableFrame("Text recognition failed on two fresh Minecraft frames.") from error
+
+    def capture_frame(self, path):
+        for attempt in range(2):
             try:
                 self.ui("capture", path)
-                break
+                return
             except subprocess.TimeoutExpired as error:
                 if attempt:
                     raise UnreadableFrame("The retail Minecraft window capture did not complete after two attempts.") from error
@@ -349,13 +360,6 @@ class Session:
                     raise
                 # A new ScreenCaptureKit stream can fail while the game changes menus.
                 time.sleep(0.3)
-        for attempt in range(2):
-            try:
-                return self.read_text(path)
-            except (BrokenPipeError, UnreadableFrame):
-                self.close_ocr()
-                if attempt:
-                    raise UnreadableFrame("Text recognition could not return the Minecraft frame after restarting.") from None
 
     def read_text(self, path):
         if self.ocr is None:
