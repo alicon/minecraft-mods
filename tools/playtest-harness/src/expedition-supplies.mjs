@@ -3418,8 +3418,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (ascent) {
         ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
         const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
-        if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
-          const cut = await cutScoutingFoothold(action, await action('observe'), ascent);
+        // CVhfgC: return to open scouting when an uphill route retraces level ground without a foothold.
+        const retraced = ascent.stalled >= 3 && recent.slice(0, -1).some(tile => String(tile) === String(here));
+        if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected))) {
+          const cut = !retraced && await cutScoutingFoothold(action, await action('observe'), ascent);
           if (!cut && ascent.stalled >= 3) {
             rejectedAscents.add(String(ascent.anchor));
             ascent = undefined;
