@@ -5406,11 +5406,34 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       }
     }
     // 9BP11D: the creeper retreat interrupted the walk but landed on this same stair.
-    assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth),
-      'Could not climb the emergency exit stair');
+    if (!await settleOnDryStep(action, landing, setTimeout, true, stepHealth)) {
+      // fLZ65S: after the last stair is clear, a retreat that reaches dry surface footing completes the exit.
+      assert.ok(landing === plan.exit.at(-1).landing && !moved?.arrived
+        && await settledBeyondDugout(action, ly, stepHealth), 'Could not climb the emergency exit stair');
+    }
     footing = landing;
   }
   return true;
+}
+
+async function settledBeyondDugout(action, exitHeight, health) {
+  let previous;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.inWater || player.onFire || !(player.health >= health)) return false;
+    const { x, y, z } = player.position;
+    const settled = player.onGround && !(player.agent?.moveTicksLeft > 0) && y >= exitHeight
+      && !player.threats?.some(threat => threat.distance <= 6 && !isDistantDaylightSpider(player, threat));
+    if (settled && previous && Math.hypot(x - previous.x, y - previous.y, z - previous.z) < 0.025) {
+      const [bx, by, bz] = feet(player);
+      const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [1, 5, 1], format: 'json' });
+      return Boolean(survey?.cells && !survey.stats?.unloadedChunks
+        && quarrySurfaceLandings(survey.cells, by, by + 3).some(landing => String(landing) === String([bx, by, bz])));
+    }
+    previous = settled ? player.position : undefined;
+    await setTimeout(125);
+  }
+  return false;
 }
 
 async function leaveRegroupCanopy(action, player, dog, visited, rejected, observed) {

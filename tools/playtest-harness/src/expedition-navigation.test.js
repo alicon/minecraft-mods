@@ -4422,6 +4422,85 @@ test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugou
   assert.deepEqual(walks, [[-120, 62, -31], [-120, 63, -30], [-120, 64, -29]]);
 });
 
+test('fLZ65S: finish a dugout exit on the surface where the retreat actually stops', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const surface = [-16, 71, -66];
+  const exit = [-13, 71, -66];
+  const actualLanding = [-10, 72, -67];
+  const terrain = new Map();
+  for (let x = -20; x <= -9; x++) {
+    for (let z = -70; z <= -62; z++) {
+      const grassY = x > surface[0] ? 71 : 70;
+      for (let y = 67; y <= grassY; y++) {
+        terrain.set(String([x, y, z]), cell(x, y, z, y === grassY ? 'grass_block' : y === 67 ? 'stone' : 'dirt'));
+      }
+    }
+  }
+  terrain.set(String(surface), cell(...surface, 'snow'));
+  const plank = { id: 'minecraft:spruce_planks', count: 5, slot: 8 };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 412,
+    position: { x: -15.5, y: 71, z: -65.5 } };
+  const retreat = [
+    [-13.281, 71.001, -65.515, false, 22],
+    [-13.095, 71.252, -65.575, false, 19],
+    [-12.752, 71, -65.673, true, 16],
+    [-12.300, 71.420, -65.700, false, 14],
+    [-12.239, 72.166, -65.716, false, 11],
+    [-11.996, 72.177, -65.780, false, 8],
+    [-11.752, 72, -65.844, true, 6],
+    [-10.994, 72, -66.043, true, 3],
+    [-10.728, 72, -66.113, true, 2],
+    [-10.042, 72, -66.294, true, 0],
+    [-9.893, 72, -66.333, true, 0],
+    [-9.869, 72, -66.339, true, 0],
+  ];
+  let aim;
+  let capped = false;
+  let fleeing = false;
+  let sample = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        if (fleeing) {
+          assert.deepEqual(args.center, [actualLanding[0], actualLanding[1] + 1, actualLanding[2]]);
+          assert.ok(sample >= retreat.length, 'Survey after the retreat and its drift stop');
+        }
+        return { cells: [...terrain.values()].filter(({ x, y, z }) =>
+          [x, y, z].every((value, axis) => Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'get_inventory': return { slots: [plank], mainHand: plank };
+      case 'select_slot': return { mainHand: plank };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        if (fleeing) {
+          const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
+          return { ...player, position: { x, y, z }, onGround, agent: { moveTicksLeft } };
+        }
+        const block = terrain.get(String(aim));
+        return { ...player, crosshair: block ? { pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block':
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!capped) player.position.y = args.pos[1];
+        return { broken: true };
+      case 'place_block':
+        capped = true;
+        terrain.set(String(args.pos), cell(...args.pos, 'spruce_planks'));
+        return { blockAtPos: plank.id };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (String(args.pos) === String(exit)) {
+          fleeing = true;
+          return { arrived: false, reason: 'backed away from a creeper' };
+        }
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+});
+
 test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [924, 87, 89];
