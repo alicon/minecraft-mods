@@ -2857,6 +2857,45 @@ test('the wool scout leaves a ledge after the first return from a dead end (bD2q
   await assert.rejects(gatherWool(action, async () => false), error => error === reachedExit);
 });
 
+test('the wool scout clears one block when a repeated ledge has no other dry exit (OGtQJr)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ledge = [118, 73, 229];
+  const lower = [117, 72, 229];
+  const landing = [119, 74, 229];
+  const sheep = { id: 1495, type: 'minecraft:sheep', pos: [127.59, 75, 231.3], distance: 9.52 };
+  const cells = [
+    cell(117, 71, 229), cell(118, 72, 229), cell(118, 73, 229, 'leaf_litter'),
+    cell(119, 73, 229, 'dirt'), cell(...landing), cell(119, 75, 229, 'leaf_litter'),
+    cell(118, 73, 228, 'dirt'), cell(118, 74, 228, 'dirt'), cell(118, 75, 228),
+    cell(118, 73, 230, 'dirt'), cell(118, 74, 230, 'dirt'), cell(118, 75, 230),
+  ];
+  let position = { x: 118.51, y: 73, z: 229.49 };
+  let crosshair;
+  let cut;
+  const reachedStep = new Error('Resumed scouting from the upper foothold');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        if (position.y === landing[1]) throw reachedStep;
+        return { slots: [{ id: 'minecraft:white_wool', count: 2 }] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 17, position, crosshair };
+      case 'get_entities': return { entities: [sheep] };
+      case 'get_blocks': return { cells };
+      case 'look': crosshair = { pos: args.at, block: 'minecraft:grass_block' }; return {};
+      case 'break_block': cut = args.pos; return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing, 'Climb the supported step before repeating the dead-end walk');
+        assert.deepEqual(cut, landing);
+        position = { x: 119.35, y: 74, z: 229.5 };
+        return { arrived: true, position: Object.values(position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, [ledge, lower]),
+    error => error === reachedStep);
+});
+
 test('the wool scout steps across a branch to a checked grass landing (dDbZhw)', async () => {
   const { descendExpeditionCanopy, gatherWool } = await import('./expedition-home.mjs');
   let position = [-96.69, 116, -20.62];
