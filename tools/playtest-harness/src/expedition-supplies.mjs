@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3273,6 +3273,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
     if (step === maxScoutSteps) break;
+    if (await escapePowderSnow(action, positionAtStart)) {
+      positionAtStart = await action('observe');
+      continue;
+    }
     // The walker can reach the horizontal target before stepping down lands.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
       && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {

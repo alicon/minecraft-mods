@@ -4,10 +4,11 @@ import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
+import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
@@ -1393,6 +1394,26 @@ export async function descendExpeditionCanopy(action, player, {
     if (!player?.onGround || String(feet(player)) !== String(start)) return null;
   }
   return null;
+}
+
+export async function escapePowderSnow(action, player) {
+  if (!await clearPowderSnow(action, player)) return false;
+  player = await action('observe');
+  if (!player?.onGround || player.inWater) return true;
+  const start = feet(player);
+  const survey = await action('get_blocks', { center: start, size: [11, 17, 11], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return true;
+  const broken = new Set();
+  for (const { landing, clear } of powderSnowExit(survey.cells, start)) {
+    for (const pos of clear) {
+      if (broken.has(String(pos))) continue;
+      if (!(await action('break_block', { pos, maxTicks: 80 }))?.broken) return true;
+      broken.add(String(pos));
+    }
+    const move = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 60 });
+    if (!move?.arrived || !await settleOnDryStep(action, landing)) return true;
+  }
+  return true;
 }
 
 export async function stepOffStarterCanopy(action, player, visited, toward, rejectedSteps) {
