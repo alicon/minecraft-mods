@@ -2146,11 +2146,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
-    // cHcD4I: if darkness arrives before we have a bed, use a safe chance to dig in until dawn.
-    // i91CMd: keep a productive dry pursuit going until the daylight cutoff for exposed work.
-    const shelterFrom = pursuit?.advancing ? FIELD_CAMP_WORK_END : 10_500;
+    // P2ilZP: use the same daylight cutoff for scouting and pursuing a flock before digging in for the night.
     if (player.dimension === 'minecraft:overworld' && player.onGround
-        && player.timeOfDay >= shelterFrom && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
+        && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
       nextDugoutSurvey = player.gameTime + 200;
       // Distant mobs behind terrain leave a chance to dig.
       const threats = Array.isArray(player.threats)
