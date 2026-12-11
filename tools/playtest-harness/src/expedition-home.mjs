@@ -1618,7 +1618,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
-async function leaveSearchedShore(action, player, acceptBank) {
+export async function leaveSearchedShore(action, player, acceptBank) {
   const start = feet(player);
   const terrain = await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
