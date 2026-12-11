@@ -2027,6 +2027,45 @@ test('a wool scout crosses to a bank closer to the flock after a dry loop (P3tmB
   assert.equal(x, bank + 0.5);
 });
 
+test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const shore = [18, 63, 19];
+  const bank = [29, 63, 19];
+  const flock = [44.13, 73, 9.86];
+  const trail = [[10, 67, 13], ...Array.from({ length: 8 }, () => shore)];
+  const terrain = [cell(18, 62, 19, 'sand'), cell(29, 62, 19, 'grass_block'), cell(29, 62, 20, 'grass_block'),
+    ...Array.from({ length: 10 }, (_, offset) => cell(19 + offset, 62, 19, 'water'))];
+  let x = 18.5;
+  const decisions = [];
+  const action = async (name, args) => {
+    const inWater = x >= 19 && x < bank[0];
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dimension: 'minecraft:overworld', onGround: !inWater, inWater,
+          air: 300, health: 20, food: 20, timeOfDay: 3631, position: { x, y: inWater ? 62.45 : 63, z: 19.5 } };
+      case 'get_inventory':
+        return { slots: x >= bank[0] ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'get_entities':
+        return { entities: [{ id: 20, type: 'minecraft:sheep', pos: flock,
+          distance: Math.hypot(x - flock[0], 63 - flock[1], 19.5 - flock[2]) }] };
+      case 'get_blocks':
+        return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'move':
+        assert.deepEqual(decisions, [], 'Swim directly out of the detected loop');
+        assert.equal(args.yaw, -90);
+        x = Math.min(bank[0] + 0.5, x + 2);
+        return {};
+      default:
+        assert.fail(`Expected to swim to the closer dry bank, got ${name}`);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined,
+    message => decisions.push(message), trail), 'white');
+  assert.equal(x, bank[0] + 0.5);
+  assert.deepEqual(decisions, ['Crossed to a new dry shore. Continuing the wool search.']);
+});
+
 test('a scout with mixed wool retraces dry ground when it loops after losing sight of the flock', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const floor = Array.from({ length: 24 }, (_, i) => cell(80 + i, 62, 41, 'grass_block'));
