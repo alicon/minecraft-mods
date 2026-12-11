@@ -5805,11 +5805,18 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // (CHQUM6 cut into a flooded pocket under deepslate and drowned; 2lyyqF, already standing in water, still digs on).
     const hazard = player.inWater ? TUNNEL_HAZARD : TUNNEL_WATER_HAZARD;
     if (!volume?.cells || volume.cells.some(cell => hazard.test(cell.b ?? '') && touches(cell))) return null;
-    await wallOffLavaDrops(action, volume, placed, here, next);
     // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
     const floorAt = [next[0], next[1] - 1, next[2]];
     const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
       && !/air$/.test(cell.b ?? ''));
+    // 8fBTq1: When the downhill step has no footing, check for a short drop through the canopy beneath us.
+    if (!floored && climb < 0 && safeCompanionWait(player)
+        && await descendExpeditionCanopy(action, player, { maxDrop: Math.floor(player.position.y) - Math.ceil(dog.pos[1]) })) {
+      failures = 0;
+      reached = null;
+      continue;
+    }
+    await wallOffLavaDrops(action, volume, placed, here, next);
     if (!floored && climb >= 0) {
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two

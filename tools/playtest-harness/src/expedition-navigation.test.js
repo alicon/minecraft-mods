@@ -8376,6 +8376,45 @@ test('regrouping reaches Mushroom below a surveyed three-block canopy landing', 
   assert.ok(reunited.distance <= 2.5);
 });
 
+test('regrouping can drop through the canopy when the next downhill step has no support', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [-2.28, 65, -228.47], health: 12 };
+  const leaf = [5, 70, -229];
+  const cells = [cell(...leaf, 'spruce_leaves'), cell(5, 66, -229, 'grass_block'),
+    cell(4, 66, -229, 'grass_block'), cell(4, 67, -229, 'snow')];
+  let position = [5.584733161128483, 71, -228.50005085454362];
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 2078, threats: [],
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_blocks':
+        return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))), stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+        return { slots: [{ slot: 0, id: 'minecraft:dirt', count: 3 }] };
+      case 'select_slot':
+        return { selectedSlot: 0 };
+      case 'break_block':
+        if (String(args.pos) !== String(leaf)) return { broken: false };
+        position = [position[0], 67, position[2]];
+        return { broken: true };
+      case 'go_to':
+        walked.push(args.pos);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      case 'place_block':
+        return { placed: false, reason: 'out_of_range' };
+      default:
+        assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ ...dog,
+    distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }), 1);
+  assert.equal(position[1], 67);
+  assert.deepEqual(walked, []);
+});
+
 test('foraging can open one supported fence passage and leaves an unsafe bank intact', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const pig = { id: 251, type: 'minecraft:pig', pos: [3.5, 64, 0.5], distance: 3 };
