@@ -67,6 +67,7 @@ class TrialWakeTest(unittest.TestCase):
                 run.return_value = subprocess.CompletedProcess([], 0, stdout='sheet: test.png')
                 wake.tick()
                 self.assertEqual(run.call_args_list[0].args[0][-1], str(first.resolve()))
+                wake.acknowledge_standing([first])
                 with ledger.open('a') as stream:
                     stream.write('\n')
                 wake.tick()
@@ -118,3 +119,45 @@ class TrialWakeTest(unittest.TestCase):
                 reports, offset = wake.standing_trials(0, 0, 8)
                 self.assertEqual(reports, [missing_frame.resolve()])
                 self.assertEqual(offset, ledger.stat().st_size)
+
+    def test_a_restart_retries_only_standing_reports_still_awaiting_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            first = root / 'bench/runs/stamp-standing-mac/expedition-survival.first'
+            second = first.with_name('expedition-survival.second')
+            first.mkdir(parents=True)
+            second.mkdir()
+            now = datetime.now(timezone.utc)
+            ledger.write_text(''.join(json.dumps({
+                'event': 'trial', 'completed_at': now.isoformat(), 'trial': str(report),
+            }) + '\n' for report in (first, second)))
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / 'state', Queue=None), patch.dict(
+                wake.os.environ, CODEX_THREAD_ID='01234567-89ab-cdef-0123-456789abcdef'
+            ), patch.object(wake.subprocess, 'run') as run, patch.object(wake.time, 'time') as clock:
+                (root / 'active-profile.json').write_text('{"Harness":"Codex"}')
+                run.return_value = subprocess.CompletedProcess([], 0, stdout='sheet: test.png')
+                clock.return_value = now.timestamp()
+                wake.register()
+                wake.tick()
+                self.assertEqual(run.call_count, 3)
+                delivered = json.loads(wake.STATE.read_text())
+                self.assertIsNone(delivered.get('standing_offset'))
+                self.assertEqual(delivered['standing_batch']['offset'], ledger.stat().st_size)
+                self.assertIn('acknowledge', run.call_args.args[0][-2])
+                wake.acknowledge_standing([first])
+                wake.register()
+                wake.tick()
+                self.assertEqual(run.call_count, 3)
+                clock.return_value += wake.FALLBACK_SECONDS + 1
+                wake.tick()
+                self.assertEqual(run.call_count, 5)
+                self.assertEqual(run.call_args_list[-2].args[0][-1], str(second.resolve()))
+                self.assertNotIn(str(first.resolve()), run.call_args.args[0][-2])
+                wake.acknowledge_standing([second])
+                wake.tick()
+                settled = json.loads(wake.STATE.read_text())
+                self.assertNotIn('standing_batch', settled)
+                self.assertEqual(settled['standing_offset'], ledger.stat().st_size)
+                self.assertEqual(run.call_count, 5)
