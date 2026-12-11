@@ -11649,6 +11649,68 @@ test('a consumed placement prediction gives a native quarry workbench time to ap
   assert.deepEqual(await placeBeside(action, table), pos);
 });
 
+test('adoption replaces a consumed workbench at a newly surveyed position (2fhCCM)', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const bed = 'minecraft:white_bed';
+  const player = { inWorld: true, onGround: true, position: { x: 0.5, y: 71, z: 0.5 }, health: 20, food: 20, timeOfDay: 7000 };
+  const stock = new Map([[bed, 1], [table, 1], ['minecraft:oak_planks', 7]]);
+  const placements = [];
+  const terrain = [];
+  for (let x = -4; x <= 14; x++) {
+    for (let z = -4; z <= 4; z++) terrain.push(cell(x, 70, z));
+  }
+  let held;
+  let placedBed;
+  let placedTable;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: [...stock.entries()].map(([id, count], slot) => ({ id, count, slot })).filter(({ count }) => count) };
+      case 'select_slot':
+        held = [...stock.keys()][args.slot];
+        return { mainHand: { id: held } };
+      case 'observe': return player;
+      case 'look':
+      case 'stop': return {};
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks':
+        if (args.size[0] === 11) return { cells: [...terrain, ...(placedBed ?? [])] };
+        if (args.size[0] === 3) return { cells: placedBed };
+        return { cells: placedTable ? [cell(...placedTable, 'crafting_table')] : [] };
+      case 'place_block':
+        stock.set(held, 0);
+        if (held === bed) {
+          const [x, y, z] = args.pos;
+          placedBed = [cell(x, y, z, 'white_bed'), cell(x, y, z + 1, 'white_bed')];
+        } else {
+          placements.push(args.pos);
+          if (placements.length === 2) placedTable = args.pos;
+        }
+        return { placed: true, blockAtPos: held };
+      case 'go_to':
+        assert.deepEqual(args.pos, [placedBed[0].x, placedBed[0].y, placedBed[0].z]);
+        return { arrived: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, placedTable);
+        return { screenOpened: 'CraftingScreen' };
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, table);
+    assert.equal(count, 1);
+    stock.set(table, 1);
+    stock.set('minecraft:oak_planks', 3);
+    player.position = { x: 10.5, y: 71, z: 0.5 };
+  };
+  const camp = await prepareAdoptionCamp(action, craft, undefined, { prepareStoneKit: false });
+  assert.equal(placements.length, 2);
+  assert.ok(placements[0][0] < 5);
+  assert.ok(placements[1][0] > 5);
+  assert.deepEqual(camp.table, placements[1]);
+});
+
 test('bed placement finds a supported pair beyond a crowded immediate neighbor', async () => {
   const { nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
   const position = { x: 0.05, y: 1, z: 0.4 };

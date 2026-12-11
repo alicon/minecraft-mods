@@ -2150,9 +2150,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
         if (observed?.cells?.some(block => block.b === item)) return pos;
         remaining = count(await action('get_inventory'), item);
       }
-      if (!remaining && replaceTable) {
-        if (await replaceTable()) remaining = count(await action('get_inventory'), item);
-        replaceTable = undefined;
+      if (!remaining && replaceTable && await replaceTable()) {
+        return placeBeside(action, item, { avoidColumns: [...avoidColumns, pos], required, placementAllowed });
       }
     }
     if (!remaining || (gravel && remaining < before)) {
@@ -3489,6 +3488,11 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 
 async function openTableForBed(action, craft, timberSite) {
   const item = 'minecraft:crafting_table';
+  const makeTable = async () => {
+    await ensurePlanks(action, craft, 7, timberSite); // Four for the table and three for the bed.
+    await craft(item, 1);
+    return Boolean(count(await action('get_inventory'), item));
+  };
   if (!count(await action('get_inventory'), item)) {
     // l3oaAu: a table set down while gathering wool is still usable. Walk back and open it.
     const origin = feet(await action('observe'));
@@ -3499,10 +3503,10 @@ async function openTableForBed(action, craft, timberSite) {
       await action('go_to', { pos, stopDistance: 2.5, maxTicks: 100 });
       if ((await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return pos;
     }
-    await ensurePlanks(action, craft, 7, timberSite); // Four for a new table and three for the bed.
-    await craft(item, 1);
+    await makeTable();
   }
-  const table = await placeBeside(action, item);
+  // 2fhCCM and YigNSJ: replace a lost workbench once, surveying the player's current footing again.
+  const table = await placeBeside(action, item, { replaceTable: makeTable });
   assert.equal((await action('interact_block', { pos: table }))?.screenOpened, 'CraftingScreen');
   return table;
 }
