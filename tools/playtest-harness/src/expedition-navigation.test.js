@@ -2211,7 +2211,7 @@ test('a nearly starving player may eat the final mutton and still build the bed 
 });
 
 test('a flower that finishes the available color is preferred over a closer new color', async () => {
-  const { findDyeFlower } = await import('./expedition-home.mjs');
+  const { findDyeSource } = await import('./expedition-home.mjs');
   const stock = { slots: [{ id: 'minecraft:white_wool', count: 2 }, { id: 'minecraft:black_wool', count: 1 },
     { id: 'minecraft:poppy', count: 2 }] };
   const action = async name => {
@@ -2219,8 +2219,59 @@ test('a flower that finishes the available color is preferred over a closer new 
     return { matches: [{ name: 'minecraft:dandelion', positions: [[1, 64, 0]] },
       { name: 'minecraft:poppy', positions: [[4, 64, 0]] }] };
   };
-  const target = await findDyeFlower(action, { position: { x: 0.5, y: 64, z: 0.5 } }, stock, new Set());
+  const target = await findDyeSource(action, { position: { x: 0.5, y: 64, z: 0.5 } }, stock, new Set());
   assert.equal(target.name, 'minecraft:poppy');
+});
+
+test('nearby cocoa finishes two brown wool and one light gray wool in bcODq9', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: 103.4936340315154, y: 101, z: -104.68277605313371 } };
+  const cocoa = [102, 101, -105];
+  const stock = new Map([['minecraft:brown_wool', 2], ['minecraft:light_gray_wool', 1]]);
+  let harvested = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: Array.from(stock, ([id, count]) => ({ id, count })) };
+      case 'observe': return player;
+      case 'scan_blocks':
+        if (args.blocks.some(id => id.endsWith('_bed'))) return { matches: [] };
+        assert.ok(args.blocks.includes('minecraft:cocoa'), 'Search for the cocoa pod, not the dropped beans');
+        return { matches: [{ name: 'minecraft:cocoa', positions: [cocoa, [101, 101, -104]] }] };
+      case 'get_blocks':
+        assert.deepEqual(args.center, [102, 100, -105]);
+        return { cells: [cell(102, 100, -105)] };
+      case 'break_block':
+        assert.deepEqual(args.pos, cocoa);
+        harvested = true;
+        return { broken: true };
+      case 'get_entities': return { entities: args.type === 'item' && harvested && !collected
+        ? [{ id: 7, item: { id: 'minecraft:cocoa_beans' } }] : [] };
+      case 'go_to':
+        assert.equal(args.entityId, 7, 'Collect the beans before scouting farther');
+        stock.set('minecraft:cocoa_beans', 1);
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const crafted = [];
+  const craft = async (item, quantity) => {
+    assert.equal(quantity, 1);
+    crafted.push(item);
+    if (item === 'minecraft:brown_dye') {
+      assert.ok(stock.delete('minecraft:cocoa_beans'));
+      stock.set(item, 1);
+    } else {
+      assert.equal(item, 'minecraft:brown_wool');
+      assert.ok(stock.delete('minecraft:brown_dye'));
+      assert.ok(stock.delete('minecraft:light_gray_wool'));
+      stock.set(item, stock.get(item) + 1);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The pod is within reach on dry ground'), undefined, craft), 'brown');
+  assert.deepEqual(crafted, ['minecraft:brown_dye', 'minecraft:brown_wool']);
 });
 
 test('mixed wool uses a single collected dye to complete the most common color', async () => {
@@ -2247,27 +2298,21 @@ test('two nearby sunflowers finish two white and one black wool in EICe7L', asyn
   const inventory = () => ({ slots: Array.from(stock, ([id, count]) => ({ id, count })) });
   const position = { x: 147.41, y: 70, z: 106.5 };
   let picked = 0;
-  let aimed = false;
   const action = async (name, args) => {
     const [x, y, z] = sources[picked] ?? [];
     switch (name) {
       case 'get_inventory': return inventory();
-      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, position,
-        crosshair: { pos: [x, aimed ? y : y + 1, z] } };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, position };
       case 'get_entities': return { entities: [] };
       case 'scan_blocks': return { matches: args.blocks.includes(sunflower)
         ? [{ name: sunflower, positions: sources.slice(picked).map(([sx, sy, sz]) => [sx, sy + 1, sz]) }] : [] };
       case 'get_blocks':
         assert.deepEqual(args.center, [x, y, z]);
         return { cells: [cell(x, y, z, 'sunflower')] };
-      case 'look':
-        aimed = true;
-        return {};
       case 'break_block':
         assert.deepEqual(args.pos, [x, y, z]);
         assert.equal(crafted.length, 0);
         picked++;
-        aimed = false;
         stock.set(sunflower, picked);
         return { broken: true };
       default: assert.fail(`Expected to gather dye beside the player, got ${name}`);
@@ -2353,7 +2398,7 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
   assert.ok(collected);
 });
 
-test('the wool scout tries another flower from the same footing after a missed aim in Jay5GL', async () => {
+test('the wool scout tries another flower from the same footing after an obstructed harvest in Jay5GL', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const position = { x: -137.49981551956017, y: 66, z: -121.473908216614 };
   const inventory = { slots: [
@@ -2362,16 +2407,12 @@ test('the wool scout tries another flower from the same footing after a missed a
   ] };
   const dandelion = [-136, 66, -120];
   const poppy = [-138, 66, -121];
-  const firstAim = { pos: [-137, 66, -121], block: 'minecraft:short_grass' };
-  const secondAim = { pos: poppy, block: 'minecraft:poppy' };
   const reachedPoppy = new Error('Reached the next flower without walking away');
-  const aims = [];
-  let flower;
-  let crosshair;
+  const attempts = [];
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return inventory;
-      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, position, crosshair };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, position };
       case 'get_entities': return { entities: [] };
       case 'scan_blocks':
         return { matches: args.blocks.includes('minecraft:poppy') ? [
@@ -2381,17 +2422,12 @@ test('the wool scout tries another flower from the same footing after a missed a
       case 'get_blocks':
         if (args.size.every(length => length === 1)) {
           const [x, y, z] = args.center;
-          flower = [x, y + 1, z];
           return { cells: [cell(x, y, z, 'grass_block')] };
         }
         return { cells: [cell(-138, 65, -122), cell(-137, 65, -122)] };
-      case 'look':
-        if (args.yaw !== undefined) {
-          aims.push(flower);
-          crosshair = String(flower) === String(dandelion) ? firstAim : secondAim;
-        }
-        return {};
       case 'break_block':
+        attempts.push(args.pos);
+        if (String(args.pos) === String(dandelion)) return { broken: false, reason: 'blocked' };
         assert.deepEqual(args.pos, poppy);
         throw reachedPoppy;
       case 'go_to': assert.fail('Try the surveyed poppy before leaving the patch');
@@ -2400,7 +2436,7 @@ test('the wool scout tries another flower from the same footing after a missed a
   };
   await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground'),
     undefined, () => assert.fail('No bed ingredients have been crafted yet')), error => error === reachedPoppy);
-  assert.deepEqual(aims, [dandelion, poppy]);
+  assert.deepEqual(attempts, [dandelion, poppy]);
 });
 
 test('the wool scout takes the other surveyed exit after repeating a ledge switchback (FbeqUB)', async () => {
