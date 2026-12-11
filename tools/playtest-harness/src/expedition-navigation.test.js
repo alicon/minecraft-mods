@@ -7248,6 +7248,59 @@ test('quarry exit follows the full dry detour around a blocked stair face', asyn
   assert.equal(blocked, 1);
 });
 
+test('quarry exit clears verified headroom when the blocked direct path keeps undoing the detour (6CjlRV)', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const ledge = [-17, 62, -171];
+  const besideLedge = [-16, 62, -171];
+  const firstStair = [-17, 63, -172];
+  const exit = [-16, 63, -173];
+  const ceiling = [-17, 64, -171];
+  let cells = [
+    cell(-17, 61, -171, 'stone'), cell(-16, 61, -171, 'stone'),
+    cell(-17, 62, -172, 'coal_ore'), cell(-16, 62, -172, 'coal_ore'),
+    cell(-17, 62, -173, 'stone'), cell(-16, 62, -173, 'dirt'),
+    cell(-16, 63, -172, 'dirt'), cell(...ceiling, 'dirt'),
+  ];
+  let current = ledge;
+  let aim;
+  let blocked = 0;
+  const walked = [];
+  const position = () => [current[0] + 0.5, current[1], current[2] + 0.5];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const [x, y, z] = position();
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+          crosshair: aim ? { pos: aim, block: 'minecraft:dirt' } : null };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'look':
+        aim = args.at;
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, ceiling);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(ceiling));
+        return { broken: true };
+      case 'go_to':
+        if (String(args.pos) === String(exit)
+            && Math.abs(current[0] - exit[0]) + Math.abs(current[2] - exit[2]) > 1) {
+          blocked++;
+          current = besideLedge;
+          return { arrived: false, reason: 'blocked by minecraft:coal_ore at -16,62,-172 (feet); break it or go around' };
+        }
+        current = args.pos;
+        walked.push(current);
+        return { arrived: true, position: position() };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.deepEqual(walked.slice(0, 2), [ledge, firstStair]);
+  assert.deepEqual(walked.at(-1), exit);
+  assert.equal(blocked, 1);
+});
+
 for (const [description, connected, surfaceY] of [
   ['climbs from the bank along connected dry ground', true],
   ['holds at a bank disconnected from the old stairs', false],
