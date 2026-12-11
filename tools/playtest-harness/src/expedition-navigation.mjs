@@ -775,6 +775,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const widePasture = preferPasture && openGrass(tx, ty, tz)
           && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
           && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
+        // jbBs4E: fade the pasture bonus near the surveyed trail so the search can leave a familiar clearing.
+        const pastureBonus = widePasture ? 24 * Math.min(1, fresh / 4) : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -801,7 +803,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65 + (widePasture ? 24 : 0)
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65 + pastureBonus
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)

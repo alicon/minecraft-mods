@@ -1254,6 +1254,20 @@ test('a wool scout follows wider grass instead of descending onto a cliff ledge'
   assert.equal(await gatherWool(action, () => assert.fail('The ridge is walkable')), 'white');
 });
 
+test('a wool scout leaves familiar pasture for fresh ground', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Reduced terrain and visits from jbBs4E at 19:52:21.578 UTC.
+  const start = [109, 109, -14];
+  const visited = [[115, 110, -14], start];
+  const pasture = [cell(109, 108, -13), cell(109, 108, -12),
+    cell(108, 108, -11), cell(109, 108, -11)];
+  const ridge = Array.from({ length: 10 }, (_, i) => cell(110 + i, i < 4 ? 108 : 109, -14));
+  const terrain = [...pasture, ...ridge, cell(119, 109, -15)];
+  const next = dryWaypoint(terrain, start, visited, undefined, 'downhill',
+    new Set(), undefined, undefined, { preferPasture: true });
+  assert.deepEqual(next, [119, 110, -14]);
+});
+
 test('a wool scout takes dry footing toward a distant sheep uphill', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // bvL9ud, 16:30:49 UTC. Keep the surveyed footholds south of the scout.
