@@ -108,16 +108,18 @@ export function isWaterColumnBlock(id) {
 }
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
   if (surface === undefined) return null;
   while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
   const departure = at(x, surface + 1, z);
+  // Hanging vines let the swimmer pass through the surface column (uLl6lU).
+  const swimClearance = id => gap(id) || id === 'minecraft:vine';
   // A lily pad can be the starting perch above surveyed water (yM1T6w).
   const floatingPerch = departure === 'minecraft:lily_pad' && gap(at(x, surface + 2, z));
-  if (surface + 2 > ceiling || (!gap(departure) && !floatingPerch)) return null;
+  if (surface + 2 > ceiling || (!swimClearance(departure) && !floatingPerch)) return null;
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];
@@ -128,7 +130,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       const tx = px + dx;
       const tz = pz + dz;
       const key = `${tx},${tz}`;
-      if (visited.has(key)) continue;
+      if (visited.has(key) || skipEdge?.(px, pz, tx, tz)) continue;
       visited.add(key);
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
@@ -158,7 +160,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (isWaterColumnBlock(support) && swimClearance(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {
