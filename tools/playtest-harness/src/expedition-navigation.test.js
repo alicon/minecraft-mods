@@ -6840,6 +6840,39 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('a livestock hunt stays on surveyed footing when a chicken rises above a drop (WvzFnK)', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const chicken = { id: 4, type: 'minecraft:chicken', pos: [36.94, 64.14, 26.6] };
+  const floor = [
+    cell(33, 65, 29), cell(34, 65, 29), cell(34, 65, 28),
+    cell(34, 65, 27, 'dirt'), cell(34, 66, 27),
+    cell(34, 65, 26, 'dirt'), cell(34, 66, 26),
+    cell(35, 63, 26), cell(36, 63, 26),
+    cell(36, 64, 25), cell(37, 64, 25), cell(34, 61, 25, 'stone'),
+  ];
+  let position = { x: 33.5618, y: 66, z: 29.4933 };
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [chicken] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, position,
+        crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        assert.equal(args.entityId, undefined, 'A higher sighting does not make the cave safe to chase across');
+        walks.push(args.pos);
+        position = { x: 34.5003, y: 66, z: 29.4914 };
+        chicken.pos = [36.26, 65, 25.41];
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, chicken, item => item === 'minecraft:chicken'), false);
+  assert.deepEqual(walks, [[34, 66, 29]]);
+});
+
 test('a blocked wool hunt takes a surveyed rise toward a sheep one block higher', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 3486, type: 'minecraft:sheep', pos: [61.28, 74, -126.51] };

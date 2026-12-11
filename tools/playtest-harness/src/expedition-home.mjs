@@ -393,8 +393,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const before = livestock && present.pos ? await action('observe') : undefined;
     const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
-    // A nearby animal can be below a cliff with no direct descent. Approach on
-    // surveyed footing, then check its new position before chasing again.
+    // A nearby animal can be below a cliff with no direct descent.
     const movement = lowerGround || routeAroundDrop ? null
       : await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 });
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
@@ -443,6 +442,9 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         }
         return false;
       }
+      // WvzFnK: stick to surveyed footing after taking a detour around a drop.
+      // The animal can jump back into range while the drop is still in the way.
+      routeAroundDrop ||= Boolean(lowerGround);
       continue;
     }
     blockedApproaches = 0;
