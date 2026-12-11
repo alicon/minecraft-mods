@@ -7218,6 +7218,43 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('a timed-out hunt detours toward the latest sighting of the rabbit (dIrywr)', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 161, type: 'minecraft:rabbit', pos: [56.44, 75, 95.77] };
+  const movedRabbit = { ...rabbit, pos: [57.64, 77.26, 89.72] };
+  const floor = [
+    cell(56, 75, 93), cell(56, 75, 94), cell(56, 74, 95), cell(56, 74, 96),
+    cell(56, 76, 92), cell(56, 76, 91), cell(57, 75, 91),
+    cell(57, 76, 90), cell(57, 76, 89),
+  ];
+  let position = { x: 55.4816, y: 76, z: 99.896 };
+  let chased = false;
+  let detoured = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [chased ? movedRabbit : rabbit] };
+      case 'observe': return { inWorld: true, health: 20, onGround: !chased, position,
+        crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        if (args.entityId === rabbit.id) {
+          chased = true;
+          position = { x: 56.7448, y: 77.2492, z: 93.3 };
+          return { arrived: false, reason: 'timed out 2.92 blocks away' };
+        }
+        assert.ok(args.pos[2] < 93, `Detour went back toward the old sighting at ${args.pos}`);
+        detoured = true;
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, rabbit, id => id === 'minecraft:rabbit', () => !detoured);
+  assert.ok(detoured);
+});
+
 test('a livestock hunt stays on surveyed footing when a chicken rises above a drop (WvzFnK)', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const chicken = { id: 4, type: 'minecraft:chicken', pos: [36.94, 64.14, 26.6] };

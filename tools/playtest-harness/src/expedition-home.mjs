@@ -386,18 +386,20 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   let routeAroundDrop = false;
   let blockedApproaches = 0;
   let plantClearances = 0;
+  const findPrey = async () => (await action('get_entities', { type: animal.type, radius: 16 }))
+    ?.entities.find(entity => entity.id === animal.id);
   for (let hit = 0; hit < 12;) {
     if (canContinue && !await canContinue()) return false;
-    const present = (await action('get_entities', { type: animal.type, radius: 16 })).entities
-      .find(entity => entity.id === animal.id);
+    const present = await findPrey();
     if (!present) return false;
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
     const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent.
-    const movement = lowerGround || routeAroundDrop ? null
-      : await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 });
+    const directChase = !lowerGround && !routeAroundDrop;
+    const movement = directChase
+      ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     routeAroundDrop ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     // The movement tolerance is tighter than the native attack reach.
@@ -416,8 +418,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         plantClearances++;
         if ((await action('break_block', { pos: hit.pos, maxTicks: 20 }))?.broken) continue;
       }
-      if (++blockedApproaches > 3 || !present.pos) return false;
-      if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
+      if (++blockedApproaches > 3) return false;
+      // dIrywr: reacquire moving prey before routing around a failed chase.
+      const target = directChase ? await findPrey() : present;
+      if (!target?.pos) return false;
+      if (blockedApproaches > 1 && await clearObstruction?.(player, target, movement?.reason)) continue;
       const start = feet(player);
       visited.push(start);
       let volume;
@@ -425,22 +430,23 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (routeAroundDrop) {
         volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
         if (!volume?.cells || volume.stats?.unloadedChunks) return false;
-        const [x, y, z] = present.pos;
+        const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
           && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
           .map(cell => [cell.x, cell.y + 1, cell.z])
           .filter(pos => String(pos) !== String(start));
       }
       // 7MnKUE: a blocked chase needs a route to the animal's elevation, including when it is uphill.
-      const higherGround = livestock && present.pos[1] >= player.position.y + 1;
+      const detourDownhill = livestock && player.position.y - target.pos[1] > 1;
+      const higherGround = livestock && target.pos[1] >= player.position.y + 1;
       let detourBlockage;
-      if (!await stepOut(action, player, visited, present.pos, lowerGround || higherGround ? 'elevation' : 'surface', rejectedSteps,
-        undefined, undefined, paired || lowerGround ? 22 : undefined,
+      if (!await stepOut(action, player, visited, target.pos, detourDownhill || higherGround ? 'elevation' : 'surface', rejectedSteps,
+        undefined, undefined, paired || detourDownhill ? 22 : undefined,
         { volume, exactTargets, onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;
           if (landing?.inWorld && !landing.dead && landing.health >= 8
-              && await clearObstruction(landing, present, detourBlockage ?? movement?.reason)) continue;
+              && await clearObstruction(landing, target, detourBlockage ?? movement?.reason)) continue;
         }
         return false;
       }
