@@ -3715,18 +3715,25 @@ export async function adoptAtNight(action, camp, craft,
   const triedBedDrops = new Set();
   // 2oVF9Y: a displaced field bed is still usable after a safe pickup and replacement.
   const onMissingBed = player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
+  const campWorkEnds = 11_500;
   let nextDaylightBedCheck = 0;
   let attemptsRemaining = 180;
   let lastDaylight;
+  let lastDusk;
+  let finishingBed = false;
+  const bedAction = (...args) => finishingBed
+    ? withControllerWheel('finishing the dusk wait at the bed', () => action(...args)) : action(...args);
   let wakeBy;
   // s9LukS: Once sleep starts, give it its own bounded wait through waking.
   const sleepTimeoutMs = 90_000;
   while (attemptsRemaining > 0 || wakeBy !== undefined) {
     const { bed, door, entrance } = camp;
-    const player = await action('observe');
+    const player = await bedAction('observe');
+    finishingBed = false;
     const sleeping = player?.screen === 'InBedChatScreen';
     if (sleeping) wakeBy ??= performance.now() + sleepTimeoutMs;
     if (!player || sleeping) {
+      lastDusk = undefined;
       if (wakeBy === undefined) attemptsRemaining--;
       else if (performance.now() >= wakeBy) break;
       await setTimeout(500);
@@ -3737,12 +3744,23 @@ export async function adoptAtNight(action, camp, craft,
     // The last crafting interaction can reopen its screen after a close (qgpO1c).
     // Leave sleeping alone above and clear any other screen before taking the next camp action.
     if (player.screen) {
+      lastDusk = undefined;
       if (attemptsRemaining-- <= 0) break;
       await action('stop', { closeScreen: true });
       await setTimeout(500);
       continue;
     }
-    const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
+    const bedtime = isBedtime(player);
+    const { x, y, z } = player.position ?? {};
+    const withinBedReach = Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
+    // KuS17p: keep the advancing dusk wait and its first bed use together. A stalled clock
+    // or lost footing leaves the watcher free to help, and native combat still runs.
+    const dusk = withinBedReach && player.onGround && !player.inWater && !player.onFire
+      && player.dimension === 'minecraft:overworld' && player.timeOfDay >= campWorkEnds
+      && (bedtime || player.timeOfDay < EARLIEST_NATIVE_BEDTIME) ? player.timeOfDay : undefined;
+    finishingBed = dusk > lastDusk;
+    lastDusk = bedtime ? undefined : dusk;
+    const dogs = await bedAction('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const expected = priorDog ?? fallen;
     const original = priorDog && dogs?.entities.find(entity => entity.uuid === priorDog && entity.health > 0);
     const pup = original || (expected ? ownedReplacement(dogs, expected, await confirmReplacement?.(expected))
@@ -3757,11 +3775,9 @@ export async function adoptAtNight(action, camp, craft,
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
-    const bedtime = isBedtime(player);
     const safeWait = !bedtime && safeCompanionWait(player);
     const canUseBed = bedtime || safeWait;
-    const { x, y, z } = player.position ?? {};
-    const nearBed = canUseBed && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
+    const nearBed = canUseBed && withinBedReach;
     // A slow native server still needs to reach night. Count stalled waits and
     // failed attempts, while safe daylight at the bed is visibly advancing.
     const daylight = safeWait && nearBed && player.dimension === 'minecraft:overworld'
@@ -3773,7 +3789,7 @@ export async function adoptAtNight(action, camp, craft,
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
         if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
-      } else if (bedtime && await useNativeBed(action, bed, door ? undefined : onMissingBed)) {
+      } else if (bedtime && await useNativeBed(bedAction, bed, door ? undefined : onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
         continue;
@@ -3781,8 +3797,10 @@ export async function adoptAtNight(action, camp, craft,
         // l3GDLq: verify the field bed still exists before spending the daylight waiting beside it.
         if (!door && replaceFieldCamp && player.gameTime >= nextDaylightBedCheck) {
           nextDaylightBedCheck = player.gameTime + 200;
-          const survey = await action('get_blocks', { center: bed, size: [1, 1, 1], format: 'json' });
+          const survey = await bedAction('get_blocks', { center: bed, size: [1, 1, 1], format: 'json' });
           if (survey?.cells && !survey.stats?.unloadedChunks && !survey.cells.some(cell => VANILLA_BED.test(cell.b))) {
+            finishingBed = false;
+            lastDusk = undefined;
             await onMissingBed(player);
             if (camp.bed === bed) {
               const current = await action('observe');
@@ -3794,12 +3812,13 @@ export async function adoptAtNight(action, camp, craft,
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }
+    if (bedtime) finishingBed = false;
     if (camp.bed !== bed) continue;
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
       leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door) || !prepareStoneKit,
-      due: player.gameTime + Math.max(0, 11_500 - player.timeOfDay), tried: idleJobs,
+      due: player.gameTime + Math.max(0, campWorkEnds - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
