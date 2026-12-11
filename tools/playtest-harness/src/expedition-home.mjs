@@ -4908,10 +4908,26 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       }
       assert.fail('Could not clear the emergency exit stair');
     }
-    const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
+    // 3O6NDe: preserve the cut stair and jump if the native walk stops at its support.
+    const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
+    const [lx, ly, lz] = landing;
+    if (!moved?.arrived && moved?.reason?.includes(` at ${lx},${ly - 1},${lz} (feet)`)) {
+      const current = await action('observe');
+      if (current?.inWorld && current.onGround && !current.dead && !current.inWater && !current.onFire
+          && current.health >= coveredHealth && String(feet(current)) === String(footing)) {
+        const fresh = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
+        if (fresh?.cells && !fresh.stats?.unloadedChunks
+            && String(dryWaypoint(fresh.cells, footing, [], undefined, 'surface', new Set(), undefined, [landing])) === String(landing)) {
+          const dx = lx + 0.5 - current.position.x;
+          const dz = lz + 0.5 - current.position.z;
+          await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: true, ticks: 6 });
+        }
+      }
+    }
     // 9BP11D: the creeper retreat interrupted the walk but landed on this same stair.
     assert.ok(await settleOnDryStep(action, landing, setTimeout, !moved?.arrived, coveredHealth),
       'Could not climb the emergency exit stair');
+    footing = landing;
   }
   return true;
 }
