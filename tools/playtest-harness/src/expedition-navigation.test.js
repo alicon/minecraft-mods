@@ -2926,6 +2926,42 @@ test('the wool scout leaves a ledge after the first return from a dead end (bD2q
   await assert.rejects(gatherWool(action, async () => false), error => error === reachedExit);
 });
 
+test('the wool scout clears the blocked step before repeating a ledge (9TUUOL)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [26, 84, -5];
+  const reversal = [27, 84, -5];
+  const exit = [26, 84, -4];
+  const leaf = [26, 85, -4];
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 26.515, y: 84, z: -4.496 } };
+  const floor = [start, reversal, exit].map(([x, y, z]) => cell(x, y - 1, z));
+  let cleared = false;
+  let waypoint;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'get_blocks': return { cells: cleared ? floor : [...floor, cell(...leaf, 'oak_leaves')] };
+      case 'break_block':
+        assert.deepEqual(args.pos, leaf);
+        cleared = true;
+        return { broken: true };
+      case 'go_to':
+        assert.ok(cleared, `Clear the exit before walking back to ${args.pos}`);
+        waypoint = args.pos;
+        return { arrived: true, position: [26.5, 84, -3.5], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  const scout = () => stepOut(action, player, [start, reversal, start], undefined, 'grass', undefined,
+    undefined, undefined, 90, { avoidReversal: reversal, preferPasture: true });
+  assert.ok(await scout());
+  assert.ok(cleared);
+  assert.equal(waypoint, undefined);
+  assert.ok(await scout());
+  assert.deepEqual(waypoint, exit);
+});
+
 test('the wool scout clears one block when a repeated ledge has no other dry exit (OGtQJr)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ledge = [118, 73, 229];
