@@ -41,6 +41,7 @@ test('the fire-front player pours rescue water from the lookout before regroupin
         return { success: true };
       case 'stop': return {};
       case 'look': aim = args.at; return {};
+      case 'observe': return { crosshair: { pos: aim, face: 'up' } };
       case 'use_item':
         assert.equal(hand.id, 'minecraft:water_bucket');
         assert.deepEqual(aim, [-17, 63, -49]);
@@ -57,4 +58,29 @@ test('the fire-front player pours rescue water from the lookout before regroupin
     if (marker === 'forest-fire-regroup') await live('finished');
   });
   assert.deepEqual(markers, ['forest-fire-rescue', 'forest-fire-rescue-water', 'forest-fire-regroup']);
+});
+
+test('a bucket stays full when the containment wall blocks the intended floor', async t => {
+  const { runForestFire } = await import('./expedition-forest-fire.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'forest-fire-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const item = 'minecraft:lava_bucket';
+  await writeFile(join(report, 'forest-fire-fixture.json'), JSON.stringify({
+    pattern: 'creep', ignitions: [{ item, target: [3, 71, -2] }],
+  }));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [] };
+      case 'get_inventory': return { slots: [{ id: item, slot: 1 }] };
+      case 'select_slot': return { mainHand: { id: item } };
+      case 'look':
+        assert.deepEqual(args.at, [3, 70, -2]);
+        return {};
+      case 'observe': return { crosshair: { pos: [2, 71, -2], face: 'west' } };
+      case 'use_item': assert.fail('The wall face would spill lava onto the approach');
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  await assert.rejects(runForestFire(action, report, () => {}, () => {}),
+    /Could not aim the .* bucket at the floor/);
 });
