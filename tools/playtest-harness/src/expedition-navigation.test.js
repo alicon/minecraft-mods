@@ -5,6 +5,17 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
+  const { timberApproachStalled } = await import('./expedition-home.mjs');
+  const trunk = [79, 64, -83];
+  const bank = [[38, 63, -80], [38, 63, -81], [39, 63, -81], [39, 63, -82],
+    [40, 63, -83], [41, 63, -83], [41, 63, -84], [41, 63, -85]];
+  const end = { x: 41.502, z: -84.426 };
+  assert.equal(timberApproachStalled(bank, trunk, end), false);
+  assert.equal(timberApproachStalled(Array(8).fill(bank.at(-1)), trunk, end), true);
+  assert.equal(timberApproachStalled(bank.slice(1), trunk, end), false);
+});
+
 test('a firing route approaches its target without stepping back into a known breath cloud', async () => {
   const { dryWaypoint, hazardClearance } = await import('./expedition-navigation.mjs');
   const start = [0, 60, 0];

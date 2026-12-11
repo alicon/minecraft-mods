@@ -1353,6 +1353,15 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
 
+export function timberApproachStalled(recent, target, { x, z }) {
+  const [targetX, , targetZ] = target;
+  const range = (px, pz) => Math.hypot(targetX - px, targetZ - pz);
+  // Short steps around a bank still count when they close on the tree.
+  return recent.length === 8
+    && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)
+    && range(recent[0][0] + 0.5, recent[0][2] + 0.5) - range(x, z) < 1;
+}
+
 export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });

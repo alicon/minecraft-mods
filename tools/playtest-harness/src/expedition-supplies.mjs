@@ -28,7 +28,7 @@ import {
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
+  settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberApproachStalled, timberScoutingRecovery,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -3337,8 +3337,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       }
       const recent = visited.slice(-8);
-      if (target && !ascent && recent.length === 8
-          && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)) {
+      if (target && !ascent && timberApproachStalled(recent, target, positionAtStart.position)) {
         rejectedTrunks.add(trunkColumn(target));
         lookElsewhereUntil = step + 10;
         walksWithoutTimber = Math.max(walksWithoutTimber, 12);
