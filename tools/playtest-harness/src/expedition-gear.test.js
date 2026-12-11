@@ -798,6 +798,47 @@ test('camp recall uses the confirmed sightline before a second aim catches tall 
   assert.equal(departureAims, 1);
 });
 
+test('camp recall empties the hand after the watcher selects a stick', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 2114, uuid: 'original', health: 12, pos: [5.8, 71, -5.83] };
+  const recallFrom = [6.594, 71, -8.499];
+  const floor = Array.from({ length: 12 }, (_, index) => ({
+    x: 4 + index % 3, y: 70, z: -9 + Math.floor(index / 3), b: 'minecraft:grass_block',
+  }));
+  const stick = { slot: 7, id: 'minecraft:stick', count: 1 };
+  let owner = [4.783, 71, -5.35];
+  let selectedSlot = 1;
+  let sitting = false;
+  const uses = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    const mainHand = selectedSlot === stick.slot ? stick : undefined;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+        mainHand, crosshair: { type: 'entity', id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.hypot(x - dog.pos[0], z - dog.pos[2]) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return { selectedSlot, slots: [stick], mainHand };
+      case 'select_slot': selectedSlot = args.slot; return {};
+      case 'look': return {};
+      case 'go_to': owner = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5]; return { arrived: true };
+      case 'interact_entity':
+        if (mainHand) return { success: false, result: 'Pass' };
+        sitting = !sitting;
+        uses.push(owner);
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [2, 72, -6], async state => {
+    if (state !== 'waiting-at-distance') return;
+    owner = recallFrom;
+    selectedSlot = stick.slot;
+  }), true);
+  assert.deepEqual(uses, [[4.783, 71, -5.35], recallFrom]);
+  assert.equal(sitting, false);
+});
+
 test('a camp recall interrupted by a hostile releases the dog from the reachable stance', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 17, uuid: 'original', health: 12, pos: [0.7, 64, 0.5] };

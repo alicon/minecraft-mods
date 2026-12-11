@@ -5,6 +5,7 @@ import { companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanio
   regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
+import { withControllerWheel } from './expedition-wheel.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
@@ -473,6 +474,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   const nearBed = (pos, distance = 7) => Math.hypot(...pos.map((coordinate, axis) => coordinate - bed[axis])) <= distance;
   const safeFooting = owner => owner?.onGround && !owner.inWater && owner.health >= 16
     && !owner.threats?.some(threat => threat.distance <= 12);
+  // Yscn6V: restore the empty hand after other actions, then keep it through the aimed Use.
+  const useCampCue = id => withControllerWheel('finish Mushroom’s camp cue', async () => {
+    await selectEmptyHand(action);
+    const owner = await action('observe');
+    if (!safeFooting(owner) || owner.mainHand?.count || owner.crosshair?.id !== id) return;
+    return Boolean((await action('interact_entity', { entityId: id }))?.success);
+  });
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 10 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health >= 9);
   let player = await action('observe');
@@ -602,13 +610,12 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     return false;
   };
   if (!await visible(action, dog.id)) return false;
-  await selectEmptyHand(action);
   await verify('ready');
   const beforeStay = await findDog();
-  const ownerReady = await action('observe');
-  if (!safeFooting(ownerReady) || beforeStay?.id !== dog.id || beforeStay.distance > 3.6
-      || !supportedDog(beforeStay.pos) || ownerReady.crosshair?.id !== dog.id) return false;
-  assert.ok((await action('interact_entity', { entityId: dog.id }))?.success, 'Mushroom did not accept the stay interaction');
+  if (beforeStay?.id !== dog.id || beforeStay.distance > 3.6 || !supportedDog(beforeStay.pos)) return false;
+  const stayed = await useCampCue(dog.id);
+  if (stayed === undefined) return false;
+  assert.ok(stayed, 'Mushroom did not accept the stay interaction');
   let triedWalk = false;
   let exercisedRecall = false;
   try {
@@ -623,12 +630,11 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       const waiting = await findDog();
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');
-      const owner = await action('observe');
-      if (!safeFooting(owner) || owner.crosshair?.id !== dog.id) continue;
       // SF0IIN: call from the clear stance as soon as the crosshair confirms Mushroom.
+      const recalled = await useCampCue(dog.id);
+      if (recalled === undefined) continue;
       exercisedRecall = true;
-      assert.ok((await action('interact_entity', { entityId: dog.id }))?.success,
-        'Mushroom did not accept the stay or recall interaction');
+      assert.ok(recalled, 'Mushroom did not accept the stay or recall interaction');
       break;
     }
   } finally {
