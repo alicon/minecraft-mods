@@ -27,6 +27,21 @@ for (const clears of [false, true]) {
   });
 }
 
+test('a bed support click keeps its face and ignores a pillar suggestion', async () => {
+  const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
+  const support = { pos: [14, 70, -141], face: 'up' };
+  const blocked = { status: 'blocked', blockedAt: [15, 71, -142] };
+  const result = await retryTargetedAction(async (name, args) => {
+    if (name === 'can_reach') {
+      assert.deepEqual(args, { ...support, operation: 'block', suggest: true });
+      return { ...blocked, reposition: [16, 71, -143], pillar: true };
+    }
+    if (name === 'observe') return { onGround: true, health: 20 };
+    assert.fail(name);
+  }, 'interact_block', support, blocked, { allowPillar: false });
+  assert.deepEqual(result, blocked);
+});
+
 test('reachability is available to skills with the same entity and projectile arguments', async () => {
   const { expeditionSkills } = await import('./expedition-skills.mjs');
   const result = await expeditionSkills.can_reach(async (name, args) => {

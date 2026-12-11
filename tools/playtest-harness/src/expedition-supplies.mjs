@@ -383,7 +383,7 @@ async function lightAtWaypoint() {
   }
 }
 
-async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false } = {}) {
+async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar } = {}) {
   if (avatarSkillContext.getStore()) return runAction(name, args, { nativeWalkOnly });
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
@@ -500,7 +500,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false } = {}) {
       eating = false;
     }
   }
-  result = await retryTargetedAction(playerAction, name, args, result);
+  result = await retryTargetedAction(playerAction, name, args, result, { allowPillar });
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {

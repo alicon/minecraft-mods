@@ -296,7 +296,7 @@ test('j3mi6r: click the supported bed footprint instead of the adjacent trunk', 
   const player = { position: { x: 16.577, y: 70, z: -142.506 }, onGround: true };
   let used = false;
   let bedBlocks = [];
-  const action = async (name, args) => {
+  const action = async (name, args, options) => {
     switch (name) {
       case 'get_inventory': return { slots: used ? [] : [stack] };
       case 'select_slot': return { mainHand: stack };
@@ -309,6 +309,7 @@ test('j3mi6r: click the supported bed footprint instead of the adjacent trunk', 
         return { placed: true, clicked: [14, 71, -140], face: 'north', blockAtPos: item };
       case 'interact_block':
         assert.deepEqual(args, { pos: support, face: 'up' });
+        assert.deepEqual(options, { allowPillar: false });
         used = true;
         bedBlocks = [cell(...foot, 'black_bed'), cell(...head, 'black_bed')];
         return { success: true };

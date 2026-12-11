@@ -74,10 +74,10 @@ export async function findClearTarget(action, args, { allowStep = true, allowPil
   return reach;
 }
 
-export async function retryTargetedAction(action, name, args, first) {
+export async function retryTargetedAction(action, name, args, first, { allowPillar = name !== 'place_block' } = {}) {
   if (!DIRECT.has(name) || !needsClearance(first)) return first;
   const target = { ...args, operation: DIRECT.get(name) };
-  const reach = await findClearTarget(action, target, { allowPillar: name !== 'place_block' });
+  const reach = await findClearTarget(action, target, { allowPillar });
   return reach?.ok ? action(name, args) : first;
 }
 

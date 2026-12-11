@@ -2315,7 +2315,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       const support = [pos[0], pos[1] - 1, pos[2]];
       await action('look', { at: support });
       await setTimeout(175);
-      await action('interact_block', { pos: support, face: 'up' });
+      await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
       const result = await action('place_block', { pos });
       if (!gravel && (!result?.placed || result.blockAtPos !== item)) continue;
