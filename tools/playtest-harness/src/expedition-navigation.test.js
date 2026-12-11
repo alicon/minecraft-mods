@@ -8547,6 +8547,37 @@ test('the player steps around the crafting table blocking the camp furnace', asy
   assert.ok(packed);
 });
 
+test('the player clears the bamboo across the camp furnace sightline (0nUq5F)', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [29, 78, 78];
+  const bamboo = [30, 79, 79];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, maxDamage: 131 };
+  const position = { x: 31.55, y: 78, z: 79.39 };
+  const cuts = [];
+  let packed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position, crosshair: cuts.length
+          ? { pos: furnace, block: 'minecraft:furnace' } : { pos: bamboo, block: 'minecraft:bamboo' } };
+      case 'get_blocks': return { cells: [cell(31, 77, 79), cell(...furnace, 'furnace'), cell(...bamboo, 'bamboo')] };
+      case 'get_inventory':
+        return { slots: packed ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe], mainHand: pickaxe };
+      case 'break_block':
+        cuts.push(args.pos);
+        return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, furnace);
+        packed = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.deepEqual(cuts, [bamboo, furnace]);
+});
+
 test('the player walks around a solid sightline obstruction to pack a reachable furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [-220, 73, 134];
