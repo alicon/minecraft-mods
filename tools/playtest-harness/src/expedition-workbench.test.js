@@ -1,6 +1,39 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('SeQQkz keeps the active workbench break after the bridge reply expires', async () => {
+  const { recoverWorkbench } = await import('./expedition-workbench.mjs');
+  const pos = [66, 65, 128];
+  const table = 'minecraft:crafting_table';
+  let swings = 0;
+  let observations = 0;
+  let surveyed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: surveyed ? [{ id: table }] : [] };
+      case 'observe':
+        return {
+          inWorld: true, onGround: true, health: 20, position: { x: 67, y: 66, z: 129 },
+          crosshair: { pos, block: table },
+          agent: { breaking: swings && ++observations < 3 ? String(pos) : null },
+        };
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args, { pos, maxTicks: 115 });
+        assert.equal(++swings, 1, 'Keep swinging at the same block until it finishes');
+        return null;
+      case 'get_blocks':
+        assert.equal(observations, 3);
+        assert.deepEqual(args, { center: pos, size: [1, 1, 1], format: 'json' });
+        surveyed = true;
+        return { cells: [], stats: { unloadedChunks: 0 } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverWorkbench(action, pos), true);
+  assert.equal(swings, 1);
+});
+
 test('packing a workbench stops when a zombie interrupts the first break', async () => {
   const { recoverWorkbench } = await import('./expedition-workbench.mjs');
   const pos = [-169, 69, 302];

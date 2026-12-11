@@ -1269,13 +1269,13 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
 }
 
-async function finishObservedStarterBreak(action, pos) {
+async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.includes(block.replace(/^minecraft:/, ''))) {
   const target = String(pos);
   let player = await action('observe');
   if (player?.agent?.breaking !== target) return false;
   // The bridge can return before the native swing has finished. Keep the
   // exact swing in charge while the world catches up and verify its result.
-  return withControllerWheel('finishing the active timber swing', async () => {
+  return withControllerWheel('finishing the active block break', async () => {
     const deadline = performance.now() + 90_000;
     while (performance.now() < deadline) {
       if (player?.inWorld) {
@@ -1284,7 +1284,7 @@ async function finishObservedStarterBreak(action, pos) {
         if (player.agent?.breaking !== target) {
           const survey = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
           return Boolean(survey?.cells && !survey.stats?.unloadedChunks
-            && !survey.cells.some(({ b }) => WOOD_LOGS.includes(b.replace(/^minecraft:/, ''))));
+            && !survey.cells.some(({ b }) => stillThere(b)));
         }
       }
       await setTimeout(250);
@@ -1352,7 +1352,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         break;
       }
       const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog ? 100 : 30 });
-      if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedStarterBreak(harvest, blocker))) {
+      if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedBreak(harvest, blocker))) {
         if (cleared) mined = cleared;
         break;
       }
@@ -1364,7 +1364,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       }
       mined = await harvest('break_block', { pos, maxTicks: 100 });
     }
-    if (mined?.broken || (!mined && await finishObservedStarterBreak(harvest, pos))) {
+    if (mined?.broken || (!mined && await finishObservedBreak(harvest, pos))) {
       pendingLogs.delete(String(pos));
       progressing = true;
       continue;
@@ -3976,11 +3976,12 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
     }
   }
   if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
-  if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
-    return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
-  }
-  if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });
-  return null;
+  const hasTool = await selectBreakingTool(action, hit.block, requirePickaxe);
+  if (!hasTool && !(allowHandRock && SCOUTING_ROCK.test(hit.block))) return null;
+  const maxTicks = !hasTool || hit.block === 'minecraft:obsidian' ? 240 : 115;
+  const result = await action('break_block', { pos, maxTicks });
+  if (!result && await finishObservedBreak(action, pos, block => block === hit.block)) return { broken: true };
+  return result;
 }
 
 async function recoverLowFurnaceFace(action, furnace, player) {
