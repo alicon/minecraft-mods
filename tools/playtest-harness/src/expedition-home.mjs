@@ -3427,21 +3427,25 @@ export async function prepareShelteredCamp(action, craft, camp, options) {
   return withPlayerShelterGoal(() => prepareCampWithCover(action, craft, camp, options));
 }
 
-async function prepareCampWithCover(action, craft, camp, { reportScouting, chooseCampSupplies, chooseMiningTarget } = {}) {
+async function prepareCampWithCover(action, craft, camp,
+  { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
       || player.threats?.some(threat => threat.distance <= 8)) return;
   const stock = await action('get_inventory');
   const needFood = dogMealCount(stock) < 2;
   const normalForageFirst = needFood && player.food <= 10;
-  const canMakeStoneKit = (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
+  const canMakeStoneKit = prepareStoneKit
+    && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
     && (camp.table || count(stock, 'minecraft:crafting_table'));
   if (!needFood && !canMakeStoneKit) return;
   const { bed, door, entrance } = camp;
   const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
   if (!await leaveShelter(action, camp)) return;
   try {
-    await reportScouting?.('Use daylight to collect food and stone near the shelter.');
+    await reportScouting?.(prepareStoneKit
+      ? 'Use daylight to collect food and stone near the shelter.'
+      : 'Use daylight to find food for Mushroom near the shelter.');
     if (canMakeStoneKit) {
       camp.table ??= await placeCampWorkbench(action, camp, false);
     }
