@@ -642,8 +642,8 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
-  // Loading a saved world can stall the game thread for around 30 seconds before the first observation.
-  const startupDeadline = name === 'observe' && !lastPlayer ? performance.now() + 45_000 : 0;
+  // uLsbrJ: the restored Mac world was visible while the game thread was still 48 seconds behind.
+  const startupDeadline = name === 'observe' && !lastPlayer ? performance.now() + 60_000 : 0;
   // A rate-limited call is not a game event: wait the bridge's stated delay and ask again, a few times.
   for (let attempt = 0; ; attempt++) {
     const sentAt = performance.now();
