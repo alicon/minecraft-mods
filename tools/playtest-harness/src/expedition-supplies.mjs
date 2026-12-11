@@ -563,8 +563,7 @@ action.withIdleRead = (activity, operation, start) => waitForIdleReply(action, o
 action.reportIdleWork = async (activity, work, gameTime) => {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'idle_work', activity, ...work, gameTime }));
   const line = work.job === 'gather-wood' && work.broken ? 'Used the wait to cut some nearby wood.'
-    : work.gathered > 0 ? 'Picked up some useful supplies while waiting.'
-      : work.job === 'scout' && work.arrived ? 'Checked the ground beside us while waiting.' : null;
+    : work.gathered > 0 ? 'Picked up some useful supplies while waiting.' : null;
   if (line) await narrate('Decision', line, 15_000);
 };
 action.reportStationary = (activity, gameTime) => {

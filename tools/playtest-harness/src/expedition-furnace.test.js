@@ -173,12 +173,13 @@ test('camp cooking stays close enough to reopen the furnace under low branches',
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const furnace = [-72, 66, 17];
   const cells = [-71, -70, -69, -68].map(x => ({ x, y: 65, z: 18, b: 'minecraft:grass_block' }));
-  const settledX = new Map([[-70, -69.731], [-69, -68.637], [-68, -67.560]]);
+  const drop = { id: 42, pos: [-69.5, 66, 18.5], item: { id: 'minecraft:cobblestone', count: 1 } };
   const walks = [];
   let x = -70.11939187218863;
   let gameTime = 4_888;
   let opened = false;
   let collected = false;
+  let pickedUp = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_container': return { type: 'minecraft:furnace', containerId: opened ? 2 : 1, slots: opened
@@ -190,11 +191,13 @@ test('camp cooking stays close enough to reopen the furnace under low branches',
         return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
           threats: [], position: { x, y: 66, z: 18.540980519751443 }, timeOfDay: gameTime, gameTime };
       case 'get_blocks': return { cells: args.size[0] === 1 ? [{ b: 'minecraft:furnace' }] : cells };
-      case 'get_entities': return { entities: [] };
+      case 'get_entities': return { entities: pickedUp ? [] : [drop] };
+      case 'get_inventory': return { slots: pickedUp ? [drop.item] : [] };
       case 'go_to':
         walks.push(args.pos);
         if (args.maxTicks === 25) return { arrived: false, reason: 'timed out 2.78 blocks away' };
-        x = settledX.get(args.pos[0]);
+        x = args.pos[0] + 0.5;
+        pickedUp = true;
         return { arrived: true };
       case 'interact_block':
         assert.deepEqual(args.pos, furnace);
@@ -212,6 +215,7 @@ test('camp cooking stays close enough to reopen the furnace under low branches',
   };
   action.idlePulse = (_, player, options) => doIdleWork(action, player, options);
   await cookExpeditionMutton(action, furnace);
+  assert.ok(pickedUp);
   assert.ok(collected, 'The player gets the cooked batch without a return walk through the branches');
   assert.deepEqual(walks, [[-70, 66, 18]]);
 });

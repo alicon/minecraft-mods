@@ -88,6 +88,34 @@ test('idle pickup queries use an integer radius and honor the fractional camp le
   assert.deepEqual(result, { job: 'gather', arrived: true, item: apple.id, gathered: 1 });
 });
 
+test('WSjEbF: an empty daylight camp survey keeps the player within reach of the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4383, { timeOfDay: 4383, food: 20,
+    position: { x: 73.49741609040613, y: 64, z: 64.41297919898102 } });
+  const cells = [
+    ...[71, 72, 73].map(x => ({ x, y: 63, z: 64, b: 'minecraft:grass_block' })),
+    { x: 74, y: 64, z: 64, b: 'minecraft:grass_block' },
+    ...[71, 72].map(x => ({ x, y: 64, z: 63, b: 'minecraft:white_bed' })),
+  ];
+  let turns = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'observe': return { ...player, gameTime: 4388 };
+      case 'look':
+        turns++;
+        return {};
+      case 'go_to': assert.fail(`Walked to ${args.pos} with no errand in the survey`);
+      default: assert.fail(name);
+    }
+  };
+  const options = { anchor: [72.5, 64, 63.5], due: 11_500, tried: new Set(), leash: 4 };
+  assert.deepEqual(await doIdleWork(action, player, options), { job: 'survey' });
+  assert.equal(await doIdleWork(action, player, options), undefined);
+  assert.equal(turns, 1);
+});
+
 test('rfrYDZ: collect a birch drop from dry footing inside the camp leash', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(6640, { timeOfDay: 6640, food: 20,
