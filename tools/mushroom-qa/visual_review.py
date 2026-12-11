@@ -29,9 +29,13 @@ def public_trial(runs, trial):
     if trial.resolve() != runs.resolve() / relative:
         return False
     parts = relative.parts
-    if 'held-out' in parts or len(parts) != 5 or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]+', trial.name):
+    collected = len(parts) == 6 and parts[3].endswith('-standing-linux') and parts[4] == 'reports'
+    if 'held-out' in parts or (len(parts) != 5 and not collected):
         return False
-    return not any((directory / flag).exists() for directory in (trial, *list(trial.parents)[:5]) for flag in MARKERS)
+    if not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]+', trial.name):
+        return False
+    return not any((directory / flag).exists() for directory in (trial, *list(trial.parents)[:len(parts)])
+                   for flag in MARKERS)
 
 
 def validate(review, trial):
@@ -75,7 +79,8 @@ def visual_review_events(home, now):
             review = validate(json.loads(path.read_text()), trial)
         except (KeyError, ValueError, TypeError, OSError, RuntimeError):
             continue
-        yield dict(review, key='visual|' + trial.name, platform='Mac · Java', run=trial.name,
+        host = 'Linux' if trial.parent.name == 'reports' else 'Mac'
+        yield dict(review, key='visual|' + trial.name, platform=f'{host} · Java', run=trial.name,
                    at=at, scenario=review['class'], status='failed', scope='visual', kind='Visual behavior',
                    transition=review['class'], reason=review['player_would'], report=str(path.relative_to(home)))
 
@@ -113,7 +118,7 @@ def opportunity(runs, trial):
     try:
         if not public_trial(runs, trial):
             return None
-        revision, rung, seed, _, _ = trial.relative_to(runs).parts
+        revision, rung, seed = trial.relative_to(runs).parts[:3]
         if not re.fullmatch(SHA, revision) or not re.fullmatch(r'(?:S[0-9]+-)?' + SLUG, rung):
             return None
         seed_key = re.fullmatch(r'seed-(?P<seed>-?[0-9]+)(?:-(?P<archive>[0-9a-f]+))?', seed)
