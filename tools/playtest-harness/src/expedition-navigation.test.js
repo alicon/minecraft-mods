@@ -74,14 +74,14 @@ test('a wool scout leaves clearance beside surveyed fire (ybCGpa)', async () => 
 });
 
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
-  const { timberApproachStalled } = await import('./expedition-home.mjs');
+  const { scoutApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];
   const bank = [[38, 63, -80], [38, 63, -81], [39, 63, -81], [39, 63, -82],
     [40, 63, -83], [41, 63, -83], [41, 63, -84], [41, 63, -85]];
   const end = { x: 41.502, z: -84.426 };
-  assert.equal(timberApproachStalled(bank, trunk, end), false);
-  assert.equal(timberApproachStalled(Array(8).fill(bank.at(-1)), trunk, end), true);
-  assert.equal(timberApproachStalled(bank.slice(1), trunk, end), false);
+  assert.equal(scoutApproachStalled(bank, trunk, end), false);
+  assert.equal(scoutApproachStalled(Array(8).fill(bank.at(-1)), trunk, end), true);
+  assert.equal(scoutApproachStalled(bank.slice(1), trunk, end), false);
 });
 
 test('a firing route approaches its target without stepping back into a known breath cloud', async () => {
@@ -2122,6 +2122,35 @@ test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', asy
     }
   };
   assert.equal(await gatherWool(action, async () => false), 'white');
+});
+
+test('the wool scout keeps following short steps that gain ground on the flock (SMI6pb)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[351, 66, 100], [355, 66, 105], [356, 66, 105], [356, 66, 106],
+    [357, 66, 106], [356, 66, 106], [357, 65, 106], [357, 66, 107]];
+  const sheep = { id: 1352, type: 'minecraft:sheep', pos: [382.84, 66, 135.18], distance: 36.79 };
+  const step = [358, 66, 108];
+  const cells = [cell(358, 64, 107), cell(357, 65, 107), cell(358, 65, 108),
+    cell(359, 62, 107), cell(359, 64, 108), cell(358, 66, 108, 'fern')];
+  let position = { x: 358.631, y: 65, z: 107.481 };
+  let advanced = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: advanced ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        air: 300, health: 20, food: 18, timeOfDay: 4044, position };
+      case 'get_entities': return { entities: [sheep] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.deepEqual(args.pos, step, 'Take the next supported step toward the flock');
+        advanced = true;
+        position = { x: 358.5, y: 66, z: 108.5 };
+        return { arrived: true, position: Object.values(position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined, undefined, trail), 'white');
+  assert.ok(advanced);
 });
 
 test('a successful two-tile sheep loop retraces dry ground and defers the stationary sheep', async () => {

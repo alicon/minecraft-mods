@@ -28,7 +28,7 @@ import {
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberApproachStalled, timberScoutingRecovery,
+  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -3367,7 +3367,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       }
       const recent = visited.slice(-8);
-      if (target && !ascent && timberApproachStalled(recent, target, positionAtStart.position)) {
+      if (target && !ascent && scoutApproachStalled(recent, target, positionAtStart.position)) {
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
         const distanceToTree = (px, pz) => Math.hypot(target[0] - px, target[2] - pz);
         if (!companion && positionAtStart.health >= 12 && positionAtStart.food > 6 && positionAtStart.air >= 270
