@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -3265,9 +3265,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const widerRadius = 32;
-  const closestLog = (matches, { x, z }) => matches.flatMap(match => match.positions)
-    .filter(pos => !rejectedTrunks.has(trunkColumn(pos)))
-    .sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0];
+  const surveyedCaps = new Map();
+  const closestLog = (matches, position) => chooseDistantStarterLog(action, matches.flatMap(match => match.positions)
+    .filter(pos => !rejectedTrunks.has(trunkColumn(pos))), position, surveyedCaps);
   const underRock = async (x, y, z) => {
     const column = await action('get_blocks', { center: [x, y + 7, z].map(Math.floor), size: [1, 11, 1], format: 'json' });
     if (!column || column.stats?.unloadedChunks) return;
@@ -3365,7 +3365,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const wider = await action('scan_blocks', { ...scanArgs, radius: widerRadius, max: 192 });
         const matches = wider?.matches ?? [];
         target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0]
-          ?? closestLog(matches, positionAtStart.position);
+          ?? await closestLog(matches, positionAtStart.position);
         // Wq3OJH: check for timber ahead beyond the local scan, and keep its bearing through dry detours.
         if (!target && Number.isFinite(positionAtStart.yaw)) {
           if (!horizonTimber || rejectedTrunks.has(trunkColumn(horizonTimber))
@@ -3375,7 +3375,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             const center = [Math.floor(x - range * Math.sin(heading)), here[1],
               Math.floor(z + range * Math.cos(heading))];
             const ahead = await action('scan_blocks', { ...scanArgs, center });
-            horizonTimber = closestLog(ahead?.matches ?? [], positionAtStart.position);
+            horizonTimber = await closestLog(ahead?.matches ?? [], positionAtStart.position);
           }
           target = horizonTimber;
         }

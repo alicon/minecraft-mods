@@ -495,6 +495,26 @@ test('a regroup route can cross harmless flowers without routing through damagin
   }
 });
 
+test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: -469, y: 67, z: -114 };
+  const post = [-461, 38, -99];
+  const tree = [-483, 59, -96];
+  const surveys = [];
+  const action = async (name, { center, size }) => {
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(size, [1, 1, 1]);
+    surveys.push(center);
+    const abovePost = center[0] === post[0];
+    return { cells: [cell(...center, abovePost ? 'oak_planks' : 'oak_log')], stats: { unloadedChunks: 0 } };
+  };
+  const surveyedCaps = new Map();
+  assert.deepEqual(await chooseDistantStarterLog(action, [tree, post], player, surveyedCaps), tree);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post], player, surveyedCaps), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post], { ...player, y: 39 }, surveyedCaps), post);
+  assert.deepEqual(surveys, [[-461, 39, -99], [-483, 60, -96]]);
+});
+
 test('starter timber above lava is approached along surveyed dry ground', async () => {
   const { approachStarterTrunk } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 74, z: 21.5 }, onGround: true };
