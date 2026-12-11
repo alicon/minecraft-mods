@@ -31,8 +31,11 @@ from java_policy import qualified, verify_java_content
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
 WEB_SERVICES = ('multiverse-web', 'multiverse-origin', 'multiverse-telemetry')
-TARGETS = ('web', 'mac-java', 'windows-java', 'linux-java')
-QUEUE_ID = re.compile(r'(web|mac-java|windows-java|linux-java)-[a-f0-9]{40}')
+BEDROCK_TARGETS = ('background-bedrock', 'mac-bedrock', 'switch-bedrock')
+TARGETS = ('web', 'mac-java', 'windows-java', 'linux-java', *BEDROCK_TARGETS)
+QUEUE_ID = re.compile(
+    r'(web|mac-java|windows-java|linux-java|background-bedrock|mac-bedrock|switch-bedrock)-[a-f0-9]{40}'
+)
 
 
 def timestamp():
@@ -444,6 +447,9 @@ def stage_candidate(candidate, work, qa_home, production):
         with (work / 'stage.log').open('wb') as log:
             stage_web(web, work, qa_home, log)
         candidate['status'] = 'staged'
+    elif candidate['target'] in BEDROCK_TARGETS:
+        candidate['before_pin'] = base
+        candidate['status'] = 'awaiting-native-canary'
     else:
         lane = java_lane(candidate['target'])
         config = load(pool_config(qa_home), {})

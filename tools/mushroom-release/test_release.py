@@ -274,6 +274,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.load(self.production)['native']['bridge_sha256'], expected)
         self.assertEqual(release.sha(self.home / 'mac-runtime' / f'mc-agent-mcp-{expected}.jar'), expected)
 
+    def test_bedrock_targets_stage_without_java_checks(self):
+        for target in release.BEDROCK_TARGETS:
+            with self.subTest(target=target):
+                work = self.home / target
+                work.mkdir()
+                revision = 'd' * 40
+                self.assertTrue(release.QUEUE_ID.fullmatch(f'{target}-{revision}'))
+                candidate = {'revision': revision, 'target': target}
+                with patch.object(release, 'git', return_value=b'bedrock-zip-bytes'):
+                    release.stage_candidate(candidate, work, self.home, {})
+                self.assertEqual(candidate['status'], 'awaiting-native-canary')
+                self.assertEqual((work / candidate['artifact']).read_bytes(), b'bedrock-zip-bytes')
+
 
 if __name__ == '__main__':
     unittest.main()
