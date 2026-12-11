@@ -1,6 +1,7 @@
 """Classify native reports and calculate the benchmark's statistics."""
 
 from collections import Counter
+from datetime import datetime
 from itertools import chain
 import json
 from pathlib import Path
@@ -46,6 +47,41 @@ def normalize_category(error):
 def read_log(report, name):
     path = report / name
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+
+
+def mac_standing_verdict(report):
+    """Read the settled benchmark verdict for this exact standing Mac report."""
+    run = report.parent
+    if not run.name.endswith('-standing-mac') or len(run.parents) < 4:
+        return None
+    revision, lane = run.parents[2], run.parents[3]
+    receipt = (run / 'creative-result.json' if lane.name == 'creative' else
+               lane.parent / 'results' / revision.name / f'{run.name}.json')
+    try:
+        record = json.loads(receipt.read_text())
+        if record['revision'] != revision.name:
+            return None
+        completed = datetime.fromisoformat(record['finished_at'])
+        result = next((result for segment in record['segments'].values() for result in segment['runs']
+                       if result.get('report') == str(report)), None)
+        if result and result.get('outcome') in OUTCOMES and completed.utcoffset() is not None:
+            return result['outcome'], completed, result.get('category')
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return None
+
+
+def review_with_verdict(line, outcome, category):
+    if outcome == 'pass':
+        return line
+    stats, separator, summary = line.partition(' | ')
+    _, sheet_separator, sheet = summary.rpartition(' | sheet: ')
+    if not separator or not sheet_separator:
+        return line
+    stats = re.sub(r'^(REVIEW\s+\S+\s+\S+\s+)\S+', r'\g<1>failed', stats, count=1)
+    reason = category.partition(': {')[0] if isinstance(category, str) else outcome
+    reason = ' '.join(reason.replace('|', '/').split())[:140] or outcome
+    return f'{stats}{separator}{reason}{sheet_separator}{sheet}'
 
 
 def record_chat_condition(result, requested):
