@@ -1330,6 +1330,28 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   return true;
 }
 
+export async function chooseDistantStarterLog(action, positions, { x, y, z }, surveyedCaps) {
+  const distance = ([logX, , logZ]) => Math.hypot(logX - x, logZ - z);
+  for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
+    const [logX, logY, logZ] = pos;
+    if (y - logY <= STARTER_LOG_REACH) return pos;
+
+    // A post supporting manufactured planks below reach is not a tree worth scouting toward.
+    const key = String(pos);
+    let supportsPlanks = surveyedCaps.get(key);
+    if (supportsPlanks === undefined) {
+      const overhead = await action('get_blocks', {
+        center: [logX, logY + 1, logZ], size: [1, 1, 1], format: 'json',
+      });
+      if (!overhead?.cells || overhead.stats?.unloadedChunks) return pos;
+      supportsPlanks = overhead.cells.some(({ b }) => /^minecraft:\w+_planks$/.test(b));
+      surveyedCaps.set(key, supportsPlanks);
+    }
+    if (!supportsPlanks) return pos;
+  }
+  return undefined;
+}
+
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
   const [x, y, z] = feet(player);
   const volume = await action('get_blocks', { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' });
