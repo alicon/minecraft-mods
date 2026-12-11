@@ -311,10 +311,9 @@ class MainQualificationTest(unittest.TestCase):
             root = Path(scratch)
             for jobs in ([harness], [harness, smoke], [smoke]):
                 run = {'headSha': revision, 'status': 'completed', 'attempt': 1, 'jobs': jobs}
-                with (patch.object(main, 'workflow_request', side_effect=[runs, run]),
-                      patch.object(main, 'advancing', return_value=True)):
+                with patch.object(main, 'workflow_request', side_effect=[runs, run]):
                     selected = main.qualified_source(
-                        root, root, {'b' * 40}, revision, checks=main.BEDROCK_CHECKS)
+                        root, root, set(), revision, checks=main.BEDROCK_CHECKS)
                 if len(jobs) == 2:
                     checks = selected[2]
                     self.assertEqual(checks['harness']['marker'], 'PASS harness')

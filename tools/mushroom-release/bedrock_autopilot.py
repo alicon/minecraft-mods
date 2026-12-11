@@ -310,12 +310,11 @@ def qualify_and_promote(home, *, revision=None, force=False):
     base = current_pin(home)
     has_production = production_path(home).is_file()
 
+    if not base and not revision:
+        revision = main.main_tip()
     selected = main.qualified_source(
-        home, queue, {base} if base else {'0' * 40}, revision, checks=main.BEDROCK_CHECKS,
-    ) if (base or revision) else None
-    if selected is None and not base and not revision:
-        tip = main.main_tip()
-        selected = main.qualified_source(home, queue, {'0' * 40}, tip, checks=main.BEDROCK_CHECKS)
+        home, queue, {base} if base else set(), revision, checks=main.BEDROCK_CHECKS,
+    )
     if not selected:
         return None
 
@@ -639,34 +638,31 @@ def promote_switch_bedrock(home, revision, files, checks, *, force=False):
     return receipt
 
 
-def qualify_retail_lanes(home, *, revision=None, force=False):
+def qualify_retail_lanes(home, *, revision=None, force=False, target=None):
     if main.application_paused(home):
         return {}
     queue = home / 'releases'
     queue.mkdir(parents=True, exist_ok=True)
-    pins = {pin for pin in (current_mac_pin(home), current_switch_pin(home)) if pin} or {'0' * 40}
+    lanes = {
+        MAC_TARGET: (current_mac_pin(home), promote_mac_bedrock),
+        SWITCH_TARGET: (current_switch_pin(home), promote_switch_bedrock),
+    }
+    if target:
+        lanes = {target: lanes[target]}
+    pins = {base for base, _ in lanes.values() if base}
     selected = main.qualified_source(home, queue, pins, revision, checks=main.BEDROCK_CHECKS)
     if not selected:
         return {}
     candidate_rev, _, checks = selected
     results = {}
-    mac_base = current_mac_pin(home)
-    mac_files = changed_files(mac_base, candidate_rev) if mac_base else None
-    try:
-        mac_receipt = promote_mac_bedrock(home, candidate_rev, mac_files, checks, force=force)
-        if mac_receipt:
-            results[MAC_TARGET] = mac_receipt
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        print(f'{MAC_TARGET}-{candidate_rev}: promotion failed ({error})', file=sys.stderr, flush=True)
-
-    switch_base = current_switch_pin(home)
-    switch_files = changed_files(switch_base, candidate_rev) if switch_base else None
-    try:
-        switch_receipt = promote_switch_bedrock(home, candidate_rev, switch_files, checks, force=force)
-        if switch_receipt:
-            results[SWITCH_TARGET] = switch_receipt
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        print(f'{SWITCH_TARGET}-{candidate_rev}: promotion failed ({error})', file=sys.stderr, flush=True)
+    for lane, (base, promote) in lanes.items():
+        files = changed_files(base, candidate_rev) if base else None
+        try:
+            receipt = promote(home, candidate_rev, files, checks, force=force)
+            if receipt:
+                results[lane] = receipt
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            print(f'{lane}-{candidate_rev}: promotion failed ({error})', file=sys.stderr, flush=True)
     return results
 
 
@@ -685,20 +681,8 @@ def main_cli(argv=None):
         if args.target in ('all', TARGET):
             qualify_and_promote(args.qa_home, revision=args.revision, force=args.force)
         if args.target in ('all', MAC_TARGET, SWITCH_TARGET):
-            if args.target == 'all':
-                qualify_retail_lanes(args.qa_home, revision=args.revision, force=args.force)
-            else:
-                selected = main.qualified_source(
-                    args.qa_home, queue, {'0' * 40}, args.revision or main.main_tip(), checks=main.BEDROCK_CHECKS,
-                )
-                if selected:
-                    rev, _, checks = selected
-                    if args.target == MAC_TARGET:
-                        base = current_mac_pin(args.qa_home)
-                        promote_mac_bedrock(args.qa_home, rev, changed_files(base, rev) if base else None, checks, force=args.force)
-                    else:
-                        base = current_switch_pin(args.qa_home)
-                        promote_switch_bedrock(args.qa_home, rev, changed_files(base, rev) if base else None, checks, force=args.force)
+            target = None if args.target == 'all' else args.target
+            qualify_retail_lanes(args.qa_home, revision=args.revision, force=args.force, target=target)
 
 
 if __name__ == '__main__':

@@ -63,7 +63,7 @@ def advancing(base, revision):
 
 def qualified_source(home, queue, pins, revision=None, *, checks=CHECKS):
     tip = revision or main_tip()
-    if not any(advancing(base, tip) for base in pins):
+    if pins and not any(advancing(base, tip) for base in pins):
         return None
     history = [tip] if revision else release.git(
         'rev-list', '--first-parent', f'--max-count={MAIN_WINDOW}', tip, text=True).splitlines()
@@ -74,7 +74,7 @@ def qualified_source(home, queue, pins, revision=None, *, checks=CHECKS):
     for run in runs:  # gh returns newest first, including runs whose rerun is still pending.
         latest.setdefault(run['headSha'], run['databaseId'])
     for sha in history:
-        if sha != tip and not any(advancing(base, sha) for base in pins):
+        if sha != tip and pins and not any(advancing(base, sha) for base in pins):
             break  # No earlier first parent can advance either host.
         if sha not in latest:
             continue

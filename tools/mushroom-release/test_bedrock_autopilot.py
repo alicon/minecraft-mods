@@ -9,6 +9,24 @@ import release
 
 
 class BedrockAutopilotTests(unittest.TestCase):
+    def test_explicit_mac_release_uses_its_production_pin_and_only_ships_mac(self):
+        base, revision = 'a' * 40, 'b' * 40
+        checks = {'harness': {}, 'bedrock-smoke': {}}
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            release.save(queue / 'production-mac-bedrock.json', {'revision': base})
+            release.save(queue / 'production-switch-bedrock.json', {'revision': 'c' * 40})
+            changed = ['tools/mushroom-qa/mac-bedrock/ocr.py']
+            with (patch.object(main, 'qualified_source', return_value=(revision, queue, checks)) as qualify,
+                  patch.object(autopilot, 'changed_files', return_value=changed),
+                  patch.object(autopilot, 'promote_mac_bedrock') as mac,
+                  patch.object(autopilot, 'promote_switch_bedrock') as switch):
+                autopilot.main_cli(['--qa-home', str(home), '--target', 'mac-bedrock', '--revision', revision])
+            qualify.assert_called_once_with(home, queue, {base}, revision, checks=main.BEDROCK_CHECKS)
+            mac.assert_called_once_with(home, revision, changed, checks, force=False)
+            switch.assert_not_called()
+
     def test_skips_java_only_commits_when_production_pin_exists(self):
         base, rev = 'a' * 40, 'b' * 40
         with tempfile.TemporaryDirectory() as scratch:
