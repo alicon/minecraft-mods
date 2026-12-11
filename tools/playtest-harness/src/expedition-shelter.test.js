@@ -241,6 +241,48 @@ test('a missed observation after crafting the furnace does not lose the new camp
   assert.deepEqual(moves, [camp.bed]);
 });
 
+test('a field camp stops chopping once it can pack the next stone kit', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = [95, 79, 19];
+  const log = [96, 80, 20];
+  const bedItem = 'minecraft:white_bed';
+  const player = { position: { x: 94.554, y: 79, z: 20.486 }, health: 20, food: 18, timeOfDay: 6997 };
+  const planks = { id: 'minecraft:oak_planks', count: 5 };
+  const slots = [planks, { id: 'minecraft:birch_log', count: 1 }, { id: 'minecraft:stick', count: 1 },
+    { id: 'minecraft:white_wool', count: 3 }, { id: 'minecraft:mutton', count: 6 },
+    { id: 'minecraft:wooden_pickaxe', damage: 0, maxDamage: 59, count: 1 }];
+  const blocks = [92, 93, 94, 95, 96].flatMap(x => [17, 18, 19, 20, 21]
+    .map(z => cell(x, 78, z, 'grass_block')));
+  blocks.push(cell(...table, 'crafting_table'), cell(...log, 'dark_oak_log'));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return { ...player, crosshair: { pos: log } };
+      case 'scan_blocks': return { matches: [{ positions: [table] }] };
+      case 'get_blocks': return { cells: blocks };
+      case 'go_to': return { arrived: true };
+      case 'interact_block': return { screenOpened: 'CraftingScreen' };
+      case 'select_slot': return { mainHand: { id: bedItem } };
+      case 'look':
+      case 'stop': return {};
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        blocks.push(cell(x, y, z, 'white_bed'), cell(x + 1, y, z, 'white_bed'));
+        return { placed: true, blockAtPos: bedItem };
+      }
+      case 'break_block': assert.fail(`Chopped ${args.pos} with enough wood for the next kit`);
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  const camp = await prepareAdoptionCamp(action, async item => {
+    assert.equal(item, bedItem);
+    planks.count -= 3;
+    slots.push({ id: bedItem, slot: 6, count: 1 });
+  });
+  assert.deepEqual(camp.table, table);
+  assert.ok(camp.bed);
+});
+
 test('the new camp looks away from the bed to eat before continuing camp work', async () => {
   const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
