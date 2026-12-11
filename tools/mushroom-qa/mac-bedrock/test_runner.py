@@ -558,6 +558,49 @@ class RunnerTest(unittest.TestCase):
                 self.assertFalse(session.recovery_witness(guard))
                 command.assert_not_called()
 
+    def test_connect_retries_when_blockintosh_has_not_restored_play(self):
+        home = Path("/example")
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "profile_name": "Mushroom QA", "build_label": "1.26.65.1"})
+        unavailable = runner.Blocked("Blockintosh's Play view is unavailable.")
+        menu = [{"text": "Worlds", "x": .19, "y": .17}]
+        with patch("runner.client_pid", side_effect=[None, None, 42]), \
+                patch("runner.executable", side_effect=[unavailable, ""]) as launch, \
+                patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "frame", return_value=menu):
+            self.assertEqual(session.connect(), menu)
+        self.assertEqual(session.pid, 42)
+        self.assertEqual(launch.call_count, 2)
+        self.assertEqual(launch.call_args_list[0], launch.call_args_list[1])
+
+    def test_connect_rechecks_for_a_client_before_retrying_play(self):
+        home = Path("/example")
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "profile_name": "Mushroom QA", "build_label": "1.26.65.1"})
+        unavailable = runner.Blocked("Blockintosh's Play view is unavailable.")
+        with patch("runner.client_pid", side_effect=[None, 42]), \
+                patch("runner.executable", side_effect=unavailable) as launch, \
+                patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "frame", return_value=[{"text": "Play", "selected": False}]):
+            session.connect()
+        self.assertEqual(session.pid, 42)
+        launch.assert_called_once()
+
+    def test_connect_does_not_repeat_an_uncertain_play_action(self):
+        home = Path("/example")
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "profile_name": "Mushroom QA", "build_label": "1.26.65.1"})
+        for error, attempts in (
+            (runner.Blocked("Blockintosh's Play view is unavailable."), 2),
+            (runner.Blocked("Blockintosh did not accept the Play action."), 1),
+            (subprocess.TimeoutExpired("launch", 15), 1),
+        ):
+            with self.subTest(error=error), patch("runner.client_pid", return_value=None), \
+                    patch("runner.executable", side_effect=error) as launch:
+                with self.assertRaises(type(error)):
+                    session.connect()
+                self.assertEqual(launch.call_count, attempts)
+
     def test_managed_tick_launches_the_pinned_client_and_records_its_identity(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
