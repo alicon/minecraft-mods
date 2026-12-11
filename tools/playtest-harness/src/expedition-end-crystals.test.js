@@ -83,6 +83,51 @@ test('the End archer leaves crystals within blast range of the original dog inta
   assert.equal(await shootEndCrystal(action, dog.uuid), null);
 });
 
+test('the final crystal shot proceeds beside a measured cloud outside its damage margin', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  // 7Ooh2u: the route accepted this stance but every pre-shot recheck vetoed it.
+  const player = { inWorld: true, dimension: 'minecraft:the_end', position: { x: -24.73, y: 58, z: 1.51 },
+    health: 20, food: 20, onGround: true, gameTime: 11_180 };
+  const cloud = { pos: [-30.5, 58, 1.73], radius: 3.05, distance: 5.92 };
+  const dog = { uuid: 'original', health: 12, pos: [49.45, 54, 1.85] };
+  const crystal = { id: 68, uuid: 'last-crystal', pos: [-12.5, 98, -39.5] };
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  let shots = 0;
+  let aimChecks = 0;
+  let checkedDuringFlight = false;
+  const reports = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'set_reflexes': return {};
+      case 'get_entities':
+        if (args.type === 'minecraft:area_effect_cloud') {
+          if (shots && args.radius === 14) checkedDuringFlight = true;
+          return { entities: [cloud] };
+        }
+        return { entities: ({
+          'minecraft:end_crystal': checkedDuringFlight ? [] : [crystal],
+          'mushroom_yorkie:mushroom_yorkie': [dog],
+        })[args.type] ?? [] };
+      case 'get_blocks': return { cells: [] };
+      case 'can_reach':
+        assert.ok(++aimChecks <= 2, 'A clear aim should release once without repeating its forecast');
+        return { ok: true, aim: { yaw: -164, pitch: -75 }, flightTicks: 77 };
+      case 'get_inventory': return { slots: [bow], selectedSlot: 0, mainHand: bow };
+      case 'select_slot': return { mainHand: bow };
+      case 'look': return {};
+      case 'use_item':
+        shots++;
+        return { completed: true, health: 20 };
+      default: assert.fail(name);
+    }
+  };
+  await clearGeneratedCrystals(action, dog.uuid, result => reports.push(result), { tallestOnly: true });
+  assert.equal(shots, 1);
+  assert.equal(checkedDuringFlight, true);
+  assert.equal(reports[0].destroyed, true);
+});
+
 test('the crystal run takes a dry route away from an incoming dragon fireball before shooting', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const escape = new Error('Observed a retreat along dry ground');

@@ -31,8 +31,12 @@ export function withinDragonBreath(cloud, [x, y, z]) {
 export async function dragonBreathThreat(action, clouds, position) {
   const observed = clouds ?? (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 14, max: 8 }))?.entities;
   const breath = observed?.filter(entity => entity.distance < 13) ?? [];
-  const threatened = breath.some(entity => position && Number.isFinite(entity.radius)
-    ? withinDragonBreath(entity, [position.x, position.y, position.z]) : entity.distance < 8);
+  // Shot and climb rechecks also need the measured damage margin, even when
+  // their caller has no current pose. Keep the distance fallback for older observations.
+  const location = position ?? (breath.some(entity => Number.isFinite(entity.radius))
+    ? (await action('observe'))?.position : undefined);
+  const threatened = breath.some(entity => location && Number.isFinite(entity.radius)
+    ? withinDragonBreath(entity, [location.x, location.y, location.z]) : entity.distance < 8);
   // The escape from one cloud must stay clear of the others nearby.
   if (threatened) return breath;
   // The fireball can reach the player while a full bow draw is in progress.
