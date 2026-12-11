@@ -220,6 +220,16 @@ class FixtureSourceRetentionTests(unittest.TestCase):
 
 
 class MacLedgerTests(unittest.TestCase):
+    def test_recovery_stops_at_a_run_root_and_skips_source_checkouts(self):
+        with TemporaryDirectory() as folder:
+            evidence = Path(folder) / 'feature-evidence'
+            run = evidence / 'checkpoint' / 'actual-run'
+            checkout = evidence / 'checkpoint' / 'source'
+            (checkout / '.git').mkdir(parents=True)
+            for root in (run, run / 'reports/copied-run', checkout / 'fixtures/mock-run'):
+                write_json(root / 'linux-job.json', {'job': root.name})
+            self.assertEqual(list(linux_release.job_identities([evidence])), [run / 'linux-job.json'])
+
     def test_release_recovers_a_scored_copy_outside_the_bench_tree_after_an_interruption(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
