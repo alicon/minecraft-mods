@@ -140,3 +140,50 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
   assert.equal(await adoptAtNight(action, { bed }, () => {}, { fallen: 'older-dog', priorDog: 'mushroom' }), 'mushroom');
   assert.deepEqual(calls, ['before-bed', 'sleep']);
 });
+
+test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const bed = [-61, 66, 54];
+  const drop = { id: 3056, pos: [-64.44, 66, 54.88], item: { id: 'minecraft:spruce_log', count: 1 } };
+  const ground = [-65, -64, -63, -62, -61].map(x => ({ x, y: 65, z: 54, b: 'minecraft:grass_block' }));
+  const cells = [...ground, { x: -64, y: 66, z: 54, b: 'minecraft:fern' },
+    { x: -61, y: 66, z: 54, b: 'minecraft:black_bed' }];
+  let position = { x: -62.46711150380534, y: 66, z: 54.650131341718655 };
+  let gameTime = 9_118;
+  let pickedUp = false;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return pose(gameTime, { timeOfDay: gameTime, position, health: 18, food: 14,
+        threats: [{ type: 'minecraft:creeper', distance: 10.2, lineOfSight: false }] });
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'get_entities':
+        if (args.type === 'item') return { entities: pickedUp ? [] : [drop] };
+        return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
+      case 'get_inventory': return { slots: [{ id: drop.item.id, count: pickedUp ? 6 : 5 }] };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        pickedUp ||= x === -65 && z === 54;
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        assert.ok(Math.hypot(position.x + 60.5, position.z - 54.5) <= 3);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async (activity, player, options) => {
+    assert.equal(activity, 'before-bed');
+    const job = await doIdleWork(action, player, options);
+    assert.deepEqual(job, { job: 'gather', arrived: true, item: drop.item.id, gathered: 1 });
+    gameTime = 12_558;
+    return job;
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
+  assert.ok(pickedUp && slept);
+});
