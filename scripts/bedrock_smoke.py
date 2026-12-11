@@ -16,6 +16,24 @@ import time
 from zipfile import ZipFile
 
 FIXTURE_FOLDER = "bedrock_smoke_test"
+PINNED_BDS_VERSION = "1.26.70.3"
+PINNED_BDS_ARCHIVE = f"bedrock-server-{PINNED_BDS_VERSION}.zip"
+PINNED_BDS_SHA256 = "495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb"
+PINNED_BDS_URL = f"https://www.minecraft.net/bedrockdedicatedserver/bin-linux/{PINNED_BDS_ARCHIVE}"
+CI_MUSHROOM_SMOKE_FLAGS = (
+    "--verify-care-persistence",
+    "--verify-fetch",
+    "--verify-adoption",
+    "--verify-flight",
+    "--verify-expedition-travel",
+    "--verify-expedition-vest",
+    "--verify-expedition-camp",
+    "--verify-expedition-trail",
+    "--verify-expedition-dragon",
+    "--verify-expedition-victory",
+    "--verify-boat",
+    "--verify-woodland",
+)
 
 
 @dataclass(frozen=True)

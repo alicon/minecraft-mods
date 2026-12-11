@@ -301,3 +301,23 @@ class MainQualificationTest(unittest.TestCase):
             with main.native_slot(home, 'mac'):
                 self.assertTrue(marker.is_file())
             self.assertFalse(marker.exists())
+
+    def test_bedrock_source_qualification_requires_harness_and_bedrock_smoke(self):
+        revision = 'a' * 40
+        runs = [{'databaseId': 41, 'headSha': revision}]
+        harness = {'name': 'harness', 'conclusion': 'success', 'url': 'https://github.com/harness'}
+        smoke = {'name': 'bedrock-smoke', 'conclusion': 'success', 'url': 'https://github.com/bedrock-smoke'}
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for jobs in ([harness], [harness, smoke], [smoke]):
+                run = {'headSha': revision, 'status': 'completed', 'attempt': 1, 'jobs': jobs}
+                with (patch.object(main, 'workflow_request', side_effect=[runs, run]),
+                      patch.object(main, 'advancing', return_value=True)):
+                    selected = main.qualified_source(
+                        root, root, {'b' * 40}, revision, checks=main.BEDROCK_CHECKS)
+                if len(jobs) == 2:
+                    checks = selected[2]
+                    self.assertEqual(checks['harness']['marker'], 'PASS harness')
+                    self.assertEqual(checks['bedrock-smoke']['marker'], 'PASS bedrock-smoke')
+                else:
+                    self.assertIsNone(selected)
