@@ -22,7 +22,8 @@ class FakeBridge(BaseHTTPRequestHandler):
         elif message['method'] == 'tools/call':
             FakeBridge.calls.append(message['params'])
             if message['params']['name'] == 'observe':
-                result = {'structuredContent': {'inWorld': True, 'onFire': False, 'inLava': False, 'health': 20}}
+                result = {'structuredContent': {'inWorld': True, 'onFire': False, 'inLava': False, 'health': 20,
+                                                'position': {'x': 1.5, 'y': 64, 'z': 3.5}}}
             else:
                 result = {'structuredContent': {'broken': True}}
         else:
@@ -258,6 +259,44 @@ class WheelTests(unittest.TestCase):
             dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
                           if item.args[1].get('name') in ('go_to', 'batch')]
             self.assertEqual(dispatched, [{'name': 'go_to', 'arguments': dry}])
+
+    def test_avatar_keeps_its_footing_when_cutting_canopy_blocks(self):
+        # SiOcpX: Avatar broke its last leaf at full health and the player fell to their death.
+        player = {'inWorld': True, 'dimension': 'minecraft:overworld', 'onGround': True, 'health': 20,
+                  'position': {'x': -573.3695726749769, 'y': 89.0, 'z': -351.5056022744243}}
+        support = {'pos': [-574, 88, -352]}
+        side = {'pos': [-575, 88, -352]}
+        batch = {'steps': [{'tool': 'break_block', 'args': support}]}
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem'), patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            (report / wheel.GRANT).touch()
+            ask.return_value = lambda: None
+
+            def call(method, params, **kwargs):
+                if method == 'tools/list':
+                    return {'tools': []}
+                if params['name'] == 'observe':
+                    return {'structuredContent': player}
+                return {'structuredContent': {'broken': True}}
+
+            connection.return_value.call.side_effect = call
+            chat.side_effect = [
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': str(i), 'function': {'name': name, 'arguments': json.dumps(args)}}
+                    for i, (name, args) in enumerate([('break_block', support), ('batch', batch), ('break_block', side)])
+                ]},
+                {'role': 'assistant', 'tool_calls': []},
+            ]
+            wheel.drive(report, 'key', 'm', 'get down from the canopy', lambda: None, print)
+            actions = [row for row in wheel.tail(report / 'actions.jsonl', 10)
+                       if row['action'] in ('break_block', 'batch')]
+            self.assertEqual([False, False, True], [row['ok'] for row in actions])
+            self.assertIn('footing', actions[0]['observation']['error'])
+            dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
+                          if item.args[1].get('name') in ('break_block', 'batch')]
+            self.assertEqual(dispatched, [{'name': 'break_block', 'arguments': side}])
 
     def test_avatar_refuses_blind_long_walks_and_accepts_a_nearby_step(self):
         # ncPuUD: this native straight-line walk left the hillside and fell into a water pocket.
