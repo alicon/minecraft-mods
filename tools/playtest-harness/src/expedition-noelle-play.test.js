@@ -123,6 +123,43 @@ test('the pet marathon fails before walking on when Mushroom accepts zero pats',
   assert.deepEqual(state.walks, []);
 });
 
+test('uIpLvJ: the pet marathon resumes at the sixth pat after the zombie clears', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  state.player = [0, 87, 0];
+  state.dog = [1, 87, -0.31];
+  const progress = [];
+  const distances = [2.5, 3.4, 3.7, 3.9, 4];
+  let blocked = false;
+  let sample = 0;
+  const skill = async (name, args) => {
+    const result = await action(name, args);
+    if (name !== 'observe' || !blocked) return result;
+    const distance = distances[sample++];
+    if (distance === undefined) blocked = false;
+    return { ...result, threats: blocked
+      ? [{ id: 407, type: 'minecraft:zombie', distance, lineOfSight: true }]
+      : [] };
+  };
+  skill.reportObjectiveProgress = (profile, count) => progress.push(count);
+  const pet = helpers.pet;
+  let interrupted = false;
+  let attemptedDuringCombat = 0;
+  helpers.pet = async options => {
+    if (!interrupted && state.pets === 5) {
+      interrupted = blocked = true;
+      return false;
+    }
+    if (blocked) { attemptedDuringCombat++; return false; }
+    if (state.pets === 5) assert.equal(options.inPlace, false, 'approach Mushroom again after the interruption');
+    return pet();
+  };
+  assert.equal(await playLikeNoelle(skill, UUID, [0, 87, 0], 'pet-marathon', helpers), true);
+  assert.equal(sample, distances.length + 1);
+  assert.equal(attemptedDuringCombat, 0);
+  assert.deepEqual(progress, Array.from({ length: 20 }, (_, i) => i + 1));
+});
+
 test('a fresh mineshaft scent cannot take the player away from planned pats', async () => {
   const { playLikeNoelle } = await load();
   const { createScentFollower } = await import('./expedition-scent-follow.mjs');

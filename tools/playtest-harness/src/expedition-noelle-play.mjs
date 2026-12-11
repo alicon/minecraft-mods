@@ -4,7 +4,7 @@
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
-import { showCompanionRecallFood } from './expedition-gear.mjs';
+import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
 import { settleOnDryStep } from './expedition-home.mjs';
 import { dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -35,18 +35,23 @@ export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
   });
 }
 
-async function moveForPlay(action, waypoint, wait) {
-  const result = await action('go_to', waypoint);
-  const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
-  if (result?.arrived || !threatType) return result;
-  // 1nSRTb: let native defense finish before resuming the same play waypoint.
+// 1nSRTb and uIpLvJ: let defense finish before resuming the interrupted play action.
+async function waitForPlayToResume(action, wait, ready) {
   for (let second = 0; second < 30; second++) {
     await wait(1000);
     const player = await action('observe');
     if (!player?.inWorld || player.dead) break;
-    if (player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false)) {
-      return action('go_to', waypoint);
-    }
+    if (ready(player)) return true;
+  }
+  return false;
+}
+
+async function moveForPlay(action, waypoint, wait) {
+  const result = await action('go_to', waypoint);
+  const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
+  if (!result?.arrived && threatType && await waitForPlayToResume(action, wait,
+    player => player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false))) {
+    return action('go_to', waypoint);
   }
   return result;
 }
@@ -232,6 +237,13 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     for (let attempt = 0; attempt < target + retries && accepted < target; attempt++) {
       // tT6zp2: get back within reach after a missed cue and count only a confirmed response.
       inReach = await pet({ inPlace: inReach, confirmSitChange: true });
+      if (!inReach) {
+        const player = await action('observe');
+        if (!safeInteractionFooting(player) && safeInteractionFooting({ ...player, threats: [] })) {
+          if (!await waitForPlayToResume(action, wait, safeInteractionFooting)) break;
+          inReach = await pet({ inPlace: false, confirmSitChange: true });
+        }
+      }
       if (inReach) {
         accepted++;
         action.reportObjectiveProgress?.(profile, accepted);
