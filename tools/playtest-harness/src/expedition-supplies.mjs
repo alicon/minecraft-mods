@@ -1129,7 +1129,10 @@ try {
       pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
         useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
       stay: () => askCompanionToStay(action, companion),
-      regroup: position => regroupExpeditionCompanion(action, companion, position, [], { confirmWalkable: true }),
+      regroup: async position => regroupExpeditionCompanion(action, companion, position, [], {
+        confirmWalkable: true,
+        reachRetreatedDog: Boolean(await recentCampRetreat()),
+      }),
       feed: async () => {
         const here = (await action('observe'))?.position;
         const at = here ? [here.x, here.y, here.z].map(Math.floor) : home.map(Math.floor);
@@ -2296,8 +2299,8 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     let lastCheckedRetreat = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
-      const retreat = await readNoticeTime('camp-retreat-notice');
-      const reachRetreatedDog = retreat > lastCheckedRetreat && Date.now() - retreat <= 90_000;
+      const retreat = await recentCampRetreat(lastCheckedRetreat);
+      const reachRetreatedDog = Boolean(retreat);
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
         { quarryTrail: reunionStairs, reachRetreatedDog, chooseEscape: policy.chooseEscape });
       if (reachRetreatedDog && together.distance <= 1.8) lastCheckedRetreat = retreat;
@@ -3089,6 +3092,11 @@ async function readNotice(name) {
 
 async function readNoticeTime(name) {
   return Number(await readNotice(name));
+}
+
+async function recentCampRetreat(since = 0) {
+  const at = await readNoticeTime('camp-retreat-notice');
+  return at > since && Date.now() - at <= 90_000 ? at : 0;
 }
 
 async function awaitNativeProof(file, expected, failure) {

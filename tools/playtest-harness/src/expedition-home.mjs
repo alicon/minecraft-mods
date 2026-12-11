@@ -4889,9 +4889,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
     // Mushroom within arm's reach is regrouped, on about the same level, whatever odd block he stands on (a fence post, a slab).
     const besideOwner = (target, pose) => beside(target.distance, target.pos[1] - pose.position.y);
-    const closeEnoughToRelease = async (target, pose) => besideOwner(target, pose) || ((!confirmRetreat
-      || target.distance <= 1.8 && Math.abs(target.pos[1] - pose.position.y) <= 1)
-      && (!confirmWalkable || await hasCompanionWalkRoute(action, pose, target)));
+    const closeEnoughToRelease = async (target, pose) => {
+      // l8SjeI: walking back releases shelter only inside the owner's two-block range.
+      if (confirmRetreat && (target.distance > 1.8 || Math.abs(target.pos[1] - pose.position.y) > 1)) return false;
+      return besideOwner(target, pose) || !confirmWalkable || await hasCompanionWalkRoute(action, pose, target);
+    };
     if (close && !swimmingDuringRegroup && await closeEnoughToRelease(dog, player)) {
       // Released next to a dog stuck on a ledge above, at the same spot, a third time: he is not coming down.
       // A player digs a way up to him (#594).
