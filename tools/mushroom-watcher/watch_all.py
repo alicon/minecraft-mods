@@ -3,7 +3,7 @@
 Every --scan seconds it looks for client reports whose status is 'ready' and starts one watch.py per report
 that isn't already watched. A watcher exits by itself when its run finishes.
 
-  watch_all.py [--scan 3] [--max 12] [--every 12] [--model gpt-5-mini]
+  watch_all.py [--scan 3] [--max 12] [--every 12] [--model MODEL]
 """
 
 import argparse
@@ -13,6 +13,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+
+import budget
 
 LINUX = sys.platform == 'linux'
 QA_HOME = (Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share') / 'MushroomQA'
@@ -120,7 +122,7 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--max', type=int, default=12, help='most watchers at once')
     parser.add_argument('--every', default='12')
-    parser.add_argument('--model', default='gpt-5-mini')
+    parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', budget.FAST_MODEL))
     args = parser.parse_args()
     watching = {}
     started_at = {}

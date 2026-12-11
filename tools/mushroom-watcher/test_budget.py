@@ -88,6 +88,18 @@ class BudgetTest(unittest.TestCase):
             budget.call({'model': 'gpt-5-mini'}, 'key', 5, 'look')
             post.assert_called_once()
 
+    def test_replacement_look_uses_supported_effort_and_prices(self):
+        reply = mock.MagicMock()
+        reply.__enter__.return_value.read.return_value = b'{"choices": [], "usage": {"prompt_tokens": 1000}}'
+        body = {'model': budget.FAST_MODEL, 'reasoning_effort': 'minimal'}
+        with mock.patch('urllib.request.urlopen', return_value=reply) as post:
+            budget.call(body, 'key', 5, 'look')
+        self.assertEqual(json.loads(post.call_args.args[0].data),
+                         {'model': 'gpt-5.4-mini', 'reasoning_effort': 'none'})
+        self.assertEqual(body['reasoning_effort'], 'minimal')
+        self.assertAlmostEqual(budget.spent(), 0.00075)
+        self.assertEqual(budget.prices(budget.SLOW_MODEL), (2.50, 0.25, 15.00))
+
     def test_only_the_newest_screenshot_is_resent(self):
         shot = {'type': 'image_url', 'image_url': {'url': 'data:x'}}
         messages = [{'role': 'system', 'content': 's'},

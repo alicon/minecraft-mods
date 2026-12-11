@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live watcher (#311): looks at a running Java client like a person would and says what it notices.
 
-  watch.py [--report DIR] [--every 12] [--frames 4] [--model gpt-5-mini]
+  watch.py [--report DIR] [--every 12] [--frames 4] [--model MODEL]
 
 Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human brain):
   basal ganglia      the Rules controller: habits, the autopilot that plays most of the game
@@ -10,15 +10,15 @@ Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human 
   amygdala           wheel.amygdala: fight or flight when health falls fast
   cortisol           cortisol.py: stress from cheap signals (no progress, staring, pacing, spinning, failing,
                      repeating, hunger) that sets how alert the mind is and when to think slowly
-  anterior cingulate the fast brain, System 1 (gpt-5-mini): notices something is off, comments, may grab the wheel
-  prefrontal cortex  the slow brain, System 2 (gpt-5): plans when stressed AND settled, then drives with the plan
+  anterior cingulate the fast brain, System 1 (GPT-5.4 mini): notices something is off, comments, may grab the wheel
+  prefrontal cortex  the slow brain, System 2 (GPT-5.4): plans when stressed AND settled, then drives with the plan
   hippocampus        hippocampus.py: short-term spatial and visual memory (trail, felt bumps, older frames)
   efference copy     wheel.efference: expected vs felt movement, so pushing against something unseen is noticed
   sleep              sleep.py: between games, consolidates finished games into general lessons both brains read
 
-Two brains share the player, like a person's. The fast brain (gpt-5-mini, minimal reasoning) glances at the
+Two brains share the player, like a person's. The fast brain (GPT-5.4 mini, reasoning disabled) glances at the
 game and may grab the wheel. Cortisol, a cheap stress score from the action log (see cortisol.py), decides how
-often it glances and when the slow brain (MUSHROOM_DEEP_MODEL, default gpt-5) is called in: only when he has been
+often it glances and when the slow brain (MUSHROOM_DEEP_MODEL, default GPT-5.4) is called in: only when he has been
 doing nothing useful for a while AND is settled, away from danger. The slow brain thinks in a background thread
 while the fast one keeps watching, then drives with its plan. Fight or flight stays with the reflexes.
 
@@ -285,8 +285,8 @@ def main():
     parser.add_argument('--report', type=Path)
     parser.add_argument('--every', type=float, default=12)
     parser.add_argument('--frames', type=int, default=4)
-    parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
-    parser.add_argument('--deep-model', default=os.environ.get('MUSHROOM_DEEP_MODEL', 'gpt-5'))
+    parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', budget.FAST_MODEL))
+    parser.add_argument('--deep-model', default=os.environ.get('MUSHROOM_DEEP_MODEL', budget.SLOW_MODEL))
     parser.add_argument('--deep-cooldown', type=float, default=90, help='seconds between slow-brain calls')
     parser.add_argument('--once', action='store_true', help='one look, then exit')
     parser.add_argument('--min-gap', type=float, default=12, help='seconds between spoken lines')
