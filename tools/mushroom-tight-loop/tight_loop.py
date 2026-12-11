@@ -32,11 +32,59 @@ QA = Path(os.environ.get('TIGHT_LOOP_HOME', HOME / 'Library/Application Support/
 RUNS = QA / 'bench/runs'
 # #875: the Noelle (creative) lane writes the same layout under bench/creative; the scenario plays the rung's role.
 CREATIVE = QA / 'bench/creative'
+BEDROCK_PLATFORMS = {'linux-bedrock', 'mac-bedrock', 'switch'}
 
 
 def root_of(trial):
     trial = Path(trial)
     return CREATIVE if trial.is_relative_to(CREATIVE) else RUNS
+
+
+def bedrock_qa_root():
+    return RUNS.parents[1] if len(RUNS.parents) >= 2 and RUNS.parent.name == 'bench' else QA
+
+
+def bedrock_evidence_roots(qa=None):
+    base = bedrock_qa_root() if qa is None else Path(qa)
+    return (
+        base / 'background-bedrock/evidence',
+        base / 'mac-bedrock/evidence',
+        base / 'switch-evidence',
+        base / 'releases/bedrock-comparisons',
+    )
+
+
+def public_bedrock_evidence(trial, qa=None):
+    path = Path(trial)
+    if path.is_symlink() or not path.is_dir():
+        return False
+    resolved = path.resolve()
+    for root in bedrock_evidence_roots(qa):
+        if root.is_dir() and resolved.is_relative_to(root.resolve()):
+            return not (resolved / '.mushroom-private-benchmark').exists()
+    return False
+
+
+def trial_allowed(job):
+    trial = Path(job['trial'])
+    if job.get('scope') == 'bedrock':
+        return public_bedrock_evidence(trial)
+    return public_trial(root_of(trial), trial)
+
+
+def bedrock_evidence_files(trial):
+    path = Path(trial)
+    if not path.is_dir():
+        return [], []
+    images = sorted(
+        str(p) for p in path.iterdir()
+        if p.is_file() and not p.is_symlink() and p.suffix.lower() in {'.jpg', '.jpeg', '.png'}
+    )
+    logs = sorted(
+        str(p) for p in path.iterdir()
+        if p.is_file() and not p.is_symlink() and p.suffix.lower() in {'.log', '.json', '.jsonl', '.zip'}
+    )
+    return images, logs
 STATE = QA / 'tight-loop'
 HERE = Path(__file__).resolve().parent
 # launchd runs Python in isolated mode. Use the installed sibling or its source location.
@@ -317,7 +365,47 @@ fixable in one PR, comment the root cause and plan on #{number} and stop.
 """
 
 
+def bedrock_worker_prompt(item, worktree: Path, harness='codex'):
+    identity = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
+    platform = item.get('platform', 'bedrock')
+    files = ', '.join(Path(p).name for p in item.get('evidence_files', [])[:12]) or 'inspect directory'
+    if platform == 'linux-bedrock':
+        checks = ('`npm --prefix tools/bedrock run check`, `python3 -m unittest discover -s scripts/tests -p "test_*.py"`, '
+                  'and `python3 -m unittest discover -s tools/mushroom-qa/background-bedrock -p "test_*.py"`')
+    elif platform == 'mac-bedrock':
+        checks = ('`python3 -m unittest discover -s tools/mushroom-qa/mac-bedrock -p "test_*.py"` '
+                  'and `npm --prefix tools/bedrock run check` (if add-on scripts changed)')
+    else:
+        checks = ('`python3 -m unittest discover -s tools/playtest-harness/switch -p "test_*.py"` '
+                  'and `npm --prefix tools/bedrock run check` (if add-on scripts changed)')
+    return f"""You are a tight-loop worker for the Mushroom QA project (epic #191 / #1201, repo alicon/minecraft-mods).
+Operating stance: AGENTS.md "Operating mode for #191". Full authority in scope; fix, don't ask.
+
+One Bedrock trial failed ({item['why']}): {item['trial']}
+Platform: {platform} ({item.get('lane', platform)}). Rung: {item['rung']}. Build: {item['revision']}.
+Reason: {item.get('review_line', '')}
+Evidence files: {files}
+
+Do this:
+1. Inspect the attached screenshots (if any) and read `result.json`, `server.log`, `background-keys.jsonl`, or failure archives in {item['trial']}.
+2. Check for duplicates before writing code: `gh pr list -R alicon/minecraft-mods --state open` and
+   `gh issue list -R alicon/minecraft-mods --state open --search "<key words>"`.
+3. Fix the root cause with ONE simple general rule in your existing worktree {worktree} on the assigned branch.
+   Bedrock add-ons live in `mods/*/bedrock/`, Bedrock smoke scripts in `scripts/`, and lane runners in `tools/mushroom-qa/`.
+   Add a focused regression test. Run the fast Bedrock checks: {checks}.
+   Commit, push the assigned branch, and open a PR. Identify yourself as {identity} for the active gh account.
+   Include the exact claim marker mushroom-review-{item['claim']} in every issue, comment, or PR you create.
+   For a fix addressing this rung, put <!-- mushroom-rung-fix:{item['rung']} --> on its own line in the PR body.
+   Wait for checks (`gh pr checks <n> --watch`) and merge with `gh pr merge <n> --merge` when green.
+4. If the cause is unclear or requires physical hardware/operator intervention: add the evidence to a matching open issue, or file a new one with "Part of #1201." and the trial id.
+
+Never touch release pins, launchd agents or other workers' branches.
+End with exactly one line: RESULT: <merged #N | pr #N | issue #N | nothing> - <one plain sentence>"""
+
+
 def worker_prompt(item, worktree: Path, harness='codex'):
+    if item.get('scope') == 'bedrock':
+        return bedrock_worker_prompt(item, worktree, harness=harness)
     trial = item['trial']
     if item.get('bug'):
         return worker_prompt({**item, 'bug': None}, worktree, harness=harness) + BUG.format(**item['bug'])
@@ -483,6 +571,7 @@ class Loop:
     def scan(self):
         now = time.time()
         self.scan_measurements(now)
+        self.scan_bedrock(now)
         trials = (trial for root in (RUNS, CREATIVE)
                   for pattern in ('*/*/*/*/expedition-survival.*',
                                   '*/*/*/*-standing-linux/reports/expedition-survival.*')
@@ -530,6 +619,69 @@ class Loop:
                          outcome=outcome, why=why, reason=why or ('launcher failure' if outcome == 'fail-harness' else 'quick pass'),
                          review=line, completed_at=completed.isoformat())
             self.mark(trial)
+
+    def scan_bedrock(self, now):
+        results_root = RUNS.parent / 'results'
+        if not results_root.is_dir():
+            return
+        for path in sorted(results_root.glob('*/bedrock-*.json')):
+            key = f'bedrock-receipt:{path}'
+            if key in self.seen:
+                continue
+            try:
+                packet = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if packet.get('scope') != 'bedrock':
+                self.mark(key)
+                continue
+            platform = packet.get('platform')
+            revision = packet.get('revision', '')
+            if platform not in BEDROCK_PLATFORMS or not REVISION.fullmatch(revision):
+                self.mark(key)
+                continue
+            try:
+                completed = datetime.fromisoformat(str(packet.get('finished_at', '')).replace('Z', '+00:00'))
+            except ValueError:
+                self.mark(key)
+                continue
+            if now - completed.timestamp() > 86400:
+                self.mark(key)
+                continue
+            for segment, summary in (packet.get('segments') or {}).items():
+                for trial in summary.get('runs') or []:
+                    outcome = trial.get('outcome')
+                    report = trial.get('report')
+                    if not report or not isinstance(report, str):
+                        continue
+                    if outcome == 'pass':
+                        continue
+                    if outcome == 'fail-harness' and trial.get('failure_scope') == 'rig':
+                        continue
+                    if not public_bedrock_evidence(report):
+                        continue
+                    claim = claim_id(report)
+                    if claim in self.jobs:
+                        continue
+                    images, logs = bedrock_evidence_files(report)
+                    rung = f'bedrock:{platform}:{segment}'
+                    reason = str(trial.get('native_reason') or trial.get('category') or outcome)[:240]
+                    ident = Path(report).name
+                    self.put(dict(
+                        claim=claim, state='pending', scope='bedrock', platform=platform,
+                        lane=packet.get('lane') or platform, trial=report, id=ident, rung=rung,
+                        revision=revision, why='bedrock-failed', outcome=outcome,
+                        review_line=f'{platform} {segment} {outcome}: {reason}',
+                        sheet=images[-1] if images else '',
+                        evidence_files=[*logs, *images[-4:]],
+                        queued=completed.timestamp(),
+                    ))
+                    self.log(
+                        event='trial', scope='bedrock', platform=platform, trial=report, id=ident,
+                        rung=rung, revision=revision, status='failed', outcome=outcome,
+                        why='bedrock-failed', reason=reason, completed_at=completed.isoformat(),
+                    )
+            self.mark(key)
 
     def scan_measurements(self, now):
         for path in (QA / 'meta-supervisor/visual-classes').glob('*.json'):
@@ -655,7 +807,7 @@ class Loop:
         return set(current)
 
     def launch(self, job, allowed):
-        if not public_trial(root_of(job['trial']), Path(job['trial'])):
+        if not trial_allowed(job):
             self.put(job, state='excluded', reason='outside public media scope')
             return
         folder = STATE / 'workers' / job['claim']
@@ -745,7 +897,7 @@ class Loop:
 
 def worker(job, folder, lock_fd):
     trial = Path(job['trial'])
-    if not public_trial(root_of(trial), trial):
+    if not trial_allowed(job):
         return
     target = job.get('measurement')
     marker = 'mushroom-review-' + job['claim']
@@ -808,8 +960,9 @@ def worker(job, folder, lock_fd):
             prs = gh('pr', 'list', '-R', PROJECT, '--state', 'all', '--head', previous_branch, '--json', 'url,state')
             issues = gh('search', 'issues', marker, '--repo', PROJECT, '--json', 'url,title')
             pins = {}
-            for path in (QA / 'releases').glob('production-*-java.json'):
-                pins[path.stem] = json.loads(path.read_text()).get('revision')
+            for pattern in ('production-*-java.json', 'production-*-bedrock.json'):
+                for path in (QA / 'releases').glob(pattern):
+                    pins[path.stem] = json.loads(path.read_text()).get('revision')
             prompt += (f"\nPrevious PRs {prs}; issues {issues}; current pins {pins}. "
                        "If the action already exists, report its URL and status. Do not repeat it.")
         (folder / 'attempted').touch()
@@ -823,7 +976,14 @@ def worker(job, folder, lock_fd):
             sheet = STATE / 'sheets' / (trial.name.split('.')[-1] + '.png')
         schema_path = None
         attached_images = []
-        if sheet.is_file() and sheet.resolve() == sheet:
+        if job.get('scope') == 'bedrock':
+            images, _ = bedrock_evidence_files(trial)
+            for frame in images[-4:]:
+                frame_path = Path(frame)
+                if frame_path.is_file() and frame_path.resolve() == frame_path:
+                    args.extend(['-i', str(frame_path)])
+                    attached_images.append(frame_path)
+        elif sheet.is_file() and sheet.resolve() == sheet:
             schema_path = folder / 'answer-schema.json'
             save(schema_path, MEASUREMENT_SCHEMA if target else ANSWER_SCHEMA)
             args.extend(['--output-schema', str(schema_path), '-i', str(sheet)])
@@ -867,7 +1027,7 @@ def worker(job, folder, lock_fd):
                 if not tmp.read_text().strip():
                     raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)
-    if not public_trial(root_of(trial), trial) or (target and not opportunity(root_of(trial), trial)):
+    if not trial_allowed(job) or (target and not opportunity(root_of(trial), trial)):
         return
     disposition = answer.read_text().strip()
     if target:
