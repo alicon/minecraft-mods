@@ -1017,8 +1017,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
       || result.reason?.startsWith('timed out');
     if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
   }
-  if (!result?.arrived && result?.reason?.includes('drop of more than 3 blocks')
-      && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
+  const stoppedAtDrop = !result?.arrived && result?.reason?.includes('drop of more than 3 blocks');
+  if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
         && current.health >= 8 && String(feet(current)) === String(center)) {
@@ -1043,7 +1043,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
   if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
-  const moved = !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
+  // hjGb9g: movement up to a refused drop leaves that approach blocked.
+  const moved = !stoppedAtDrop && !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
   if (onDryArrival && !wrongHeight && moved && result?.arrived && result.player?.onGround && !result.player.inWater
       && result.position?.every((value, axis) => Math.floor(value) === pos[axis])) {
     onDryArrival(result.position);
