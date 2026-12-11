@@ -850,7 +850,13 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
-test('the timber scout leaves a shelf after the climb retraces its footing (CVhfgC)', { timeout: 25_000 }, async t => {
+test('the timber scout leaves a shelf after the climb retraces its footing (CVhfgC)', { timeout: 25_000 },
+  t => replayBlockedTimberClimb(t));
+
+test('the timber scout looks for another way around an uphill stone face (S1VApo)', { timeout: 25_000 },
+  t => replayBlockedTimberClimb(t, { solidFace: true }));
+
+async function replayBlockedTimberClimb(t, { solidFace = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-shelf-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -867,21 +873,35 @@ test('the timber scout leaves a shelf after the climb retraces its footing (CVhf
     .map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
   let walked = 0;
   let nextStep;
+  let aimedAt;
+  const cuts = [];
+  const finalCalls = [];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
     const { id, method, params } = JSON.parse(body);
     const { name, arguments: args } = params;
     const [x, y, z] = trail[walked];
+    if (walked === trail.length - 1) finalCalls.push([name, args]);
     let result = {};
     if (name === 'observe') result = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true,
-      onGround: true, health: 20, food: 20, gameTime: 3000, position: { x: x + 0.5, y, z: z + 0.5 } };
+      onGround: true, health: 20, food: 20, gameTime: 3000, position: { x: x + 0.5, y, z: z + 0.5 },
+      crosshair: aimedAt && { pos: aimedAt, block: 'minecraft:stone' } };
     if (name === 'get_inventory') result = { slots: [] };
-    if (name === 'get_blocks') result = { cells: cells.filter(cell =>
-      ['x', 'y', 'z'].every((axis, i) => Math.abs(cell[axis] - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    if (name === 'get_blocks') {
+      const rock = solidFace && walked === trail.length - 1
+        ? [y - 1, y, y + 1].map(level => ({ x: x + 1, y: level, z, b: 'minecraft:stone' })) : [];
+      result = { cells: [...cells, ...rock].filter(cell =>
+        ['x', 'y', 'z'].every((axis, i) => Math.abs(cell[axis] - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    }
     if (name === 'scan_blocks') result = { matches: [{ name: 'minecraft:oak_log',
       positions: [[-135, 73, -56], [-135, 74, -56], [-135, 75, -56]] }] };
     const reply = { jsonrpc: '2.0', id };
+    if (name === 'look') aimedAt = args.at;
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      result = { broken: true };
+    }
     if (name === 'go_to') {
       if (walked === trail.length - 1) {
         nextStep = args.pos;
@@ -917,9 +937,11 @@ test('the timber scout leaves a shelf after the climb retraces its footing (CVhf
     assert.match(error.stderr, /Recorded the next shelf waypoint/, `moves: ${walked}\n${error.stdout.slice(-4500)}`);
     return true;
   });
-  assert.match(await readFile(join(report, 'playtest.log'), 'utf8'), /No safe step up remains on this route/);
+  if (solidFace) assert.deepEqual(cuts, [], 'Do not start a hand-cut stone stair to reach a tree');
+  assert.match(await readFile(join(report, 'playtest.log'), 'utf8'), /No safe step up remains on this route/,
+    JSON.stringify(finalCalls));
   assert.equal(nextStep[1], 66, `expected a dry step off the shelf, got ${nextStep}`);
-});
+}
 
 test('a timber scout that stalls on the coast swims to a new bank nearer the known trees (XCnvcp)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-crossing-'));
