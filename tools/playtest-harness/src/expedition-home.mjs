@@ -100,6 +100,7 @@ const WOOL_DYES = {
 };
 
 const EARLIEST_NATIVE_BEDTIME = 12_542;
+const BED_REACH = 3;
 
 export function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld'
@@ -3392,7 +3393,7 @@ async function useNativeBed(action, bed) {
   if (halves.length !== 1) return false;
   const other = halves[0];
   const position = standing.position;
-  if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > 3) return false;
+  if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > BED_REACH) return false;
   const retry = await action('interact_block', { pos: [other.x, y, other.z] });
   if (retry?.screenOpened === 'InBedChatScreen') return true;
   await setTimeout(350);
@@ -3458,7 +3459,7 @@ export async function adoptAtNight(action, camp, craft,
     const safeWait = !bedtime && safeCompanionWait(player);
     const canUseBed = bedtime || safeWait;
     const { x, y, z } = player.position ?? {};
-    const nearBed = canUseBed && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= 3;
+    const nearBed = canUseBed && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
     // A slow native server still needs to reach night. Count stalled waits and
     // failed attempts, while safe daylight at the bed is visibly advancing.
     const daylight = safeWait && nearBed && player.dimension === 'minecraft:overworld'
@@ -3480,7 +3481,8 @@ export async function adoptAtNight(action, camp, craft,
     }
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
-      leash: door ? 0 : 2.5, lookOnly: Boolean(door),
+      // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
+      leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door),
       due: player.gameTime + Math.max(0, 11_500 - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
