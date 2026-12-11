@@ -5,7 +5,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
-import { settleOnDryStep } from './expedition-home.mjs';
+import { companionWaterAtFeet, settleOnDryStep } from './expedition-home.mjs';
 import { dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
@@ -239,7 +239,13 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       inReach = await pet({ inPlace: inReach, confirmSitChange: true });
       if (!inReach) {
         const player = await action('observe');
-        if (!safeInteractionFooting(player) && safeInteractionFooting({ ...player, threats: [] })) {
+        // sWdzol: when water interrupts a sit cue, regroup on dry ground before asking again.
+        const dog = regroup && (player?.inWater || safeInteractionFooting(player))
+          && await findMushroom(action, uuid, 12);
+        if (dog?.pos && (player.inWater || await companionWaterAtFeet(action, dog.pos) === true)) {
+          if (!await regroup(dog.pos, { waitForBank: true })) break;
+          inReach = await pet({ inPlace: true, confirmSitChange: true });
+        } else if (!safeInteractionFooting(player) && safeInteractionFooting({ ...player, threats: [] })) {
           if (!await waitForPlayToResume(action, wait, safeInteractionFooting)) break;
           inReach = await pet({ inPlace: false, confirmSitChange: true });
         }
