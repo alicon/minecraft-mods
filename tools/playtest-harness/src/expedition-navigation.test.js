@@ -6014,6 +6014,32 @@ test('a sheltered stair does not send the player farther from Mushroom for a low
     [331, 43, 121]);
 });
 
+test('stone mining keeps the block under an overlapping edge of the player (qLNhxH)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 77.59527018511724, y: 141, z: 113.83298727807211 } };
+  const support = [77, 140, 114];
+  const exposedStone = [78, 140, 113];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 5, maxDamage: 59 };
+  const broken = [];
+  let aimed;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: aimed, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...support, 'stone'), cell(...exposedStone, 'stone')] };
+      case 'look': aimed = args.at; return {};
+      case 'get_inventory': return { mainHand: pick,
+        slots: [pick, { id: 'minecraft:cobblestone', count: 5 + broken.length, slot: 2 }] };
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [77, 150, 108], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
+  assert.deepEqual(broken, [exposedStone]);
+});
+
 test('a fire interruption stops further mining and walks away from the lava', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
