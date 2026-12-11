@@ -56,11 +56,11 @@ test('a powder snow exit cuts a short supported passage and avoids a deep drop',
     cell(1, 79, 0, 'stone'), cell(1, 84, 0, 'powder_snow'), cell(1, 85, 0, 'powder_snow'),
     cell(0, 84, 1, 'stone'), cell(0, 85, 1, 'powder_snow'), cell(0, 86, 1, 'powder_snow'),
     cell(0, 82, 2, 'stone'), cell(0, 84, 2, 'powder_snow'),
-    cell(0, 82, 3, 'stone'),
+    cell(0, 82, 3, 'stone'), cell(0, 83, 3, 'snow'),
   ];
   assert.deepEqual(powderSnowExit(terrain, [0, 85, 0]), [
     { landing: [0, 85, 1], clear: [[0, 86, 1], [0, 85, 1]] },
     { landing: [0, 83, 2], clear: [[0, 84, 2]] },
-    { landing: [0, 83, 3], clear: [] },
+    { landing: [0, 83, 3], clear: [[0, 83, 3]] },
   ]);
 });

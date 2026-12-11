@@ -493,12 +493,13 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
 
 export function powderSnowExit(cells, start) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-  const snow = pos => blocks.get(String(pos)) === 'minecraft:powder_snow';
+  const powder = pos => blocks.get(String(pos)) === 'minecraft:powder_snow';
+  const snow = pos => powder(pos) || blocks.get(String(pos)) === 'minecraft:snow';
   const open = pos => gap(blocks.get(String(pos)));
   const queue = [{ feet: start, steps: [] }];
   const seen = new Set([String(start)]);
   for (const { feet: [x, y, z], steps } of queue) {
-    if (steps.length && [y, y + 1].every(height => open([x, height, z]))) return steps;
+    if (steps.length && [y, y + 1].every(height => !powder([x, height, z]))) return steps;
     if (steps.length >= 5) continue;
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
