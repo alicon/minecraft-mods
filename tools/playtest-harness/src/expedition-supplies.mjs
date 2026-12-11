@@ -3232,6 +3232,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   };
   let positionAtStart = start;
   let trunk;
+  let horizonTimber;
   let ascent;
   // 9is9Yc: keep following the dry climb while it gains height.
   const action = (...args) => ascent && positionAtStart?.onGround && !positionAtStart.inWater
@@ -3250,6 +3251,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const rejectedClimbs = new Set();
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
+  const widerRadius = 32;
+  const closestLog = (matches, { x, z }) => matches.flatMap(match => match.positions)
+    .filter(pos => !rejectedTrunks.has(trunkColumn(pos)))
+    .sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0];
   const underRock = async (x, y, z) => {
     const column = await action('get_blocks', { center: [x, y + 7, z].map(Math.floor), size: [1, 11, 1], format: 'json' });
     if (!column || column.stats?.unloadedChunks) return;
@@ -3308,17 +3313,27 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     }
     if (step === 0) await narrate('Decision', 'Scout dry ground for a tree before crafting.');
     if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
-      visited.push([x, y, z].map(Math.floor));
+      const here = [x, y, z].map(Math.floor);
+      visited.push(here);
       const lookElsewhere = step < lookElsewhereUntil;
       let target = lookElsewhere ? undefined : trunk?.logs[0] ?? toward;
       if (!target && !lookElsewhere) {
-        const wider = await action('scan_blocks', { ...scanArgs, radius: 32, max: 192 });
+        const wider = await action('scan_blocks', { ...scanArgs, radius: widerRadius, max: 192 });
         const matches = wider?.matches ?? [];
-        target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0];
-        if (!target) {
-          target = matches.flatMap(match => match.positions)
-            .filter(pos => !rejectedTrunks.has(trunkColumn(pos)))
-            .sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0];
+        target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0]
+          ?? closestLog(matches, positionAtStart.position);
+        // Wq3OJH: check for timber ahead beyond the local scan, and keep its bearing through dry detours.
+        if (!target && Number.isFinite(positionAtStart.yaw)) {
+          if (!horizonTimber || rejectedTrunks.has(trunkColumn(horizonTimber))
+              || horizonTimber.every((value, axis) => Math.abs(value - here[axis]) <= widerRadius)) {
+            const heading = positionAtStart.yaw * Math.PI / 180;
+            const range = widerRadius + scanArgs.radius;
+            const center = [Math.floor(x - range * Math.sin(heading)), here[1],
+              Math.floor(z + range * Math.cos(heading))];
+            const ahead = await action('scan_blocks', { ...scanArgs, center });
+            horizonTimber = closestLog(ahead?.matches ?? [], positionAtStart.position);
+          }
+          target = horizonTimber;
         }
       }
       const recent = visited.slice(-8);
@@ -3352,7 +3367,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             rejectedAscents.add(String(ascent.anchor));
             ascent = undefined;
             lookElsewhereUntil = step + 10;
-            bearing.turn([x, y, z].map(Math.floor));
+            bearing.turn(here);
             await narrate('Decision', 'No safe step up remains on this route. Look for another way out.');
           }
         }
@@ -3366,7 +3381,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
-        if (!target && bearing.observe([x, y, z].map(Math.floor))) {
+        if (!target && bearing.observe(here)) {
           await narrate('Decision', 'This direction has stopped reaching new ground. Scout another way for wood.');
         }
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
