@@ -163,11 +163,12 @@ def adapter_status(base, adapter, dispatch, now, *, act):
         if heartbeat:
             return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation',
                     'previous_state': heartbeat.get('status'),
-                    **{key: heartbeat[key] for key in ('run', 'scenario', 'observed_at') if key in heartbeat}}
+                    **{key: heartbeat[key] for key in ('run', 'scenario', 'observed_at', 'verified_progress_at')
+                       if key in heartbeat}}
     if heartbeat:
         return {'state': heartbeat.get('status', 'unknown'), 'reason': heartbeat.get('reason', ''),
-                **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'retry_at', 'failure_scope', 'attempts',
-                                             'retry_guard', 'waiting_for')
+                **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'verified_progress_at', 'retry_at',
+                                             'failure_scope', 'attempts', 'retry_guard', 'waiting_for')
                    if k in heartbeat}}
     if adapter.get('job'):
         return {'state': 'awaiting_driver', 'reason': 'Waiting for the test runner to report'}

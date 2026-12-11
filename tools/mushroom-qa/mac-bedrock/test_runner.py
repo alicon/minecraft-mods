@@ -246,8 +246,11 @@ class RunnerTest(unittest.TestCase):
         with patch.object(session, "ui") as keyboard, patch("runner.time.sleep"), \
                 patch.object(session, "attached", side_effect=lambda: set() if keyboard.called else {session.world}), \
                 patch.object(session, "frame", side_effect=lambda proof=None: title if keyboard.called
-                             else next(screens, pause)):
+                             else next(screens, pause)), patch("runner.write_json") as status:
             session.save()
+            verified_at = status.call_args.args[1]["verified_progress_at"]
+            session.publish("starting", "Waiting for the reopened world.")
+            self.assertEqual(status.call_args.args[1]["verified_progress_at"], verified_at)
         keyboard.assert_called_once_with("key", "enter")
         self.assertEqual(session.progress, "save-closed")
 

@@ -197,6 +197,19 @@ class IncidentsTest(unittest.TestCase):
             item = next(iter(state['incidents'].values()))
             self.assertEqual(item['latest']['transition'], 'native progress deadline')
 
+    def test_verified_save_progress_keeps_a_slow_bedrock_reopen_under_supervision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lane = {'state': 'starting', 'run': 'mac-bedrock-reopen', 'observed_at': stamp(NOW)}
+            state = update_incidents(home, {}, {MAC: lane}, NOW, reports=[], java={})
+            lane.update(observed_at=stamp(NOW + 175), verified_progress_at=stamp(NOW + 155))
+            state = update_incidents(home, state, {MAC: lane}, NOW + 221, reports=[], java={})
+            self.assertEqual(state['incidents'], {})
+            lane['observed_at'] = stamp(NOW + 335)
+            state = update_incidents(home, state, {MAC: lane}, NOW + 336, reports=[], java={})
+            item, = state['incidents'].values()
+            self.assertEqual(item['latest']['transition'], 'native progress deadline')
+
     def test_switch_menu_only_receipt_does_not_close_rig_incident(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
