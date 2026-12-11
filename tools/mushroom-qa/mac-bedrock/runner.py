@@ -36,6 +36,7 @@ RETRY_LIMIT = 2
 RECOVERY_PROBE_SECONDS = 120
 CLIENT_LAUNCH = "client-launch"
 STARTUP_WITNESSES = {"dispatch", CLIENT_LAUNCH, "visible-window"}
+PLAY_UNAVAILABLE = "Blockintosh's Play view is unavailable."
 CAPTURE_STREAM_ERROR = "audio/video capture failure"
 APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
 APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
@@ -410,8 +411,20 @@ class Session:
         self.pid = client_pid()
         if not self.pid:
             self.progress = CLIENT_LAUNCH
-            executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
-            self.pid = self.waits_for(client_pid, "Blockintosh Play did not open the pinned Minecraft client.", seconds=80)
+            for attempt in range(2):
+                try:
+                    executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
+                    break
+                except Blocked as error:
+                    # The launcher can still be cleaning up after the game PID exits.
+                    # Only this response proves the helper never pressed Play.
+                    if attempt or str(error) != PLAY_UNAVAILABLE:
+                        raise
+                    self.pid = client_pid()
+                    if self.pid:
+                        break
+            if not self.pid:
+                self.pid = self.waits_for(client_pid, "Blockintosh Play did not open the pinned Minecraft client.", seconds=80)
             self.progress = "dispatch"
         worlds = self.attached()
         if worlds and worlds != {self.world}:
