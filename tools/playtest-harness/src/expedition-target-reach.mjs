@@ -18,6 +18,9 @@ const missingReach = observation => observation?.error === 'unknown tool: can_re
 const uncheckedReach = new WeakSet();
 
 export function bridgeActionObservation(name, result, observation) {
+  if (name === 'go_to' && result.isError && /^action still running after \d+ ms\b/.test(observation?.error ?? '')) {
+    return { arrived: false, bridgeTimeout: true, reason: `Native bridge movement unavailable: ${observation.error}` };
+  }
   return !result.isError || (name === 'can_reach' && missingReach(observation)) ? observation : null;
 }
 
