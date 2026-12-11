@@ -1585,11 +1585,11 @@ test('the starter bed can use two solid tiles covered in snow layers', async () 
         cleared.push(args.pos);
         return { broken: true };
       }
-      case 'place_block':
-        assert.deepEqual(args.pos, foot);
+      case 'interact_block':
+        assert.deepEqual(args, { pos: [2, 63, 0], face: 'up' });
         assert.deepEqual(cleared, [foot, head]);
         blocks.push(cell(...foot, 'black_bed'), cell(...head, 'black_bed'));
-        return { placed: true, blockAtPos: bed };
+        return { success: true };
       default: assert.fail(name);
     }
   };
@@ -1621,12 +1621,13 @@ test('a bed carried out of a dip is placed from the nearest dry shelf', async ()
         stance = args.pos;
         return { arrived: true, position: args.pos };
       case 'look': return {};
-      case 'place_block': {
+      case 'interact_block': {
         assert.deepEqual(stance, shelf);
         const [x, y, z] = args.pos;
-        assert.equal(y, 77);
-        blocks.push(cell(x, y, z, 'white_bed'), cell(x, y, z - 1, 'white_bed'));
-        return { placed: true, blockAtPos: bed };
+        assert.equal(y, 76);
+        assert.equal(args.face, 'up');
+        blocks.push(cell(x, y + 1, z, 'white_bed'), cell(x, y + 1, z - 1, 'white_bed'));
+        return { success: true };
       }
       default: assert.fail(name);
     }
@@ -3481,10 +3482,12 @@ test('a night scout retries a missed inventory read, sleeps near camp, and repac
         assert.equal(args.slot, stocked.slot);
         return { mainHand: stocked };
       case 'look': return {};
-      case 'place_block':
-        placed = args.pos;
-        return { placed: true, blockAtPos: stocked.id };
       case 'interact_block':
+        if (args.face === 'up') {
+          const [x, y, z] = args.pos;
+          placed = [x, y + 1, z];
+          return { success: true };
+        }
         assert.ok(placed);
         slept = true;
         return { screenOpened: 'InBedChatScreen' };
@@ -5298,11 +5301,12 @@ test('ZbX4Jp: put the recovered bed down before waiting for night', async () => 
         assert.equal(args.slot, bedItem.slot);
         return { mainHand: bedItem };
       case 'look': return {};
-      case 'place_block':
-        assert.deepEqual(args.pos, replacement);
-        placed = true;
-        return { placed: true, blockAtPos: bedItem.id };
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.deepEqual(args.pos, [125, 79, 119]);
+          placed = true;
+          return { success: true };
+        }
         assert.deepEqual(args.pos, replacement);
         assert.ok(placed);
         slept = true;
@@ -5352,11 +5356,13 @@ test('2oVF9Y: pick up the missing camp bed and put it down again before sleeping
         assert.equal(args.entityId, drop.id);
         pickedUp = true;
         return { arrived: true };
-      case 'place_block':
-        assert.ok(pickedUp);
-        placed = args.pos;
-        return { placed: true, blockAtPos: bedItem.id };
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.ok(pickedUp);
+          const [x, y, z] = args.pos;
+          placed = [x, y + 1, z];
+          return { success: true };
+        }
         if (String(args.pos) === String(oldBed)) return { error: 'there is no block at -124, 71, -162' };
         assert.deepEqual(args.pos, placed);
         slept = true;
@@ -13095,19 +13101,22 @@ test('adoption replaces a consumed workbench at a newly surveyed position (2fhCC
         if (args.size[0] === 3) return { cells: placedBed };
         return { cells: placedTable ? [cell(...placedTable, 'crafting_table')] : [] };
       case 'place_block':
-        stock.set(held, 0);
-        if (held === bed) {
-          const [x, y, z] = args.pos;
-          placedBed = [cell(x, y, z, 'white_bed'), cell(x, y, z + 1, 'white_bed')];
-        } else {
-          placements.push(args.pos);
-          if (placements.length === 2) placedTable = args.pos;
-        }
+        assert.equal(held, table);
+        stock.set(table, 0);
+        placements.push(args.pos);
+        if (placements.length === 2) placedTable = args.pos;
         return { placed: true, blockAtPos: held };
       case 'go_to':
         assert.deepEqual(args.pos, [placedBed[0].x, placedBed[0].y, placedBed[0].z]);
         return { arrived: true };
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.equal(held, bed);
+          const [x, y, z] = args.pos;
+          placedBed = [cell(x, y + 1, z, 'white_bed'), cell(x, y + 1, z + 1, 'white_bed')];
+          stock.set(bed, 0);
+          return { success: true };
+        }
         assert.deepEqual(args.pos, placedTable);
         return { screenOpened: 'CraftingScreen' };
       default: assert.fail(name);

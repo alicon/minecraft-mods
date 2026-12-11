@@ -383,8 +383,9 @@ async function lightAtWaypoint() {
   }
 }
 
-async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false } = {}) {
-  if (avatarSkillContext.getStore()) return runAction(name, args, { nativeWalkOnly });
+async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar } = {}) {
+  const options = { nativeWalkOnly, allowPillar };
+  if (avatarSkillContext.getStore()) return runAction(name, args, options);
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
       && !lastPlayer.dead && !lastPlayer.screen) {
@@ -397,7 +398,7 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
   }
   actionCalls++;
   try {
-    return await runAction(name, args, { nativeWalkOnly });
+    return await runAction(name, args, options);
   } finally {
     actionCalls--;
   }
@@ -410,7 +411,7 @@ let eating = false;
 const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
 
-async function runAction(name, args = {}, { nativeWalkOnly = false } = {}) {
+async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar } = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
   if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
@@ -500,7 +501,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false } = {}) {
       eating = false;
     }
   }
-  result = await retryTargetedAction(playerAction, name, args, result);
+  result = await retryTargetedAction(playerAction, name, args, result, { allowPillar });
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
