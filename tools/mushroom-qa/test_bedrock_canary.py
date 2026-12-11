@@ -1,126 +1,100 @@
 import json
 from pathlib import Path
-import subprocess
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
 
-from bedrock_canary import (
-    ARC, CASE, FAILURE, FAR_SIDE, FIXTURE, REPOSITION, VERSION,
-    advance, choose_plan, compare, controller, proof, propose, rollback_if_regressed, sha,
-)
+import bedrock_canary as canary
+from supervisor import APPLICATION_PAUSE, read_json, write_json
 
 
-class BedrockCanaryTest(unittest.TestCase):
-    def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.baseline, self.candidate = (Path(scratch.name) / name for name in ('baseline.zip', 'candidate.zip'))
-        self.fixture = f'before\n  let sideSteps = 0;\n{REPOSITION}\nafter'.encode()
-        self.addon = b'same product build'
-        with ZipFile(self.baseline, 'w') as archive:
-            archive.writestr(FIXTURE, self.fixture)
-            archive.writestr('mushroom.mcaddon', self.addon)
-            archive.writestr('scripts/smoke-mushroom-bedrock.py', b'same scorer')
+class BedrockPairedCompareTests(unittest.TestCase):
+    def test_compare_step_alternates_arms_publishes_summary_and_writes_post_release(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        order = []
 
-    def test_candidate_changes_only_input_reposition(self):
-        propose(self.baseline, self.candidate)
-        with ZipFile(self.candidate) as archive:
-            self.assertEqual(archive.read(FIXTURE), self.fixture.replace(REPOSITION.encode(), ARC.encode()))
-            self.assertEqual(archive.read('mushroom.mcaddon'), self.addon)
-            self.assertEqual(archive.read('scripts/smoke-mushroom-bedrock.py'), b'same scorer')
-        with self.assertRaisesRegex(ValueError, 'does not match'):
-            propose(self.candidate, self.candidate.with_name('wrong.zip'))
+        def fake_bundle(home, rev, scratch):
+            p = scratch / f'{rev[:8]}.zip'
+            p.write_bytes(rev.encode())
+            return p, ('1' if rev == base else '2') * 64, '3' * 64
 
-    def test_proposals_cannot_insert_code_or_move_beyond_canary_bounds(self):
-        for plan in (
-            {'ahead': '0.7; otherAction()', 'offsets': [1.5, -1.5, 2]},
-            {'ahead': 0.7, 'offsets': [1.5, 1.5, 2]},
-            {'ahead': 0.7, 'offsets': [1.5, -1.5, 20]},
-        ):
-            with self.subTest(plan=plan), self.assertRaises(ValueError):
-                controller(plan)
+        def fake_arm(home, work, key, rev, b_path, b_sha, a_sha, case, seed):
+            order.append((case, key, rev))
+            # Candidate drops on owner-walk (0/2 vs 2/2), passes fetch (2/2 vs 2/2).
+            passed = not (case == 'owner-walk' and rev == candidate)
+            return {'status': 'passed' if passed else 'failed', 'case': case, 'seed': seed}
 
-    def test_far_side_route_keeps_the_original_approach_bearing(self):
-        propose(self.baseline, self.candidate, FAR_SIDE)
-        with ZipFile(self.candidate) as archive:
-            source = archive.read(FIXTURE).decode()
-            self.assertIn('let bearing;', source)
-            self.assertIn('bearing ??= { x: dx / length, z: dz / length };', source)
-            self.assertIn('const ahead = [0.65, -1.5, -1.35][step];', source)
-            self.assertEqual(archive.read('mushroom.mcaddon'), self.addon)
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            for _ in range(4):
+                summary = canary.compare_step(
+                    home, base, candidate, cases=('owner-walk', 'fetch'), pairs_per_case=2,
+                    ensure_bundle_fn=fake_bundle, run_arm_fn=fake_arm,
+                )
+            self.assertTrue(summary['owner-walk']['complete'])
+            self.assertTrue(summary['owner-walk']['clear_drop'])
+            self.assertEqual(summary['owner-walk']['base_passes'], 2)
+            self.assertEqual(summary['owner-walk']['candidate_passes'], 0)
+            self.assertTrue(summary['fetch']['complete'])
+            self.assertFalse(summary['fetch']['clear_drop'])
+            # Pair 0 ran base then candidate; pair 1 ran candidate then base.
+            self.assertEqual([r for c, _, r in order if c == 'owner-walk'], [base, candidate, candidate, base])
 
-    def test_app_can_reuse_agent_proposal_after_restart(self):
-        prior = {'seed': 336, 'results': {'candidate': {'outcome': 'reproduced'}}}
-        root = self.baseline.parent
-        directory = root / 'canary'
-        with patch('bedrock_canary.advise', return_value=(
-            'test-agent', '{"ahead": 0.8, "offsets": [1.6, -1.7, 2]}',
-        )) as agent:
-            decision = choose_plan(root, directory, prior)
-            self.assertEqual(decision['source'], 'test-agent')
-            self.assertEqual(choose_plan(root, directory, prior), decision)
-            self.assertEqual(agent.call_count, 1)
+            post = read_json(home / f'releases/background-bedrock-{candidate}/post-release.json')
+            self.assertEqual(post['fix_forward'], ['owner-walk'])
+            self.assertEqual(post['platform'], 'linux-bedrock')
 
-    def test_transport_timeout_defers_the_trial_with_restart_safe_backoff(self):
-        root = self.baseline.parent
-        directory = root / 'retry'
-        digest = sha(self.baseline.read_bytes())
-        trigger = {'run': 'native-run', 'seed': 336}
-        with patch('bedrock_canary.transfer', side_effect=subprocess.TimeoutExpired('ssh', 40)):
-            for expected in (1, 2):
-                compare(root, root, directory, digest, trigger, FAR_SIDE)
-                decision = json.loads((directory / 'result.json').read_text())
-                self.assertEqual(decision['state'], 'waiting_for_runner')
-                self.assertEqual(decision['retries'], expected)
-                self.assertEqual(decision['baseline'], digest)
+    def test_publish_bench_result_writes_shared_json_and_ingests_knowledge_db(self):
+        rev = 'c' * 40
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            db = home / 'knowledge/knowledge.sqlite3'
+            db.parent.mkdir(parents=True)
+            with sqlite3.connect(db) as con:
+                con.execute(
+                    """CREATE TABLE run (
+                        id TEXT PRIMARY KEY, revision TEXT, segment TEXT, fixture TEXT, source TEXT,
+                        outcome TEXT, category TEXT, report TEXT, tick_rate INT, finished_at TEXT
+                    )"""
+                )
+            receipt_path = home / 'work/arm/result.json'
+            receipt_path.parent.mkdir(parents=True)
+            receipt = {
+                'run': 'arm', 'status': 'passed', 'reason': 'ok', 'case': 'owner-walk', 'seed': 5000,
+                'revision': rev, 'execution_platform': 'linux', 'worker': 'dads-beast-linux',
+            }
+            write_json(receipt_path, receipt)
+            files = canary.publish_bench_result(home, rev, 'run-1', receipt_path, receipt, 1796950000.0)
+            self.assertEqual(len(files), 1)
+            packet = read_json(files[0])
+            self.assertEqual(packet['scope'], 'bedrock')
+            self.assertEqual(packet['platform'], 'linux-bedrock')
+            self.assertEqual(packet['tick_rate'], 20)
+            with sqlite3.connect(db) as con:
+                rows = con.execute('SELECT revision, segment, source, outcome FROM run').fetchall()
+            self.assertEqual(rows, [(rev, 'owner-walk', 'linux-bedrock', 'pass')])
 
-    def test_native_evidence_is_bound_to_seed_and_archive(self):
-        build = {'case': 'guest-walk', 'seed': 332, 'seconds': 45, 'sha256': sha(self.addon),
-                 'fixtures': {Path(FIXTURE).name: sha(self.fixture)}}
-        prefix = f'MUSHROOM_PLAY_BUILD {json.dumps(build)}\n'
-        failure = ('[time ERROR] [Scripting] MUSHROOM_TEST_FAIL '
-                   '{"case":"guest-walk","seed":332,"phase":"input",'
-                   '"error":"input: could not interact at the crosshair"}\n')
-        success = ('[time WARN] [Scripting] MUSHROOM_PLAY_PASS {"seed":332,"counts":{"guest-walk":3}}\n'
-                   'MUSHROOM_PLAY_OBSERVED_SECONDS 45.1\nQuit correctly\n')
-        self.assertEqual(proof(self.baseline, prefix + failure, 1, 'guest-walk', 332), 'reproduced')
-        self.assertEqual(proof(self.baseline, prefix + success, 0, 'guest-walk', 332), 'passed')
-        self.assertEqual(proof(self.baseline, prefix + success, 0, 'guest-walk', 333), 'unverified')
-        self.assertEqual(proof(self.baseline, prefix + success, 1, 'guest-walk', 332), 'unverified')
-        propose(self.baseline, self.candidate)
-        self.assertEqual(proof(self.candidate, prefix + success, 0, 'guest-walk', 332), 'unverified')
-
-    def test_rollout_checks_exact_receipts_and_reverts_two_independent_recurring_failures(self):
-        baseline = sha(self.baseline.read_bytes())
-        lane = self.baseline.parent
-        directory = lane / 'canaries' / f'{VERSION}-{baseline[:12]}'
-        directory.mkdir(parents=True)
-        archive = directory / 'candidate.zip'
-        propose(self.baseline, archive)
-        candidate = sha(archive.read_bytes())
-        record = directory / 'result.json'
-        result = {'state': 'verified', 'version': VERSION, 'baseline': baseline, 'candidate': candidate}
-        record.write_text(json.dumps(result))
-        config = {'bundle_sha256': baseline}
-        self.assertFalse(advance(lane, config, record))
-        result['results'] = {name: {'outcome': outcome} for name, outcome in (
-            ('baseline', 'reproduced'), ('candidate', 'passed'), ('guest-guard', 'passed'), ('owner-guard', 'passed'),
-        )}
-        record.write_text(json.dumps(result))
-        self.assertTrue(advance(lane, config, record))
-        config = json.loads((lane / 'config.json').read_text())
-        self.assertEqual(config['bundle_sha256'], candidate)
-        for index, seed in enumerate((332, 332, 333)):
-            run = lane / 'evidence' / f'bedrock-server-{index}'
-            run.mkdir(parents=True)
-            (run / 'result.json').write_text(json.dumps(dict(
-                case=CASE, seed=seed, bundle_sha256=candidate, status='failed', reason=FAILURE,
-            )))
-            self.assertEqual(rollback_if_regressed(lane, config), index == 2)
-        self.assertEqual(json.loads(record.read_text())['state'], 'rolled_back')
-        self.assertEqual(json.loads((lane / 'config.json').read_text())['bundle_sha256'], baseline)
+    def test_tick_respects_pause_and_skips_completed_comparisons(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            (home / 'releases').mkdir(parents=True, exist_ok=True)
+            write_json(home / 'releases/production-background-bedrock.json', {
+                'revision': candidate, 'previous_pin': base,
+            })
+            (home / APPLICATION_PAUSE).parent.mkdir(parents=True, exist_ok=True)
+            (home / APPLICATION_PAUSE).touch()
+            with patch.object(canary, 'compare_step') as step:
+                self.assertIsNone(canary.tick(home))
+                step.assert_not_called()
+            (home / APPLICATION_PAUSE).unlink()
+            post_dir = home / f'releases/background-bedrock-{candidate}'
+            post_dir.mkdir(parents=True, exist_ok=True)
+            write_json(post_dir / 'post-release.json', {'at': 'done'})
+            with patch.object(canary, 'compare_step') as step:
+                self.assertIsNone(canary.tick(home))
+                step.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -138,17 +138,21 @@ export async function startPair(dimension, x, tag) {
 
 async function food(pair, creative, injured) {
   const { actor, pet } = pair;
+  const startTick = system.currentTick;
   const health = pet.getComponent("minecraft:health");
   health.setCurrentValue(injured ? 14 : health.effectiveMax);
   const before = health.currentValue;
+  const startedFullHealth = before === health.effectiveMax;
   actor.setGameMode(creative ? GameMode.Creative : GameMode.Survival);
   const used = await interact(actor, pet, TREAT, 2);
+  check(Boolean(used), "treat interaction was not accepted by the dog");
   const expected = Math.min(before + 3, health.effectiveMax);
   await until(() => health.currentValue === expected && itemCount(actor, TREAT) === (creative ? 2 : 1),
     `treat outcome differed from health ${expected} and ${creative ? 2 : 1} treats left (interaction ${used})`);
   check(!prop(pet, "ordered_sit"), "feeding toggled the sit order");
   return { healthBefore: before, healthAfter: health.currentValue, maxHealth: health.effectiveMax,
-    treatsBefore: 2, treatsAfter: itemCount(actor, TREAT), orderedSit: prop(pet, "ordered_sit") };
+    treatsBefore: 2, treatsAfter: itemCount(actor, TREAT), orderedSit: prop(pet, "ordered_sit"),
+    interactionAccepted: Boolean(used), startedFullHealth, startTick, endTick: system.currentTick };
 }
 
 async function followOwnerAfterRelease({ actor, pet, origin }, guest) {
