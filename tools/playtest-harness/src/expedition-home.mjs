@@ -1009,6 +1009,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, withoutReversal, avoid, exactTargets, footing);
     if (pos) routeRejections = withoutReversal;
+    // OGtQJr: if the only walk repeats the ledge, clear a single block for a supported step toward the uphill goal.
+    else if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
+        && await cutScoutingFoothold(action, player, {
+          anchor: destination, rejectedClimbs, maxClears: 1,
+          maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
+            destination[1] - player.position.y, destination[2] - player.position.z),
+        })) return true;
   }
   // PtRGDa: take a ground route out of the current patch before climbing back onto the canopy.
   if (!pos && preferredGround === 'grass' && !destination && !exactTargets) {
