@@ -13575,6 +13575,38 @@ test('a crafting table can be packed when it blocks a dry step toward camp', asy
   assert.deepEqual(exitObstruction(blocks, here, [5, 2, 0]), table);
 });
 
+test('camp placement releases the last meal input before selecting the workbench', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const pos = [2, 119, 6];
+  let usingMeal = true;
+  let placed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return {
+        position: { x: 1.09, y: 118, z: 8.11 },
+        agent: { useTicksLeft: usingMeal ? 23 : 0 },
+      };
+      case 'stop':
+        usingMeal = false;
+        return {};
+      case 'get_inventory': return { slots: [{ id: table, slot: 0, count: 1 }] };
+      case 'select_slot':
+        assert.equal(usingMeal, false, 'held use would place the table as soon as it was selected');
+        return { mainHand: { id: table } };
+      case 'get_blocks':
+        if (placed) return { cells: [cell(...pos, 'crafting_table')] };
+        return { cells: [cell(1, 117, 8), cell(1, 117, 7), cell(2, 118, 6)] };
+      case 'place_block':
+        assert.deepEqual(args.pos, pos);
+        placed = true;
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), pos);
+});
+
 test('starter crafting finds a higher terrace and clears the plant above its support', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
