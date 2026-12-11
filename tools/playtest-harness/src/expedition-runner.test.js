@@ -484,7 +484,16 @@ test('a native death marker takes precedence over the disconnected controller', 
   }), false);
 });
 
-test('assisted benchmark restores enter their native campaign phases', { timeout: 15_000 }, async () => {
+const restoreCases = [
+  ['nether-powder', 'nether', 'minecraft:the_nether', 'nether-entry', true],
+  ['nether-powder', 'nether', 'minecraft:the_nether', 'missing', false],
+  ['stronghold', 'gather-eyes', 'minecraft:overworld', 'post-blaze', true],
+];
+const restoreCaseTimeout = 12_000;
+test('assisted benchmark restores enter their native campaign phases', {
+  // The cases run serially. Allow each child its budget plus fixture setup and cleanup.
+  timeout: restoreCases.length * restoreCaseTimeout + 5_000,
+}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-benchmark-start-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -523,12 +532,7 @@ test('assisted benchmark restores enter their native campaign phases', { timeout
     await writeFile(join(config, 'mcagent.json'), JSON.stringify({
       bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
     }));
-    const cases = [
-      ['nether-powder', 'nether', 'minecraft:the_nether', 'nether-entry', true],
-      ['nether-powder', 'nether', 'minecraft:the_nether', 'missing', false],
-      ['stronghold', 'gather-eyes', 'minecraft:overworld', 'post-blaze', true],
-    ];
-    for (const [stage, phase, initialDimension, benchmarkStart, allowed] of cases) {
+    for (const [stage, phase, initialDimension, benchmarkStart, allowed] of restoreCases) {
       dimension = initialDimension;
       startupHiccups = benchmarkStart === 'nether-entry' ? 7 : 0;
       const report = join(root, benchmarkStart);
@@ -541,10 +545,11 @@ test('assisted benchmark restores enter their native campaign phases', { timeout
         benchmark_start: benchmarkStart, campaign,
       }));
       await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-        cwd: root, timeout: 8_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+        cwd: root, timeout: restoreCaseTimeout, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
           MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_CHECKPOINTS: '1', MUSHROOM_EXPEDITION_LIVE: '0',
           MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(report, 'restore.json'), MUSHROOM_EXPEDITION_RESUME: '0' },
       }), error => {
+        assert.equal(error.code, 1, error.signal ?? error.message);
         if (allowed) assert.match(error.stdout, /"action":"controller_restored_save"/);
         else assert.match(error.stderr, /The controller was not in its expected starting dimension/);
         return true;
