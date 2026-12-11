@@ -163,6 +163,11 @@ export function creditScentTravel(rejected, now = performance.now()) {
 
 /** A verified opening allows one new plan until another real gain is measured. */
 export function resetWalkProgress(rejected, { terrainChanged = false, now = performance.now() } = {}) {
+  if (terrainChanged) {
+    for (const key of rejected) {
+      if (key.startsWith('stair-detour:fallback:')) rejected.delete(key);
+    }
+  }
   const state = progress.get(rejected);
   if (!state) return;
   state.cells.clear();

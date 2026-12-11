@@ -689,3 +689,48 @@ test('#525: a wall with a doorway off to the side is walked around, not dug thro
   // Past the wall via the doorway; the native pathfinder walks the detour.
   assert.ok(walks.at(-1)[0] >= 2, String(walks.at(-1)));
 });
+
+test('pybZVI: stronghold fallback tries the same slab only once on unchanged terrain', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
+  const from = [823, 0, 1305];
+  const slab = [823, 1, 1306];
+  const forward = [823, 0, 1304];
+  const rejected = new Set([dryStepKey(from, forward), `flank:${from}>${forward}`]);
+  const cells = [];
+  const open = new Set(['823,0,1305', '823,1,1305', '823,2,1305', '823,1,1306', '823,2,1306',
+    '823,0,1304', '823,1,1304']);
+  for (let x = 819; x <= 827; x++) {
+    for (let y = -4; y <= 4; y++) {
+      for (let z = 1301; z <= 1309; z++) {
+        const key = String([x, y, z]);
+        const b = key === '823,0,1306' ? 'minecraft:smooth_stone_slab'
+          : open.has(key) ? 'minecraft:cave_air' : 'minecraft:stone_bricks';
+        cells.push({ x, y, z, b });
+      }
+    }
+  }
+  const start = { x: 823.57, y: 0, z: 1305.43 };
+  let position = start;
+  const moved = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, inWorld: true, onGround: true, health: 20 };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      moved.push(args.pos);
+      if (String(args.pos) !== String(slab)) return { arrived: false };
+      position = { x: 823.59, y: 0.5, z: 1306.47 };
+      return { arrived: true, position: Object.values(position) };
+    }
+    return {};
+  };
+
+  const recover = () => recoverWalkRoute(action, [[823, -1, 1297]], [], rejected, 'stronghold');
+  assert.equal(await recover(), true);
+  position = start;
+  assert.equal(await recover(), false);
+  assert.deepEqual(moved.filter(pos => String(pos) === String(slab)), [slab]);
+  const { resetWalkProgress } = await import('./walk-progress.mjs');
+  resetWalkProgress(rejected, { terrainChanged: true });
+  assert.equal(await recover(), true);
+});
