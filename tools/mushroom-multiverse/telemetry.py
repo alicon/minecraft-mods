@@ -759,6 +759,170 @@ def save(db, platform, sampled, runs, complete):
             "Run observed by the live QA sampler.",run_id=run,source=GITHUB+issue_path,
             meta={"started":datetime.fromtimestamp(began,timezone.utc).isoformat(timespec="seconds"),"telemetry_stub":True})
 
+HOST_SUBSYSTEM_PATTERNS = (
+    ("meta-supervisor", ("meta-supervisor/application.py", "meta-supervisor/supervisor.py")),
+    ("tight-loop", ("tight-loop/app/tight_loop.py", "tools/mushroom-tight-loop/tight_loop.py")),
+    ("chief-of-staff", ("chief-of-staff/keeper.py", "chief-of-staff/session.py", "chief-of-staff/trial_wake.py")),
+    ("watch-all", ("watch_all.py",)),
+    ("watch-agent", ("mushroom-watcher/watch.py", "/watch.py --report")),
+    ("noelle-lane", ("noelle_lane.py", "standing.py --plan")),
+    ("qa-pool", ("pool_supervisor.py",)),
+    ("mac-bedrock", ("mac-bedrock/runner.py", "mac-bedrock/ocr.py", "Minecraft.Windows.exe")),
+    ("background-bedrock", ("background-bedrock/runner.py", "background-bedrock/gameplay.py")),
+    ("switch-supervisor", ("switch-supervisor/source/lane_supervisor.py", "bedrockproxy")),
+    ("multiverse", ("multiverse/server.py", "multiverse/ingest.py", "multiverse/telemetry.py", "multiverse/tunnel_connector.py")),
+    ("release-autopilot", ("java_autopilot.py", "bedrock_autopilot.py")),
+    ("java-client", ("net.fabricmc.devlaunchinjector.Main", "fabric.client.gametest")),
+    ("gradle", ("org.gradle.launcher.daemon",)),
+    ("codex", ("CodexCLI.app/Contents/MacOS/codex", "/bin/codex ", " codex exec ")),
+    ("agy", ("/.local/bin/agy", " agy --")),
+)
+
+
+def _atomic_write_json(path, payload):
+    temp_name = None
+    try:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as handle:
+            temp_name = handle.name
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temp_name, path)
+        temp_name = None
+        return True
+    except OSError:
+        if temp_name:
+            with suppress(OSError):
+                os.unlink(temp_name)
+        return False
+
+
+def _sample_mac_memory():
+    memory = {}
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        raw_total = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.memsize"],
+                                   capture_output=True, text=True, timeout=3, check=True).stdout.strip()
+        total_bytes = int(raw_total)
+        memory["total_gib"] = round(total_bytes / (1024 ** 3), 2)
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        vm_out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=3, check=True).stdout
+        page_match = re.search(r"page size of (\d+) bytes", vm_out)
+        page_size = int(page_match.group(1)) if page_match else 16384
+        pages = {}
+        for line in vm_out.splitlines():
+            if ":" not in line:
+                continue
+            key, _, val = line.partition(":")
+            digits = val.strip().rstrip(".")
+            if digits.isdigit():
+                pages[key.strip().lower()] = int(digits)
+        free_pages = (pages.get("pages free", 0) + pages.get("pages inactive", 0)
+                      + pages.get("pages speculative", 0) + pages.get("pages purgeable", 0))
+        avail_gib = round((free_pages * page_size) / (1024 ** 3), 2)
+        memory["available_gib"] = avail_gib
+        if "total_gib" in memory:
+            memory["used_gib"] = round(max(0.0, memory["total_gib"] - avail_gib), 2)
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        swap_out = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"],
+                                  capture_output=True, text=True, timeout=3, check=True).stdout
+        used_match = re.search(r"used\s*=\s*([0-9.]+)([MGT])", swap_out)
+        if used_match:
+            val = float(used_match.group(1))
+            unit = used_match.group(2)
+            mult = {"M": 1.0, "G": 1024.0, "T": 1024.0 * 1024.0}[unit]
+            memory["swap_used_mib"] = round(val * mult, 1)
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        level = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                               capture_output=True, text=True, timeout=3, check=True).stdout.strip()
+        if level.isdigit():
+            memory["pressure"] = int(level)
+    return memory
+
+
+def _sample_subsystems():
+    buckets = {}
+    try:
+        out = subprocess.run(["/bin/ps", "-axo", "pid=,pcpu=,rss=,command="],
+                             capture_output=True, text=True, timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return buckets
+    for line in out.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        pid_s, cpu_s, rss_s, cmd = parts
+        try:
+            pid = int(pid_s)
+            cpu = float(cpu_s)
+            rss_mib = int(rss_s) / 1024.0
+        except ValueError:
+            continue
+        for name, markers in HOST_SUBSYSTEM_PATTERNS:
+            if any(marker in cmd for marker in markers):
+                slot = buckets.setdefault(name, {"count": 0, "cpu_pct": 0.0, "rss_mib": 0.0, "pids": []})
+                slot["count"] += 1
+                slot["cpu_pct"] = round(slot["cpu_pct"] + cpu, 1)
+                slot["rss_mib"] = round(slot["rss_mib"] + rss_mib, 1)
+                if len(slot["pids"]) < 12:
+                    slot["pids"].append(pid)
+                break
+    return buckets
+
+
+def _sample_launch_agents():
+    agents = {}
+    try:
+        out = subprocess.run(["/bin/launchctl", "list"],
+                             capture_output=True, text=True, timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return agents
+    for line in out.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) != 3:
+            continue
+        pid_s, exit_s, label = parts
+        if not (label.startswith("com.alicon.mushroom-") or label.startswith("com.alicon.dads-beast-")):
+            continue
+        pid = int(pid_s) if pid_s.isdigit() else None
+        last_exit = int(exit_s) if exit_s.lstrip("-").isdigit() else None
+        agents[label] = {"pid": pid, "last_exit": last_exit, "running": pid is not None}
+    return agents
+
+
+def sample_host_health(qa_home=QA_HOME, *, now=None):
+    """Collect a lightweight read-only host/process/LaunchAgent snapshot into telemetry/host-health.json."""
+    ts = time.time() if now is None else float(now)
+    disk = {}
+    with suppress(OSError):
+        stat = os.statvfs(qa_home)
+        total = stat.f_blocks * stat.f_frsize
+        free = stat.f_bavail * stat.f_frsize
+        disk = {
+            "total_gib": round(total / (1024 ** 3), 2),
+            "free_gib": round(free / (1024 ** 3), 2),
+            "used_pct": round((1.0 - (free / total)) * 100.0, 1) if total > 0 else None,
+        }
+    load_avg = None
+    with suppress(OSError):
+        load_avg = [round(v, 2) for v in os.getloadavg()]
+    snapshot = {
+        "observed_at": datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "observed_epoch": round(ts, 3),
+        "mac": {
+            "cpu_count": os.cpu_count(),
+            "load_avg": load_avg,
+            "memory": _sample_mac_memory(),
+            "disk": disk,
+        },
+        "subsystems": _sample_subsystems(),
+        "launch_agents": _sample_launch_agents(),
+    }
+    _atomic_write_json(Path(qa_home) / "telemetry" / "host-health.json", snapshot)
+    return snapshot
+
+
 def main():
     initialize()
     samplers = (
@@ -779,6 +943,8 @@ def main():
             print(f"{platform}: {len(runs)} observed clients; complete={complete}",flush=True)
         except (OSError, ValueError, KeyError, sqlite3.OperationalError, subprocess.SubprocessError) as error:
             print(f"{platform}: observation unavailable ({type(error).__name__})",flush=True)
+    with suppress(Exception):
+        sample_host_health(QA_HOME)
 
 if __name__ == "__main__":
     main()

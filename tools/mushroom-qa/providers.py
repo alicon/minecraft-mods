@@ -19,6 +19,7 @@ from qa_team import (AGY_GUIDANCE_MODEL, AGY_IMPLEMENTATION_MODEL, AGY_VISION_MO
                      CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
                      IMPLEMENTATION_MODEL, PROFILES, provider_profile)
 import agy_harness
+import live_telemetry
 COOLDOWN = 900
 CAMPAIGN_TIMEOUT_RETRY = 45
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -127,6 +128,28 @@ def _agy_output_format(argv):
     return None
 
 
+def _argv_model_effort(argv, name, is_agy):
+    model = None
+    effort = None
+    for flag in ('--model', '-m'):
+        if flag in argv:
+            idx = argv.index(flag)
+            if idx + 1 < len(argv):
+                model = argv[idx + 1]
+                break
+    if '--effort' in argv:
+        idx = argv.index('--effort')
+        if idx + 1 < len(argv):
+            effort = argv[idx + 1]
+    elif '-c' in argv:
+        for i, arg in enumerate(argv):
+            if arg == '-c' and i + 1 < len(argv) and argv[i + 1].startswith('model_reasoning_effort='):
+                effort = argv[i + 1].split('=', 1)[1].strip("'\"")
+                break
+    harness = 'agy' if is_agy else ('codex' if name.startswith('codex') else name)
+    return harness, model, effort
+
+
 def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None, on_runtime=None):
     # Legacy print-argument providers pass the prompt on argv; Codex and agy (--input-format text) read stdin.
     if takes_argument:
@@ -142,6 +165,7 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
         with subprocess.Popen(argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
                               start_new_session=True) as process:
+            live_telemetry.note_child_pid(process.pid)
             try:
                 if event_sink and agy_format != 'json':
                     stdout, stderr = communicate_events(process, prompt, timeout, event_sink)
@@ -213,22 +237,33 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     effective_prompt, image_dirs = agy_harness.augment_prompt_with_images(prompt, images)
                     for folder in image_dirs:
                         argv.extend(['--add-dir', folder])
-                if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
-                    argv = [*argv[:2], '--json', *argv[2:]]
-                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
-                                                 on_event=on_event)
-                elif on_event and is_agy:
-                    if '--output-format' in argv:
-                        idx = argv.index('--output-format')
-                        if idx + 1 < len(argv):
-                            argv[idx + 1] = 'stream-json'
-                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
-                                                 on_event=on_event)
-                elif name == 'codex' and output is not None:
-                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
-                                                 on_runtime=runtime.update)
-                else:
-                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout)
+                call_harness, call_model, call_effort = _argv_model_effort(argv, name, is_agy)
+                with live_telemetry.active_call(
+                    qa_home,
+                    subsystem='providers',
+                    role=kind,
+                    harness=call_harness,
+                    model=call_model or name,
+                    effort=call_effort,
+                    stage='advising',
+                    timeout_s=timeout,
+                ):
+                    if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
+                        argv = [*argv[:2], '--json', *argv[2:]]
+                        answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
+                                                     on_event=on_event)
+                    elif on_event and is_agy:
+                        if '--output-format' in argv:
+                            idx = argv.index('--output-format')
+                            if idx + 1 < len(argv):
+                                argv[idx + 1] = 'stream-json'
+                        answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
+                                                     on_event=on_event)
+                    elif name == 'codex' and output is not None:
+                        answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
+                                                     on_runtime=runtime.update)
+                    else:
+                        answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
                 now = int(time.time())

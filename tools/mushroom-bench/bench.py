@@ -46,7 +46,15 @@ from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_ro
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log,
                      record_chat_condition, record_creative_kit, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
-from worker import LinuxBenchmark, REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+from worker import LinuxBenchmark, REPO, _TrackedLease, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+
+_QA_TOOLS = REPO / 'tools/mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from world_variety import FOCUS_GROUPS, gate_roster, record_traversal, record_world
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -807,9 +815,20 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                                 slot = request.get('slot')
                                 if type(slot) is not int or not 0 <= slot < slots:
                                     raise ValueError(f'Windows task has no reserved slot: {root}')
-                                handle = (pool / f'bench-windows-{slot}.lock').open('a')
+                                lock_path = pool / f'bench-windows-{slot}.lock'
+                                handle = lock_path.open('a')
                                 try:
                                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                    if live_telemetry is not None:
+                                        live_telemetry.write_slot_owner(
+                                            lock_path,
+                                            owner_script='bench.py',
+                                            role=work_type or 'exam',
+                                            target=name,
+                                            host='windows',
+                                            slot=slot,
+                                        )
+                                        handle = _TrackedLease(handle, lock_path, os.getpid())
                                     jobs[executor.submit(recover, name, root, request, case)] = handle
                                 except BaseException:
                                     handle.close()

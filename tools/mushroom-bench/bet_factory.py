@@ -22,6 +22,10 @@ _QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
 if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
     sys.path.insert(0, str(_QA_TOOLS))
 import agy_harness
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,6 +165,19 @@ def start_workers(home, repo, *, dojo_only=False):
             subprocess.Popen([sys.executable, '-B', str(Path(__file__)), str(home), str(repo), str(row['issue'])],
                              cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         started.append(row['issue'])
+        if live_telemetry is not None:
+            live_telemetry.record_handoff(
+                home,
+                entity_type='candidate_bet',
+                entity_id=f"issue-{row['issue']}",
+                from_node='convergence',
+                to_node='bet-factory',
+                status='building',
+                lane=row.get('lane'),
+                rung=row.get('segment') or row.get('target'),
+                issue=row['issue'],
+                summary=str(row.get('mechanism', ''))[:160],
+            )
     from datetime import datetime, timezone
     from dojo_jobs import queue_practice
 
@@ -173,7 +190,7 @@ def start_workers(home, repo, *, dojo_only=False):
     return started
 
 
-def generate(config, worktree, row, lineage):
+def generate(config, worktree, row, lineage, *, qa_home=None):
     prompt = (
         f'Build Mushroom QA issue #{row["issue"]} from exact production commit {row["base"]}. '
         'Read AGENTS.md and the repository guidance. Implement this specific gameplay proposal in the worktree. '
@@ -202,8 +219,26 @@ def generate(config, worktree, row, lineage):
         with subprocess.Popen(argv, cwd=worktree, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, encoding='utf-8', errors='replace', start_new_session=True,
                               env=env) as process:
+            call_ctx = (live_telemetry.active_call(
+                qa_home,
+                subsystem='bet-factory',
+                role='builder',
+                harness='agy',
+                model=config.get('model'),
+                effort=config.get('effort'),
+                target_id=f"issue-{row['issue']}",
+                lane=row.get('lane'),
+                rung=row.get('segment') or row.get('target'),
+                stage='building',
+                timeout_s=config['timeout_seconds'],
+                child_pid=process.pid,
+            ) if live_telemetry is not None else None)
             try:
-                stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+                if call_ctx is not None:
+                    with call_ctx:
+                        stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+                else:
+                    stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
             except subprocess.TimeoutExpired:
                 with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
@@ -221,8 +256,26 @@ def generate(config, worktree, row, lineage):
         args += ['-m', config['model']]
     with subprocess.Popen([*args, '-'], cwd=worktree, stdin=subprocess.PIPE, text=True,
                           start_new_session=True, env=env) as process:
+        call_ctx = (live_telemetry.active_call(
+            qa_home,
+            subsystem='bet-factory',
+            role='builder',
+            harness='codex',
+            model=config.get('model') or 'codex-default',
+            effort=config.get('effort'),
+            target_id=f"issue-{row['issue']}",
+            lane=row.get('lane'),
+            rung=row.get('segment') or row.get('target'),
+            stage='building',
+            timeout_s=config['timeout_seconds'],
+            child_pid=process.pid,
+        ) if live_telemetry is not None else None)
         try:
-            process.communicate(prompt, timeout=config['timeout_seconds'])
+            if call_ctx is not None:
+                with call_ctx:
+                    process.communicate(prompt, timeout=config['timeout_seconds'])
+            else:
+                process.communicate(prompt, timeout=config['timeout_seconds'])
         except subprocess.TimeoutExpired:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
@@ -276,7 +329,7 @@ def build(home, repo, directory, row, config):
     if git(worktree, 'rev-parse', 'HEAD') != row['base']:
         raise RuntimeError('The build stopped after its branch advanced without a verified receipt')
     lineage = current(home, row['lineage']) if row['lineage'] else None
-    generate(config, worktree, row, lineage)
+    generate(config, worktree, row, lineage, qa_home=home)
     if git(worktree, 'rev-parse', 'HEAD') != row['base']:
         raise RuntimeError('The builder changed the base instead of submitting worktree edits')
     changed = focused_tests(worktree, home)

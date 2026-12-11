@@ -296,6 +296,7 @@ def main():
     report = args.report or latest_report()
     if not report:
         sys.exit('No running report found')
+    os.environ['MUSHROOM_WATCH_TARGET'] = report.name
     print(f'watching {report}', flush=True)
     frames = deque(maxlen=args.frames)
     capture = live_views.LiveCapture(timeout=2.5)

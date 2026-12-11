@@ -94,6 +94,10 @@ if not (HERE / 'visual_review.py').is_file():
 if not (HERE / 'results.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-bench'))
 import agy_harness
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 from results import startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
@@ -822,8 +826,33 @@ class Loop:
                 result = json.loads(receipt.read_text())
                 if fix := result.get('rung_fix'):
                     self.log(event='rung-fix', **fix)
+                    if live_telemetry is not None:
+                        live_telemetry.record_handoff(
+                            QA,
+                            entity_type='pr',
+                            entity_id=f"#{fix.get('pr')}",
+                            from_node='tight-loop',
+                            to_node='release-pipeline',
+                            status='merged',
+                            rung=fix.get('rung'),
+                            revision=fix.get('revision'),
+                            pr=fix.get('pr'),
+                            summary=f"Merged rung fix for {fix.get('rung')}",
+                        )
                 self.put(job, state='done', **result)
                 self.log(event='worker', id=job['id'], rung=job['rung'], claim=job['claim'], **result)
+                if live_telemetry is not None:
+                    live_telemetry.record_handoff(
+                        QA,
+                        entity_type='visual_review' if job.get('public_only') else 'trial_review',
+                        entity_id=job['id'],
+                        from_node='tight-loop',
+                        to_node='chief-of-staff',
+                        status='done',
+                        rung=job.get('rung'),
+                        revision=job.get('revision'),
+                        summary=str(result.get('result', ''))[:160],
+                    )
                 reclaim_completed_checkout(WORKTREES / job['claim'], job['public_only'])
                 return
             if not allowed or time.time() < job.get('retry_after', 0):
@@ -831,6 +860,18 @@ class Loop:
             attempts = job.get('attempts', 0) + 1
             delay = min(3600, RETRY_S * 2 ** min(attempts - 1, 6))
             job = self.put(job, retry_after=time.time() + delay, attempts=attempts)
+            if live_telemetry is not None:
+                live_telemetry.record_handoff(
+                    QA,
+                    entity_type='trial_claim',
+                    entity_id=job['id'],
+                    from_node='execution-fleet',
+                    to_node='tight-loop',
+                    status='claimed',
+                    rung=job.get('rung'),
+                    revision=job.get('revision'),
+                    summary=job.get('why'),
+                )
             with (folder / 'worker.log').open('a') as log:
                 subprocess.Popen([sys.executable, str(HERE / 'tight_loop.py'), 'worker', job['claim'], str(lock.fileno())],
                                  pass_fds=(lock.fileno(),), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -889,7 +930,9 @@ class Loop:
         self.file_violations()
         self.post_digest()
         self.scan_bugs()
-        save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'), strategy=self.strategy,
+        save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'),
+             observed_at=live_telemetry.utc_now() if live_telemetry is not None else None,
+             strategy=self.strategy,
              deferred='paused' if (STATE / 'PAUSE').exists() else ('strategy off' if not read_strategy()[1] else None),
              queued=len(self.queue), plateaus=sorted(json.loads((STATE / 'plateaus.json').read_text()))
              if (STATE / 'plateaus.json').exists() else [], workers={j['claim']: j['id'] for j in self.jobs.values() if j['state'] == 'claimed'}))
@@ -1006,24 +1049,65 @@ def worker(job, folder, lock_fd):
         env = dict(os.environ, PATH=f"{HOME / '.local/bin'}:{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
         # --image accepts multiple arguments. End its list before selecting stdin.
         if not answer.is_file() or not answer.stat().st_size:
+            role_name = 'measurement' if target else ('review' if job['public_only'] else 'worker')
+            lane_name = 'Bedrock' if job.get('scope') == 'bedrock' else 'Java'
             if harness == 'agy':
                 binary = agy_harness.agy_binary(env_var='TIGHT_LOOP_AGY')
                 model, effort = agy_harness.agy_model_and_effort(
                     QA, role='review' if job['public_only'] else 'worker',
                     model_env='TIGHT_LOOP_MODEL', effort_env='TIGHT_LOOP_EFFORT',
                 )
-                text, _, _, error = agy_harness.run_agy(
-                    prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
-                    access='read-only' if job['public_only'] else 'full-access',
-                    output_format='json', json_schema=schema_path,
-                    images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
-                )
+                if live_telemetry is not None:
+                    with live_telemetry.active_call(
+                        QA,
+                        subsystem='tight-loop',
+                        role=role_name,
+                        harness='agy',
+                        model=model,
+                        effort=effort,
+                        target_id=job['id'],
+                        lane=lane_name,
+                        rung=job.get('rung'),
+                        stage='reviewing' if job['public_only'] else 'fixing',
+                        timeout_s=WORKER_TIMEOUT_S,
+                        extra={'claim': job['claim'], 'why': job.get('why')},
+                    ):
+                        text, _, _, error = agy_harness.run_agy(
+                            prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
+                            access='read-only' if job['public_only'] else 'full-access',
+                            output_format='json', json_schema=schema_path,
+                            images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
+                        )
+                else:
+                    text, _, _, error = agy_harness.run_agy(
+                        prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
+                        access='read-only' if job['public_only'] else 'full-access',
+                        output_format='json', json_schema=schema_path,
+                        images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
+                    )
                 if error or not (text or '').strip():
                     raise RuntimeError(f'Antigravity (agy) returned {error or "an empty review"}')
                 tmp.write_text(text)
             else:
-                subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
-                               pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+                if live_telemetry is not None:
+                    with live_telemetry.active_call(
+                        QA,
+                        subsystem='tight-loop',
+                        role=role_name,
+                        harness='codex',
+                        model='codex-default',
+                        target_id=job['id'],
+                        lane=lane_name,
+                        rung=job.get('rung'),
+                        stage='reviewing' if job['public_only'] else 'fixing',
+                        timeout_s=WORKER_TIMEOUT_S,
+                        extra={'claim': job['claim'], 'why': job.get('why')},
+                    ):
+                        subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
+                                       pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+                else:
+                    subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
+                                   pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
                 if not tmp.read_text().strip():
                     raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)

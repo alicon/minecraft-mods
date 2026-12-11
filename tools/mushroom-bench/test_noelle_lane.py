@@ -35,6 +35,42 @@ class NoelleLaneTests(unittest.TestCase):
         self.assertTrue(noelle_lane.should_switch('a', 'b', started=0, now=2 * 3600))
         self.assertFalse(noelle_lane.should_switch('a', 'a', started=0, now=10 ** 6))
 
+    def test_publish_status_writes_active_and_draining_state(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as location:
+            lane = Path(location) / 'noelle-lane'
+            folder = lane / f'state-{REV[:12]}'
+            folder.mkdir(parents=True)
+            child = SimpleNamespace(pid=7777, poll=lambda: None)
+            self.assertTrue(noelle_lane.publish_status(
+                lane,
+                active_revision=REV,
+                live_pin_revision=REV,
+                folder=folder,
+                child=child,
+                draining=False,
+                started=1700000000.0,
+            ))
+            status = json.loads((lane / 'status.json').read_text())
+            self.assertEqual(status['standing_pid'], 7777)
+            self.assertEqual(status['active_revision'], REV)
+            self.assertFalse(status['draining'])
+            self.assertTrue(status['observed_at'].endswith('Z'))
+
+            (folder / 'stop-standing').write_text('draining\n')
+            self.assertTrue(noelle_lane.publish_status(
+                lane,
+                active_revision=REV,
+                live_pin_revision='c' * 40,
+                folder=folder,
+                child=child,
+                draining=True,
+                started=1700000000.0,
+            ))
+            draining_status = json.loads((lane / 'status.json').read_text())
+            self.assertTrue(draining_status['draining'])
+            self.assertEqual(draining_status['live_pin_revision'], 'c' * 40)
+
 
 if __name__ == '__main__':
     unittest.main()

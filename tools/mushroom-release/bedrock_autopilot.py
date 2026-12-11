@@ -20,6 +20,38 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import main_qualification as main
 import release
 
+_QA_TOOLS = release.REPO / 'tools/mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
+
+
+def publish_stage(home, phase, *, revision=None, target=None, step=None, started_at=None):
+    """Atomically write $QA_HOME/release-autopilot/bedrock-promote-status.json."""
+    try:
+        now_iso = live_telemetry.utc_now() if live_telemetry is not None else release.timestamp()
+        payload = {
+            'pid': os.getpid(),
+            'mode': 'bedrock-promote',
+            'phase': str(phase),
+            'revision': revision,
+            'target': target or TARGET,
+            'step': step,
+            'started_at': started_at or now_iso,
+            'updated_at': now_iso,
+        }
+        status_file = Path(home) / 'release-autopilot/bedrock-promote-status.json'
+        if live_telemetry is not None:
+            return live_telemetry.write_json_atomic(status_file, payload)
+        status_file.parent.mkdir(parents=True, exist_ok=True)
+        release.save(status_file, payload)
+        return True
+    except Exception:
+        return False
+
 ISSUE = '#1203'
 RETAIL_ISSUE = '#1204'
 TARGET = 'background-bedrock'
@@ -355,12 +387,19 @@ def qualify_and_promote(home, *, revision=None, force=False):
             release.save(record_path, record)
 
     attempt = Path(tempfile.mkdtemp(prefix=f'{TARGET}-', dir=directory))
+    started_at = live_telemetry.utc_now() if live_telemetry is not None else release.timestamp()
     try:
+        publish_stage(home, 'building-bundle', revision=candidate_rev, target=TARGET,
+                      step='build_bundle_from_revision', started_at=started_at)
         bundle_path, bundle_sha, addon_sha = build_bundle_from_revision(candidate_rev, attempt)
         source_root = stage_gameplay_tools(lane, candidate_rev)
+        publish_stage(home, 'linux-smoke', revision=candidate_rev, target=TARGET,
+                      step=SMOKE_CASE, started_at=started_at)
         smoke = run_linux_smoke(
             home, candidate_rev, bundle_path, bundle_sha, addon_sha, source_root, attempt / 'smoke.log',
         )
+        publish_stage(home, 'promoting', revision=candidate_rev, target=TARGET,
+                      step='promote_background_bedrock', started_at=started_at)
         receipt = promote_background_bedrock(
             home, candidate_id, candidate_rev, bundle_path, bundle_sha, addon_sha,
             source_root, smoke, checks, files=files,
@@ -375,6 +414,20 @@ def qualify_and_promote(home, *, revision=None, force=False):
             'attempts': state.get('attempts', 0) + 1, 'receipt': str(production_path(home)),
             'at': release.timestamp(),
         })
+        publish_stage(home, 'live', revision=candidate_rev, target=TARGET,
+                      step=candidate_id, started_at=started_at)
+        if live_telemetry is not None:
+            live_telemetry.record_handoff(
+                home,
+                entity_type='release_pin',
+                entity_id=candidate_id,
+                from_node='release-pipeline',
+                to_node='background-bedrock',
+                status='live',
+                lane='Windows · Bedrock server',
+                revision=candidate_rev,
+                summary=f'Promoted {TARGET} to {candidate_rev[:12]}',
+            )
         print(f'{candidate_id} live', flush=True)
         return receipt
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -388,6 +441,8 @@ def qualify_and_promote(home, *, revision=None, force=False):
             'error': str(error),
             'at': release.timestamp(),
         })
+        publish_stage(home, 'failed' if failed else 'retrying', revision=candidate_rev, target=TARGET,
+                      step=str(error)[:120], started_at=started_at)
         print(f'{candidate_id}: native smoke/promotion failed ({error})', file=sys.stderr, flush=True)
         return None
 

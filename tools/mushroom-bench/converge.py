@@ -33,6 +33,10 @@ _QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
 if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
     sys.path.insert(0, str(_QA_TOOLS))
 import agy_harness
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 
 
 DEFAULT_TIMEOUT = 45 * 60
@@ -217,6 +221,7 @@ def run_read_only(root, key, prompt, schema, config):
     schema_path = root / f'{key}-schema.json'
     write_json(schema_path, schema)
     (root / f'{key}-prompt.md').write_text(prompt, encoding='utf-8')
+    qa_home = root.parents[2] if len(root.parents) >= 3 and root.parent.name == 'convergence' else None
     with TemporaryDirectory(prefix='mushroom-convergence-') as neutral:
         if config.get('harness') == 'agy':
             argv = agy_harness.build_agy_command(
@@ -232,8 +237,27 @@ def run_read_only(root, key, prompt, schema, config):
                 with subprocess.Popen(argv, cwd=neutral, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=log, text=True, encoding='utf-8', errors='replace',
                                       start_new_session=True) as process:
+                    if live_telemetry is not None:
+                        call_ctx = live_telemetry.active_call(
+                            qa_home,
+                            subsystem='convergence',
+                            role=key,
+                            harness='agy',
+                            model=config.get('model'),
+                            effort=config.get('effort'),
+                            target_id=root.name,
+                            stage=key,
+                            timeout_s=config['timeout_seconds'],
+                            child_pid=process.pid,
+                        )
+                    else:
+                        call_ctx = None
                     try:
-                        stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+                        if call_ctx is not None:
+                            with call_ctx:
+                                stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+                        else:
+                            stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
                     except subprocess.TimeoutExpired:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
@@ -257,8 +281,27 @@ def run_read_only(root, key, prompt, schema, config):
             with (root / f'{key}-runner.log').open('a', encoding='utf-8') as log:
                 with subprocess.Popen([*argv, '-'], stdin=subprocess.PIPE, text=True, stdout=log, stderr=log,
                                       start_new_session=True) as process:
+                    if live_telemetry is not None:
+                        call_ctx = live_telemetry.active_call(
+                            qa_home,
+                            subsystem='convergence',
+                            role=key,
+                            harness='codex',
+                            model=config.get('model') or 'codex-default',
+                            effort=config.get('effort'),
+                            target_id=root.name,
+                            stage=key,
+                            timeout_s=config['timeout_seconds'],
+                            child_pid=process.pid,
+                        )
+                    else:
+                        call_ctx = None
                     try:
-                        process.communicate(prompt, timeout=config['timeout_seconds'])
+                        if call_ctx is not None:
+                            with call_ctx:
+                                process.communicate(prompt, timeout=config['timeout_seconds'])
+                        else:
+                            process.communicate(prompt, timeout=config['timeout_seconds'])
                     except subprocess.TimeoutExpired:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)

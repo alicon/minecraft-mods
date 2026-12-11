@@ -2,6 +2,17 @@
 
 from contextlib import contextmanager
 import fcntl
+import os
+from pathlib import Path
+import sys
+
+_QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 
 WORK = ('dojo', 'exam', 'exploration')
 TRAINING_FIRST = dict(zip(WORK, (60, 25, 15)))
@@ -39,9 +50,21 @@ def request_work(pool, host, role, enabled=True):
     if not enabled or role == 'exam' or host not in ('mac', 'linux'):
         yield None
         return
-    with demand_path(pool, host, role).open('a') as handle:
+    demand = demand_path(pool, host, role)
+    with demand.open('a') as handle:
         fcntl.flock(handle, fcntl.LOCK_SH)
-        yield handle
+        if live_telemetry is not None:
+            live_telemetry.write_slot_owner(
+                demand,
+                owner_script=Path(sys.argv[0]).name if sys.argv else 'bench_mix.py',
+                role=f'{role}-demand',
+                host=host,
+            )
+        try:
+            yield handle
+        finally:
+            if live_telemetry is not None:
+                live_telemetry.clear_slot_owner(demand, pid=os.getpid())
 
 
 def waiting(pool, host, role):

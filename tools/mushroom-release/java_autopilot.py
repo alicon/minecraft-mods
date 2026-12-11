@@ -32,6 +32,38 @@ from mac_retention import make_room_for_mac_trial
 from worker import admit_workers, mac_trial_disk_has_room, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
 
+_QA_TOOLS = release.REPO / 'tools/mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
+
+
+def publish_stage(home, mode, phase, *, revision=None, target=None, step=None, started_at=None):
+    """Atomically publish release autopilot progress to $QA_HOME/release-autopilot/{mode}-status.json."""
+    try:
+        now_iso = live_telemetry.utc_now() if live_telemetry is not None else release.timestamp()
+        payload = {
+            'pid': os.getpid(),
+            'mode': str(mode),
+            'phase': str(phase),
+            'revision': revision,
+            'target': target,
+            'step': step,
+            'started_at': started_at or now_iso,
+            'updated_at': now_iso,
+        }
+        status_file = Path(home) / 'release-autopilot' / f'{mode}-status.json'
+        if live_telemetry is not None:
+            return live_telemetry.write_json_atomic(status_file, payload)
+        status_file.parent.mkdir(parents=True, exist_ok=True)
+        release.save(status_file, payload)
+        return True
+    except Exception:
+        return False
+
 
 CURRENT_FIXTURE_SEAT_WAIT_SECONDS = 20 * 60
 
@@ -137,6 +169,7 @@ def fixture_seat(home, *, priority):
                 yield None
                 return
         seat = leases.enter_context((pool / 'bench-mac-0.lock').open('a'))
+        seat_path = pool / 'bench-mac-0.lock'
         deadline = monotonic() + (CURRENT_FIXTURE_SEAT_WAIT_SECONDS if priority else 0)
         while not (home / MAC_STOP).exists():
             if not mac_trial_disk_has_room(home) and not (priority and make_room_for_mac_trial(home)):
@@ -149,7 +182,20 @@ def fixture_seat(home, *, priority):
                     break
                 sleep(min(1, remaining))
             else:
-                yield seat
+                if live_telemetry is not None:
+                    live_telemetry.write_slot_owner(
+                        seat_path,
+                        owner_script='java_autopilot.py',
+                        role='fixture-builder',
+                        target='fresh-cases',
+                        host='mac',
+                        slot=0,
+                    )
+                try:
+                    yield seat
+                finally:
+                    if live_telemetry is not None:
+                        live_telemetry.clear_slot_owner(seat_path, pid=os.getpid())
                 return
         yield None
 
@@ -229,22 +275,52 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
         launched = None
     if launched:
         # Reclaim the original slot for a job already submitted to the worker.
-        with (pool / f"bench-linux-{launched['slot']}.lock").open('a') as lease:
+        slot_lock = pool / f"bench-linux-{launched['slot']}.lock"
+        with slot_lock.open('a') as lease:
             try:
                 fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return None
-            result = collect_linux_trial(worker, launched['job'], launched['request'], root, Event(),
-                                         home / 'bench/linux-live')
+            if live_telemetry is not None:
+                live_telemetry.write_slot_owner(
+                    slot_lock,
+                    owner_script='java_autopilot.py',
+                    role='release-compare',
+                    target=key,
+                    revision=revision,
+                    host='linux',
+                    slot=launched['slot'],
+                )
+            try:
+                result = collect_linux_trial(worker, launched['job'], launched['request'], root, Event(),
+                                             home / 'bench/linux-live')
+            finally:
+                if live_telemetry is not None:
+                    live_telemetry.clear_slot_owner(slot_lock, pid=os.getpid())
     else:
         try:
             (slot, lease), = admit_workers(pool, 1, 0, 'linux', defer_to_gate=True,
                                           work_type='exam', gate_priority=True)
         except TimeoutError:
             return None
+        slot_lock = pool / f'bench-linux-{slot}.lock'
         with lease:
-            result = launch_linux_trial(pool, runtime['archive_sha256'], runtime['bridge_sha256'], revision,
-                                        root, segment, case, slot, 20, Event(), settings=settings)
+            if live_telemetry is not None:
+                live_telemetry.write_slot_owner(
+                    slot_lock,
+                    owner_script='java_autopilot.py',
+                    role='release-compare',
+                    target=key,
+                    revision=revision,
+                    host='linux',
+                    slot=slot,
+                )
+            try:
+                result = launch_linux_trial(pool, runtime['archive_sha256'], runtime['bridge_sha256'], revision,
+                                            root, segment, case, slot, 20, Event(), settings=settings)
+            finally:
+                if live_telemetry is not None:
+                    live_telemetry.clear_slot_owner(slot_lock, pid=os.getpid())
     release.save(receipt, result)
     return result
 
@@ -365,6 +441,8 @@ def finish_comparison(receipt, check, stages, results):
 
 
 def reconcile(home, mode):
+    started_at = live_telemetry.utc_now() if live_telemetry is not None else release.timestamp()
+    publish_stage(home, mode, 'reconciling', step='scanning-queue', started_at=started_at)
     queue = home / 'releases'
     qualified_jobs = []
     with release.lock(queue / 'release.lock'):
@@ -378,9 +456,23 @@ def reconcile(home, mode):
                         or evidence.get('source') == 'main' and application_paused(home)):
                     continue
                 if candidate['status'] != 'live':
+                    publish_stage(home, mode, 'promoting', revision=candidate['revision'],
+                                  target=candidate['target'], step=candidate['id'], started_at=started_at)
                     promote(home, candidate, work, evidence)
                     candidate.update(status='live', updated_at=release.timestamp())
                     release.save(work / 'release.json', candidate)
+                    if live_telemetry is not None:
+                        live_telemetry.record_handoff(
+                            home,
+                            entity_type='release_pin',
+                            entity_id=candidate['id'],
+                            from_node='release-pipeline',
+                            to_node='execution-fleet',
+                            status='live',
+                            lane=candidate['target'],
+                            revision=candidate['revision'],
+                            summary=f"Promoted {candidate['target']} to {candidate['revision'][:12]}",
+                        )
                     print(f"{candidate['id']} live", flush=True)
                 qualified_jobs.append((candidate, work, evidence))
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -388,11 +480,13 @@ def reconcile(home, mode):
                 print(f"{candidate['id']}: {error}", file=sys.stderr)
     if mode == 'promote':
         try:
+            publish_stage(home, mode, 'syncing-scorer', step='follow_linux_scorer', started_at=started_at)
             follow_linux_scorer(home)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             print(f'Linux scorer sync: {error}', file=sys.stderr)
         if any(candidate['target'] == 'mac-java' for candidate, _, _ in qualified_jobs):
             sync_serial_mac(home)
+        publish_stage(home, mode, 'idle', step='reconcile-complete', started_at=started_at)
         return
     def live_pins():
         return {target: release.load(queue / f'production-{target}.json', {}).get('revision')
@@ -430,6 +524,9 @@ def reconcile(home, mode):
             if check not in compared:
                 with release.lock(check / 'comparison.lock'):
                     priority = live_revisions.get(candidate['target']) == candidate['revision']
+                    publish_stage(home, mode, 'comparing', revision=candidate['revision'],
+                                  target=candidate['target'], step=f"pairs:{','.join(evidence['stages'])}",
+                                  started_at=started_at)
                     compared[check] = compare(home, check, candidate, evidence, priority=priority)
             results = compared[check]
             finish_comparison(receipt, check, evidence['stages'], results)
@@ -438,6 +535,7 @@ def reconcile(home, mode):
                 failed[check] = str(error)
             release.save(work / 'comparison-error.json', {'error': str(error), 'at': release.timestamp()})
             print(f"{candidate['id']} comparison: {error}", file=sys.stderr)
+    publish_stage(home, mode, 'idle', step='compare-complete', started_at=started_at)
 
 
 def follow_live_pin(home):
@@ -527,11 +625,13 @@ def main():
     if args.mode == 'promote' and not args.qualify:
         try:
             with release.lock(queue / 'java-main.lock'):
+                publish_stage(args.qa_home, 'promote', 'qualifying-main', step='qualify_main')
                 qualify_main(args.qa_home, register_and_promote)
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')
             follow_live_pin(args.qa_home)
+            publish_stage(args.qa_home, 'promote', 'idle', step='tick-complete')
 
 
 if __name__ == '__main__':

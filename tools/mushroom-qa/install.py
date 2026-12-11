@@ -98,7 +98,7 @@ def main():
     for label in LEGACY_JOBS:
         if inspect_job(label):
             raise RuntimeError(f'{label} is still finishing its work.')
-    for name in ('agy_harness.py', 'java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'visual_review.py', 'incidents.py', 'supervisor.py', 'bedrock_results.py',
+    for name in ('agy_harness.py', 'live_telemetry.py', 'java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'visual_review.py', 'incidents.py', 'supervisor.py', 'bedrock_results.py',
                  'class_outcomes.py', 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py', 'windows_feeding.py',
                  'measure.py', 'measure_visual.py', 'java_daycare.py', 'scenario_scout.py', 'campaign_stalls.py', 'strategy_research.py', 'steward.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())

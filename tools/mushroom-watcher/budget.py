@@ -33,6 +33,10 @@ try:
     import agy_harness
 except ImportError:
     agy_harness = None
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 
 
 class OverBudget(RuntimeError):
@@ -238,22 +242,51 @@ def agy_call(body, timeout, kind='deep'):
     return _finish_cli_reply(text, 'agy')
 
 
-def call(body, key, timeout, kind):
+def call(body, key, timeout, kind, *, target_id=None, subsystem=None, lane=None):
     """POST a chat completion if today's budget allows this kind of call, and record what it cost."""
+    call_target = target_id or os.environ.get('MUSHROOM_WATCH_TARGET') or None
+    call_subsystem = subsystem or ('sleep-consolidation' if kind == 'sleep' else 'watcher')
+
+    def _track(harness_name, model_name, effort_name=None):
+        if live_telemetry is None:
+            from contextlib import nullcontext
+            return nullcontext()
+        return live_telemetry.active_call(
+            qa_home(),
+            subsystem=call_subsystem,
+            role=kind,
+            harness=harness_name,
+            model=model_name,
+            effort=effort_name,
+            target_id=call_target,
+            lane=lane,
+            stage=kind,
+            timeout_s=timeout,
+        )
+
     if via_agy(kind):
-        reply = agy_call(body, timeout, kind)
+        model_name, effort_name = (
+            agy_harness.agy_model_and_effort(qa_home(), role=kind, model_env=f'MUSHROOM_WATCH_{kind.upper()}_AGY_MODEL')
+            if agy_harness is not None
+            else (os.environ.get(f'MUSHROOM_WATCH_{kind.upper()}_AGY_MODEL', 'gemini-4-neon-high' if kind in SLOW else 'gemini-4-carbon-low'), None)
+        )
+        with _track('agy', model_name, effort_name):
+            reply = agy_call(body, timeout, kind)
         record('agy', kind, {})
         return reply
     if via_codex(kind):
-        reply = codex_call(body, timeout, kind)
+        model_name, effort_name = CODEX_MODELS.get(kind, CODEX_MODELS['deep'])
+        with _track('codex', model_name, effort_name):
+            reply = codex_call(body, timeout, kind)
         record('codex', kind, {})
         return reply
     if not allows(kind):
         raise OverBudget(f'daily watcher budget reached (${spent():.2f} of ${cap():.2f}); {kind} waits for tomorrow')
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        reply = json.load(response)
+    with _track('openai', body.get('model') or 'gpt-5-mini', body.get('reasoning_effort')):
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            reply = json.load(response)
     record(body.get('model', ''), kind, reply.get('usage'))
     return reply
 

@@ -19,6 +19,24 @@ QA_HOME = (Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share') / 'M
            if LINUX else Path.home() / 'Library/Application Support/MushroomQA')
 HERE = Path(__file__).resolve().parent
 
+_QA_TOOLS = HERE.parent / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
+try:
+    import watch_spend
+except ModuleNotFoundError:
+    _MV_TOOLS = HERE.parent / 'mushroom-multiverse'
+    if _MV_TOOLS.is_dir() and str(_MV_TOOLS) not in sys.path:
+        sys.path.insert(0, str(_MV_TOOLS))
+    try:
+        import watch_spend
+    except ImportError:
+        watch_spend = None
+
 
 def status_paths(qa_home):
     if LINUX:
@@ -53,6 +71,49 @@ def running_reports(qa_home=QA_HOME, max_age=86400):
             continue
 
 
+def _budget_phase(qa_home):
+    if watch_spend is None:
+        return None
+    try:
+        return watch_spend.snapshot(qa_home).get('phase')
+    except Exception:
+        return None
+
+
+def publish_status(qa_home, watching, started_at, *, scan_ms, max_watchers, budget_phase=None):
+    """Atomically publish watch_all daemon heartbeat to $QA_HOME/brain/watch-all-status.json."""
+    try:
+        watched = {}
+        for report, process in watching.items():
+            since = started_at.get(report)
+            watched[report.name] = {
+                'pid': getattr(process, 'pid', None),
+                'since': (live_telemetry.utc_now(since) if (since is not None and live_telemetry is not None)
+                          else (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(since)) if since is not None else None)),
+                'path': str(report),
+            }
+        payload = {
+            'pid': os.getpid(),
+            'observed_at': (live_telemetry.utc_now() if live_telemetry is not None
+                            else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())),
+            'scan_ms': round(float(scan_ms), 1),
+            'watched': watched,
+            'active_count': len(watching),
+            'max': int(max_watchers),
+            'budget_phase': budget_phase if budget_phase is not None else _budget_phase(qa_home),
+        }
+        target = Path(qa_home) / 'brain/watch-all-status.json'
+        if live_telemetry is not None:
+            return live_telemetry.write_json_atomic(target, payload)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name('.' + target.name + '.tmp')
+        tmp.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+        os.replace(tmp, target)
+        return True
+    except Exception:
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--scan', type=float, default=3)
@@ -62,10 +123,13 @@ def main():
     parser.add_argument('--model', default='gpt-5-mini')
     args = parser.parse_args()
     watching = {}
+    started_at = {}
     while True:
+        scan_started = time.monotonic()
         for report, process in list(watching.items()):
             if process.poll() is not None:
                 del watching[report]
+                started_at.pop(report, None)
         for report in running_reports(args.qa_home):
             if report in watching or len(watching) >= args.max:
                 continue
@@ -74,7 +138,10 @@ def main():
                                             '--every', args.every, '--model', args.model],
                                            stdout=log, stderr=subprocess.STDOUT)
             watching[report] = process
+            started_at[report] = time.time()
             print(f'watching {report.name} ({len(watching)} live)', flush=True)
+        scan_ms = (time.monotonic() - scan_started) * 1000.0
+        publish_status(args.qa_home, watching, started_at, scan_ms=scan_ms, max_watchers=args.max)
         time.sleep(args.scan)
 
 

@@ -1062,6 +1062,38 @@ class TimelineTest(unittest.TestCase):
             found = {p.name for p in reports(tmp_root=tmp)}
             self.assertTrue({"expedition-survival.one", "expedition-survival.two"}.issubset(found))
 
+    def test_sample_host_health_writes_structured_snapshot(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import telemetry
+        fake_ps = (
+            "101 12.5 204800 /usr/bin/python3 /Users/test/Library/Application Support/MushroomQA/meta-supervisor/application.py\n"
+            "102 35.0 1048576 /path/to/java -Dfabric.client.gametest net.fabricmc.devlaunchinjector.Main\n"
+            "103 4.2 51200 /usr/bin/python3 -u /path/tools/mushroom-watcher/watch_all.py\n"
+        )
+        fake_launchctl = (
+            "101\t0\tcom.alicon.mushroom-qa-supervisor\n"
+            "-\t0\tcom.alicon.mushroom-qa-pool\n"
+            "999\t0\tcom.apple.Finder\n"
+        )
+        with TemporaryDirectory() as directory:
+            qa = Path(directory)
+            with mock.patch.object(telemetry, "_sample_mac_memory", return_value={"total_gib": 32.0, "available_gib": 14.5, "pressure": 1}), \
+                    mock.patch.object(telemetry.subprocess, "run", side_effect=[
+                        SimpleNamespace(stdout=fake_ps),
+                        SimpleNamespace(stdout=fake_launchctl),
+                    ]):
+                snap = telemetry.sample_host_health(qa, now=1700000000.0)
+            written = json.loads((qa / "telemetry/host-health.json").read_text())
+            self.assertEqual(written["observed_at"], "2023-11-14T22:13:20Z")
+            self.assertEqual(snap["mac"]["memory"]["available_gib"], 14.5)
+            self.assertEqual(written["subsystems"]["java-client"]["count"], 1)
+            self.assertEqual(written["subsystems"]["java-client"]["rss_mib"], 1024.0)
+            self.assertEqual(written["subsystems"]["watch-all"]["count"], 1)
+            self.assertTrue(written["launch_agents"]["com.alicon.mushroom-qa-supervisor"]["running"])
+            self.assertFalse(written["launch_agents"]["com.alicon.mushroom-qa-pool"]["running"])
+            self.assertNotIn("com.apple.Finder", written["launch_agents"])
+
 
 if __name__ == "__main__":
     unittest.main()
