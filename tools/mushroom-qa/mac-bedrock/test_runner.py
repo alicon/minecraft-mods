@@ -703,6 +703,38 @@ class RunnerTest(unittest.TestCase):
                 else:
                     stop.assert_not_called()
 
+    def test_first_key_after_fixture_client_restart_uses_a_fresh_verified_worker(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "prefixes/metalsharp-fex/drive_c").mkdir(parents=True)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            old_keys = Mock()
+            old_keys.request.side_effect = [b"0", BrokenPipeError(32, "Broken pipe")]
+            session.keys = old_keys
+            new_keys = Mock()
+            new_keys.request.return_value = b"0"
+            worlds = {session.world}
+            menu = [{"text": "Play", "selected": True}]
+            pids = iter((42, 43))
+
+            def save_open_fixture():
+                session.ui("key", "enter")
+                worlds.clear()
+
+            with patch.object(session, "connect", side_effect=lambda: setattr(session, "pid", next(pids))), \
+                    patch.object(session, "attached", side_effect=lambda: set(worlds)), \
+                    patch.object(session, "save", side_effect=save_open_fixture), \
+                    patch.object(session, "frame", return_value=menu), patch.object(session, "ensure_background"), \
+                    patch("runner.stage_world"), patch("runner.client_pid", return_value=None), \
+                    patch("runner.fixture_pack_lists", side_effect=[{"old": []}, {"new": []}]), \
+                    patch("runner.os.kill"), patch("runner.LineWorker", return_value=new_keys):
+                session.prepare_fixture(home / "fixture.mcworld")
+                session.ui("key", "enter")
+
+            old_keys.close.assert_called_once_with()
+            old_keys.request.assert_called_once_with("enter", timeout=30)
+            self.assertEqual([call.args for call in new_keys.request.call_args_list], [("verify",), ("enter",)])
+
     def test_wait_for_menu_yields_if_another_world_opens(self):
         home = Path("/example")
         session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
