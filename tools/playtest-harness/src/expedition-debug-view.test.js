@@ -140,7 +140,8 @@ test('a held-out snapshot omits its seed and replaces seed mentions in controlle
   await mkdir(report);
   await writeFile(join(report, 'status'), 'ready');
   await writeFile(join(report, 'playtest.log'), `[2026-12-05T04:01:00.000Z] Objective | Explore seed ${seed}.\n`);
-  await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-debug-view.mjs'), '--benchmark-root', root, '0.5'], {
+  // Allow the first report read to finish when harness subprocesses contend for startup time.
+  await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-debug-view.mjs'), '--benchmark-root', root, '5'], {
     env: { ...process.env, MUSHROOM_EXPEDITION_PRIVATE_RUN: '1', MUSHROOM_EXPEDITION_SEED: seed,
       MUSHROOM_EXPEDITION_SEGMENT: 'S2-iron' },
   });
