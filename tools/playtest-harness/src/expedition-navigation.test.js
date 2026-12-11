@@ -894,6 +894,35 @@ test('a cave mouth stays in the ascent plan until it has multiple open exits', a
   assert.equal(hasOpenTerrace([...shelf, cell(2, 72, -9, 'grass_block')], here), true);
 });
 
+test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const start = [-48, 72, -16];
+  const bamboo = [69, 70, 71].map(y => cell(-48, y, -16, 'bamboo'));
+  let height = 72;
+  const observe = () => ({ position: { x: -47.5, y: height, z: -15.5 },
+    inWorld: true, onGround: true, health: 20 });
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') return { cells: bamboo.filter(block => block.y < height) };
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      height--;
+      return { broken: true };
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+
+  const firstStep = await descendExpeditionCanopy(action, observe());
+  assert.equal(firstStep?.position.y, 71);
+  const secondStep = await descendExpeditionCanopy(action, observe());
+  assert.equal(secondStep?.position.y, 70);
+  assert.deepEqual(cuts, [[-48, 71, -16], [-48, 70, -16]]);
+  assert.equal(canopyLanding([bamboo[0], bamboo[2]], start, 20), null);
+  assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
+});
+
 test('canopy drops are measured to the top of the landing block and reject hazardous floors', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [160, 78, 161];
