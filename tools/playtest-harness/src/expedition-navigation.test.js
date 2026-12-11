@@ -5,6 +5,36 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a downhill timber scout takes the open bank out of a ravine (vkKJV5)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [-290, -289, -288, -287, -286];
+  const cells = [];
+  for (let z = 103; z <= 114; z++) {
+    for (const x of floor) cells.push(cell(x, 124, z, 'dirt'));
+    for (let rise = 1; rise <= 6; rise++) {
+      cells.push(cell(-286 + rise, 124 + rise, z, 'dirt'));
+    }
+  }
+  const start = [-286, 125, 106];
+  const visited = [[-288, 125, 96], [-288, 125, 106], start];
+  assert.deepEqual(dryWaypoint(cells, start, visited, undefined, 'downhill'), [-282, 129, 106]);
+});
+
+test('a downhill timber scout does not favor returning to the ravine floor (vkKJV5)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-292, 129, 101];
+  const visited = [[-288, 125, 96], [-288, 125, 106], [-286, 125, 106], [-290, 125, 104], start];
+  const cells = [];
+  for (let z = 101; z <= 110; z++) {
+    cells.push(cell(-290, 124, z, 'dirt'), cell(-289, 124, z, 'dirt'), cell(-291, 126, z, 'dirt'));
+    cells.push(cell(-292, z < 103 ? 128 : 126, z, 'dirt'));
+  }
+  for (let rise = 1; rise <= 4; rise++) cells.push(cell(-292 - rise, 126 + rise, 109, 'dirt'));
+  const next = dryWaypoint(cells, start, visited, undefined, 'downhill', new Set(), undefined, undefined,
+    { allowTwoBlockDrop: true });
+  assert.deepEqual(next, [-292, 127, 109]);
+});
+
 test('a desert scout leaves clearance at the cactus beside its turn', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [90, 73, -30];
