@@ -691,6 +691,73 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the timber scout releases a timed-out walk before waiting to land', { timeout: 10_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-landing-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true,
+    health: 20, food: 20, gameTime: 1000, position: { x: -13.5, y: 77, z: -64.5 } };
+  const cells = Array.from({ length: 6 }, (_, i) =>
+    ({ x: -14 - i, y: 76, z: -65, b: 'minecraft:grass_block' }));
+  let walking = false;
+  let walkingStarted = false;
+  let stops = 0;
+  let resumed = false;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name } = params;
+    const reply = { jsonrpc: '2.0', id };
+    let result = {};
+    if (name === 'observe') result = { ...player, onGround: !walking,
+      position: { ...player.position, y: walking ? 77.42 : 77 }, agent: { goTo: walking } };
+    if (name === 'get_blocks') result = { cells };
+    if (name === 'get_inventory') result = { slots: [] };
+    if (name === 'scan_blocks') {
+      result = { matches: [] };
+      if (walkingStarted && !walking) {
+        resumed = true;
+        reply.error = { code: -32603, message: 'Timber scout resumed after landing' };
+      }
+    }
+    if (name === 'go_to') {
+      walkingStarted = true;
+      walking = true;
+      result = { arrived: false };
+    }
+    if (name === 'stop' && walking) {
+      walking = false;
+      stops++;
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'ready');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 6_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.match(error.stderr, /Timber scout resumed after landing/);
+    return true;
+  });
+  assert.equal(stops, 1);
+  assert.equal(resumed, true);
+});
+
 test('the timber scout keeps descending past the first bench of a barren ridge (8Sihs3)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-descent-'));
   const source = join(root, 'tools/playtest-harness/src');
