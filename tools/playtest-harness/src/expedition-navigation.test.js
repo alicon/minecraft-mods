@@ -2371,10 +2371,30 @@ test('ewQ7hf: the wool scout eats its last ration when it can start healing', as
   }
 });
 
+test('P2ilZP: a wool scout still checks for sheep while daylight remains', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = {
+    inWorld: true, onGround: true, health: 20, food: 13, dimension: 'minecraft:overworld',
+    timeOfDay: 10_520, gameTime: 10_520, threats: [],
+    position: { x: -1048.501, y: 79, z: -401.713 },
+  };
+  const scouting = new Error('Checked for sheep before the dusk cutoff');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:brown_wool', count: 1 },
+      { id: 'minecraft:birch_planks', count: 5, slot: 8 },
+    ] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities' && args.type === 'sheep') throw scouting;
+    assert.fail(`Expected to use the remaining daylight for wool scouting before ${name}`);
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === scouting || assert.fail(error.message));
+});
+
 test('a wool scout looks for overnight cover in late daylight while hostiles are still clear', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
-    timeOfDay: 11_000, gameTime: 11_000, position: { x: 0.5, y: 64, z: 0.5 } };
+    timeOfDay: 11_500, gameTime: 11_500, position: { x: 0.5, y: 64, z: 0.5 } };
   const examiningGround = new Error('Checking the local dugout terrain');
   const continuingWoolSearch = new Error('Continuing the wool search');
   for (const hostiles of [[], [{ id: 1, type: 'minecraft:zombie', hostile: true, distance: 17 }]]) {
@@ -2452,7 +2472,7 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
   assert.deepEqual(planEmergencyDugout(terrain, next)?.cap, [-656, 69, 334]);
   const startedDigging = new Error('Started preparing the verified dugout');
   const player = { inWorld: true, onGround: true, health: 20, food: 15, dimension: 'minecraft:overworld',
-    timeOfDay: 10_957, gameTime: 10_957, threats: [],
+    timeOfDay: 11_500, gameTime: 11_500, threats: [],
     position: { x: -655.489, y: 70, z: 335.385 } };
   const action = async (name, args) => {
     switch (name) {
@@ -2542,7 +2562,7 @@ async function assertWoolScoutResumesAtDawn(dawnThreats) {
       case 'observe': {
         const sealed = cap && !cleared.has(String(cap));
         const timeOfDay = sealed ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
-          : dawn ? 1_000 : searches >= 397 ? 11_000 : 9_000;
+          : dawn ? 1_000 : searches >= 397 ? 11_500 : 9_000;
         if (sealed && String(aim) !== String(cap)) {
           assert.ok(shelteredPolls <= 3, 'Distant dawn threats kept the owner inside the dugout');
         }
@@ -4226,15 +4246,17 @@ test('companion protection can interrupt a shield input without ending a living 
 test('a wool scout checks for a dugout at dusk despite mobs below the hillside', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const surveyed = new Error('The scout checked for a dugout');
-  const player = { inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
-    position: { x: -527.24, y: 72, z: 285.5 }, gameTime: 10527, timeOfDay: 10527, threats: [] };
+  const player = {
+    inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
+    position: { x: -527.24, y: 72, z: 285.5 }, gameTime: 11_500, timeOfDay: 11_500,
+    threats: [
+      { type: 'minecraft:skeleton', pos: [-528.18, 58, 269.26], distance: 21.46, lineOfSight: false },
+      { type: 'minecraft:zombie', pos: [-537.51, 52, 278.91], distance: 23.43, lineOfSight: false },
+    ],
+  };
   const action = async (name, args) => {
     if (name === 'get_inventory') return { slots: [] };
     if (name === 'observe') return player;
-    if (name === 'get_entities' && args.max === 96) return { entities: [
-      { type: 'minecraft:skeleton', hostile: true, pos: [-528.18, 58, 269.26], distance: 21.46 },
-      { type: 'minecraft:zombie', hostile: true, pos: [-537.51, 52, 278.91], distance: 23.43 },
-    ] };
     if (name === 'get_blocks') {
       assert.deepEqual(args.size, [9, 11, 9]);
       throw surveyed;
