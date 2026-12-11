@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3368,6 +3368,17 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       }
       const recent = visited.slice(-8);
       if (target && !ascent && timberApproachStalled(recent, target, positionAtStart.position)) {
+        // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
+        const distanceToTree = (px, pz) => Math.hypot(target[0] - px, target[2] - pz);
+        if (!companion && positionAtStart.health >= 12 && positionAtStart.food > 6 && positionAtStart.air >= 270
+            && !isBedtime(positionAtStart) && !positionAtStart.threats?.some(threat => threat.distance <= 12)
+            && await leaveSearchedShore(action, positionAtStart, ([bx, , bz]) =>
+              distanceToTree(bx, bz) < distanceToTree(x, z)
+                && visited.every(([vx, , vz]) => Math.hypot(bx - vx, bz - vz) >= 8))) {
+          await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
+          positionAtStart = await action('observe');
+          continue;
+        }
         rejectedTrunks.add(trunkColumn(target));
         lookElsewhereUntil = step + 10;
         walksWithoutTimber = Math.max(walksWithoutTimber, 12);
