@@ -95,7 +95,8 @@ def read_frame(frame):
             action_bar = (.31, .73, .69, .795)
             labels = ("TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
                       "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED", "TEST WALK EAST", "TEST WALK SOUTH",
-                      "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
+                      "TEST WALK WEST", "TEST WAIT FOR MUSHROOM", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED",
+                      "TEST TRAIL SAVED", "TEST ERROR")
             for left, top, right, bottom, cutoff, scale in (
                 (*action_bar, 170, 1),
                 (*action_bar, 195, .7),

@@ -6,6 +6,8 @@ const STATE = "qa_client_sleep_adoption";
 const TRAIL_SEED = -1;
 const SETTLING_TICKS = 8;
 const STATIONARY_TOLERANCE = 0.01;
+const FOLLOW_START_DISTANCE = 4;
+const LEG_DOG_TRAVEL = 1.5;
 let busy = false;
 let reopened = false;
 let pendingDogSince;
@@ -20,6 +22,7 @@ const HUD = {
   MUSHROOM_CLIENT_WALK_EAST: "TEST WALK EAST",
   MUSHROOM_CLIENT_WALK_SOUTH: "TEST WALK SOUTH",
   MUSHROOM_CLIENT_WALK_WEST: "TEST WALK WEST",
+  MUSHROOM_CLIENT_TRAIL_WAIT: "TEST WAIT FOR MUSHROOM",
   MUSHROOM_CLIENT_TRAIL_SETTLING: "TEST TRAIL SETTLING",
   MUSHROOM_CLIENT_TRAIL_PASS: "TEST TRAIL VERIFIED",
   MUSHROOM_CLIENT_TRAIL_REOPEN_PASS: "TEST TRAIL SAVED",
@@ -143,7 +146,6 @@ function checkTrail(player, dog, state) {
     }
     return;
   }
-  if (distance > 4.5) return;
   const { spawn, leg } = state;
   const reached = [
     at.x >= spawn.x + 5 + TRAIL_SEED % 3,
@@ -152,7 +154,14 @@ function checkTrail(player, dog, state) {
   ][leg];
   if (!reached) return;
   const previousDog = state.dogTrailPosition;
-  if (Math.hypot(dogAt.x - previousDog.x, dogAt.z - previousDog.z) < 1.5) return;
+  if (distance > 4.5 || Math.hypot(dogAt.x - previousDog.x, dogAt.z - previousDog.z) < LEG_DOG_TRAVEL) {
+    // Leave enough distance to trigger following even if the dog has already moved partway.
+    if (actionBar !== HUD.MUSHROOM_CLIENT_TRAIL_WAIT
+        && distanceBetween(at, previousDog) >= FOLLOW_START_DISTANCE + LEG_DOG_TRAVEL) {
+      showPhase(player, "MUSHROOM_CLIENT_TRAIL_WAIT");
+    }
+    return;
+  }
   const marker = ["MUSHROOM_CLIENT_WALK_SOUTH", "MUSHROOM_CLIENT_WALK_WEST", "MUSHROOM_CLIENT_TRAIL_SETTLING"][leg];
   saveState({ ...state, phase: leg === 2 ? "trail-settling" : "trail", leg: leg + 1,
     dogTrailPosition: dogAt });

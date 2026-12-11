@@ -141,8 +141,9 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(seeded.read(probe), script.replace(marker, b"const TRAIL_SEED = 536861000;"))
                 self.assertEqual(seeded.read("db/CURRENT"), b"saved world")
 
-    def test_trail_saves_only_after_final_movement_has_settled(self):
-        labels = ["TEST WALK EAST", "TEST WALK SOUTH", "TEST WALK SOUTH", "TEST WALK WEST",
+    def test_trail_waits_for_mushroom_and_saves_after_final_movement_has_settled(self):
+        labels = ["TEST WALK EAST", "TEST WAIT FOR MUSHROOM", "TEST WAIT FOR MUSHROOM",
+                  "TEST WALK SOUTH", "TEST WALK SOUTH", "TEST WALK WEST",
                   "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED"]
         session = Mock()
         session.read_fixture.side_effect = [[{"text": label}] for label in labels]
