@@ -2551,6 +2551,18 @@ test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', asyn
   assert.ok(decisions.some(message => message.startsWith('Saw a sheep about 7 blocks away')));
 });
 
+test('a wool scout notices repeated footing across a small island before another lap', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const trail = [
+    [-550, 63, -473], [-554, 63, -473], [-554, 64, -471], [-551, 64, -471], [-555, 64, -471], [-551, 64, -471], [-555, 64, -471], [-552, 64, -471],
+    [-552, 64, -471], [-556, 64, -471], [-552, 64, -471], [-552, 63, -475], [-552, 64, -471], [-553, 64, -471], [-552, 64, -471], [-552, 64, -472],
+  ];
+  assert.deepEqual(scoutingDetour(trail)?.origin, trail.at(-1));
+
+  const freshGround = Array.from({ length: 16 }, (_, index) => [index % 8, 64, Math.floor(index / 8)]);
+  assert.equal(scoutingDetour(freshGround), null);
+});
+
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));

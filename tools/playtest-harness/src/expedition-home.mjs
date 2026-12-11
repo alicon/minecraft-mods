@@ -1504,7 +1504,11 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const earlier = new Set(recent.slice(0, 4).map(String));
   const retraced = recent.slice(4).every(tile => earlier.has(String(tile)));
   if (!retraced && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
-    return null;
+    // A longer loop can still revisit the same small patch while each short walk looks different.
+    const loop = trail.slice(-16);
+    const repeatsFooting = loop.length === 16 && new Set(loop.map(String)).size <= 10
+      && loop.every(([x, y, z]) => Math.hypot(x - origin[0], z - origin[2]) <= 8 && Math.abs(y - origin[1]) <= 2);
+    if (!repeatsFooting) return null;
   }
   const anchor = trail.slice(0, -8).findLast(([x, y, z]) => {
     const distance = Math.hypot(x - origin[0], z - origin[2]);
