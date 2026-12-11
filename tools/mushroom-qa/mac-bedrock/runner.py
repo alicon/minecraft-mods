@@ -296,7 +296,12 @@ class Session:
                 break
             except subprocess.TimeoutExpired as error:
                 if attempt:
-                    raise UnreadableFrame("The retail Minecraft window capture timed out twice.") from error
+                    raise UnreadableFrame("The retail Minecraft window capture did not complete after two attempts.") from error
+            except Blocked:
+                if attempt:
+                    raise
+                # A new ScreenCaptureKit stream can fail while the game changes menus.
+                time.sleep(0.3)
         for attempt in range(2):
             try:
                 return self.read_text(path)
