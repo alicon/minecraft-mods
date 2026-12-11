@@ -2901,6 +2901,57 @@ test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async ()
   assert.deepEqual(decisions, ['Crossed to a new dry shore. Continuing the wool search.']);
 });
 
+test('a stalled wool scout crosses the three-block stream to the dandelions in pGkQja', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const dandelion = 'minecraft:dandelion';
+  const flowers = [[-46, 63, 4], [-48, 63, 4], [-49, 63, 4]];
+  const cells = flowers.map(([x, y, z]) => cell(x, y, z, 'dandelion'));
+  for (const z of [4, 5, 6]) {
+    for (const x of [-49, -48, -47, -46, -42, -41, -40, -39]) {
+      if (x === -42 && z === 6) cells.push(cell(x, 62, z, 'water'));
+      else cells.push(cell(x, 62, z));
+    }
+    for (const x of [-45, -44, -43]) cells.push(cell(x, 62, z, 'water'));
+  }
+  const stances = [[-41.445, 5.500], [-41.472, 4.675], [-40.678, 4.512],
+    [-41.262, 4.525], [-41.485, 5.377], [-41.464, 4.794]];
+  let [x, z] = stances[0];
+  let walks = 0;
+  const harvested = new Error('Harvested the first dandelion across the stream');
+  const action = async (name, args) => {
+    const inWater = x < -42 && x >= -45;
+    const position = { x, y: inWater ? 62.45 : 63, z };
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: !inWater, inWater, position,
+        air: 300, health: 20, food: 20, dimension: 'minecraft:overworld', timeOfDay: 3200 };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 2 },
+        { id: 'minecraft:gray_wool', count: 1 }] };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: args.blocks.includes(dandelion)
+        ? [{ name: dandelion, positions: flowers }] : [] };
+      case 'get_blocks': return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+        Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'look': return {};
+      case 'go_to':
+        assert.ok(++walks <= 6, 'The dry approach stalled. Cross the stream before taking another dry step.');
+        [x, z] = stances[Math.min(walks, stances.length - 1)];
+        return { arrived: true, position: [x, 63, z] };
+      case 'move':
+        assert.ok(Math.abs(args.yaw - 90) < 20, 'Swim west toward the surveyed flower bank');
+        assert.equal(args.jump, inWater);
+        x = Math.max(-45.5, x - 1);
+        return {};
+      case 'break_block':
+        assert.equal(Math.floor(x), -46, 'Harvest from dry ground on the far bank');
+        assert.deepEqual(args.pos, flowers[0]);
+        throw harvested;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, () => assert.fail('Harvest first')),
+    error => error === harvested || assert.fail(error.message));
+});
+
 test('a scout with mixed wool retraces dry ground when it loops after losing sight of the flock', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const floor = Array.from({ length: 24 }, (_, i) => cell(80 + i, 62, 41, 'grass_block'));

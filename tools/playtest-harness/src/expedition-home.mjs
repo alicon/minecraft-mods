@@ -1810,6 +1810,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     scoutingTrail.length = 0;
     return true;
   };
+  const crossScoutingShore = async (player, acceptBank) => {
+    const tile = feet(player);
+    if (!player.onGround || player.inWater || player.health < 12 || player.food <= 6 || isBedtime(player)
+        || player.threats?.some(threat => threat.distance <= 12)
+        || attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) return false;
+    attemptedShoreDepartures.push(tile);
+    if (!await leaveSearchedShore(action, player, acceptBank)) return false;
+    await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
+    detour = undefined;
+    scoutingTrail.length = 0;
+    stalls = 0;
+    recoveredFromWater = false;
+    return true;
+  };
   // The first flock can come into range after several minutes of safe scouting.
   for (let round = 0; round < roundLimit; round++) {
     const inventory = await action('get_inventory');
@@ -2031,6 +2045,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         const improved = distance < (dyeTarget?.best ?? Infinity) - 0.75;
         const stalled = improved ? 0 : (dyeTarget?.stalled ?? 0) + 1;
         if (stalled >= 6) {
+          // pGkQja: when a dry approach stalls, cross surveyed water to gain ground on the target.
+          if (await crossScoutingShore(player, ([bx, by, bz]) =>
+            Math.hypot(fx - bx, fy + 0.5 - by, fz - bz) <= distance - 0.75)) {
+            dyeTarget = { ...dyeSource, best: Infinity, stalled: 0 };
+            continue;
+          }
           triedDyeSources.add(String(dyeSource.pos));
           dyeTarget = undefined;
         } else {
@@ -2053,24 +2073,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           pursuit = undefined;
           const flock = target === sheep ? sheep : undefined;
           // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
-          if ((flock || !target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round))
-              && here.health >= 12 && here.food > 6 && !isBedtime(here)
-              && !here.threats?.some(threat => threat.distance <= 12)
-              && !attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) {
-            attemptedShoreDepartures.push(tile);
+          if (flock || !target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round)) {
             const searched = [...visited, ...scoutingTrail];
             // a8eUa3: a new, walkable bank can advance the chase even on a narrow river.
-            if (await leaveSearchedShore(action, here, ([x, y, z]) =>
+            if (await crossScoutingShore(here, ([x, y, z]) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
                 < flock.distance)
-              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
-              await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
-              detour = undefined;
-              scoutingTrail.length = 0;
-              stalls = 0;
-              recoveredFromWater = false;
-              continue;
-            }
+              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) continue;
           }
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
