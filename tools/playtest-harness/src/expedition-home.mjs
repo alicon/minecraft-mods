@@ -2402,7 +2402,12 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
 }
 
 async function cookAtCamp(action, craft) {
-  const player = await action('observe');
+  let player = await action('observe');
+  // ecogcP: let a camp pickup hop finish before deciding whether to cook.
+  for (let check = 0; check < 4 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
+    await setTimeout(125);
+    player = await action('observe');
+  }
   const supplies = await action('get_inventory');
   if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14
       || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)
