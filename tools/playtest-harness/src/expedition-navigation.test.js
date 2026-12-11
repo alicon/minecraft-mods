@@ -2300,6 +2300,36 @@ test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', asy
   assert.equal(await gatherWool(action, async () => false), 'white');
 });
 
+test('the wool scout takes the climb when a nearby flock is above the hollow (yi7Yhq)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const rise = [-533, 65, 514];
+  const cells = [
+    cell(-533, 62, 518),
+    ...[517, 516, 515].map(z => cell(-533, 63, z)),
+    cell(-533, 64, 514), cell(-534, 65, 514),
+    cell(-534, 62, 518), ...[518, 519, 520].map(z => cell(-535, 62, z)),
+    ...[-536, -537, -538, -539].map(x => cell(x, 61, 520)),
+  ];
+  let position = { x: -532.47, y: 63, z: 518.68 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: position.y === rise[1] ? [{ id: 'minecraft:black_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, position };
+      case 'get_entities':
+        return { entities: [{ id: 17, type: 'minecraft:sheep', pos: [-540.49, 67, 522.25], distance: 9.69 }] };
+      case 'get_blocks':
+        return { cells, origin: args.center.map((coordinate, axis) => coordinate - Math.floor(args.size[axis] / 2)),
+          size: args.size };
+      case 'go_to':
+        assert.deepEqual(args.pos, rise);
+        position = { x: -532.5, y: 65, z: 514.5 };
+        return { arrived: true, position: Object.values(position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'black');
+});
+
 test('the wool scout keeps following short steps that gain ground on the flock (SMI6pb)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [[351, 66, 100], [355, 66, 105], [356, 66, 105], [356, 66, 106],
