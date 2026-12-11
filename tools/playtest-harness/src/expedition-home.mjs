@@ -3328,17 +3328,27 @@ async function openTableForBed(action, craft, timberSite) {
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
-  const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
-    { tendShelter, tendSupplies });
-  if (typeof bedding !== 'string') {
-    return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
+  // nMqtTx: use a carried bed when it fits safely nearby before looking for another.
+  const carriedBed = (await action('get_inventory'))?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
+  let bedPos;
+  let bedToCraft;
+  if (carriedBed && safeCompanionWait(await action('observe'))) {
+    bedPos = await placeBeside(action, carriedBed.id, { required: false });
+    if (bedPos) await reportScouting?.('Set up camp with the bed already in our pack.');
   }
-  await ensurePlanks(action, craft, 3, timberSite);
+  if (!bedPos) {
+    const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
+      { tendShelter, tendSupplies });
+    if (typeof bedding !== 'string') {
+      return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
+    }
+    await ensurePlanks(action, craft, 3, timberSite);
+    bedToCraft = `minecraft:${bedding}_bed`;
+  }
   const table = await openTableForBed(action, craft, timberSite);
-  const bed = `minecraft:${bedding}_bed`;
-  await craft(bed, 1);
+  if (bedToCraft) await craft(bedToCraft, 1);
   await action('stop', { closeScreen: true });
-  const bedPos = await placeBeside(action, bed);
+  bedPos ??= await placeBeside(action, bedToCraft);
   await prepareCamp(action, craft, table, bedPos);
   return { table, bed: bedPos };
 }
