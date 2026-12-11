@@ -338,6 +338,12 @@ def main():
     parser.add_argument('--notify-thread', default=None)
     args = parser.parse_args()
     home = args.qa_home
+    now = time.time()
+    if args.dry_run:
+        for lane in LANES:
+            print(lane, json.dumps(loop_verdict(production_runs(home, lane, now - HISTORY), now)))
+        return 0
+
     config = read_json(home / 'meta-supervisor/steward-config.json')
     notify = args.notify_thread or config.get('notify_thread')
     logfile = (home / 'meta-supervisor/steward.log').open('a')
@@ -346,11 +352,6 @@ def main():
         logfile.write(f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {line}\n")
         logfile.flush()
 
-    now = time.time()
-    if args.dry_run:
-        for lane in LANES:
-            print(lane, json.dumps(loop_verdict(runs(home, lane, now - HISTORY), now)))
-        return 0
     try:
         github = GitHub(home)
     except Exception as error:  # still pause without GitHub
