@@ -753,6 +753,40 @@ test('r9B6pR: a surveyed swim checks the stroke before yielding to a shore searc
   assert.deepEqual(handoffs, ['declined', 'yielded', 'resumed']);
 });
 
+test('pHWCkK: a wool scout turns toward the bank before swimming past the waypoint', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  // Surface cells from the 17:20:02.300 UTC survey of the turn into the bank.
+  const bank = [123, 63, -43];
+  const terrain = [
+    ...[122, 123, 124].flatMap(x => [-41, -42].map(z => cell(x, 62, z, 'water'))),
+    cell(122, 62, -43, 'water'),
+    cell(123, 62, -43), cell(124, 62, -43), cell(123, 62, -44),
+  ];
+  const start = { x: 122.36605805050868, y: 62.56389978724432, z: -40.498757969760035 };
+  const eastwardTravel = 124.00578241689747 - start.x;
+  let player = { inWorld: true, inWater: true, onGround: false, air: 300, health: 20, position: start };
+  let strokes = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'observe') return player;
+    assert.equal(name, 'move');
+    if (++strokes === 1) {
+      assert.ok(Math.abs(args.yaw + 90) < 1);
+      // Replay the observed surface travel per tick through the next observation.
+      player = { ...player, position: { ...start, x: start.x + args.ticks * eastwardTravel / 14 } };
+    } else {
+      assert.equal(strokes, 2);
+      assert.ok(Math.abs(args.yaw) > 170, 'Turn north to the bank instead of swimming back west');
+      player = { ...player, inWater: false, onGround: true, position: { x: 123.5, y: 63, z: -42.5 } };
+    }
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, player, false, undefined, {
+    acceptBank: candidate => String(candidate) === String(bank),
+  }), true);
+  assert.equal(strokes, 2);
+});
+
 test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in place', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [
