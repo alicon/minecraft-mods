@@ -41,6 +41,7 @@ see: don't repeat it, go another way or break through. Narrate with say (short f
 Use go_to for nearby ground within {walk_blocks} blocks. It can walk straight into a drop.
 Give Rules the controls for longer travel so it can choose a route across the terrain.
 Use move on its own for a small nudge of at most six ticks, like a hop or a step back.
+Step onto other footing before breaking the block under you. Hand back to Rules for a checked descent.
 After throwing an Eye of Ender, let Rules follow the bearing before throwing another.
 For a shot or throw use the shoot_at or throw skill, or pass the target to
 use_item. can_reach and observe.reachability tell you where terrain blocks an attack. Change your position
@@ -358,6 +359,23 @@ def walk_destination_refusal(bridge, args):
     volume = reply.get('structuredContent') or {}
     if any(cell.get('b') == 'minecraft:lava' for cell in volume.get('cells') or []):
         return 'Refused: the destination touches lava. Choose a supported dry tile nearby, or hand_back.'
+    return None
+
+
+def break_footing_refusal(bridge, args):
+    # SiOcpX: keep the block under Avatar's feet. Rules can survey and execute a controlled drop.
+    seen = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}).get('structuredContent')
+    here = where(seen)
+    target = args.get('pos')
+    if here is None:
+        return 'Refused: footing is unverified. Observe and try again, or hand_back.'
+    if not isinstance(target, list) or len(target) != 3 or not all(type(value) is int for value in target):
+        return 'Refused: supply the block position so footing can be checked before breaking it.'
+    x, y, z = here
+    tx, ty, tz = target
+    # The player's feet can overlap a support beside the block containing their center.
+    if ty == math.floor(y - 0.01) and tx - 0.3 < x < tx + 1.3 and tz - 0.3 < z < tz + 1.3:
+        return 'Refused: that block is under your footing. Step onto another block or hand_back for a checked descent.'
     return None
 
 
@@ -749,6 +767,11 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             raise RuntimeError(reason)
                         if refusal:
                             raise RuntimeError(refusal)
+                        if 'break_block' in throws:
+                            if steps is not None:
+                                raise RuntimeError('Refused: call break_block on its own so footing can be checked before each cut.')
+                            if refused := break_footing_refusal(bridge, args):
+                                raise RuntimeError(refused)
                         if 'go_to' in throws:
                             walks = [args] if steps is None else [
                                 step.get('args', {}) for step in steps if step.get('tool') == 'go_to'
