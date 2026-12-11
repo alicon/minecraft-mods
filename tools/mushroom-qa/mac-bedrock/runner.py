@@ -18,6 +18,7 @@ import sys
 import subprocess
 import tempfile
 import time
+from uuid import UUID, uuid5
 import zipfile
 
 from retail_scenarios import Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail, pending_assignment
@@ -29,6 +30,7 @@ except ImportError:
 
 TITLE = "Mushroom Mac QA"
 FOLDER = "MushroomMacQAAutomation"
+PACK_LISTS = ("world_behavior_packs.json", "world_resource_packs.json")
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
 RETRY_LIMIT = 2
 RECOVERY_PROBE_SECONDS = 120
@@ -137,6 +139,34 @@ def selected(frame, label):
     return (exact_label(frame, label) or {}).get("selected", False)
 
 
+def fixture_pack_lists(world):
+    return {name: json.loads(path.read_text()) for name in PACK_LISTS if (path := world / name).is_file()}
+
+
+def isolate_fixture_packs(world):
+    # A globally installed pack can otherwise replace the requested version in a local save.
+    manifests = {
+        path: json.loads(path.read_text())
+        for folder in ("behavior_packs", "resource_packs")
+        for path in (world / folder).glob("*/manifest.json")
+    }
+    replacements = {}
+    for manifest in manifests.values():
+        for entry in [manifest["header"], *manifest["modules"]]:
+            original = entry["uuid"]
+            replacements[original] = str(uuid5(UUID(original), "mushroom-qa-disposable-retail"))
+            entry["uuid"] = replacements[original]
+    for path, manifest in manifests.items():
+        for dependency in manifest.get("dependencies", ()):
+            if dependency.get("uuid") in replacements:
+                dependency["uuid"] = replacements[dependency["uuid"]]
+        write_json(path, manifest)
+    for name, packs in fixture_pack_lists(world).items():
+        for pack in packs:
+            pack["pack_id"] = replacements.get(pack["pack_id"], pack["pack_id"])
+        write_json(world / name, packs)
+
+
 def stage_world(archive, world):
     if world.exists():
         if (world / "levelname.txt").read_text().strip() != TITLE:
@@ -158,7 +188,7 @@ def stage_world(archive, world):
             raise Blocked("The fixture's world name could not be verified.")
         new = TITLE.encode()
         payload = level[8:].replace(name, header + struct.pack("<H", len(new)) + new, 1)
-        # LevelDB and the mod packs stay as exported. These fields are needed
+        # LevelDB stays as exported. These fields are needed
         # for the local test list and an independently observable movement check.
         for kind, tag, value in ((4, b"LastPlayed", struct.pack("<q", int(time.time()))),
                                  (1, b"showcoordinates", b"\x01"),
@@ -170,6 +200,7 @@ def stage_world(archive, world):
             payload = payload[:index] + value + payload[index + len(value):]
         (root / "level.dat").write_bytes(level[:4] + struct.pack("<I", len(payload)) + payload)
         (root / "levelname.txt").write_text(TITLE)
+        isolate_fixture_packs(root)
         os.rename(root, world)
 
 
@@ -234,6 +265,7 @@ class Session:
         self.keys = None
         self.assignment = None
         self.progress = "dispatch"
+        self.fixture_packs = None
 
     def publish(self, status, reason, *, scenario=None, **detail):
         if status == "playing":
@@ -532,6 +564,8 @@ class Session:
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
+        if self.fixture_packs is not None and fixture_pack_lists(self.world) != self.fixture_packs:
+            raise Blocked("The retail client saved different pack references than the staged fixture.")
 
     def prepare_fixture(self, archive):
         self.connect()
@@ -550,10 +584,24 @@ class Session:
             self.save()
         if self.attached():
             raise Blocked("A world opened before the fixture reset.")
+        previous_packs = fixture_pack_lists(self.world)
         if self.world.exists():
             reset_world(archive, self.world)
         else:
             stage_world(archive, self.world)
+        self.fixture_packs = fixture_pack_lists(self.world)
+        if self.pid and previous_packs != self.fixture_packs:
+            # Bedrock caches the previous add-on stack for this world folder.
+            self.ensure_background()
+            if self.attached():
+                raise OtherWorldOpen("A world opened before switching the QA fixture packs.")
+            old_pid = self.pid
+            with suppress(ProcessLookupError):
+                os.kill(old_pid, signal.SIGTERM)
+            self.waits_for(lambda: client_pid() != old_pid,
+                           "The idle retail client did not close for the fixture pack change.", seconds=18)
+            self.connect()
+            self.waits_for(ready_for_reset, "Waiting for the restarted retail client to reach its menu.", seconds=55)
         self.progress = "fixture-staged"
 
     def exercise(self):

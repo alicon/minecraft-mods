@@ -86,6 +86,45 @@ class RunnerTest(unittest.TestCase):
             session.prepare_fixture.assert_not_called()
             session.ui.assert_not_called()
 
+    def test_staging_isolates_embedded_packs_and_rewrites_their_references(self):
+        behavior = "39cd5d27-46ff-4535-8858-c031b7eee2f7"
+        resources = "eca38482-d83d-4767-8fa9-73f548474fdb"
+        module = "1cd4e75c-9de8-4960-8a64-53750fbf59c2"
+        external = "80a1ef47-c94c-4a3d-aea1-b22343eef877"
+        version = [0, 1, 16]
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            archive = make_fixture(directory / "test.mcworld")
+            with zipfile.ZipFile(archive, "a") as fixture:
+                fixture.writestr("behavior_packs/mod/manifest.json", json.dumps({
+                    "header": {"uuid": behavior, "version": version},
+                    "modules": [{"uuid": module}],
+                    "dependencies": [{"uuid": resources, "version": version}, {"module_name": "@minecraft/server"}],
+                }))
+                fixture.writestr("resource_packs/mod/manifest.json", json.dumps({
+                    "header": {"uuid": resources, "version": version}, "modules": [],
+                }))
+                fixture.writestr("world_behavior_packs.json", json.dumps([
+                    {"pack_id": behavior, "version": version}, {"pack_id": external, "version": [1, 0, 0]},
+                ]))
+                fixture.writestr("world_resource_packs.json", json.dumps([{"pack_id": resources, "version": version}]))
+                fixture.writestr("behavior_packs/mod/scripts/probe.js", "fixture script")
+            world = directory / runner.FOLDER
+            runner.stage_world(archive, world)
+            packs = runner.fixture_pack_lists(world)
+            manifest = runner.read_json(world / "behavior_packs/mod/manifest.json")
+            self.assertEqual(packs["world_behavior_packs.json"][0]["pack_id"], manifest["header"]["uuid"])
+            self.assertNotEqual(manifest["header"]["uuid"], behavior)
+            self.assertNotEqual(manifest["modules"][0]["uuid"], module)
+            self.assertEqual(manifest["dependencies"][0], {
+                "uuid": packs["world_resource_packs.json"][0]["pack_id"], "version": version,
+            })
+            self.assertEqual(manifest["dependencies"][1], {"module_name": "@minecraft/server"})
+            self.assertEqual(packs["world_behavior_packs.json"][1]["pack_id"], external)
+            self.assertEqual((world / "behavior_packs/mod/scripts/probe.js").read_text(), "fixture script")
+            runner.reset_world(archive, world)
+            self.assertEqual(runner.fixture_pack_lists(world), packs)
+
     def test_seeded_trail_replaces_the_legacy_probe_with_the_pinned_source(self):
         probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
         marker = b"const TRAIL_SEED = -1;"
@@ -478,6 +517,28 @@ class RunnerTest(unittest.TestCase):
                 session.exercise()
         self.assertEqual(capture.call_count, 2)
         reset.assert_called_once_with(archive, session.world)
+
+    def test_changed_fixture_pack_list_restarts_only_the_idle_qa_client(self):
+        home = Path("/example")
+        archive = home / "fixture.mcworld"
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        session.pid = 42
+        menu = [{"text": "Worlds", "x": 0.19, "y": 0.17}]
+        previous = {"world_behavior_packs.json": [{"pack_id": "stale", "version": [0, 1, 17]}]}
+        staged = {"world_behavior_packs.json": [{"pack_id": "qa", "version": [0, 1, 16]}]}
+        for first in (previous, staged):
+            with self.subTest(first=first), patch.object(session, "connect") as connect, \
+                    patch.object(session, "attached", return_value=set()), \
+                    patch.object(session, "frame", return_value=menu), patch.object(session, "ensure_background"), \
+                    patch("runner.stage_world"), patch("runner.client_pid", return_value=None), \
+                    patch("runner.fixture_pack_lists", side_effect=[first, staged]), patch("runner.os.kill") as stop:
+                session.prepare_fixture(archive)
+                self.assertEqual(session.fixture_packs, staged)
+                self.assertEqual(connect.call_count, 2 if first != staged else 1)
+                if first != staged:
+                    stop.assert_called_once_with(42, runner.signal.SIGTERM)
+                else:
+                    stop.assert_not_called()
 
     def test_wait_for_menu_yields_if_another_world_opens(self):
         home = Path("/example")
