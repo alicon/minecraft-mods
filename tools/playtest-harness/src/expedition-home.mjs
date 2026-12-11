@@ -21,6 +21,7 @@ import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalk
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
 const WOOL = /^minecraft:(.+)_wool$/;
+const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
 const FIELD_GUIDE = 'mushroom_yorkie:field_guide';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -3588,7 +3589,31 @@ function ownedReplacement(dogs, fallen, verified) {
   return owned?.length === 1 && owned[0].uuid && owned[0].uuid !== fallen ? owned[0] : undefined;
 }
 
-async function useNativeBed(action, bed) {
+async function recoverMissingFieldBed(action, camp, player, triedDrops) {
+  if (!safeCompanionWait(player)) return;
+  let bedItem = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
+  if (!bedItem) {
+    const drops = await action('get_entities', { type: 'item', radius: 5 });
+    const [x, y, z] = camp.bed;
+    const drop = drops?.entities.find(entity => VANILLA_BED.test(entity.item?.id)
+      && !triedDrops.has(entity.id) && Math.hypot(entity.pos[0] - x - 0.5, entity.pos[2] - z - 0.5) < 3.2
+      && Math.abs(entity.pos[1] - y) <= 1);
+    if (!drop) return;
+    const [dx, dy, dz] = drop.pos.map(Math.floor);
+    const footing = await action('get_blocks', { center: [dx, dy, dz], size: [1, 3, 1], format: 'json' });
+    if (footing?.stats?.unloadedChunks || !footing?.cells.some(cell => cell.x === dx && cell.y === dy - 1
+        && cell.z === dz && hasDrySupport(cell.b))
+        || footing.cells.some(cell => cell.y >= dy && isWaterColumnBlock(cell.b))) return;
+    triedDrops.add(drop.id);
+    await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 40 });
+    bedItem = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
+    if (!bedItem || !safeCompanionWait(await action('observe'))) return;
+  }
+  const replacement = await placeBeside(action, bedItem.id, { required: false });
+  if (replacement) camp.bed = replacement;
+}
+
+async function useNativeBed(action, bed, onMissing) {
   // 18BaSe: a bed works from any visible face, including its side from lower ground.
   const use = await action('interact_block', { pos: bed });
   if (use?.screenOpened === 'InBedChatScreen') return true;
@@ -3602,8 +3627,12 @@ async function useNativeBed(action, bed) {
 
   const [x, y, z] = bed;
   const nearby = await action('get_blocks', { center: bed, size: [3, 1, 3], format: 'json' });
-  const block = nearby?.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
-  if (!/^minecraft:\w+_bed$/.test(block ?? '') || nearby.stats?.unloadedChunks) return false;
+  if (!nearby?.cells || nearby.stats?.unloadedChunks) return false;
+  const block = nearby.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+  if (!VANILLA_BED.test(block)) {
+    await onMissing?.(standing);
+    return false;
+  }
   const halves = nearby.cells.filter(cell => cell.b === block && cell.y === y
     && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
   if (halves.length !== 1) return false;
@@ -3621,25 +3650,28 @@ export async function adoptAtNight(action, camp, craft,
   const { door, entrance } = camp;
   if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
-  const carriedBed = (await action('get_inventory'))?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
+  const carriedBed = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
   if (carriedBed) {
     const site = await action('get_blocks', { center: camp.bed, size: [1, 1, 1], format: 'json' });
-    if (site?.cells && !site.stats?.unloadedChunks && !site.cells.some(cell => /^minecraft:\w+_bed$/.test(cell.b))) {
+    if (site?.cells && !site.stats?.unloadedChunks && !site.cells.some(cell => VANILLA_BED.test(cell.b))) {
       camp.bed = await placeBeside(action, carriedBed.id);
     }
   }
-  const { bed } = camp;
   await action('look', { pitch: 4 });
 
   const idleJobs = new Set();
   const bedApproach = [];
   const rejectedBedSteps = new Set();
+  const triedBedDrops = new Set();
+  // 2oVF9Y: a displaced field bed is still usable after a safe pickup and replacement.
+  const onMissingBed = door ? undefined : player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
   let attemptsRemaining = 180;
   let lastDaylight;
   let wakeBy;
   // s9LukS: Once sleep starts, give it its own bounded wait through waking.
   const sleepTimeoutMs = 90_000;
   while (attemptsRemaining > 0 || wakeBy !== undefined) {
+    const { bed } = camp;
     const player = await action('observe');
     const sleeping = player?.screen === 'InBedChatScreen';
     if (sleeping) wakeBy ??= performance.now() + sleepTimeoutMs;
@@ -3690,7 +3722,7 @@ export async function adoptAtNight(action, camp, craft,
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
         if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
-      } else if (bedtime && await useNativeBed(action, bed)) {
+      } else if (bedtime && await useNativeBed(action, bed, onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
         continue;
@@ -3698,6 +3730,7 @@ export async function adoptAtNight(action, camp, craft,
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }
+    if (camp.bed !== bed) continue;
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
