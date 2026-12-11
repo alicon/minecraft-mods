@@ -116,6 +116,27 @@ test('WSjEbF: an empty daylight camp survey keeps the player within reach of the
   assert.equal(turns, 1);
 });
 
+test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leaves', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2502, { timeOfDay: 2502, food: 20, yaw: 95.56977, pitch: 4,
+    position: { x: -65.23225914189261, y: 92, z: -53.420287281365994 },
+    crosshair: { type: 'miss' } });
+  const leaves = { type: 'block', pos: [-67, 93, -55], block: 'minecraft:birch_leaves', face: 'east' };
+  for (const crosshair of [leaves, player.crosshair]) {
+    const turns = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, gameTime: 2508, timeOfDay: 2508, yaw: 150.56976, crosshair };
+      assert.equal(name, 'look');
+      turns.push(args.yaw);
+    };
+    const job = await doIdleWork(action, player, {
+      anchor: [-66.5, 92, -53.5], due: 11_500, tried: new Set(), leash: 4, lookOnly: true,
+    });
+    assert.deepEqual(job, { job: 'survey' });
+    assert.deepEqual(turns, crosshair === leaves ? [150.56977, 95.56977] : [150.56977]);
+  }
+});
+
 test('rfrYDZ: collect a birch drop from dry footing inside the camp leash', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(6640, { timeOfDay: 6640, food: 20,
