@@ -293,11 +293,17 @@ export function planEmergencyDugout(cells, [x, y, z]) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   const canClear = id => QUARRY_BLOCK.test(id ?? '') || id === 'minecraft:snow_block' || id === 'minecraft:snow';
+  // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
+  const wallStaysSolid = (wx, wy, wz) => {
+    const id = block([wx, wy, wz]) ?? '';
+    return SHELTER_BLOCK.test(id)
+      || (/^minecraft:(?:sand|red_sand|gravel)$/.test(id)
+        && SHELTER_BLOCK.test(block([wx, wy - 1, wz]) ?? ''));
+  };
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
   if (!dig.every(pos => canClear(block(pos)))
       || !SHELTER_BLOCK.test(block([x, y - 4, z]) ?? '')
-      || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) =>
-        SHELTER_BLOCK.test(block([x + dx, height, z + dz]) ?? '')))) return null;
+      || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) => wallStaysSolid(x + dx, height, z + dz)))) return null;
 
   const opened = new Set(dig.map(String));
   const exposedNeighbors = [[0, 0, 0], [0, 1, 0], ...CARDINAL.map(([dx, dz]) => [dx, 0, dz])];
