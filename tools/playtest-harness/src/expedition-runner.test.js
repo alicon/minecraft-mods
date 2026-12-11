@@ -348,7 +348,9 @@ test('the expedition-only respawn controller waits for native rejoin and keeps t
     const env = { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_CONTROLLER_OWNER: 'original-owner', MUSHROOM_EXPEDITION_LIVE: '0',
       MUSHROOM_EXPEDITION_RECOVER_OWNER: '1' };
-    await run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 });
+    // The launcher can wait up to 20 seconds for the native respawn marker.
+    const options = { cwd: root, env, timeout: 25_000 };
+    await run(process.execPath, [launcher], options);
     const originalTrace = 'survival before respawn\nresumed persisted progress\n';
     assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
     assert.equal(await readFile(join(root, 'controller.log'), 'utf8'), 'first controller stderr\nsecond controller stderr\n');
@@ -361,10 +363,10 @@ test('the expedition-only respawn controller waits for native rejoin and keeps t
       "await writeFile('last-owner-death', 'later native respawn');",
       "process.exitCode = 9;",
     ].join('\n'));
-    await assert.rejects(run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 }), { code: 9 });
+    await assert.rejects(run(process.execPath, [launcher], options), { code: 9 });
     assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
