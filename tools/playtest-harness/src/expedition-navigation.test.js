@@ -4121,6 +4121,36 @@ test('EtBCx1: a scout lets the native creeper retreat finish after an interrupte
   assert.equal(await retreatFromNearbyMob(guardedWalk, player, [], new Set()), true);
 });
 
+test('qV6gyL: the controller reassesses when native movement takes over a retreat', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const pillager = { id: 123, type: 'minecraft:pillager', pos: [-6.58, 74, 37.65], distance: 4.46, hostile: true };
+  const player = { inWorld: true, onGround: true, health: 14.000002, dimension: 'minecraft:overworld',
+    position: { x: -4.225527870561782, y: 72, z: 34.42465739733258 },
+    threats: [{ id: pillager.id, type: pillager.type, distance: 4.5, lineOfSight: true }] };
+  const terrain = Array.from({ length: 6 }, (_, x) => cell(x - 5, 71, 34, 'sand'));
+  const walks = [];
+  let observations = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [pillager] };
+      case 'get_blocks': return { cells: terrain };
+      case 'set_reflexes': return { interruptOnDamage: true };
+      case 'go_to':
+        walks.push(args.pos);
+        return { arrived: false, reason: 'interrupted: retreating from a nearby threat', ticks: 3,
+          position: [-4.69, 72, 34.73] };
+      case 'observe':
+        observations++;
+        return { ...player, health: 11.000002, agent: { moveTicksLeft: 0 } };
+      default: assert.fail(name);
+    }
+  };
+  const handled = await retreatFromNearbyMob(action, player, [], new Set());
+  assert.deepEqual(walks, [[0, 72, 34]]);
+  assert.equal(handled, true);
+  assert.equal(observations, 1);
+});
+
 test('retreat navigation rejects a route whose first step would approach the threat', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0)];
