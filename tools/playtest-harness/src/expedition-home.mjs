@@ -83,6 +83,8 @@ const BACKUP_MEAT = {
   'minecraft:pig': 'minecraft:porkchop',
   'minecraft:rabbit': 'minecraft:rabbit',
 };
+const compareLivestockApproach = (a, b, playerY) =>
+  a.distance - b.distance + 2 * (Math.abs(a.pos[1] - playerY) - Math.abs(b.pos[1] - playerY));
 const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
@@ -2160,9 +2162,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         await reportScouting?.('Giving the polar bears space before resuming the wool search.');
         continue;
       }
-      // An empty food reserve makes a nearby hillside worth scouting. Movement
-      // still needs a supported route through the locally observed blocks.
-      const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20));
+      // gjUrAO: weigh the climb or descent before leaving the wool route for food.
+      const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
+        .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
       if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
@@ -3225,7 +3227,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     && (!stayNearby || (entity.distance <= 6 && Math.abs(heightGap(entity)) < 3))
     && safeAround(entity.pos) && !(attempts.hunts.get(entity.id) ?? []).some(position =>
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
-    .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
+    .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
   let animal = reachableAnimal(nearby?.entities);
   if (!animal && !looseMeal && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
     { stayNearby, keepCompanion, shelterEntrance, hayForFood })) return;
