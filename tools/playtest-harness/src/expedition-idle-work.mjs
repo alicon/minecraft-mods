@@ -21,12 +21,17 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
   const lookAround = async () => {
     if (tried.has('look')) return;
     tried.add('look');
-    await action('look', { yaw: (pose.yaw ?? 0) + 55 });
-    // IwrBHc: keep the clear view when a waiting survey ends facing a block.
-    if (pose.crosshair?.type === 'miss') {
+    const yaw = pose.yaw ?? 0;
+    // 8hlcjM: when waiting against an obstruction, look for a clear view from the same spot.
+    for (let turn = 1; turn <= 6; turn++) {
+      await action('look', { yaw: yaw + turn * 55 });
+      if (!['miss', 'block'].includes(pose.crosshair?.type)) break;
       const facing = await action('observe');
-      if (safeIdleWork(facing) && facing.gameTime + 12 < due && facing.crosshair?.type === 'block') {
-        await action('look', { yaw: pose.yaw ?? 0 });
+      if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || facing.crosshair?.type !== 'block') break;
+      // IwrBHc: keep the clear view when a waiting survey ends facing a block.
+      if (pose.crosshair.type === 'miss') {
+        await action('look', { yaw });
+        break;
       }
     }
     return { job: 'survey' };
