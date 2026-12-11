@@ -329,10 +329,24 @@ def drop_refusal(args, here, yaw, cells):
     dx = -math.sin(turn) * ahead - math.cos(turn) * aside
     dz = math.cos(turn) * ahead - math.sin(turn) * aside
     norm = math.hypot(dx, dz)
+    dx, dz = dx / norm, dz / norm
     blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
     feet = math.floor(here[1] + 0.01)
-    for reach in (1, 2):
-        x, z = math.floor(here[0] + dx / norm * reach), math.floor(here[2] + dz / norm * reach)
+    # 0ES29G: check every column crossed, including gaps before the first full block.
+    reach = 2
+    edges = {0, reach}
+    for start, direction in ((here[0], dx), (here[2], dz)):
+        end = start + direction * reach
+        low, high = sorted((start, end))
+        for boundary in range(math.floor(low) + 1, math.floor(high) + 1):
+            edges.add((boundary - start) / direction)
+    edges = sorted(edges)
+    samples = [(start + end) / 2 for start, end in zip(edges, edges[1:])]
+    current = math.floor(here[0]), math.floor(here[2])
+    for distance in [*samples, reach]:
+        x, z = math.floor(here[0] + dx * distance), math.floor(here[2] + dz * distance)
+        if (x, z) == current:
+            continue
         column = [blocks.get((x, feet - depth, z), 'minecraft:air') for depth in range(0, 7)]
         if any('lava' in b for b in column):
             return 'Refused: lava is right there in that direction. Step another way, or hand_back.'
