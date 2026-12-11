@@ -2044,9 +2044,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]));
     const closest = liveTarget && Math.min(pursuit?.closest ?? Infinity,
       distance([here.position.x, here.position.y, here.position.z]));
-    const [first, second, third, fourth] = scoutingTrail.slice(-4).map(String);
-    // FbeqUB: after a switchback repeats, try a different surveyed exit from the ledge.
-    const avoidReversal = here.onGround && !here.inWater && fourth && first !== second && first === third && second === fourth
+    const [first, second, third] = scoutingTrail.slice(-3).map(String);
+    // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
+    const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
       ? scoutingTrail.at(-2) : undefined;
     let remaining = Infinity;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,

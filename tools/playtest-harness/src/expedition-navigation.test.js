@@ -2271,6 +2271,36 @@ test('the wool scout takes the other surveyed exit after repeating a ledge switc
   assert.equal(walks, 4);
 });
 
+test('the wool scout leaves a ledge after the first return from a dead end (bD2qGQ)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ledge = [1, 75, 5];
+  const deadEnd = [0, 74, 5];
+  const exit = [1, 74, 6];
+  const sheep = { id: 6, type: 'minecraft:sheep', pos: [-38, 69, 28], distance: 45.89 };
+  const cells = [ledge, deadEnd, exit].map(([x, y, z]) => cell(x, y - 1, z));
+  const steps = [ledge, deadEnd, ledge, exit];
+  const landings = [[1.534, 75, 5.422], [0.378, 74, 5.522], [1.579, 75, 5.503]];
+  const reachedExit = Symbol('reached exit');
+  let position = [1.298, 74, 6.508];
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities': return { entities: [sheep] };
+      case 'get_blocks': return { cells, origin: [-8, 70, -3], size: [17, 9, 17] };
+      case 'go_to':
+        assert.deepEqual(args.pos, steps[walks]);
+        if (walks === landings.length) throw reachedExit;
+        position = landings[walks++];
+        return { arrived: true, position, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === reachedExit);
+});
+
 test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ice = [257, 63, 175];
