@@ -184,6 +184,44 @@ class RunnerTest(unittest.TestCase):
             rows = ocr.read_frame(frame)
         self.assertEqual(rows, [{"text": "TEST DOG ADOPTED"}])
 
+    def test_retail_ocr_recognizes_the_save_loading_dialog(self):
+        qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
+        if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
+            self.skipTest("Requires the Mac Bedrock runner's pinned OCR dependencies")
+        frame = Path(__file__).with_name("test-fixtures") / "save-loading.png"
+        with patch.object(ocr, "__file__", str(qa / "ocr.py")):
+            rows = ocr.read_frame(frame)
+        self.assertEqual([row["text"] for row in rows], ["Loading"])
+
+    def test_save_with_a_stalled_loading_dialog_sends_no_input(self):
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
+        })
+        loading = [{"text": "Loading", "x": .50, "y": .41}]
+        with patch.object(session, "attached", return_value={session.world}), \
+                patch.object(session, "frame", return_value=loading), \
+                patch.object(session, "ui") as keyboard, patch("runner.time.sleep"), \
+                patch("runner.time.monotonic", side_effect=[0, 1, 100]):
+            with self.assertRaisesRegex(runner.Blocked, "Loading dialog"):
+                session.save()
+        keyboard.assert_not_called()
+
+    def test_save_uses_verified_focus_after_loading_clears(self):
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
+        })
+        loading = [{"text": "Loading", "x": .50, "y": .41}]
+        pause = [{"text": "Save & Quit", "selected": True}]
+        title = [{"text": "Play", "selected": True}]
+        screens = iter([loading, []])
+        with patch.object(session, "ui") as keyboard, patch("runner.time.sleep"), \
+                patch.object(session, "attached", side_effect=lambda: set() if keyboard.called else {session.world}), \
+                patch.object(session, "frame", side_effect=lambda proof=None: title if keyboard.called
+                             else next(screens, pause)):
+            session.save()
+        keyboard.assert_called_once_with("key", "enter")
+        self.assertEqual(session.progress, "save-closed")
+
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
             size = (2400, 1368)
