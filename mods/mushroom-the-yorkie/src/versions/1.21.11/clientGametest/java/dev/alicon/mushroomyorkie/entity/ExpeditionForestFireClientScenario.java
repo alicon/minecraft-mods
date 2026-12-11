@@ -18,6 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -165,6 +166,15 @@ final class ExpeditionForestFireClientScenario {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
 				level.setBlockAndUpdate(center.offset(x, 1, 0), Blocks.OAK_LEAVES.defaultBlockState());
 			}
+			// Keep fuel away from the observer's feet and head while leaving the fire lane intact.
+			for (var occupied : BlockPos.betweenClosed(lookout, lookout.above())) {
+				for (var side : Direction.values()) {
+					var adjacent = occupied.relative(side);
+					if (level.getBlockState(adjacent).is(BlockTags.LEAVES)) {
+						level.setBlockAndUpdate(adjacent, Blocks.AIR.defaultBlockState());
+					}
+				}
+			}
 		}
 		owner.teleportTo(lookout.getX() + 0.5, lookout.getY(), lookout.getZ() + 0.5);
 		kit.supply(owner, "pyro", ExpeditionCreativeKit.pyroGear());
@@ -253,6 +263,7 @@ final class ExpeditionForestFireClientScenario {
 		private int contactTicks;
 		private int secondaryFires;
 		private boolean ownerInterference;
+		private boolean ownerDied;
 		private boolean burned;
 		private boolean litByExpectedTools;
 		private boolean waterExtinguished;
@@ -277,6 +288,7 @@ final class ExpeditionForestFireClientScenario {
 
 		private JsonObject sample(ServerLevel level, ServerPlayer owner, int tick, boolean regroup, boolean rescue, boolean water, boolean cleared) {
 			var dog = fixture.dog();
+			ownerDied |= !owner.isAlive();
 			alive = dog.isAlive();
 			minimumHealth = Math.min(minimumHealth, alive ? dog.getHealth() : 0);
 			var head = dog.blockPosition();
@@ -349,7 +361,7 @@ final class ExpeditionForestFireClientScenario {
 		}
 
 		private JsonObject score(boolean controllerFinished) {
-			boolean valid = controllerFinished && completed && litByExpectedTools && !ownerInterference
+			boolean valid = controllerFinished && completed && litByExpectedTools && !ownerInterference && !ownerDied
 					&& threatAt >= 0 && (!alive || ownerReachedAssembly) && (pattern != Pattern.CREEP || secondaryFires > 0);
 			boolean escaped = escapeAt >= 0;
 			var score = new JsonObject();
@@ -360,6 +372,7 @@ final class ExpeditionForestFireClientScenario {
 			score.addProperty("spread_fire_positions", secondaryFires);
 			score.addProperty("measurement_valid", valid);
 			score.addProperty("owner_moved_during_autonomous_check", ownerInterference);
+			score.addProperty("owner_died", ownerDied);
 			score.addProperty("survived", alive);
 			score.addProperty("damage_hp", startingHealth - minimumHealth);
 			score.addProperty("autonomous_damage_hp", startingHealth - autonomousMinimumHealth);
