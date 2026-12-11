@@ -65,6 +65,7 @@ const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const EXPEDITION_SWORD_DURABILITY = 40;
 export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
+const ARCHER_WARNING_DISTANCE = 16;
 const EXTENDED_RETREAT_DISTANCE = 16;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
