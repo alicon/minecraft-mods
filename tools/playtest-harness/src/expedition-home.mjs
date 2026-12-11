@@ -6033,6 +6033,10 @@ export async function earnStoneKit(playerAction, craft, camp,
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
   if (forIron ? !cobblestoneNeeded(initial) : count(initial, STONE_PICKAXE) && count(initial, FURNACE)) return;
+  // A longer quarry can end on the far side of terrain that blocks the return to camp.
+  if (!beforeNight && !surfaceOnly && count(initial, COBBLESTONE) < cobblestoneNeeded(initial)) {
+    await packQuarryCraftingKit(action, craft, { camp: bed });
+  }
   const visited = [];
   const rejectedSteps = new Set();
   const mined = new Set();
