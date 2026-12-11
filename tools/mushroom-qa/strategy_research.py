@@ -13,6 +13,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 from campaign_stalls import observe_campaigns, observe_fleet_outcomes
+import agy_harness
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 CODEX = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -197,14 +198,33 @@ def validate(answer, searched_urls):
     return dict(steps=[step.strip() for step in steps], evidence=evidence.strip(), sources=sources[:4])
 
 
-def search(topic, history):
-    # Searches general Minecraft mechanics. Private logs, seeds, locations and screenshots stay local.
+STRATEGY_SCHEMA = {
+    'type': 'object',
+    'additionalProperties': False,
+    'required': ['steps', 'evidence', 'sources'],
+    'properties': {
+        'steps': {'type': 'array', 'items': {'type': 'string'}},
+        'evidence': {'type': 'string'},
+        'sources': {
+            'type': 'array',
+            'items': {
+                'type': 'object',
+                'additionalProperties': False,
+                'required': ['title', 'url'],
+                'properties': {'title': {'type': 'string'}, 'url': {'type': 'string'}},
+            },
+        },
+    },
+}
+
+
+def _strategy_prompt(topic, history):
     failures = {}
     for row in history['trials']:
         if row['result'] == 'no-progress' and row['goal'] in ('return-home','scout-alternate','stabilize','gather-food','continue'):
             failures[row['goal']] = failures.get(row['goal'], 0) + 1
     title = TOPICS[topic][0]
-    prompt = (
+    return (
         f'Use live web search to find established ordinary Survival tactics for {title} in Minecraft {VERSION}. '
         f'Recent generic failed goals for this problem: {json.dumps(failures)}. '
         'Use official Minecraft for mechanics and Minecraft Wiki for practical tactics. Actual player experiences on Reddit or Minecraft Forum may support a tactic. '
@@ -214,6 +234,50 @@ def search(topic, history):
         'Return only JSON with steps (2–5 short strings), evidence (one measurable result), '
         'and sources (2–4 distinct objects with title and exact URL from results you examined).'
     )
+
+
+def search_agy(topic, history, *, qa_home=QA_HOME):
+    config = read_json(qa_home / 'meta-supervisor/config.json', {}) or {}
+    binary = agy_harness.agy_binary(config=config)
+    model, effort = agy_harness.agy_model_and_effort(qa_home, role='research', config=config)
+    prompt = _strategy_prompt(topic, history)
+    queries = []
+
+    def capture(event):
+        item = event.get('item') or {}
+        if event.get('type') == 'item.completed' and item.get('type') == 'web_search':
+            queries.extend(item.get('action', {}).get('queries') or [])
+
+    with tempfile.TemporaryDirectory(prefix='mushroom-strategy-') as tmp:
+        schema_path = Path(tmp) / 'schema.json'
+        schema_path.write_text(json.dumps(STRATEGY_SCHEMA))
+        answer, _, cid, error = agy_harness.run_agy(
+            prompt, tmp, 105, binary=binary, model=model, effort=effort,
+            access='read-only', output_format='stream-json', json_schema=schema_path,
+            allow_web=True, on_event=capture,
+        )
+        if error or not answer:
+            raise RuntimeError('The research provider did not complete the search')
+        searched = agy_harness.extract_transcript_urls(cid, resolve=True)
+        parsed = json.loads(answer)
+        if isinstance(parsed, dict) and isinstance(parsed.get('sources'), list):
+            for ref in parsed['sources']:
+                if isinstance(ref, dict) and isinstance(ref.get('url'), str) and ref['url'].startswith(agy_harness.GROUNDING_REDIRECT):
+                    resolved = agy_harness.resolve_grounding_url(ref['url'])
+                    if resolved and resolved != ref['url']:
+                        ref['url'] = resolved
+                        searched.add(resolved)
+        brief = validate(parsed, searched)
+        return {**brief, 'queries': list(dict.fromkeys(queries))[:10], 'provider': 'Antigravity CLI', 'model': model}
+
+
+def search(topic, history, *, qa_home=QA_HOME):
+    # Searches general Minecraft mechanics. Private logs, seeds, locations and screenshots stay local.
+    config = read_json(qa_home / 'meta-supervisor/config.json', {}) or {}
+    if agy_harness.selected_harness(qa_home, env_var='MUSHROOM_STRATEGY_HARNESS', config=config,
+                                    config_key='strategy_harness') == 'agy':
+        return search_agy(topic, history, qa_home=qa_home)
+    prompt = _strategy_prompt(topic, history)
     with tempfile.TemporaryDirectory(prefix='mushroom-strategy-') as tmp:
         output = Path(tmp) / 'answer.json'
         command = [CODEX, '--search', '--disable', 'shell_tool', '-a', 'never', 'exec', '--ignore-user-config', '--ephemeral',
@@ -257,7 +321,14 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
                     db.execute("UPDATE jobs SET status='researching', attempts=attempts+1 WHERE id=?", (job['id'],))
             if job:
                 topic = job['topic']
-                publish(directory / 'status.json', dict(status='researching', topic=TOPICS[topic][0], checked_at=now, model=MODEL))
+                qa_root = directory.parent
+                active_config = read_json(qa_root / 'meta-supervisor/config.json', {}) or {}
+                use_agy = agy_harness.selected_harness(qa_root, env_var='MUSHROOM_STRATEGY_HARNESS',
+                                                       config=active_config, config_key='strategy_harness') == 'agy'
+                active_model = agy_harness.agy_model_and_effort(qa_root, role='research', config=active_config)[0] if use_agy else MODEL
+                active_provider = 'Antigravity CLI' if use_agy else 'Codex CLI'
+                publish(directory / 'status.json', dict(status='researching', topic=TOPICS[topic][0], checked_at=now,
+                                                        provider=active_provider, model=active_model))
                 history = history_for(db, audit, topic)
                 previous = db.execute("""SELECT id,brief FROM jobs WHERE topic=? AND status='complete'
                     ORDER BY id DESC LIMIT 1""", (topic,)).fetchone()
@@ -279,6 +350,8 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
                 try:
                     if reusable:
                         found = {**previous_brief, 'method': 'reused a prior sourced strategy'}
+                    elif lookup is search:
+                        found = {**search(topic, history, qa_home=qa_root), 'method': 'checked history, then searched the web'}
                     else:
                         found = {**lookup(topic, history), 'method': 'checked history, then searched the web'}
                     brief = {**found, 'id': job['id'], 'topic': topic, 'edition': VERSION,
@@ -288,7 +361,8 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
                         db.execute("UPDATE jobs SET status=?,not_before=? WHERE id=?",
                                    ('queued' if job['attempts'] < 2 else 'failed', now + 180, job['id']))
                     publish(directory / 'status.json', dict(status='retry scheduled' if job['attempts'] < 2 else 'search failed',
-                            topic=TOPICS[topic][0], checked_at=now, reason=str(error)[:150], retry_at=now + 180, model=MODEL))
+                            topic=TOPICS[topic][0], checked_at=now, reason=str(error)[:150], retry_at=now + 180,
+                            provider=active_provider, model=active_model))
                     return
                 with db:
                     db.execute("UPDATE jobs SET status='complete',brief=? WHERE id=?", (json.dumps(brief), job['id']))
@@ -311,8 +385,8 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
             publish(directory / 'status.json', dict(
                 status='strategy ready' if last else 'waiting for repeated failure',
                 topic=TOPICS[last['topic']][0] if last else None, checked_at=now, retry_at=pending,
-                model=MODEL, sources=brief.get('sources', []), evidence=brief.get('evidence'),
-                outcome=latest_outcome, method=brief.get('method'),
+                provider=brief.get('provider'), model=brief.get('model', MODEL), sources=brief.get('sources', []),
+                evidence=brief.get('evidence'), outcome=latest_outcome, method=brief.get('method'),
                 history_count=len(brief.get('history', {}).get('trials', [])) + len(brief.get('history', {}).get('audit_matches', []))))
 
 

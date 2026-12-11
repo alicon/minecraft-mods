@@ -29,6 +29,11 @@ from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, brief, writer
 from plateau import REQUEST, SEGMENTS, check, utc
 from postmortem_metrics import collect_recent, recent_kinds
 
+_QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+import agy_harness
+
 
 DEFAULT_TIMEOUT = 45 * 60
 HISTORY_START = '2026-11-24'
@@ -187,10 +192,22 @@ def settings(qa_home, config_path=None):
     lanes = data.get('candidate_lanes', ['mac', 'linux'])
     if not isinstance(lanes, list) or any(lane not in ('mac', 'linux') for lane in lanes):
         raise ValueError('Candidate lanes must be Mac or Linux')
-    return {'candidate_lanes': lanes, 'timeout_seconds': seconds, 'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
-            'model': data.get('model'), 'autonomous': data.get('autonomous') is True,
+    harness = agy_harness.selected_harness(qa_home, config=data, config_key='harness', default='codex')
+    model = data.get('model')
+    effort = data.get('effort')
+    if harness == 'agy':
+        agy_model, agy_effort = agy_harness.agy_model_and_effort(qa_home, role='review', config=data,
+                                                                 model_key='model', effort_key='effort')
+        model = model or agy_model
+        effort = effort or agy_effort
+    return {'candidate_lanes': lanes, 'timeout_seconds': seconds,
+            'harness': harness,
+            'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
+            'agy': agy_harness.agy_binary(config=data),
+            'model': model, 'effort': effort, 'autonomous': data.get('autonomous') is True,
             'autonomous_selection': data.get('autonomous_selection') is True,
-            'dojo_selection': data.get('dojo_selection') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
+            'dojo_selection': data.get('dojo_selection') is True,
+            'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
 
 
 def run_read_only(root, key, prompt, schema, config):
@@ -201,27 +218,57 @@ def run_read_only(root, key, prompt, schema, config):
     write_json(schema_path, schema)
     (root / f'{key}-prompt.md').write_text(prompt, encoding='utf-8')
     with TemporaryDirectory(prefix='mushroom-convergence-') as neutral:
-        output = Path(neutral) / 'answer.json'
-        argv = [config['codex'], 'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral',
-                '--skip-git-repo-check', '-s', 'read-only', '-C', neutral, '--output-schema', str(schema_path),
-                '-c', 'approval_policy="never"', '-o', str(output)]
-        if config['model']:
-            argv.extend(['-m', config['model']])
-        with (root / f'{key}-runner.log').open('a', encoding='utf-8') as log:
-            with subprocess.Popen([*argv, '-'], stdin=subprocess.PIPE, text=True, stdout=log, stderr=log,
-                                  start_new_session=True) as process:
-                try:
-                    process.communicate(prompt, timeout=config['timeout_seconds'])
-                except subprocess.TimeoutExpired:
+        if config.get('harness') == 'agy':
+            argv = agy_harness.build_agy_command(
+                config.get('agy') or agy_harness.agy_binary(),
+                model=config.get('model'),
+                effort=config.get('effort'),
+                access='read-only',
+                output_format='json',
+                json_schema=schema_path,
+                add_dirs=[str(root), str(REPO)],
+            )
+            with (root / f'{key}-runner.log').open('a', encoding='utf-8') as log:
+                with subprocess.Popen(argv, cwd=neutral, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=log, text=True, encoding='utf-8', errors='replace',
+                                      start_new_session=True) as process:
                     try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.communicate()
-                    raise
-                if process.returncode:
-                    raise subprocess.CalledProcessError(process.returncode, argv)
-        answer = read_json(output)
+                        stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.communicate()
+                        raise
+                    if process.returncode:
+                        raise subprocess.CalledProcessError(process.returncode, argv)
+            text, _, _, error = agy_harness.parse_agy_output(stdout, output_format='json', structured=True)
+            if error or not text:
+                raise RuntimeError(f'Antigravity (agy) convergence review failed: {error or "empty response"}')
+            answer = json.loads(text)
+        else:
+            output = Path(neutral) / 'answer.json'
+            argv = [config['codex'], 'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral',
+                    '--skip-git-repo-check', '-s', 'read-only', '-C', neutral, '--output-schema', str(schema_path),
+                    '-c', 'approval_policy="never"', '-o', str(output)]
+            if config['model']:
+                argv.extend(['-m', config['model']])
+            with (root / f'{key}-runner.log').open('a', encoding='utf-8') as log:
+                with subprocess.Popen([*argv, '-'], stdin=subprocess.PIPE, text=True, stdout=log, stderr=log,
+                                      start_new_session=True) as process:
+                    try:
+                        process.communicate(prompt, timeout=config['timeout_seconds'])
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.communicate()
+                        raise
+                    if process.returncode:
+                        raise subprocess.CalledProcessError(process.returncode, argv)
+            answer = read_json(output)
     write_json(answer_path, answer)
     return answer
 
@@ -328,7 +375,8 @@ def review_request(qa_home, repo, config, source=None):
                 schema, config, lambda bet: validate_bet(bet, fields['segment']['enum'], categories),
                 structural=any(t.get('structural') for t in triggers))
             write_json(root / 'review.json', {'bets': accepted})
-            receipt = {'request_id': request_id, 'provider': 'codex-independent-lenses',
+            prefix = 'agy' if config.get('harness') == 'agy' else 'codex'
+            receipt = {'request_id': request_id, 'provider': f'{prefix}-independent-lenses',
                        'timeout_seconds': config['timeout_seconds'], 'source_revision': packet['source_revision'],
                        'evidence_sha256': sha256(packet_path.read_bytes()).hexdigest(), 'bets': len(accepted),
                        'root': str(root)}
@@ -363,7 +411,8 @@ def review_request(qa_home, repo, config, source=None):
             'distinct runs and revisions to identify structural bets. Explain how you would rebuild it. ' + bets),
             review_schema(), config)
         validate_review(review, packet)
-        receipt = {'request_id': request_id, 'provider': 'codex-ephemeral-read-only', 'timeout_seconds': config['timeout_seconds'],
+        prefix = 'agy' if config.get('harness') == 'agy' else 'codex'
+        receipt = {'request_id': request_id, 'provider': f'{prefix}-ephemeral-read-only', 'timeout_seconds': config['timeout_seconds'],
                    'source_revision': packet['source_revision'], 'evidence_sha256': sha256(packet_path.read_bytes()).hexdigest(),
                    'navigation_gap': blind['navigation_gap'], 'bets': len(review['bets']), 'root': str(root)}
         write_json(root / 'review-receipt.json', receipt)

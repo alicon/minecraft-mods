@@ -15,15 +15,18 @@ import tempfile
 import time
 
 from supervisor import QA_HOME, read_json, write_json
-from qa_team import (CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
+from qa_team import (AGY_GUIDANCE_MODEL, AGY_IMPLEMENTATION_MODEL, AGY_VISION_MODEL,
+                     CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
                      IMPLEMENTATION_MODEL, PROFILES, provider_profile)
+import agy_harness
 COOLDOWN = 900
 CAMPAIGN_TIMEOUT_RETRY = 45
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+AGY_PROVIDERS = frozenset({'carbon', 'agy', 'agy-vision', 'agy-guidance', 'agy-implementation'})
 
 
-def commands(config, sandbox):
-    agy = config.get('agy_path') or shutil.which('agy') or str(Path.home() / '.local/bin/agy')
+def commands(config, sandbox, *, qa_home=None):
+    agy = agy_harness.agy_binary(config=config)
     codex = config.get('codex_path') or shutil.which('codex') or CODEX_APP
 
     def codex_command(name, model=None, effort=None):
@@ -36,9 +39,26 @@ def commands(config, sandbox):
             argv.extend(['-c', f'model_reasoning_effort={effort!r}'])
         return ([*argv, '-'], output, False)
 
+    def agy_command(role, model_key=None, default_model=None):
+        model, effort = agy_harness.agy_model_and_effort(
+            qa_home,
+            role=role,
+            config=config,
+            model_key=model_key,
+        )
+        if default_model and not (isinstance(config, dict) and ((model_key and config.get(model_key)) or config.get('agy_model'))):
+            shared = agy_harness.read_inference_config(qa_home)
+            if not (shared.get('agy_model') or shared.get('Agy Model') or shared.get('Antigravity Model') or shared.get('model')):
+                model, effort = agy_harness.normalize_model_and_effort(default_model, effort)
+        argv = agy_harness.build_agy_command(agy, model=model, effort=effort, access='read-only', output_format='json')
+        return (argv, None, False)
+
     available = {
-        'carbon': ([agy, '--model', config.get('carbon_model', CARBON_MODEL), '--sandbox',
-                   '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
+        'carbon': agy_command('hourly', model_key='carbon_model', default_model=config.get('carbon_model', CARBON_MODEL)),
+        'agy': agy_command('research', default_model=config.get('carbon_model', CARBON_MODEL)),
+        'agy-vision': agy_command('vision', model_key='agy_vision_model', default_model=AGY_VISION_MODEL),
+        'agy-guidance': agy_command('guidance', model_key='agy_guidance_model', default_model=AGY_GUIDANCE_MODEL),
+        'agy-implementation': agy_command('implementation', model_key='agy_implementation_model', default_model=AGY_IMPLEMENTATION_MODEL),
         'codex': codex_command('codex'),
         'codex-terra': codex_command('codex-terra', 'gpt-6.1-terra', 'low'),
         'codex-luna': codex_command('codex-luna', 'gpt-6-luna', 'low'),
@@ -97,18 +117,34 @@ def codex_runtime(stderr):
     return settings
 
 
+def _agy_output_format(argv):
+    try:
+        idx = argv.index('--output-format')
+    except ValueError:
+        return None
+    if idx + 1 < len(argv) and argv[idx + 1] in ('json', 'stream-json'):
+        return argv[idx + 1]
+    return None
+
+
 def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None, on_runtime=None):
-    # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
+    # Legacy print-argument providers pass the prompt on argv; Codex and agy (--input-format text) read stdin.
     if takes_argument:
         argv = [*argv, prompt]
         prompt = None
+    agy_format = _agy_output_format(argv) if output is None else None
+    event_sink = on_event
+    if on_event and agy_format == 'stream-json':
+        def event_sink(raw_event):
+            for mapped in agy_harness.translate_stream_event(raw_event):
+                on_event(mapped)
     try:
         with subprocess.Popen(argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
                               start_new_session=True) as process:
             try:
-                if on_event:
-                    stdout, stderr = communicate_events(process, prompt, timeout, on_event)
+                if event_sink and agy_format != 'json':
+                    stdout, stderr = communicate_events(process, prompt, timeout, event_sink)
                 else:
                     stdout, stderr = process.communicate(prompt, timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -124,6 +160,14 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
                 return None, 'capacity' if capacity else 'unavailable'
             if on_runtime:
                 on_runtime(codex_runtime(stderr))
+        if agy_format:
+            answer, _, _, error = agy_harness.parse_agy_output(
+                stdout,
+                output_format=agy_format,
+                structured='--json-schema' in argv,
+                on_event=on_event if agy_format == 'json' else None,
+            )
+            return answer, error
         return (output.read_text() if output else stdout).strip(), None
     except OSError:
         return None, 'unavailable'
@@ -136,11 +180,15 @@ def retry_delay(profile, failure):
 
 def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=None):
     home.mkdir(parents=True, exist_ok=True)
+    qa_home = home.parent
+    inference = agy_harness.read_inference_config(qa_home)
+    if env_harness := agy_harness.normalize_harness(os.environ.get('MUSHROOM_INFERENCE_HARNESS')):
+        inference = {**inference, 'harness': env_harness}
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         state_path = home / 'providers.json'
         config = read_json(home / 'config.json')
-        available = commands(config, Path(temporary))
-        for name in provider_profile(config, kind):
+        available = commands(config, Path(temporary), qa_home=qa_home)
+        for name in provider_profile(config, kind, inference=inference):
             if not isinstance(name, str) or name not in available:
                 continue
             with (home / f'{name}.lock').open('a') as lease:
@@ -155,18 +203,32 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 if time.time() < retry_at:
                     continue
                 argv, output, takes_argument = available[name]
+                argv = list(argv)
+                effective_prompt = prompt
                 runtime = {}
+                is_agy = name in AGY_PROVIDERS and output is None
                 if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
+                elif images and is_agy:
+                    effective_prompt, image_dirs = agy_harness.augment_prompt_with_images(prompt, images)
+                    for folder in image_dirs:
+                        argv.extend(['--add-dir', folder])
                 if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
+                                                 on_event=on_event)
+                elif on_event and is_agy:
+                    if '--output-format' in argv:
+                        idx = argv.index('--output-format')
+                        if idx + 1 < len(argv):
+                            argv[idx + 1] = 'stream-json'
+                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
                                                  on_event=on_event)
                 elif name == 'codex' and output is not None:
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout,
                                                  on_runtime=runtime.update)
                 else:
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
+                    answer, error = run_provider(argv, output, takes_argument, effective_prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
                 now = int(time.time())

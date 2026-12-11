@@ -52,9 +52,20 @@ PROFILES = {
     'guidance': ['codex-guidance', 'carbon', 'codex'],
     'implementation': ['codex-implementation', 'codex', 'carbon'],
 }
+AGY_PROFILES = {
+    'campaign-vision': ['agy-vision', 'codex-terra', 'codex-luna'],
+    'incident': ['agy-guidance', 'codex-guidance'],
+    'research': ['agy', 'carbon', 'codex'],
+    'hourly': ['carbon', 'agy', 'codex'],
+    'guidance': ['agy-guidance', 'carbon', 'codex-guidance', 'codex'],
+    'implementation': ['agy-implementation', 'agy', 'codex-implementation', 'codex'],
+}
 GUIDANCE_MODEL, GUIDANCE_EFFORT = 'gpt-6.2-astra', 'high'
 IMPLEMENTATION_MODEL, IMPLEMENTATION_EFFORT = 'gpt-6.2-sol', 'low'
 CARBON_MODEL = 'gemini-4-carbon-medium'
+AGY_VISION_MODEL = 'gemini-4-carbon-low'
+AGY_GUIDANCE_MODEL = 'gemini-4-neon-high'
+AGY_IMPLEMENTATION_MODEL = 'gemini-4-neon-high'
 
 SCRIPT_HARNESSES = {
     'coordinator': 'Python supervisor', 'incident-worker': 'Python queue worker',
@@ -143,19 +154,46 @@ def scenario_browser(home, catalog):
     return {'catalog': catalog['cases'], 'job_scenarios': SCENARIOS, 'proposals': proposals}
 
 
-def provider_profile(config, kind):
+def _is_agy_harness(value):
+    return isinstance(value, str) and value.strip().lower() in ('agy', 'antigravity', 'antigravity cli', 'antigravity (agy)')
+
+
+def _agy_override(config, inference=None):
+    for source in (config, inference):
+        if isinstance(source, dict):
+            raw = source.get('harness') or source.get('Harness')
+            if isinstance(raw, str) and raw.strip() and raw.strip().lower() != 'default':
+                return _is_agy_harness(raw)
+    return False
+
+
+def provider_profile(config, kind, inference=None):
     profiles = config.get('profiles')
     choices = profiles.get(kind) if isinstance(profiles, dict) else None
-    return choices if isinstance(choices, list) else PROFILES[kind]
+    if isinstance(choices, list):
+        return choices
+    if _agy_override(config, inference):
+        return AGY_PROFILES[kind]
+    return PROFILES[kind]
 
 
-def provider_settings(config, provider):
+def provider_settings(config, provider, inference=None):
+    inf = inference if isinstance(inference, dict) else {}
+    agy_model = config.get('agy_model') or inf.get('agy_model')
+    agy_effort = config.get('agy_effort') or inf.get('agy_effort')
+    repair_agy = (_is_agy_harness(config.get('implementation_harness'))
+                  or (not config.get('implementation_harness') and _agy_override(config, inf)))
     defaults = {
         'codex': ('Codex CLI', None, None),
         'codex-guidance': ('Codex CLI', config.get('guidance_model', GUIDANCE_MODEL), GUIDANCE_EFFORT),
         'codex-implementation': ('Codex CLI', config.get('implementation_model', IMPLEMENTATION_MODEL), IMPLEMENTATION_EFFORT),
         'carbon': ('Antigravity CLI', config.get('carbon_model', CARBON_MODEL), None),
-        'repair': ('Codex CLI', config.get('implementation_model', IMPLEMENTATION_MODEL), None),
+        'agy': ('Antigravity CLI', agy_model or config.get('carbon_model', CARBON_MODEL), agy_effort),
+        'agy-vision': ('Antigravity CLI', config.get('agy_vision_model') or agy_model or AGY_VISION_MODEL, agy_effort),
+        'agy-guidance': ('Antigravity CLI', config.get('agy_guidance_model') or agy_model or AGY_GUIDANCE_MODEL, agy_effort),
+        'agy-implementation': ('Antigravity CLI', config.get('agy_implementation_model') or agy_model or AGY_IMPLEMENTATION_MODEL, agy_effort),
+        'repair': (('Antigravity CLI', config.get('agy_implementation_model') or agy_model or AGY_IMPLEMENTATION_MODEL, agy_effort)
+                   if repair_agy else ('Codex CLI', config.get('implementation_model', IMPLEMENTATION_MODEL), None)),
     }
     extra = config.get('providers')
     harness, model, effort = ('External provider', None, None)
@@ -164,18 +202,18 @@ def provider_settings(config, provider):
     return {'harness': harness, 'model': model, 'effort': effort, 'scripted': False}
 
 
-def agent_runtime(key, config, providers, scout):
+def agent_runtime(key, config, providers, scout, inference=None):
     if key in SCRIPT_HARNESSES:
         return {'harness': SCRIPT_HARNESSES[key], 'model': None, 'effort': None, 'scripted': True}
     if key == 'harness-repair':
-        return provider_settings(config, 'repair')
+        return provider_settings(config, 'repair', inference)
     kind = 'research' if key == 'scenario-scout' else 'incident'
-    preferred = [provider for provider in provider_profile(config, kind) if isinstance(provider, str)]
+    preferred = [provider for provider in provider_profile(config, kind, inference) if isinstance(provider, str)]
     observed = scout.get('provider') if key == 'scenario-scout' else max(
         (provider for provider in preferred if providers.get(provider, {}).get('last_profile') == kind),
         key=lambda provider: providers[provider].get('checked_at', 0), default=None)
     selected = observed or next(iter(preferred), None)
-    settings = provider_settings(config, selected)
+    settings = provider_settings(config, selected, inference)
     if selected == 'codex' and settings['harness'] == 'Codex CLI':
         reported = providers.get(selected, {}).get('runtime', {})
         if isinstance(reported, dict):
@@ -190,6 +228,7 @@ def agent_browser(home, include_guidance=False, now=None, incidents=()):
     meta = home / 'meta-supervisor'
     app = read_state(meta / 'application-status.json')
     config = read_state(meta / 'config.json')
+    inference = read_state(home / 'inference.json')
     providers = read_state(meta / 'providers.json')
     scout = read_state(meta / 'scenario-scout.json')
     strategy = read_state(home / 'strategy-research/status.json')
@@ -204,10 +243,13 @@ def agent_browser(home, include_guidance=False, now=None, incidents=()):
     for key, (name, job, boundary, steerable) in ROLES.items():
         phase = phase_for.get(key, key)
         agents.append(dict(id=key, name=name, responsibility=job, boundary=boundary, steerable=steerable,
-                           runtime=agent_runtime(key, config, providers, scout),
+                           runtime=agent_runtime(key, config, providers, scout, inference),
                            active=fresh and phase in (app.get('workers') or {}), last_exit=(app.get('last_exit') or {}).get(phase)))
         if key == 'strategy-researcher':
-            agents[-1]['runtime'] = {'harness': 'Codex CLI web search', 'model': strategy.get('model'),
+            strategy_agy = (strategy.get('provider') == 'Antigravity CLI'
+                            or (not strategy.get('provider') and _agy_override(config, inference)))
+            strategy_harness = 'Antigravity CLI web search' if strategy_agy else 'Codex CLI web search'
+            agents[-1]['runtime'] = {'harness': strategy_harness, 'model': strategy.get('model'),
                                      'effort': None, 'scripted': False}
             agents[-1]['research'] = strategy
             agents[-1]['active'] = strategy.get('status') == 'researching' and now - (strategy.get('checked_at') or 0) < 120

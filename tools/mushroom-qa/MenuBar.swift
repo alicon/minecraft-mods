@@ -209,6 +209,16 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             }
             parent.submenu = choices
         }
+        let inferenceMenu = row("Inference harness · " + inferenceValue("Harness"))
+        inferenceMenu.isEnabled = true
+        let inferenceChoicesMenu = NSMenu()
+        for value in inferenceChoices("Harness") {
+            let entry = inferenceChoicesMenu.addItem(withTitle: value, action: #selector(selectInference(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = ["Harness", value]
+            entry.state = inferenceValue("Harness") == value ? .on : .off
+        }
+        inferenceMenu.submenu = inferenceChoicesMenu
         row("Strategy")
         for (name, label) in Self.strategies {
             row("  \(label)", command: "strategy:\(name)").state = Self.strategy() == name ? .on : .off
@@ -254,6 +264,11 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
 
     static let chiefFields = ["Harness", "Model", "Effort"]
     static let chiefFile = chiefOff.deletingLastPathComponent().appendingPathComponent("chief-of-staff/profile.json")
+    static let agyModels = [
+        "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen",
+        "claude-opus-5-5", "claude-sonnet-5-5", "gemini-pro-orchestrator-neon",
+    ]
+    static let codexModels = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"]
     private var chiefProfile: [String: String] {
         guard let data = try? Data(contentsOf: Self.chiefFile) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
@@ -264,11 +279,16 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         return field == "Harness" ? harness : profile[harness + " " + field] ?? "Default"
     }
     func chiefChoices(_ field: String) -> [String] {
-        let codex = chiefValue("Harness") == "Codex"
+        let harness = chiefValue("Harness")
         switch field {
-        case "Harness": return ["Claude", "Codex"]
-        case "Model": return ["Default"] + (codex ? ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"] : ["opus", "sonnet"])
-        default: return ["Default", "low", "medium", "high", "xhigh", "max"] + (codex ? ["ultra"] : [])
+        case "Harness": return ["Claude", "Codex", "Antigravity"]
+        case "Model":
+            switch harness {
+            case "Codex": return ["Default"] + Self.codexModels
+            case "Antigravity": return ["Default"] + Self.agyModels
+            default: return ["Default", "opus", "sonnet"]
+            }
+        default: return ["Default", "low", "medium", "high", "xhigh", "max"] + (harness == "Codex" ? ["ultra"] : [])
         }
     }
     @objc private func selectChief(_ sender: NSMenuItem) {
@@ -282,6 +302,67 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         do {
             try FileManager.default.createDirectory(at: Self.chiefFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(profile).write(to: Self.chiefFile, options: .atomic)
+        } catch { problem = error.localizedDescription }
+        objectWillChange.send()
+        render()
+    }
+
+    // Shared inference harness configuration read by Tight Loop, providers (coach/observer/incidents/scout),
+    // strategy research, convergence/bet-factory, and watcher slow/sleep brains.
+    static let inferenceFile = chiefOff.deletingLastPathComponent().appendingPathComponent("inference.json")
+    private var inferenceSettings: [String: String] {
+        guard let data = try? Data(contentsOf: Self.inferenceFile),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var out: [String: String] = [:]
+        for (k, v) in object {
+            if let text = v as? String { out[k] = text }
+        }
+        return out
+    }
+    func inferenceValue(_ field: String) -> String {
+        let config = inferenceSettings
+        let raw = (config["harness"] ?? "default").lowercased()
+        let harness = raw == "agy" || raw == "antigravity" ? "Antigravity" : (raw == "codex" ? "Codex" : "Default")
+        if field == "Harness" { return harness }
+        let prefix = harness == "Antigravity" ? "agy_" : "codex_"
+        return config[prefix + field.lowercased()] ?? "Default"
+    }
+    func inferenceChoices(_ field: String) -> [String] {
+        let harness = inferenceValue("Harness")
+        switch field {
+        case "Harness": return ["Default", "Antigravity", "Codex"]
+        case "Model":
+            return ["Default"] + (harness == "Antigravity" ? Self.agyModels : Self.codexModels)
+        default:
+            return ["Default", "low", "medium", "high", "xhigh", "max"] + (harness == "Codex" ? ["ultra"] : [])
+        }
+    }
+    @objc private func selectInference(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String] else { return }
+        setInference(pair[0], pair[1])
+    }
+    func setInference(_ field: String, _ value: String) {
+        guard inferenceValue(field) != value else { return }
+        var config: [String: Any] = [:]
+        if let data = try? Data(contentsOf: Self.inferenceFile),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            config = object
+        }
+        if field == "Harness" {
+            config["harness"] = value == "Antigravity" ? "agy" : value.lowercased()
+        } else {
+            let prefix = inferenceValue("Harness") == "Antigravity" ? "agy_" : "codex_"
+            let key = prefix + field.lowercased()
+            if value == "Default" {
+                config.removeValue(forKey: key)
+            } else {
+                config[key] = value
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: Self.inferenceFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoded = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
+            try encoded.write(to: Self.inferenceFile, options: .atomic)
         } catch { problem = error.localizedDescription }
         objectWillChange.send()
         render()
@@ -475,7 +556,7 @@ struct MushroomSettings: View {
             budget
                 .tabItem { Label("Budget", systemImage: "creditcard") }
         }
-        .frame(width: 505, height: 420)
+        .frame(width: 505, height: 480)
     }
 
     private var general: some View {
@@ -530,6 +611,30 @@ struct MushroomSettings: View {
                 }
                 Text("Changing a setting relaunches the active chief.").font(.caption)
             }
+            Section("Inference Harness") {
+                Picker("Harness", selection: Binding(
+                    get: { model.inferenceValue("Harness") },
+                    set: { model.setInference("Harness", $0) }
+                )) {
+                    ForEach(model.inferenceChoices("Harness"), id: \.self) { Text($0).tag($0) }
+                }
+                if model.inferenceValue("Harness") != "Default" {
+                    Picker("Model", selection: Binding(
+                        get: { model.inferenceValue("Model") },
+                        set: { model.setInference("Model", $0) }
+                    )) {
+                        ForEach(model.inferenceChoices("Model"), id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Effort", selection: Binding(
+                        get: { model.inferenceValue("Effort") },
+                        set: { model.setInference("Effort", $0) }
+                    )) {
+                        ForEach(model.inferenceChoices("Effort"), id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Text("Applies to Tight Loop fixers, coach/observer/incident/research advisory calls, convergence builders, and watcher slow/sleep brains.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -549,7 +654,7 @@ struct MushroomSettings: View {
                 )) {
                     ForEach(MushroomMenu.trialMixes, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Text("Tight loop: every finished trial is read like a person would, and a headless Claude fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
+                Text("Tight loop: every finished trial is read like a person would, and a headless fixer (using the selected inference harness) fixes what a player would plainly do differently. One at a time keeps one fixer busy; whole fleet runs several in parallel, one per rung.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Avatar control") {
@@ -559,7 +664,7 @@ struct MushroomSettings: View {
                 )) {
                     ForEach(MushroomMenu.avatarPolicies, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Text("AI control can use the OpenAI API watcher, Codex coaching, and Jev on OpenRouter. The Rules controller continues when their calls are unavailable.")
+                Text("AI control can use the OpenAI API watcher, Codex or Antigravity (agy) coaching, and Jev on OpenRouter or Antigravity. The Rules controller continues when their calls are unavailable.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -594,6 +699,7 @@ struct MushroomSettings: View {
             Section("Other providers") {
                 LabeledContent("Jev · OpenRouter", value: MushroomMenu.jevSpendLabel())
                 LabeledContent("Codex", value: "ChatGPT plan")
+                LabeledContent("Antigravity (agy)", value: "Antigravity CLI")
             }
         }
         .formStyle(.grouped)

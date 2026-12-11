@@ -23,8 +23,16 @@ except ModuleNotFoundError:
 
 # USD per million tokens: (input, cached input, output). Override with MUSHROOM_WATCH_PRICES as JSON.
 PRICES = {'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0),
-          'codex': (0.0, 0.0, 0.0)}
+          'codex': (0.0, 0.0, 0.0), 'agy': (0.0, 0.0, 0.0)}
 ESSENTIAL = {'look'}
+
+_QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import agy_harness
+except ImportError:
+    agy_harness = None
 
 
 class OverBudget(RuntimeError):
@@ -100,9 +108,41 @@ CODEX_MODELS = {'deep': (os.environ.get('MUSHROOM_WATCH_DEEP_CODEX_MODEL', 'gpt-
                 'sleep': (os.environ.get('MUSHROOM_WATCH_SLEEP_CODEX_MODEL', 'gpt-6.2-sol'), 'medium')}
 CODEX = os.environ.get('MUSHROOM_WATCH_CODEX',
                        '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+AGY = os.environ.get('MUSHROOM_WATCH_AGY') or (agy_harness.agy_binary() if agy_harness else str(Path.home() / '.local/bin/agy'))
+
+
+def _shared_inference():
+    if agy_harness is not None:
+        return agy_harness.read_inference_config(qa_home())
+    try:
+        data = json.loads((qa_home() / 'inference.json').read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def via_agy(kind):
+    if not (AGY and os.access(AGY, os.X_OK)):
+        return False
+    all_via = (os.environ.get('MUSHROOM_WATCH_VIA') or '').strip().lower()
+    if all_via in ('agy', 'antigravity'):
+        return True
+    slow_via = (os.environ.get('MUSHROOM_WATCH_SLOW_VIA') or '').strip().lower()
+    if kind in SLOW:
+        if slow_via:
+            return slow_via in ('agy', 'antigravity')
+        if agy_harness is not None:
+            return agy_harness.selected_harness(qa_home()) == 'agy'
+        raw = str(_shared_inference().get('harness') or '').strip().lower()
+        return raw in ('agy', 'antigravity')
+    shared = _shared_inference()
+    raw = str(shared.get('harness') or '').strip().lower()
+    return raw in ('agy', 'antigravity') and shared.get('watcher_all') is True
 
 
 def via_codex(kind):
+    if via_agy(kind):
+        return False
     return kind in SLOW and os.environ.get('MUSHROOM_WATCH_SLOW_VIA', 'codex') == 'codex' and os.access(CODEX, os.X_OK)
 
 
@@ -132,6 +172,23 @@ def codex_prompt(body, folder):
     return '\n\n'.join(lines), images
 
 
+def _finish_cli_reply(text, model_name):
+    text = text.strip()
+    if text.startswith('```'):
+        text = text.strip('`').partition('\n')[2].rsplit('```', 1)[0].strip()
+    message = {'role': 'assistant', 'content': text}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict) and parsed.get('skill_calls'):
+        calls = parsed.pop('skill_calls')
+        message['content'] = json.dumps(parsed)
+        message['tool_calls'] = [{'id': f'{model_name}-{i}', 'type': 'function', 'function': {
+            'name': call['name'], 'arguments': json.dumps(call.get('arguments', {}))}} for i, call in enumerate(calls)]
+    return {'model': model_name, 'choices': [{'message': message}], 'usage': {}}
+
+
 def codex_call(body, timeout, kind='deep'):
     import subprocess
     import tempfile
@@ -145,24 +202,48 @@ def codex_call(body, timeout, kind='deep'):
         for image in images:
             argv += ['-i', image]
         subprocess.run([*argv, '-'], input=prompt, text=True, capture_output=True, timeout=max(timeout, 240), check=True)
-        text = answer.read_text().strip()
-    if text.startswith('```'):
-        text = text.strip('`').partition('\n')[2].rsplit('```', 1)[0]
-    message = {'role': 'assistant', 'content': text}
-    try:
-        parsed = json.loads(text)
-    except ValueError:
-        parsed = None
-    if isinstance(parsed, dict) and parsed.get('skill_calls'):
-        calls = parsed.pop('skill_calls')
-        message['content'] = json.dumps(parsed)
-        message['tool_calls'] = [{'id': f'codex-{i}', 'type': 'function', 'function': {
-            'name': call['name'], 'arguments': json.dumps(call.get('arguments', {}))}} for i, call in enumerate(calls)]
-    return {'model': 'codex', 'choices': [{'message': message}], 'usage': {}}
+        text = answer.read_text()
+    return _finish_cli_reply(text, 'codex')
+
+
+def agy_call(body, timeout, kind='deep'):
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        prompt, images = codex_prompt(body, folder)
+        if agy_harness is not None:
+            model, effort = agy_harness.agy_model_and_effort(
+                qa_home(), role=kind, model_env=f'MUSHROOM_WATCH_{kind.upper()}_AGY_MODEL',
+            )
+            text, _, _, error = agy_harness.run_agy(
+                prompt, folder, max(timeout, 240 if kind in SLOW else 90),
+                binary=AGY, model=model, effort=effort, access='read-only',
+                output_format='json', images=images, add_dirs=[folder],
+            )
+            if error or not text:
+                raise RuntimeError(f'Antigravity (agy) watcher call failed: {error or "empty response"}')
+        else:
+            if images:
+                prompt += '\n\nAttached image files (inspect them with read_file/view_file before answering):\n' + '\n'.join(f'- {img}' for img in images)
+            default_model = 'gemini-4-neon-high' if kind in SLOW else 'gemini-4-carbon-low'
+            model = os.environ.get(f'MUSHROOM_WATCH_{kind.upper()}_AGY_MODEL', default_model)
+            argv = [AGY, '--disable-slash-commands', '--input-format', 'text', '--output-format', 'json',
+                    '--model', model, '--sandbox', '--add-dir', folder]
+            completed = subprocess.run(argv, cwd=folder, input=prompt, text=True, capture_output=True,
+                                       timeout=max(timeout, 240 if kind in SLOW else 90), check=True)
+            envelope = json.loads(completed.stdout.strip().splitlines()[-1])
+            if envelope.get('status') not in (None, 'SUCCESS'):
+                raise RuntimeError(f'Antigravity (agy) watcher call failed: {envelope.get("error") or envelope.get("status")}')
+            text = envelope.get('response', '')
+    return _finish_cli_reply(text, 'agy')
 
 
 def call(body, key, timeout, kind):
     """POST a chat completion if today's budget allows this kind of call, and record what it cost."""
+    if via_agy(kind):
+        reply = agy_call(body, timeout, kind)
+        record('agy', kind, {})
+        return reply
     if via_codex(kind):
         reply = codex_call(body, timeout, kind)
         record('codex', kind, {})

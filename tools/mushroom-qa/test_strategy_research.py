@@ -87,6 +87,31 @@ class StrategyTests(unittest.TestCase):
             research.validate(answer, {'https://minecraft.net/a'})
         self.assertEqual(len(research.validate(answer, {'https://minecraft.net/a', 'https://minecraft.wiki/b'})['sources']), 2)
 
+    def test_search_uses_agy_when_selected_and_verifies_transcript_urls(self):
+        from unittest import mock
+        (self.home / 'inference.json').write_text(json.dumps({'harness': 'agy', 'agy_model': 'gemini-4-carbon-medium'}))
+        payload = json.dumps({
+            'steps': ['Collect kelp', 'Smelt near shelter'],
+            'evidence': 'Food bar stays above 14',
+            'sources': [
+                {'title': 'Minecraft Wiki', 'url': 'https://minecraft.wiki/w/Food'},
+                {'title': 'Minecraft Help', 'url': 'https://minecraft.net/en-us/article/food'},
+            ],
+        })
+        def fake_run(*args, **kwargs):
+            on_event = kwargs.get('on_event')
+            if on_event:
+                on_event({'type': 'item.completed', 'item': {'type': 'web_search', 'action': {'queries': ['minecraft food']}}})
+            return payload, {}, 'conv-strategy-1', None
+
+        with mock.patch.object(research.agy_harness, 'run_agy', side_effect=fake_run), \
+                mock.patch.object(research.agy_harness, 'extract_transcript_urls',
+                                  return_value={'https://minecraft.wiki/w/Food', 'https://minecraft.net/en-us/article/food'}):
+            found = research.search('food', {'trials': [] , 'audit_matches': []}, qa_home=self.home)
+        self.assertEqual(found['provider'], 'Antigravity CLI')
+        self.assertEqual(found['model'], 'gemini-4-carbon-medium')
+        self.assertEqual(found['queries'], ['minecraft food'])
+
 
 if __name__ == '__main__':
     unittest.main()

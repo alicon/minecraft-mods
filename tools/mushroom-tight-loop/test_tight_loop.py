@@ -327,6 +327,14 @@ class JitterTest(unittest.TestCase):
     def test_jittery_prompt_explains_the_snaps(self):
         job = dict(trial='/t', why='jittery', rung='r', revision='a' * 40, review_line='', claim='c')
         self.assertIn('JITTERY', tl.worker_prompt(job, Path('/w')))
+        self.assertIn('Antigravity (agy)', tl.worker_prompt(job, Path('/w'), harness='agy'))
+
+    def test_worker_harness_reads_shared_inference_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            qa = Path(folder)
+            (qa / 'inference.json').write_text(json.dumps({'harness': 'agy'}))
+            with patch.object(tl, 'QA', qa), patch.object(tl, 'STRATEGY_FILE', qa / 'strategy.json'):
+                self.assertEqual(tl.worker_harness(), 'agy')
 
 
 if __name__ == '__main__':

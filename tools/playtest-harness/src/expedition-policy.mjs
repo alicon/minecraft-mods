@@ -1,9 +1,28 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { brainKnobs, jevAsksAt } from './brain-knobs.mjs';
 import { campaignCoach, writeCampaignCoachHandoff } from './expedition-coach.mjs';
+
+const execute = promisify(execFile);
+const providerAdapter = fileURLToPath(new URL('../../mushroom-qa/providers.py', import.meta.url));
+const inferenceConfigFile = () => process.env.MUSHROOM_INFERENCE_CONFIG
+  ?? join(homedir(), 'Library/Application Support/MushroomQA/inference.json');
+
+async function shouldUseAgyForJev(hasOpenRouterKey) {
+  const explicit = (process.env.MUSHROOM_JEV_HARNESS ?? '').trim().toLowerCase();
+  if (explicit === 'agy' || explicit === 'antigravity') return true;
+  if (explicit === 'openrouter') return false;
+  const shared = JSON.parse(await readFile(inferenceConfigFile(), 'utf8').catch(() => '{}'));
+  const harness = String(shared.harness ?? '').trim().toLowerCase();
+  if ((harness === 'agy' || harness === 'antigravity') && (shared.jev_via_agy === true || !hasOpenRouterKey)) {
+    return true;
+  }
+  return false;
+}
 
 // Jev spends real OpenRouter credit (the owner's $68 on 2026-12-08), so every run on this machine shares one ledger
 // and Jev stops at the cap. Only these quick in-game choices use it; anything slow goes through Codex instead.
@@ -50,7 +69,8 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
   const key = process.env.OPENROUTER_API_KEY || spawnSync('/usr/bin/security', [
     'find-generic-password', '-a', userInfo().username, '-s', 'mushroom-qa-openrouter', '-w',
   ], { encoding: 'utf8', timeout: 7_000 }).stdout?.trim();
-  if (!key) throw new Error('Set OPENROUTER_API_KEY or add the Mushroom QA OpenRouter key to Keychain');
+  const useAgy = await shouldUseAgyForJev(Boolean(key));
+  if (!key && !useAgy) throw new Error('Set OPENROUTER_API_KEY or add the Mushroom QA OpenRouter key to Keychain');
   const limits = Object.fromEntries(Object.entries({
     scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16, mine_target: 24, camp_supplies: 8,
   }).map(([stage, limit]) => [stage, Math.max(0, Math.round(limit * knobs.jevQuota))]));
@@ -74,7 +94,7 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
       || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < knobs.jevGapTicks) {
       return fallback;
     }
-    if (await jevSpent() >= spendCap()) {
+    if (!useAgy && await jevSpent() >= spendCap()) {
       unavailable = true;
       await narrate?.('Decision', 'Jev has used its OpenRouter budget. Rules choose from here.', 15_000);
       return fallback;
@@ -86,34 +106,66 @@ export async function expeditionPolicy(mode, coachingFile, narrate, knobs = brai
     await rename(budgetUpdate, budgetFile);
     const coaching = (await readFile(coachingFile, 'utf8').catch(() => '')).trim().slice(0, 400);
     const start = performance.now();
-    const trace = { at: new Date().toISOString(), policy: 'jev', stage, gameTime: player.gameTime, ...state, chosen: null };
+    const trace = { at: new Date().toISOString(), policy: useAgy ? 'jev-agy' : 'jev', stage, gameTime: player.gameTime, ...state, chosen: null };
     if (coaching) trace.coaching = coaching;
     try {
-      const response = await fetch('https://openrouter.ai/api/alpha/decisions', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(knobs.jevTimeoutMs),
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: knobs.jevModel,
-          state: { ...state, health: player.health, hunger: player.food, timeOfDay: player.timeOfDay, coaching },
-          questions: { next: { type: 'choice', instructions, criteria } },
-        }),
-      });
-      if (!response.ok) {
-        unavailable = [401, 402, 403, 404, 429].includes(response.status);
-        throw new Error(`HTTP ${response.status}`);
+      if (useAgy) {
+        const timeoutSeconds = Math.max(10, Math.ceil((knobs.jevTimeoutMs ?? 15_000) / 1000));
+        const prompt = [
+          'Choose the single best immediate Minecraft Survival tactical option from criteria.',
+          `Instructions: ${instructions}`,
+          `Criteria: ${JSON.stringify(criteria)}`,
+          `State: ${JSON.stringify({ ...state, health: player.health, hunger: player.food, timeOfDay: player.timeOfDay, coaching })}`,
+          'Reply with ONLY a JSON object: {"choice": "<one key from criteria>", "confidence": 0.0-1.0}.',
+        ].join('\n');
+        const child = execute(process.env.MUSHROOM_EXPEDITION_COACH_PYTHON ?? '/usr/bin/python3', [
+          providerAdapter, 'campaign-vision', '--timeout', String(timeoutSeconds), '--json',
+        ], {
+          timeout: (timeoutSeconds + 15) * 1000, maxBuffer: 32_000, windowsHide: true,
+          env: { ...process.env, MUSHROOM_INFERENCE_HARNESS: 'agy' },
+        });
+        child.child.stdin.on('error', () => {});
+        child.child.stdin.end(prompt);
+        const { stdout } = await child;
+        const reply = JSON.parse(stdout);
+        const cleaned = String(reply.answer ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+        const parsed = JSON.parse(cleaned);
+        trace.model = reply.provider;
+        trace.inputTokens = reply.usage?.input_tokens;
+        trace.costUsd = 0;
+        if (typeof parsed?.choice === 'string' && Object.hasOwn(criteria, parsed.choice)) {
+          trace.chosen = parsed.choice;
+          trace.confidence = parsed.confidence;
+          return parsed.choice;
+        }
+        trace.fallback = 'unknown choice';
+      } else {
+        const response = await fetch('https://openrouter.ai/api/alpha/decisions', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(knobs.jevTimeoutMs),
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: knobs.jevModel,
+            state: { ...state, health: player.health, hunger: player.food, timeOfDay: player.timeOfDay, coaching },
+            questions: { next: { type: 'choice', instructions, criteria } },
+          }),
+        });
+        if (!response.ok) {
+          unavailable = [401, 402, 403, 404, 429].includes(response.status);
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const result = await response.json();
+        const answer = result.answers?.next;
+        trace.model = result.model;
+        trace.inputTokens = result.usage?.input_tokens;
+        trace.costUsd = result.usage?.cost;
+        await recordJevSpend(trace.costUsd);
+        if (answer?.type === 'choice' && Object.hasOwn(criteria, answer.choice)) {
+          trace.chosen = answer.choice;
+          trace.confidence = answer.confidence;
+          return answer.choice;
+        }
+        trace.fallback = 'unknown choice';
       }
-      const result = await response.json();
-      const answer = result.answers?.next;
-      trace.model = result.model;
-      trace.inputTokens = result.usage?.input_tokens;
-      trace.costUsd = result.usage?.cost;
-      await recordJevSpend(trace.costUsd);
-      if (answer?.type === 'choice' && Object.hasOwn(criteria, answer.choice)) {
-        trace.chosen = answer.choice;
-        trace.confidence = answer.confidence;
-        return answer.choice;
-      }
-      trace.fallback = 'unknown choice';
     } catch (error) {
       trace.fallback = /^HTTP \d{3}$/.test(error.message) ? error.message : 'request failed';
     } finally {
