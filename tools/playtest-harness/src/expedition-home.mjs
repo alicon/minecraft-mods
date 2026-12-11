@@ -3625,8 +3625,9 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
   const visited = [];
   const rejected = new Set();
   const attempts = forageAttempts();
+  const stayNear = { pos: entrance, distance: SHELTER_PROVISION_RADIUS };
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
-    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
+    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= stayNear.distance;
   for (let step = 0; step < 8; step++) {
     const stock = await action('get_inventory');
     if (dogMealCount(stock) >= 2) return;
@@ -3643,9 +3644,16 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
       return;
     }
     const player = await action('observe');
-    if (!canForage(player) || await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
+    if (!canForage(player)) return;
+    if (await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
       { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
-        hayForFood: Boolean(table) }) === false) return;
+        hayForFood: Boolean(table) }) !== false) continue;
+    // LYu2O0: An empty scan at the door is a reason to look from fresh ground before bedtime.
+    const scout = await action('observe');
+    if (!canForage(scout)) return;
+    visited.push(feet(scout));
+    if (!await stepOut(action, scout, visited, undefined, 'grass', rejected, undefined, undefined,
+      22, { stayNear })) return;
   }
 }
 

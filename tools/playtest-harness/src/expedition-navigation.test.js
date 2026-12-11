@@ -4503,6 +4503,54 @@ test('7a7A5Q: check the reachable cabin chest for a first meal before leaving to
   assert.equal(screen, undefined);
 });
 
+test('LYu2O0: scout from an empty camp food scan before returning to the bed', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [-92, 74, 47], door: [-95, 74, 47], entrance: [-96, 74, 47] };
+  const inside = [-94, 74, 47];
+  const floor = [cell(-95, 73, 47, 'acacia_wood'),
+    ...Array.from({ length: 11 }, (_, index) => cell(-96 - index, 73, 47, 'grass_block'))];
+  const slots = ['crafting_table', 'wooden_sword', 'wooden_pickaxe', 'stick', 'acacia_planks']
+    .map((item, index) => ({ id: `minecraft:${item}`, slot: [0, 5, 6, 7, 8][index], count: index === 4 ? 5 : 1 }));
+  let position = [-93.42033609435154, 74, 47.50814408019511];
+  let timeOfDay = 839;
+  let crosshair;
+  let mealScans = 0;
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld',
+          timeOfDay, position: { x: position[0], y: position[1], z: position[2] }, crosshair: { pos: crosshair } };
+      case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells: floor };
+      // The native first scan saw no food. Give the fixture a meal only after reaching new ground.
+      case 'get_entities':
+        mealScans++;
+        return { entities: position[0] < -97 ? [{
+          id: 21, distance: 1, pos: [position[0] - 1, 74, 47.5], item: { id: 'minecraft:apple', count: 2 },
+        }] : [] };
+      case 'go_to':
+        walked.push(args.pos ?? args.entityId);
+        if (args.entityId === 21) slots.push({ id: 'minecraft:apple', count: 2 });
+        else position = args.pos.map((axis, index) => axis + (index === 1 ? 0 : 0.5));
+        if (String(args.pos) === String(camp.entrance)) timeOfDay = 990;
+        return { arrived: true, position };
+      case 'look': crosshair = args.at; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, camp.door);
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('Only food is needed'), camp, { prepareStoneKit: false });
+  assert.ok(mealScans > 1, 'Check for food again from fresh ground');
+  const scoutingSteps = walked.slice(1, walked.indexOf(21));
+  assert.ok(scoutingSteps.length);
+  assert.ok(scoutingSteps.every(([x, y, z]) => Math.hypot(x + 0.5 + 96, y - 74, z + 0.5 - 47) <= 16));
+  assert.ok(slots.some(stack => stack.id === 'minecraft:apple'));
+  assert.deepEqual(walked.at(-1), inside);
+});
+
 test('a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: [4, 64, 1] };
