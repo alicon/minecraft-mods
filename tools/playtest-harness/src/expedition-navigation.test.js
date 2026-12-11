@@ -977,6 +977,38 @@ test('a starter stranded over a long drop walks onto a surveyed branch toward ti
   assert.deepEqual(moves, [branch]);
 });
 
+test('canopy descent waits for the scout to land after picking up wood', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const player = {
+    inWorld: true, onGround: false, health: 20,
+    position: { x: 529.545, y: 84.407, z: 192.451 },
+  };
+  const column = [cell(529, 83, 192, 'birch_log'), cell(529, 82, 192, 'birch_log')];
+  let observation = player;
+  let polls = 0;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        if (++polls === 2) observation = { ...player, onGround: true, position: { ...player.position, y: 84 } };
+        return observation;
+      case 'get_blocks':
+        assert.equal(observation.onGround, true);
+        assert.deepEqual(args.center, [529, 82, 192]);
+        return { cells: column };
+      case 'break_block':
+        assert.deepEqual(args.pos, [529, 83, 192]);
+        cuts.push(args.pos);
+        observation = { ...observation, position: { ...player.position, y: 83 } };
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const landed = await descendExpeditionCanopy(action, player);
+  assert.equal(landed?.position.y, 83);
+  assert.deepEqual(cuts, [[529, 83, 192]]);
+});
+
 test('a full-health starter can leave spruce leaves over a snowy forest floor', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [0, 74, -1];

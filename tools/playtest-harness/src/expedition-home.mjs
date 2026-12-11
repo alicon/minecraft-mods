@@ -1262,7 +1262,13 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
 export async function descendExpeditionCanopy(action, player, {
   starterRecovery = false, visited, toward, rejected, maxDrop = Infinity,
 } = {}) {
-  if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
+  const safe = current => current?.inWorld && !current.dead && !current.inWater && !current.onFire && current.health >= 8;
+  // A pickup walk can return while the scout is still dropping through the canopy.
+  for (let wait = 0; safe(player) && !player.onGround && wait < 8; wait++) {
+    await setTimeout(125);
+    player = await action('observe');
+  }
+  if (!safe(player) || !player.onGround) return null;
   if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
       || player.threats?.some(threat => threat.distance <= 12))) return null;
   const start = feet(player);
