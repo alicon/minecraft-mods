@@ -8919,13 +8919,13 @@ test('a grounded player overhanging a drop centers on the supporting shelf befor
   assert.ok(Math.abs(moves[0].yaw + 90) < 1, 'crouch east onto the shelf');
 });
 
-test('a village path supports the next one-block rise despite its fractional collision height', async () => {
+test('a surveyed village path supports a one-block rise with an unloaded neighboring chunk', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const landing = [-5, 67, 81];
   const player = { inWorld: true, onGround: true, health: 20,
     position: { x: -4.5, y: 65.9375, z: 80.5 } };
   const volume = { cells: [cell(-5, 65, 80, 'dirt_path'), cell(-5, 66, 81, 'grass_block')],
-    stats: { unloadedChunks: 0 } };
+    stats: { unloadedChunks: 1 } };
   const action = async (name, args) => {
     assert.equal(name, 'go_to');
     assert.deepEqual(args.pos, landing);
