@@ -5361,57 +5361,72 @@ test('LYu2O0: scout from an empty camp food scan before returning to the bed', a
   assert.deepEqual(walked.at(-1), inside);
 });
 
-test('a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
-  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
-  const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: [4, 64, 1] };
-  const hay = [6, 64, 0];
-  const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [6.5, 64, 0.5], distance: 2 };
-  const floor = Array.from({ length: 9 }, (_, x) => cell(x, 63, 0, 'sandstone'));
-  let at = [0, 64, 0];
-  let open = false;
-  let aimed;
-  let harvested = false;
-  let stock = [];
-  const crafts = [];
-  const action = async (name, args) => {
-    switch (name) {
-      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
-        food: 10, timeOfDay: 6000, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
-        crosshair: aimed && { pos: aimed, block: 'minecraft:hay_block' } };
-      case 'get_inventory': return { slots: stock };
-      case 'get_blocks': return { cells: harvested ? floor : [...floor, cell(...hay, 'hay_block')] };
-      case 'get_entities': return { entities: harvested && !stock.length ? [drop] : [] };
-      case 'look': aimed = args.at; return {};
-      case 'break_block':
-        assert.deepEqual(args.pos, hay);
-        harvested = true;
-        return { broken: true };
-      case 'go_to':
-        if (!open) return { arrived: false };
-        if (args.entityId === drop.id) {
-          at = hay;
-          stock = [{ id: drop.item.id, count: 1 }];
-        } else at = args.pos;
-        return { arrived: true, position: at };
-      case 'interact_block':
-        if (String(args.pos) === String(camp.door)) {
-          open = !open;
-          return { success: true };
-        }
-        assert.deepEqual(args.pos, camp.table);
-        return { screenOpened: 'CraftingScreen' };
-      case 'stop': return {};
-      default: assert.fail(name);
-    }
-  };
-  await prepareShelteredCamp(action, async (item, count) => {
-    crafts.push([item, count]);
-    stock = [{ id: item, count }];
-  }, camp);
-  assert.deepEqual(crafts, [['minecraft:wheat', 9], ['minecraft:bread', 3]]);
-  assert.deepEqual(at, [0, 64, 0]);
-  assert.equal(open, false);
-});
+for (const tablePacked of [false, true]) {
+  test(tablePacked
+    ? 'a sheltered adoption camp turns hay into bread with its packed workbench'
+    : 'a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
+    const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+    const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: tablePacked ? undefined : [4, 64, 1] };
+    const hay = [6, 64, 0];
+    const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [6.5, 64, 0.5], distance: 2 };
+    const floor = Array.from({ length: 9 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
+      .map(z => cell(x, 63, z, 'sandstone'))).flat();
+    let at = [0, 64, 0];
+    let open = false;
+    let aimed;
+    let harvested = false;
+    const workbench = 'minecraft:crafting_table';
+    let stock = tablePacked ? [{ id: workbench, slot: 1, count: 1 }] : [];
+    let placed;
+    const crafts = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+          food: 10, timeOfDay: 6000, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+          crosshair: aimed && { pos: aimed, block: 'minecraft:hay_block' } };
+        case 'get_inventory': return { slots: stock };
+        case 'get_blocks': return { cells: [...floor, ...(!harvested ? [cell(...hay, 'hay_block')] : []),
+          ...(placed ? [cell(...placed, 'crafting_table')] : [])] };
+        case 'get_entities': return { entities: harvested && !stock.some(item => item.id === drop.item.id) ? [drop] : [] };
+        case 'select_slot': return { mainHand: stock.find(item => item.slot === args.slot) };
+        case 'place_block':
+          assert.ok(harvested, 'Place the packed workbench after finding hay');
+          assert.ok(stock.some(item => item.id === drop.item.id));
+          placed = args.pos;
+          stock = stock.filter(item => item.id !== workbench);
+          return { placed: true, blockAtPos: workbench };
+        case 'look': aimed = args.at; return {};
+        case 'break_block':
+          assert.deepEqual(args.pos, hay);
+          harvested = true;
+          return { broken: true };
+        case 'go_to':
+          if (!open) return { arrived: false };
+          if (args.entityId === drop.id) {
+            at = hay;
+            stock.push({ id: drop.item.id, count: 1 });
+          } else at = args.pos;
+          return { arrived: true, position: at };
+        case 'interact_block':
+          if (String(args.pos) === String(camp.door)) {
+            open = !open;
+            return { success: true };
+          }
+          assert.deepEqual(args.pos, camp.table);
+          return { screenOpened: 'CraftingScreen' };
+        case 'stop': return {};
+        default: assert.fail(name);
+      }
+    };
+    await prepareShelteredCamp(action, async (item, count) => {
+      crafts.push([item, count]);
+      stock = [{ id: item, count }];
+    }, camp, { prepareStoneKit: false });
+    assert.deepEqual(crafts, [['minecraft:wheat', 9], ['minecraft:bread', 3]]);
+    if (tablePacked) assert.deepEqual(camp.table, placed);
+    assert.deepEqual(at, [0, 64, 0]);
+  });
+}
 
 test('qgpO1c: dismiss the reopened crafting table before using the bed', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');

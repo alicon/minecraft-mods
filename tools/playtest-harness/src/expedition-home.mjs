@@ -3850,33 +3850,41 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
-async function forageBesideShelter(action, craft, { entrance, table }) {
+async function forageBesideShelter(action, craft, camp) {
+  const { entrance } = camp;
   const visited = [];
   const rejected = new Set();
   const attempts = forageAttempts();
   const stayNear = { pos: entrance, distance: SHELTER_PROVISION_RADIUS };
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
     && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= stayNear.distance;
+  let mayPlaceWorkbench = true;
   for (let step = 0; step < 8; step++) {
     const stock = await action('get_inventory');
     if (dogMealCount(stock) >= 2) return;
-    if (table && count(stock, HAY_BALE)) {
-      if (await reachQuarryWorkbench(action, entrance, table)
-          && await openWorkbench(action, table)) {
-        try {
-          await craft('minecraft:wheat', 9);
-          await craft(BREAD, 3);
-        } finally {
-          await action('stop', { closeScreen: true });
-        }
-      }
-      return;
-    }
     const player = await observeAfterLanding(action);
     if (!canForage(player)) return;
+    const packedWorkbench = count(stock, 'minecraft:crafting_table') > 0;
+    if (count(stock, HAY_BALE) && (camp.table || mayPlaceWorkbench && packedWorkbench)) {
+      // 1TUnTT: a packed workbench is enough to collect hay before setting it down.
+      camp.table ??= await placeCampWorkbench(action, camp, false);
+      if (camp.table) {
+        if (await reachQuarryWorkbench(action, entrance, camp.table)
+            && await openWorkbench(action, camp.table)) {
+          try {
+            await craft('minecraft:wheat', 9);
+            await craft(BREAD, 3);
+          } finally {
+            await action('stop', { closeScreen: true });
+          }
+        }
+        return;
+      }
+      mayPlaceWorkbench = false;
+    }
     if (await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
       { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
-        hayForFood: Boolean(table) }) !== false) continue;
+        hayForFood: Boolean(camp.table || mayPlaceWorkbench && packedWorkbench) }) !== false) continue;
     // LYu2O0: An empty scan at the door is a reason to look from fresh ground before bedtime.
     const scout = await observeAfterLanding(action);
     if (!canForage(scout)) return;
