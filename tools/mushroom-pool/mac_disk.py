@@ -33,9 +33,13 @@ def reclaim_trial_space(qa_home, older_than_days=2):
         except OSError:
             pass
     try:
-        subprocess.run(['tmutil', 'thinlocalsnapshots', '/', str(60 * 10**9), '4'],
-                       capture_output=True, timeout=600, check=False)
-    except (OSError, subprocess.SubprocessError):
+        # On APFS the writable QA data can live on a different volume from /.
+        usage = subprocess.check_output(['/bin/df', '-P', os.fspath(qa_home)], text=True, timeout=10)
+        fields = usage.splitlines()[-1].split(maxsplit=5)
+        if len(fields) == 6 and Path(fields[5]).is_absolute():
+            subprocess.run(['tmutil', 'thinlocalsnapshots', fields[5], str(60 * 10**9), '4'],
+                           capture_output=True, timeout=600, check=False)
+    except (OSError, subprocess.SubprocessError, IndexError):
         pass
 
 
