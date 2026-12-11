@@ -3276,6 +3276,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       await setTimeout(125);
       positionAtStart = await action('observe');
     }
+    // LP0n1N: momentum can carry a scout off a coastal shelf after a dry landing.
+    if (positionAtStart?.inWater && !positionAtStart.dead && positionAtStart.health >= 8) {
+      assert.ok(await swimToDryGround(action, positionAtStart), 'Could not swim to a dry bank while looking for wood');
+      positionAtStart = await action('observe');
+      continue;
+    }
     if (!ascent) {
       const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs);
       if (harvested !== undefined) {
@@ -3283,7 +3289,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         if (harvested || !positionAtStart?.onGround) continue;
       }
     }
-    assert.ok(positionAtStart?.onGround && !positionAtStart.dead && positionAtStart.health >= 8,
+    assert.ok(positionAtStart?.onGround && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8,
       'Could not scout for wood safely');
     const scan = await action('scan_blocks', scanArgs);
     trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks);
