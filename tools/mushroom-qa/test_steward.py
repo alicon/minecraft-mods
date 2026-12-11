@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import steward
 
@@ -145,6 +147,43 @@ class ActionTests(RuleTests):
         steward.review(self.home, self.now, state, github=None)
         self.assertEqual(state['reviewed_at'], self.now)
         self.assertEqual(state['last_review'], [])
+
+    def test_hourly_review_only_files_findings_citing_eligible_receipts(self):
+        releases = self.home / 'releases'
+        (releases / 'watcher-test/source/tools/mushroom-watcher').mkdir(parents=True)
+
+        def moment(seconds):
+            return steward.datetime.fromtimestamp(self.now + seconds, steward.timezone.utc).isoformat()
+
+        (releases / 'production-mac-bedrock.json').write_text(json.dumps({'revision': 'current', 'at': moment(-600)}))
+        lane = 'Mac · Bedrock'
+        for run, finished, revision in (
+            ('before-cutover', -900, 'previous'), ('late-old-run', -300, 'previous'),
+            ('current-run', -120, 'current'),
+        ):
+            folder = self.home / 'mac-bedrock/evidence' / run
+            folder.mkdir(parents=True)
+            (folder / 'mac-bedrock-result.json').write_text(json.dumps({
+                'run': run, 'revision': revision, 'observed_at': moment(finished),
+                'status': 'blocked', 'reason': f'Observed {run}',
+            }))
+        anomalies = [
+            dict(lane=lane, run=run, severity='high', what='Anomaly', why_it_matters='Evidence required')
+            for run in ('before-cutover', 'late-old-run', 'missing-run', 'current-run', 'current-run')
+        ]
+        reply = {'choices': [{'message': {'content': json.dumps({'anomalies': anomalies})}}]}
+        budget = SimpleNamespace(via_agy=lambda _: False, via_codex=lambda _: False, call=Mock(return_value=reply))
+        github = Mock()
+        with patch.dict(sys.modules, {'budget': budget, 'watch': SimpleNamespace(api_key=Mock())}):
+            steward.review(self.home, self.now, {}, github, log=lambda _: None)
+        prompt = budget.call.call_args.args[0]['messages'][0]['content'][0]['text']
+        self.assertIn('current-run', prompt)
+        self.assertNotIn('before-cutover', prompt)
+        self.assertNotIn('late-old-run', prompt)
+        github.call.assert_called_once()
+        body = github.call.call_args.args[1]['body']
+        self.assertIn('mac-bedrock/evidence/current-run/mac-bedrock-result.json', body)
+        self.assertIn('Recorded outcome: **blocked**', body)
 
 
 if __name__ == '__main__':
