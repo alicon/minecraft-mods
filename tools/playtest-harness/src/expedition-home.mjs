@@ -30,6 +30,7 @@ const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_pa
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
+const FRACTIONAL_ROUTE_SUPPORT = new Map([['minecraft:dirt_path', 0.9], ['minecraft:mud', 0.875]]);
 const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -856,9 +857,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
   if (!volume) return false;
-  if (player.onGround && !player.inWater && player.position.y - center[1] >= 0.9
-      && volume.cells.some(cell => cell.b === 'minecraft:dirt_path'
-        && cell.x === center[0] && cell.y === center[1] && cell.z === center[2])) {
+  // The native standing height on a shallow support is still inside its block.
+  const [centerX, centerY, centerZ] = center;
+  const heightAboveBlockBase = player.position.y - centerY;
+  if (player.onGround && !player.inWater && !volume.stats?.unloadedChunks && heightAboveBlockBase > 0
+      && volume.cells.some(cell => cell.x === centerX && cell.y === centerY && cell.z === centerZ
+        && heightAboveBlockBase >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1))) {
     center[1]++;
   }
   const [x, y, z] = center;

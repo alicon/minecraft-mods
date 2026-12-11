@@ -8935,6 +8935,22 @@ test('a village path supports the next one-block rise despite its fractional col
     { volume, exactTargets: [landing] }), true);
 });
 
+test('a timber scout can start a route while standing on the surveyed top of mud (N3aGgN)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const landing = [-15, 70, 96];
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20,
+    position: { x: -15.5, y: 69.875, z: 96.5 } };
+  const volume = { cells: [cell(-16, 68, 96, 'mud'), cell(-16, 69, 96, 'mud'),
+    cell(-15, 68, 96, 'mud'), cell(-15, 69, 96, 'mud')], stats: { unloadedChunks: 0 } };
+  const action = async (name, args) => {
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    return { arrived: true, position: [-14.5, 69.875, 96.5] };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, 'surface', new Set(), undefined, undefined, 90,
+    { volume, exactTargets: [landing] }), true);
+});
+
 test('a player caught in a fence corner can clear the overlapping post without cutting adjacent posts', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-51, 86, 83];
