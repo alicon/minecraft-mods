@@ -2397,15 +2397,17 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     player = await action('observe');
   }
   const bed = item.endsWith('_bed');
-  const spotsAt = (cells, position) => {
-    const spots = nearbyBuildingSpots(cells, position, bed).map(pos => ({ pos, clear: [] }));
-    if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed));
+  const spotsAt = (cells, position, allowAdjacent = false) => {
+    const spots = nearbyBuildingSpots(cells, position, bed, allowAdjacent).map(pos => ({ pos, clear: [] }));
+    if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed, allowAdjacent));
     return spots.filter(({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
       && (!placementAllowed || placementAllowed(pos)));
   };
   const inspect = async () => {
     const view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
-    return spotsAt(view.cells, player.position);
+    const spots = spotsAt(view.cells, player.position);
+    // pmTk72: a narrow perch can have room for the workbench just beside the player.
+    return table && !spots.length ? spotsAt(view.cells, player.position, true) : spots;
   };
   let spots = await inspect();
   if (!spots.length && bed && required && safeCompanionWait(player)) {
