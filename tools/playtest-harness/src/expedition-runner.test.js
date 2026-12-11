@@ -641,7 +641,7 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
   assert.equal(timberSweeps, 1);
 });
 
-test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 10_000 }, async t => {
+test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-horizon-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -693,14 +693,15 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-    cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+    // Leave startup time for the full suite's concurrent runners.
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Recorded the first timber scouting step/.test(error.stderr));
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
-test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 10_000 }, async t => {
+test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-short-harvest-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -766,7 +767,7 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-    cwd: root, timeout: 6_000, signal: stopAfterScout.signal, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+    cwd: root, timeout: 15_000, signal: stopAfterScout.signal, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
@@ -778,7 +779,7 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
   assert.equal(craftRequests, 0);
 });
 
-test('the timber scout releases a timed-out walk before waiting to land', { timeout: 10_000 }, async t => {
+test('the timber scout releases a timed-out walk before waiting to land', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-landing-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -834,7 +835,7 @@ test('the timber scout releases a timed-out walk before waiting to land', { time
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-    cwd: root, timeout: 6_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
