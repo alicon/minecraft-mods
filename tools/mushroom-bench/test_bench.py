@@ -400,6 +400,14 @@ class ClassifierTests(unittest.TestCase):
                                     f'Caused by: java.lang.AssertionError: {reason}{suffix}\n')
                 self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
 
+    def test_native_stage_deadline_takes_precedence_over_a_closed_world_observation(self):
+        message = 'The world closed during the wool search'
+        reason = 'The Survival controller did not finish the selected stage within its window'
+        self.write(status='failed', playtest_log=f'[time] Result | Run stopped. {message}\n',
+                   controller_log=f'Error: {message}\n',
+                   game_log=f'Caused by: java.lang.AssertionError: {reason}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
+
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')

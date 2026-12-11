@@ -2453,6 +2453,25 @@ test('a watcher waits when dry steps close on a sheep that moved (y9ReYI)', asyn
   assert.deepEqual(rows.map(({ state }) => state), ['declined']);
 });
 
+test('a wool scout stops if the world closes between observations (9tMXXV)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let worldOpen = true;
+  const action = async name => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return worldOpen
+        ? { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 64, z: 0.5 } }
+        : { inWorld: false };
+      case 'get_entities':
+        worldOpen = false;
+        return { entities: [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground')),
+    { message: 'The world closed during the wool search' });
+});
+
 test('a long search without a flock offers a bounded choice between observed dry routes', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   let x = 0;
