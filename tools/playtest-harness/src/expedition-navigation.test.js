@@ -10003,6 +10003,35 @@ test('a long return after feeding plans for dusk before it takes the exposed rou
   assert.equal(careReturnNeedsCover(native, [183, 76, 119]), false);
 });
 
+test('the sheep scout takes another route after a drop guard stops a step (hjGb9g)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-36, 69, 58];
+  const stoppedStep = [-36, 68, 59];
+  const alternate = [-37, 70, 58];
+  const sheep = [-26.85, 64, 83.65];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -35.491332604155325, y: 69, z: 58.50115316031709 } };
+  const cells = [cell(-36, 68, 58), cell(-36, 67, 59), cell(-37, 69, 58),
+    cell(-37, 68, 59), cell(-37, 67, 60), cell(-37, 66, 61)];
+  const requests = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    requests.push(args.pos);
+    if (requests.length === 1) {
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+        position: [-35.44, 69, 59.11] };
+    }
+    return { arrived: true, position: [-36.5, 70, 58.5] };
+  };
+  const rejected = new Set();
+  const moved = await stepOut(action, player, [start], sheep, undefined, rejected);
+  assert.deepEqual(requests, [stoppedStep]);
+  assert.equal(moved, false, 'the 0.61-block movement ended at the rim');
+  await stepOut(action, player, [start], sheep, undefined, rejected);
+  assert.deepEqual(requests, [stoppedStep, alternate]);
+});
+
 test('the sheep scout waits for its only dry descent instead of rejecting it at the rim', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = { x: 306.65, y: 67, z: 438.5 };
