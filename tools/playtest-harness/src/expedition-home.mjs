@@ -1202,6 +1202,15 @@ async function finishObservedStarterBreak(action, pos) {
   });
 }
 
+export async function harvestAimedStarterLog(action, player, visited, rejectedSteps, collectDrops) {
+  const hit = player?.crosshair;
+  // 2nz1Ni: Take the log the player can already reach before scouting for a trunk.
+  if (!safeCompanionWait(player) || hit?.type !== 'block' || !hit.pos
+      || !WOOD_LOGS.includes(hit.block?.replace(/^minecraft:/, ''))
+      || hit.pos[1] < Math.floor(player.position.y)) return;
+  return chopStarterTrunk(action, [hit.pos], visited, rejectedSteps, collectDrops);
+}
+
 export async function chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops) {
   // 20T3fI: Once the trunk is yielding wood, finish the harvest and collect the drops before handing over.
   const reason = 'finishing the productive timber harvest';

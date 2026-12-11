@@ -4959,6 +4959,29 @@ test('timber scouting continues toward an observed tree while the route gets clo
   assert.equal(x, tree[0]);
 });
 
+test('a starter scout harvests the exposed log from its current footing (2nz1Ni)', async () => {
+  const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
+  const log = [-82, 75, 419];
+  const player = {
+    inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: -81.50912363396854, y: 74, z: 420.76124990984187 },
+    crosshair: { type: 'block', pos: log, block: 'minecraft:jungle_log', face: 'south' },
+  };
+  const actions = [];
+  const action = async (name, args) => {
+    actions.push(name);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args, { pos: log, maxTicks: 100 });
+    return { broken: true };
+  };
+  const harvest = observation => harvestAimedStarterLog(action, observation, [], new Set(),
+    () => actions.push('collect'));
+
+  assert.equal(await harvest(player), true);
+  assert.equal(await harvest({ ...player, crosshair: { ...player.crosshair, pos: [-82, 73, 420] } }), undefined);
+  assert.deepEqual(actions, ['break_block', 'collect']);
+});
+
 test('a timed out starter break keeps the active swing until the log is gone', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [68, 66, 129];
