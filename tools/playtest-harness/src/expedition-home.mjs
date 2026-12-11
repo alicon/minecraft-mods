@@ -1144,6 +1144,10 @@ async function engageMountedThreat(action, player, target) {
   return true;
 }
 
+export function isCloseCreeper(threat) {
+  return threat.type === 'minecraft:creeper' && threat.distance <= 6;
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance) {
   // A scouting walk can cover ten blocks before the next observation.
@@ -1152,7 +1156,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let hazards;
   let mountedTarget;
   let exposedToArcher;
-  for (const threat of player.threats ?? []) {
+  // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
+  const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
+  for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
     const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';

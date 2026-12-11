@@ -3850,6 +3850,45 @@ test('a creeper at fourteen blocks diverts the next scouting walk before the fus
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
 });
 
+test('QAOHuL: escaping a close creeper takes priority over a nearer spider', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const spider = { id: 3605, type: 'minecraft:spider', distance: 1.7, lineOfSight: true,
+    hostile: true, pos: [-138.98, 72.37, 8.73] };
+  const creeper = { id: 3468, type: 'minecraft:creeper', distance: 4.3, lineOfSight: true,
+    hostile: true, pos: [-139, 72, 14.28] };
+  const player = { dimension: 'minecraft:overworld', timeOfDay: 378, health: 18, onGround: true,
+    position: { x: -139.96, y: 72, z: 10.26 }, threats: [spider, creeper] };
+  const terrain = [
+    ...[-144, -143, -142, -141].flatMap(x => [9, 10, 11].flatMap(z => [
+      cell(x, 70, z, 'dirt'), cell(x, 71, z, 'grass_block'),
+    ])),
+    cell(-140, 70, 9, 'grass_block'), cell(-140, 70, 10, 'dirt'), cell(-139, 70, 10, 'fern'),
+    cell(-140, 71, 9, 'short_grass'), cell(-140, 71, 10, 'grass_block'),
+    cell(-140, 71, 11, 'grass_block'), cell(-139, 71, 11, 'grass_block'),
+    cell(-144, 72, 9, 'short_grass'), cell(-143, 72, 9, 'vine'), cell(-142, 72, 9, 'short_grass'),
+    cell(-140, 72, 10, 'short_grass'), cell(-144, 72, 11, 'short_grass'), cell(-143, 72, 11, 'fern'),
+    cell(-141, 72, 11, 'short_grass'), cell(-143, 73, 9, 'cocoa'), cell(-142, 73, 9, 'vine'),
+    cell(-144, 73, 11, 'vine'),
+  ];
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.type ? [creeper] : [spider, creeper] };
+      case 'get_blocks': return { cells: terrain };
+      case 'set_reflexes': return {};
+      case 'go_to':
+        walks.push(args.pos);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.equal(walks.length, 1);
+  const [x, , z] = walks[0];
+  assert.ok(Math.hypot(x + 0.5 - creeper.pos[0], z + 0.5 - creeper.pos[2]) > creeper.distance,
+    `Retreat stepped toward the creeper at ${walks[0]}`);
+});
+
 test('solid rock above or below keeps a separated creeper from trapping a scout in retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const cases = [
