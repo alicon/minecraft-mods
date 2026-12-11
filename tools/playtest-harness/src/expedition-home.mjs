@@ -1900,7 +1900,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   }
 }
 
-export async function leaveSearchedShore(action, player, acceptBank) {
+export async function leaveSearchedShore(action, player, acceptBank, toward) {
   const start = feet(player);
   const terrain = await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
@@ -1910,7 +1910,8 @@ export async function leaveSearchedShore(action, player, acceptBank) {
     .some(([nx, nz]) => water.has(String([nx, y - 1, nz])));
   let approach = [];
   if (!facesWater(start)) {
-    const step = dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined, undefined, {
+    // MEvXM6: start a crossing from a shore in the direction of the known destination.
+    const step = dryWaypoint(terrain.cells, start, [], toward, 'surface', undefined, undefined, undefined, {
       survey: terrain, acceptEndpoint: facesWater, plannedRoute: route => { approach = route; },
     });
     if (!step) {

@@ -759,6 +759,44 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const start = [14, 64, -77];
+  const entry = [14, 63, -76];
+  const bank = [15, 63, -64];
+  const tree = [36, 65, -50];
+  // Retain the two shore approaches from the archived survey and the water between the entry and far bank.
+  const cells = [
+    cell(14, 63, -77), cell(14, 62, -76), cell(15, 62, -77),
+    ...[63, 64, 64, 64, 64, 63, 63, 63, 63, 62, 62].map((height, i) => cell(15, height, -78 - i)),
+    cell(16, 62, -77, 'water'), cell(14, 62, -88, 'water'),
+    ...Array.from({ length: 12 }, (_, i) => cell(15, 62, -76 + i, 'water')),
+    cell(15, 62, -64, 'sand'), cell(16, 62, -64, 'sand'),
+  ];
+  let pos = start;
+  const player = () => ({
+    inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 },
+  });
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player();
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, entry);
+      pos = args.pos;
+      return { arrived: true };
+    }
+    if (name === 'move') {
+      assert.equal(args.yaw, -90);
+      pos = bank;
+      return {};
+    }
+    assert.fail(name);
+  };
+
+  assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
+});
+
 test('Tm1415: a stranded scout steps down into surveyed water with a walkable bank', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
