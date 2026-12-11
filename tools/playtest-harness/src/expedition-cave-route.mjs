@@ -49,11 +49,11 @@ export function caveSurvey(cells) {
   function gravelFace(from) {
     for (const [dx, dz] of CARDINAL) {
       const face = offset(from, dx, 0, dz);
-      const beyond = offset(face, dx, 0, dz);
+      // pcYaKr: Clear gravel when the usual footing check finds a step beyond it.
       if (!GRAVITY_BLOCK.test(at(face) ?? '') || !open(at(offset(face, 0, 1, 0)))
           || GRAVITY_BLOCK.test(at(offset(face, 0, 2, 0)) ?? '') || touchesHazard(face)
-          || !footing(at(offset(face, 0, -1, 0))) || !footing(at(offset(beyond, 0, -1, 0)))
-          || !open(at(beyond)) || !open(at(offset(beyond, 0, 1, 0)))) continue;
+          || !footing(at(offset(face, 0, -1, 0)))) continue;
+      if (!nextSteps(face).some(([x, , z]) => x === face[0] + dx && z === face[2] + dz)) continue;
       return face;
     }
   }
