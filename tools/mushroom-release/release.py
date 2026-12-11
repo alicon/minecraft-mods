@@ -109,7 +109,10 @@ def request_check(port, state, source):
             if hashlib.sha256(reply.read()).hexdigest() != sha(expected):
                 raise RuntimeError(f'The HTTP response differs from the staged {expected.name}.')
     # Cold API reads can scan report directories or load the live audit database.
-    for endpoint in ('overview', 'live-views', 'qa/jobs', 'qa/agent-browser'):
+    endpoints = ['overview', 'live-views', 'qa/jobs', 'qa/agent-browser']
+    if (source / 'architecture.py').is_file():
+        endpoints.append('architecture')
+    for endpoint in endpoints:
         timeout = 25 if endpoint == 'live-views' else 12
         with urlopen(root + 'api/' + endpoint, timeout=timeout) as reply:
             if not isinstance(json.load(reply), (dict, list)):

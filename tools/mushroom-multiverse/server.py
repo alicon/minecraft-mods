@@ -14,6 +14,7 @@ import shutil
 from urllib.parse import parse_qs, urlsplit
 
 from access_origin import Access
+from architecture import ArchitectureHub, LOOP_IDS, loop_detail as architecture_loop
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
@@ -34,6 +35,7 @@ WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
           "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js", "fleet.js":"fleet.js",
+          "architecture.js":"architecture.js", "architecture.css":"architecture.css",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
@@ -41,6 +43,7 @@ STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.
 
 LIVE_CAPTURE = LiveCapture()
 LIVE_VIEW_INDEX = LiveViewIndex()
+ARCHITECTURE_HUB = ArchitectureHub(ttl=1.5)
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -165,6 +168,44 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return None,{}
         return route,parse_qs(parsed.query,keep_blank_values=True)
 
+    def sse_architecture(self, query):
+        import time
+        try:
+            interval = max(1.0, min(10.0, float(query.get("interval", ["2"])[0])))
+        except ValueError:
+            interval = 2.0
+        once = query.get("once", ["0"])[0] == "1"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        self.end_headers()
+        stopping = getattr(self.server, "stopping", None)
+        last_sent = 0.0
+        try:
+            while True:
+                _, encoded = ARCHITECTURE_HUB.get(QA_HOME)
+                frame = f"event: snapshot\ndata: {encoded}\n\n".encode("utf-8")
+                self.wfile.write(frame)
+                self.wfile.flush()
+                last_sent = time.monotonic()
+                if once:
+                    return
+                deadline = last_sent + interval
+                while time.monotonic() < deadline:
+                    if stopping is not None and stopping.is_set():
+                        return
+                    time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+                self.wfile.write(b": keepalive\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+
     def do_GET(self):
         route,query = self.route()
         if route is None:
@@ -177,6 +218,22 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         if not route.startswith("api/"):
             self.json({"error":"Route unavailable"},404)
+            return
+        if route == "api/architecture":
+            _, encoded = ARCHITECTURE_HUB.get(QA_HOME)
+            output = encoded.encode("utf-8")
+            self.response(200, "application/json; charset=utf-8", len(output))
+            self.wfile.write(output)
+            return
+        if route == "api/architecture/stream":
+            self.sse_architecture(query)
+            return
+        if route.startswith("api/architecture/loop/"):
+            loop_id = route.removeprefix("api/architecture/loop/")
+            if loop_id not in LOOP_IDS:
+                self.json({"error": "Unknown architecture loop."}, 404)
+                return
+            self.json(architecture_loop(QA_HOME, loop_id))
             return
         if route == "api/fleet-status":
             self.json(fleet_status(QA_HOME))
@@ -440,6 +497,7 @@ def main():
         server.access = TOKEN.read_text().strip()
         server.cloudflare = Access(*args.cloudflare) if args.cloudflare else None
         stopping = Event()
+        server.stopping = stopping
         if server.cloudflare:
             Thread(target=run_delivery, args=(QA_HOME, stopping), daemon=True, name='owner-pokes').start()
         print(f"Mushroom Multiverse listening on {args.bind}:{args.port}",flush=True)
