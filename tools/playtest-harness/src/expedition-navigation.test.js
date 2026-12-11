@@ -1742,6 +1742,32 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('a wool scout takes the route toward open grass above the beach (2k5TDT)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // Reduced terrain from the 13:17:36 UTC survey. The beach descent starts at y=66.
+  const sandHeights = [62, 63, 63, 63, 63, 63, 64, 64, 64, 65, 65, 65, 66, 66, 66];
+  const blocks = sandHeights.map((y, i) => cell(-735 + i, y, 359, 'sand'));
+  for (let x = -724; x <= -719; x++) {
+    blocks.push(cell(x, 66, 358, 'sand'), cell(x, 66, 357), cell(x, 66, 356));
+  }
+  const player = { inWorld: true, onGround: true, health: 20, food: 6,
+    position: { x: -724.578, y: 66, z: 359.499 } };
+  const firstStep = new Error('Recorded the first scouting move');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: blocks };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-721, 67, 359]);
+      throw firstStep;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('The ridge is walkable')),
+    error => error === firstStep);
+});
+
 test('a wool scout takes dry footing toward a distant sheep uphill', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // bvL9ud, 16:30:49 UTC. Keep the surveyed footholds south of the scout.
