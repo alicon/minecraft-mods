@@ -1288,6 +1288,14 @@ export async function descendExpeditionCanopy(action, player, {
     const dz = z + 0.5 - player.position.z;
     // A 0.6-block-wide player still fits in this column at a 0.2-block offset.
     if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.2) {
+      // 4R08CU: clear loose cover over a checked drop before cutting its support.
+      if (column.cells.some(cell => cell.y === y && cell.b === 'minecraft:snow')) {
+        const cleared = await action('break_block', { pos: start, maxTicks: 30 });
+        if (!cleared?.broken) return null;
+        player = await action('observe');
+        if (!safe(player) || !player.onGround || String(feet(player)) !== String(start)
+            || Math.max(Math.abs(x + 0.5 - player.position.x), Math.abs(z + 0.5 - player.position.z)) > 0.2) return null;
+      }
       const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
       return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
     }
