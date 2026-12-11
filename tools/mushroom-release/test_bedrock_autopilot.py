@@ -156,6 +156,107 @@ class BedrockAutopilotTests(unittest.TestCase):
             (lane / 'paused').write_text('mushroom-qa-steward\n')
             self.assertFalse(autopilot.operator_paused(lane))
 
+    def test_refresh_mcworld_addon_updates_packs_manifest_versions_and_probe(self):
+        import io
+        import json
+        from zipfile import ZipFile
+
+        def make_mcpack(uuid, version, kind, extra_file):
+            buf = io.BytesIO()
+            with ZipFile(buf, 'w') as z:
+                z.writestr('manifest.json', json.dumps({
+                    'header': {'uuid': uuid, 'version': version},
+                    'modules': [{'type': kind}],
+                }))
+                z.writestr(extra_file[0], extra_file[1])
+            return buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            mcworld = root / 'fixture.mcworld'
+            with ZipFile(mcworld, 'w') as z:
+                z.writestr('db/CURRENT', b'MANIFEST-000001\n')
+                z.writestr('levelname.txt', b'Mushroom QA')
+                z.writestr('world_behavior_packs.json', json.dumps([
+                    {'pack_id': 'beh-uuid', 'version': [0, 1, 10]},
+                    {'pack_id': 'probe-uuid', 'version': [1, 0, 0]},
+                ]))
+                z.writestr('world_resource_packs.json', json.dumps([
+                    {'pack_id': 'res-uuid', 'version': [0, 1, 10]},
+                ]))
+                z.writestr('behavior_packs/mushroom_the_yorkie/scripts/old.js', b'old')
+                z.writestr('resource_packs/mushroom_the_yorkie/old.txt', b'old')
+                z.writestr('behavior_packs/bedrock_smoke_test/scripts/probe.js', b'old-probe')
+
+            addon = root / 'mushroom.mcaddon'
+            with ZipFile(addon, 'w') as z:
+                z.writestr('mushroom-data.mcpack', make_mcpack('beh-uuid', [0, 1, 16], 'data', ('scripts/new.js', b'new')))
+                z.writestr('mushroom-res.mcpack', make_mcpack('res-uuid', [0, 1, 16], 'resources', ('new.txt', b'new')))
+
+            out = root / 'updated.mcworld'
+            digest = autopilot.refresh_mcworld_addon(mcworld, addon, out, probe_script=b'new-probe')
+            self.assertEqual(digest, release.sha(out))
+            with ZipFile(out) as z:
+                names = set(z.namelist())
+                self.assertIn('db/CURRENT', names)
+                self.assertIn('behavior_packs/mushroom_the_yorkie/scripts/new.js', names)
+                self.assertNotIn('behavior_packs/mushroom_the_yorkie/scripts/old.js', names)
+                self.assertIn('resource_packs/mushroom_the_yorkie/new.txt', names)
+                self.assertEqual(z.read('behavior_packs/bedrock_smoke_test/scripts/probe.js'), b'new-probe')
+                beh_links = json.loads(z.read('world_behavior_packs.json'))
+                self.assertEqual(beh_links[0]['version'], [0, 1, 16])
+                self.assertEqual(beh_links[1]['version'], [1, 0, 0])
+                res_links = json.loads(z.read('world_resource_packs.json'))
+                self.assertEqual(res_links[0]['version'], [0, 1, 16])
+
+    def test_promote_mac_and_switch_bedrock_stamp_sources_and_preserve_switch_pause(self):
+        base, rev = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            mac = home / 'mac-bedrock'
+            mac.mkdir()
+            release.save(mac / 'config.json', {'fixture': str(mac / 'missing.mcworld'), 'scenario_fixtures': {}})
+            release.save(mac / 'bench-source.json', {'revision': base, 'files': {}})
+
+            switch = home / 'switch-supervisor'
+            (switch / 'source').mkdir(parents=True)
+            (switch / 'paused').write_text('Operator paused\n')
+            release.save(switch / 'config.json', {
+                'scenarios': [{'id': 'causeway', 'lan': {'addon_sha256': '0' * 64}}]
+            })
+
+            def fake_git(*args, **kwargs):
+                if args[:2] == ('ls-tree', '--name-only'):
+                    return 'tools/playtest-harness/switch/lane_supervisor.py\ntools/playtest-harness/switch/retail_windows.ps1\n'
+                if args[:1] == ('show',):
+                    return f'# {args[1]}\n'.encode()
+                raise AssertionError(f'Unexpected git call: {args}')
+
+            def fake_addon(revision, tmp):
+                path = tmp / 'mushroom.mcaddon'
+                path.write_bytes(b'addon-' + revision.encode())
+                return path, release.sha(path)
+
+            with (patch.object(release, 'require_main_ancestry'),
+                  patch.object(release, 'git', side_effect=fake_git),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(autopilot, 'build_addon_from_revision', side_effect=fake_addon)):
+                mac_rec = autopilot.promote_mac_bedrock(home, rev, ['tools/mushroom-qa/mac-bedrock/runner.py'], {})
+                sw_rec = autopilot.promote_switch_bedrock(home, rev, ['mods/mushroom-the-yorkie/bedrock/x'], {})
+
+            self.assertEqual(mac_rec['revision'], rev)
+            self.assertEqual(release.load(mac / 'bench-source.json')['revision'], rev)
+            self.assertEqual(release.load(home / 'releases/production-mac-bedrock.json')['revision'], rev)
+
+            self.assertEqual(sw_rec['revision'], rev)
+            self.assertTrue(sw_rec['paused_preserved'])
+            self.assertEqual((switch / 'paused').read_text(), 'Operator paused\n')
+            self.assertEqual(release.load(switch / 'source/bench-source.json')['revision'], rev)
+            self.assertEqual(
+                release.load(switch / 'config.json')['scenarios'][0]['lan']['addon_sha256'],
+                sw_rec['addon_sha256'],
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

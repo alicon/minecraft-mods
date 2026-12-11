@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import re
 import selectors
+import signal
 import sqlite3
 import shutil
 import struct
@@ -33,6 +34,7 @@ RETRY_LIMIT = 2
 RECOVERY_PROBE_SECONDS = 120
 CLIENT_LAUNCH = "client-launch"
 STARTUP_WITNESSES = {"dispatch", CLIENT_LAUNCH, "visible-window"}
+CAPTURE_STREAM_ERROR = "audio/video capture failure"
 APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
 APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
 POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.I)
@@ -409,6 +411,31 @@ class Session:
                 self.close_ocr()
                 self.out = None
 
+    def recover_capture_stream(self, guard, previous):
+        """Perform one bounded restart of an idle background client whose ScreenCaptureKit stream wedged."""
+        reason = str((previous.get("result") or {}).get("reason", "")).casefold()
+        if guard.get("witness") not in STARTUP_WITNESSES or CAPTURE_STREAM_ERROR not in reason:
+            return False
+        pid = client_pid()
+        if not pid or previous.get("capture_recovery_pid") == pid:
+            return False
+        self.pid = pid
+        if self.attached():
+            return False
+        try:
+            self.ensure_background()
+        except Blocked:
+            return False
+        previous["capture_recovery_pid"] = pid
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if client_pid() != pid:
+                return True
+            time.sleep(0.5)
+        return False
+
     def fixture_row(self, frame):
         if not worlds_menu(frame):
             return None
@@ -578,7 +605,7 @@ def tick(home):
         return
     if locked is False and previous.pop("desktop_locked", False):
         guard = previous.get("retry_guard") or {}
-        if guard.get("witness") == CLIENT_LAUNCH:
+        if guard.get("witness") in STARTUP_WITNESSES:
             previous.update(failures=0, retry_at=0, retry_guard={}, failed_checkpoints={})
         write_json(rotation, previous)
     if executable(session.bin, "permissions").split()[-1:] != ["true"]:
@@ -592,6 +619,11 @@ def tick(home):
                 ready = session.recovery_witness(guard)
             except (Blocked, OSError, ValueError, subprocess.SubprocessError):
                 ready = False
+            if not ready:
+                try:
+                    ready = session.recover_capture_stream(guard, previous)
+                except (Blocked, OSError, ValueError, subprocess.SubprocessError):
+                    ready = False
             if ready:
                 previous.pop("retry_guard", None)
                 previous.pop("failed_checkpoints", None)

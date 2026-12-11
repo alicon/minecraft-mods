@@ -517,6 +517,56 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(save.call_count, 2)
                     self.assertNotIn("activate", [entry.args[0] for entry in ui.call_args_list])
 
+    def test_desktop_unlock_clears_dispatch_and_visible_window_guards(self):
+        for witness in ("dispatch", "visible-window"):
+            with self.subTest(witness=witness), TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                runner.write_json(home / "config.json", {
+                    "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                    "fixture_sha256": "fixture", "client": "Retail test client",
+                })
+                rotation = home / "rotation.json"
+                runner.write_json(rotation, {
+                    "retry_guard": {"witness": witness, "attempts": 2, "probe_at": 1e12},
+                    "result": {"run": "old", "reason": "Failed to start stream due to audio/video capture failure", "scenario": "test"},
+                })
+                self.desktop_locked.side_effect = [True, False]
+                with patch("runner.executable", return_value="true true"), \
+                        patch("runner.stage_world"), patch.object(runner.Session, "exercise", return_value={}) as exercise:
+                    runner.tick(home)
+                    runner.tick(home)
+                exercise.assert_called_once()
+                self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+
+    def test_capture_stream_recovery_restarts_idle_background_client_once(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = runner.Session(home, {"worlds": tmp, "profile_directory": tmp})
+            guard = {"witness": "dispatch", "attempts": 2}
+            previous = {"result": {"reason": "Failed to start stream due to audio/video capture failure"}}
+            with patch("runner.client_pid", side_effect=[4242, None]), \
+                    patch.object(session, "attached", return_value=set()), \
+                    patch.object(session, "ensure_background"), \
+                    patch("runner.os.kill") as kill:
+                self.assertTrue(session.recover_capture_stream(guard, previous))
+                kill.assert_called_once_with(4242, runner.signal.SIGTERM)
+                self.assertEqual(previous["capture_recovery_pid"], 4242)
+                # Same PID must never be restarted twice.
+                with patch("runner.client_pid", return_value=4242):
+                    self.assertFalse(session.recover_capture_stream(guard, previous))
+
+    def test_capture_stream_recovery_refuses_when_world_is_open(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = runner.Session(home, {"worlds": tmp, "profile_directory": tmp})
+            guard = {"witness": "dispatch", "attempts": 2}
+            previous = {"result": {"reason": "Failed to start stream due to audio/video capture failure"}}
+            with patch("runner.client_pid", return_value=5151), \
+                    patch.object(session, "attached", return_value={Path("/tmp/some-world")}), \
+                    patch("runner.os.kill") as kill:
+                self.assertFalse(session.recover_capture_stream(guard, previous))
+                kill.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
