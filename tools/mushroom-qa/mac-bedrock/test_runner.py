@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
+import ocr
 from ocr import fixture_coordinates
 import runner
 import retail_scenarios
@@ -157,6 +158,16 @@ class RunnerTest(unittest.TestCase):
         ]) as run:
             self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
         self.assertEqual(run.call_count, 2)
+
+    def test_retail_ocr_reads_adoption_instead_of_stalling_at_bed_placement(self):
+        qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
+        if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
+            self.skipTest("Requires the Mac Bedrock runner's pinned OCR dependencies")
+        # Keep only the action bar from the frame where the retail trial stalled.
+        frame = Path(__file__).with_name("test-fixtures") / "scenario-adopted.png"
+        with patch.object(ocr, "__file__", str(qa / "ocr.py")):
+            rows = ocr.read_frame(frame)
+        self.assertEqual(rows, [{"text": "TEST DOG ADOPTED"}])
 
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
