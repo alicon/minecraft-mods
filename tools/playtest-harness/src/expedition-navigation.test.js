@@ -7241,6 +7241,28 @@ test('a wool scout climbs only as far as the hillside survey shows headroom', as
   assert.ok(await stepOut(action, player, [start], undefined, 'grass'));
 });
 
+test('a wool scout takes a ground route past a canopy loop (PtRGDa)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-387, 68, 14];
+  const player = { inWorld: true, onGround: true, position: { x: -386.493, y: 68, z: 14.581 } };
+  const cells = [
+    ...Array.from({ length: 12 }, (_, index) => cell(-387, 67, 14 - index)),
+    cell(-386, 68, 14, 'oak_leaves'), cell(-386, 69, 15, 'oak_leaves'),
+    cell(-386, 69, 16, 'oak_leaves'), cell(-386, 68, 17, 'oak_leaves'),
+    cell(-386, 67, 18), cell(-386, 67, 19, 'oak_leaves'),
+    ...Array.from({ length: 5 }, (_, index) => cell(-386, 66, 20 + index)),
+  ];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, origin: [-398, 64, 3], size: [23, 9, 23] };
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-387, 68, 4]);
+    return { arrived: true, position: args.pos };
+  };
+  assert.ok(await stepOut(action, player, [[-387, 68, 10], start], undefined, 'grass'));
+});
+
 test('a surveyed route will not assume headroom above the captured volume', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const cells = [cell(0, 63, 0), cell(1, 64, 0)];

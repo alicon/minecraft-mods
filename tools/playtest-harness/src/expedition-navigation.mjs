@@ -619,7 +619,7 @@ export function saferHazardStep(hazards, from, to) {
 }
 
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
-    { allowTwoBlockDrop = false, maxDrop = allowTwoBlockDrop ? 2 : 1, avoidOverheadCover = false,
+    { allowTwoBlockDrop = false, maxDrop = allowTwoBlockDrop ? 2 : 1, avoidOverheadCover = false, avoidCanopy = false,
       stayNear, longDryRoute = false, preferInland = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom,
@@ -763,6 +763,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let bestScore = -Infinity;
   let firstTargetLength = Infinity;
   const drops = [-1, -2, -3].slice(0, maxDrop);
+  const solidFooting = avoidCanopy || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround);
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
@@ -788,8 +789,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))
             || (preferredGround === 'uphill' && ty < y)
-            || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
-              && /_(?:leaves|log)$/.test(support))
+            || (solidFooting && /_(?:leaves|log)$/.test(support))
             || (hazards.length && !safeHazardStep(pos, step))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
