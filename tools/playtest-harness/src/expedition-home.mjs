@@ -4581,8 +4581,21 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       if ((await breakVisible(action, block))?.broken) continue;
       // Snow can fall away after the preceding cut removes its support.
       const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
-      assert.ok(current?.cells?.length === 0 && !current.stats?.unloadedChunks,
-        'Could not clear the emergency exit stair');
+      if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
+      // eKkBje: aiming at the block center looked over a supported snow layer.
+      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks) {
+        const stance = (await action('observe'))?.position;
+        if (stance) {
+          const [x, y, z] = block;
+          const dx = x + 0.5 - stance.x;
+          const dz = z + 0.5 - stance.z;
+          const dy = y + 0.0625 - (stance.y + 1.62);
+          const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+            pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
+          if ((await breakVisible(action, block, aim, { expectedBlock: 'minecraft:snow' }))?.broken) continue;
+        }
+      }
+      assert.fail('Could not clear the emergency exit stair');
     }
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
     assert.ok(moved?.arrived && await settleOnDryStep(action, landing, setTimeout, false, coveredHealth),
