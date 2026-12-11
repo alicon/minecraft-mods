@@ -120,6 +120,30 @@ class TrialWakeTest(unittest.TestCase):
                 self.assertEqual(reports, [missing_frame.resolve()])
                 self.assertEqual(offset, ledger.stat().st_size)
 
+    def test_backlog_includes_delivered_and_waiting_reports_until_reviewed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            mac = root / 'bench/runs/stamp-standing-mac/expedition-survival.mac'
+            linux = root / 'bench/runs/stamp-standing-linux/reports/expedition-survival.linux'
+            now = datetime.now(timezone.utc).timestamp()
+            for report in (mac, linux):
+                report.mkdir(parents=True)
+            rows = [json.dumps({
+                'event': 'trial', 'completed_at': datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                'trial': str(report), 'why': 'failed',
+            }) + '\n' for report in (mac, linux)]
+            ledger.write_text(rows[0] + rows[1] + rows[1])
+            state = {'standing_batch': {'offset': len(rows[0])}, 'last_wake': now}
+            receipt = root / 'standing-review-backlog.json'
+            with patch.multiple(wake, QA=root, HERE=root):
+                wake.publish_standing_backlog(state, [mac.resolve()], now)
+                self.assertEqual(json.loads(receipt.read_text())['pending'], {'mac': 1, 'linux': 1})
+                wake.acknowledge_standing([mac, linux])
+                wake.publish_standing_backlog(state, [], now + wake.BACKLOG_REFRESH_SECONDS + 2)
+                self.assertEqual(json.loads(receipt.read_text())['pending'], {'mac': 0, 'linux': 0})
+
     def test_a_restart_retries_only_standing_reports_still_awaiting_review(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

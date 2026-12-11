@@ -1,5 +1,5 @@
 """Deliver public trial completions to the registered Codex chief."""
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -24,6 +24,7 @@ CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Con
 REVIEW = Path.home() / "Documents/Codex/claude-qa-handoff/deep/review_trial.sh"
 FALLBACK_SECONDS = 1500
 BATCH = 8
+BACKLOG_REFRESH_SECONDS = 60
 
 bench = Path(__file__).resolve().parents[2] / 'mushroom-bench'
 if not (bench / 'results.py').is_file():
@@ -57,10 +58,14 @@ def review_trial(report):
     return line
 
 
+def write_atomic(path, data):
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(data))
+    temp.replace(path)
+
+
 def save(state):
-    temp = STATE.with_suffix(".tmp")
-    temp.write_text(json.dumps(state))
-    temp.replace(STATE)
+    write_atomic(STATE, state)
 
 
 def register():
@@ -117,14 +122,15 @@ def needs_standing_review(report):
 def standing_trials(offset, since, limit):
     """Read only completed public standing trials from the existing review ledger."""
     ledger = QA / 'tight-loop/ledger.jsonl'
-    if not limit or not ledger.is_file():
+    if limit == 0 or not ledger.is_file():
         return [], offset
     if offset is None or offset > ledger.stat().st_size:
         offset = 0
     reports = []
+    seen = set()
     with ledger.open('rb') as stream:
         stream.seek(offset)
-        while len(reports) < limit:
+        while limit is None or len(reports) < limit:
             line = stream.readline()
             if not line.endswith(b'\n'):
                 break
@@ -141,9 +147,28 @@ def standing_trials(offset, since, limit):
                 # The judgment ledger records every Linux settlement. Wake on reviewable findings.
                 if not report.parent.parent.name.endswith('-standing-linux') or not row.get('why'):
                     continue
-            if completed >= since and report not in reports and needs_standing_review(report):
+            if completed >= since and report not in seen and needs_standing_review(report):
                 reports.append(report)
+                seen.add(report)
     return reports, offset
+
+
+def publish_standing_backlog(state, awaiting, now):
+    path = HERE / 'standing-review-backlog.json'
+    if path.is_file() and now - path.stat().st_mtime < BACKLOG_REFRESH_SECONDS:
+        return
+    batch = state.get('standing_batch')
+    offset = batch['offset'] if batch else state.get('standing_offset')
+    since = state['last_wake'] - FALLBACK_SECONDS if offset is None else 0
+    reports, _ = standing_trials(offset, since, None)
+    waiting = set(awaiting) | set(reports)
+    by_host = {
+        host: sum(any(part.endswith(f'-standing-{host}') for part in report.parts[:-1])
+                  for report in waiting)
+        for host in ('mac', 'linux')
+    }
+    observed_at = datetime.fromtimestamp(now, timezone.utc).isoformat()
+    write_atomic(path, dict(observed_at=observed_at, pending=by_host))
 
 
 def tick():
@@ -163,6 +188,7 @@ def tick():
         state.pop('standing_batch')
         save(state)
         batch = None
+    publish_standing_backlog(state, awaiting, now)
     old_offset = state.get('standing_offset')
     since = state['last_wake'] - FALLBACK_SECONDS if old_offset is None else 0
     available = BATCH - len(pending)
