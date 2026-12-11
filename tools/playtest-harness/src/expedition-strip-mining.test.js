@@ -50,3 +50,47 @@ test('ZCCpr1: the strip miner steps into reach for Stay and returns to the entra
   assert.deepEqual(walks, [closer, camp]);
   assert.equal(sitting, true);
 });
+
+test('MfU089: call Mushroom into camp before asking him to stay', async () => {
+  const { runStripMining } = await import('./expedition-strip-mining.mjs');
+  const camp = [0, -44, 0];
+  const position = { x: 0.3449164926142532, y: -44, z: 0.5700038488449946 };
+  const original = { id: 190, uuid: 'original', health: 12, pos: [-2.63, -44, 3.56],
+    distance: 4.22, sleeping: false, recentlyHurt: false, sitting: false };
+  const food = { id: 'minecraft:cooked_beef', slot: 1, count: 36 };
+  const readyToMine = new Error('The mine setup continued after Stay');
+  let dog = original;
+  let selectedSlot = 0;
+  let aimed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        if (selectedSlot === food.slot) dog = { ...dog, pos: [-1.5, -44, 2.5], distance: 2.67 };
+        return { entities: [dog] };
+      case 'get_inventory':
+        if (dog.sitting) throw readyToMine;
+        return { selectedSlot, slots: [food], mainHand: selectedSlot === food.slot ? food : undefined };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { selectedSlot, mainHand: selectedSlot === food.slot ? food : undefined };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position,
+          crosshair: aimed ? { id: dog.id } : { type: 'miss' } };
+      case 'get_blocks': return { cells: [] };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        aimed = true;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        assert.ok(aimed);
+        assert.equal(selectedSlot, 0);
+        dog = { ...dog, sitting: true };
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(runStripMining(action, { camp, dog: original.uuid, targetY: -48, profile: 'iron-rung' },
+    async () => {}, async () => {}), error => error === readyToMine);
+  assert.equal(dog.sitting, true);
+});

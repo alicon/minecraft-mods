@@ -747,13 +747,23 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
   // 9Exrre and ZCCpr1: after a missed Stay cue, step closer on dry ground before trying again.
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities
     .find(entity => entity.uuid === uuid);
+  const readyToStay = dog => dog?.pos && !dog.sleeping && !dog.recentlyHurt && dog.health >= 9;
   const player = await action('observe');
-  const companion = await findDog();
+  let companion = await findDog();
   if (!safeInteractionFooting(player) || player.onFire || !sameTile(feet(player), camp)
-      || !companion?.pos || companion.sleeping || companion.recentlyHurt || companion.health < 9) return false;
+      || !readyToStay(companion)) return false;
   const distance = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
   const fromCompanion = tile => distance(tile, companion.pos);
-  if (fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+  if (fromCompanion(camp) > CAMP_STAY_RADIUS) {
+    // MfU089: show food from camp to draw Mushroom inside before giving Stay.
+    const { x, y, z } = player.position;
+    const recallRange = CAMP_STAY_RADIUS - distance(camp, [x, y, z]);
+    if (companion.sitting || !await showCompanionRecallFood(action)
+        || !await waitForForagingCompanion(action, player, companion, recallRange)) return false;
+    companion = await findDog();
+    if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+    if (!companion.sitting && await askCompanionToStay(action, uuid)) return true;
+  }
   if (companion.sitting) return true;
   const nearer = survey.nextSteps(camp).filter(tile => tile[1] === camp[1]
     && fromCompanion(tile) < companion.distance && survey.nextSteps(tile).some(back => sameTile(back, camp)))
