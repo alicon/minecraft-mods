@@ -7424,6 +7424,42 @@ test('a livestock hunt stays on surveyed footing when a chicken rises above a dr
   assert.deepEqual(walks, [[34, 66, 29]]);
 });
 
+test('X2rVd5: a blocked livestock chase near lava stays on surveyed footing', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const chicken = { id: 7252, type: 'minecraft:chicken', pos: [5.5, 65, 0.5] };
+  const floor = [cell(3, 61, 0, 'lava')];
+  for (let x = 0; x <= 5; x++) {
+    floor.push(cell(x, 63, 1));
+    if (x !== 3) floor.push(cell(x, 63, 0));
+  }
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let directChases = 0;
+  const surveyedSteps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [chicken] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, position,
+        crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        if (args.entityId === chicken.id) {
+          assert.equal(++directChases, 1, 'The first blocked chase must be the last direct chase beside lava');
+          return { arrived: false, reason: 'blocked by minecraft:dirt at 1,64,0 (feet)' };
+        }
+        surveyedSteps.push(args.pos);
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, chicken, () => false, () => surveyedSteps.length < 2);
+  assert.equal(directChases, 1);
+  assert.ok(surveyedSteps.length, 'The scout routes along the supported bank');
+  assert.ok(surveyedSteps.every(([x, , z]) => x !== 3 || z !== 0));
+});
+
 test('a blocked wool hunt takes a surveyed rise toward a sheep one block higher', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 3486, type: 'minecraft:sheep', pos: [61.28, 74, -126.51] };
