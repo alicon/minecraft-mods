@@ -74,8 +74,10 @@ test('a Windows adviser file can be delivered without being accepted, and only f
       if (!request) await setTimeout(10);
     }
     assert.ok(request, 'The Windows runner requested an adviser decision');
-    await writeFile(join(report, replyName), JSON.stringify({ id: request.id, provider: 'windows-mailbox-test',
+    const stagedReply = join(report, 'reply.pending');
+    await writeFile(stagedReply, JSON.stringify({ id: request.id, provider: 'windows-mailbox-test',
       choice: { goal: 'gather-food', reason: 'Gather one meal safely.' } }));
+    await rename(stagedReply, join(report, replyName));
     for (let tries = 0; tries < 20 && (await records()).at(-1).event === 'requested'; tries++) {
       await setTimeout(10);
       if (threat) player.threats = [{ type: 'minecraft:skeleton', distance: 10 }];

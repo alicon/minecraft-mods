@@ -641,19 +641,48 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
   assert.equal(timberSweeps, 1);
 });
 
-test('the player finishes starter tools before a timber watcher can take over (LKlm85)', { timeout: 25_000 }, async t => {
+const starterHandoffCases = [
+  { trial: 'LKlm85', stage: 'adoption', gameTime: 552,
+    position: { x: -0.0998743433527618, y: 78, z: -5.377321724159548 },
+    ground: [[-1, 77, -6], [-1, 77, -7]], tablePos: [-1, 78, -7], requestAfter: 'placement' },
+  { trial: '5UQX39', stage: 'stone', gameTime: 644,
+    position: { x: -0.46805698313356225, y: 65, z: -16.368796010176595 },
+    ground: [[-1, 64, -17], [0, 64, -18]], tablePos: [0, 65, -18], requestAfter: 'stick' },
+];
+
+for (const { trial, stage, gameTime, position, ground, tablePos, requestAfter } of starterHandoffCases) {
+  test(`the player finishes starter tools when the timber watcher asks after ${requestAfter} (${trial})`,
+    { timeout: 25_000 }, t => replayStarterHandoff(t, { stage, gameTime, position, ground, tablePos, requestAfter }));
+}
+
+async function replayStarterHandoff(t, { stage, gameTime, position, ground, tablePos, requestAfter }) {
   const { grantName, requestName } = await import('./expedition-wheel.mjs');
   const root = await mkdtemp(join(tmpdir(), 'expedition-starter-workbench-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const status = join(root, 'status');
   const request = join(root, requestName);
-  const table = 'minecraft:crafting_table';
-  const tablePos = [-1, 78, -7];
+  const table = 'crafting_table';
   const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food: 20, gameTime: 552, position: { x: -0.0998743433527618, y: 78, z: -5.377321724159548 } };
-  const supplies = [{ id: table, count: 1, slot: 6 }, { id: 'minecraft:stick', count: 4, slot: 7 },
-    { id: 'minecraft:birch_planks', count: 6, slot: 8 }];
+    health: 20, food: 20, gameTime, position };
+  const stock = new Map(Object.entries(requestAfter === 'stick' ? { birch_log: 3 }
+    : { crafting_table: 1, stick: 4, birch_planks: 6 }));
+  const slots = { birch_log: 0, wooden_pickaxe: 5, crafting_table: 6, stick: 7, birch_planks: 8, wooden_sword: 4 };
+  const inventory = () => [...stock].filter(([, count]) => count > 0)
+    .map(([item, count]) => ({ id: `minecraft:${item}`, count, slot: slots[item] }));
+  const recipes = {
+    birch_planks: { birch_log: 1 }, stick: { birch_planks: 2 }, crafting_table: { birch_planks: 4 },
+    wooden_pickaxe: { birch_planks: 3, stick: 2 }, wooden_sword: { birch_planks: 2, stick: 1 },
+  };
+  const craft = (item, count) => {
+    const ingredients = Object.entries(recipes[item]);
+    if (ingredients.some(([ingredient, cost]) => (stock.get(ingredient) ?? 0) < cost)) {
+      return { error: `missing ingredients for minecraft:${item}` };
+    }
+    for (const [ingredient, cost] of ingredients) stock.set(ingredient, stock.get(ingredient) - cost);
+    stock.set(item, (stock.get(item) ?? 0) + count);
+    return { success: true, crafted: count };
+  };
   const crafted = [];
   let placed = false;
   let screenOpen = false;
@@ -666,42 +695,56 @@ test('the player finishes starter tools before a timber watcher can take over (L
     let result = {};
     switch (name) {
       case 'observe': result = player; break;
-      case 'get_inventory': result = { slots: supplies }; break;
+      case 'get_inventory': result = { slots: inventory() }; break;
       case 'get_entities': result = { entities: [] }; break;
       case 'scan_blocks': result = { matches: [] }; break;
-      case 'select_slot': result = { mainHand: supplies.find(stack => stack.slot === args.slot) }; break;
+      case 'select_slot': result = { mainHand: inventory().find(stack => stack.slot === args.slot) }; break;
       case 'get_blocks':
         result = { cells: args.size.every(length => length === 1)
-          ? (placed ? [{ x: -1, y: 78, z: -7, b: table }] : [])
-          : [{ x: -1, y: 77, z: -6, b: 'minecraft:dirt' }, { x: -1, y: 77, z: -7, b: 'minecraft:grass_block' }] };
+          ? (placed ? [{ x: tablePos[0], y: tablePos[1], z: tablePos[2], b: `minecraft:${table}` }] : [])
+          : ground.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' })) };
         break;
       case 'place_block':
-        placed = String(args.pos) === String(tablePos);
-        result = { placed, blockAtPos: placed ? table : undefined };
+        placed = String(args.pos) === String(tablePos) && stock.get(table) === 1;
+        if (placed) stock.delete(table);
+        result = { placed, blockAtPos: placed ? `minecraft:${table}` : undefined };
         break;
       case 'interact_block':
         screenOpen = placed && String(args.pos) === String(tablePos);
-        result = screenOpen ? { screenOpened: 'CraftingScreen' } : { error: 'there is no block at -1, 78, -7' };
+        result = screenOpen ? { screenOpened: 'CraftingScreen' } : { error: 'there is no table at the requested position' };
         break;
-      case 'craft':
-        if (screenOpen && placed) crafted.push(args.item);
-        result = { success: screenOpen && placed, crafted: screenOpen && placed ? args.count : 0 };
+      case 'craft': {
+        const item = args.item.replace(/^minecraft:/, '');
+        result = item.startsWith('wooden_') && !screenOpen ? { error: 'the crafting table is closed' } : craft(item, args.count);
+        if (result.success) crafted.push(item);
         break;
+      }
       case 'stop':
-        if (args.closeScreen && crafted.length === 2) reply.error = { code: -32603, message: 'Starter tools finished' };
+        if (args.closeScreen && stock.has('wooden_sword')) reply.error = { code: -32603, message: 'Starter tools finished' };
         break;
     }
-    if (placed && name === 'get_blocks' && args.size.every(length => length === 1)) {
+    if ((requestAfter === 'placement' && placed && name === 'get_blocks' && args.size.every(length => length === 1))
+        || (requestAfter === 'stick' && name === 'craft' && args.item === 'stick' && result.success)) {
       await writeFile(request, JSON.stringify({ id: 'timber', at: new Date().toISOString(), intent: 'Cut the next trunk block' }));
     }
     if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
     res.end(JSON.stringify(reply));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let watcherResponded = false;
   const watcher = setInterval(async () => {
-    if (!await readFile(join(root, grantName), 'utf8').catch(() => '')) return;
-    // Replay the watcher breaking the table and then returning control.
-    placed = false;
+    const granted = await readFile(join(root, grantName), 'utf8').catch(() => '');
+    if (!granted || watcherResponded) return;
+    watcherResponded = true;
+    if (requestAfter === 'stick') {
+      // The watcher spent seven of the ten planks on a placed table and a pickaxe.
+      craft(table, 1);
+      stock.delete(table);
+      placed = screenOpen = true;
+      craft('wooden_pickaxe', 1);
+    } else {
+      placed = false;
+    }
     await rm(request, { force: true });
   }, 25);
   t.after(async () => {
@@ -714,7 +757,7 @@ test('the player finishes starter tools before a timber watcher can take over (L
   await mkdir(config, { recursive: true });
   await writeFile(status, 'held');
   await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({
-    owner: player.name, gameTime: player.gameTime, stage: 'adoption', phase: 'starter',
+    owner: player.name, gameTime: player.gameTime, stage, phase: 'starter',
     bridgeFingerprint: createHash('sha256').update('loopback-test').digest('hex'),
   }));
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
@@ -722,7 +765,7 @@ test('the player finishes starter tools before a timber watcher can take over (L
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
     cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
-      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
+      MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
       MUSHROOM_EXPEDITION_WATCHER: '1', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
     assert.match(error.stderr, /Starter tools finished/, error.stderr || error.message);
@@ -730,8 +773,9 @@ test('the player finishes starter tools before a timber watcher can take over (L
     assert.deepEqual(handoffs.map(({ state }) => state), ['declined']);
     return true;
   });
-  assert.deepEqual(crafted, ['wooden_pickaxe', 'wooden_sword']);
-});
+  const preparation = requestAfter === 'stick' ? ['birch_planks', 'birch_planks', 'birch_planks', 'stick', table] : [];
+  assert.deepEqual(crafted, [...preparation, 'wooden_pickaxe', 'wooden_sword']);
+}
 
 test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-horizon-'));
