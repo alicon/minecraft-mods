@@ -623,6 +623,8 @@ class Session:
         self.fixture_packs = fixture_pack_lists(self.world)
         if self.pid and previous_packs != self.fixture_packs:
             # Bedrock caches the previous add-on stack for this world folder.
+            # The input pipe belongs to this Wine session and closes with it.
+            self.close_keys()
             self.ensure_background()
             if self.attached():
                 raise OtherWorldOpen("A world opened before switching the QA fixture packs.")
