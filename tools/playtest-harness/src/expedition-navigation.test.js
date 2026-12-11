@@ -12232,6 +12232,54 @@ test('a restored iron pickaxe needs only a furnace for the iron phase', async ()
   assert.deepEqual(crafts, ['minecraft:furnace']);
 });
 
+test('packs a bench and sticks before leaving camp to earn stone (p25pa0)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [229, 63, -165];
+  const log = [230, 64, -163];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 550,
+    position: { x: 229.4, y: 62.9375, z: -161.5 }, crosshair: { pos: log } };
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59, damage: 1, slot: 6 };
+  const stock = new Map([
+    ['minecraft:cobblestone', 1], ['minecraft:stick', 1], ['minecraft:spruce_planks', 5],
+  ]);
+  const recipes = {
+    'minecraft:spruce_planks': ['minecraft:spruce_log', 1],
+    'minecraft:stick': ['minecraft:spruce_planks', 2],
+    'minecraft:crafting_table': ['minecraft:spruce_planks', 4],
+  };
+  const reachStoneSurvey = new Error('Stone survey began with a portable kit');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: [pickaxe, ...[...stock].map(([id, count]) => ({ id, count }))] };
+      case 'observe': return player;
+      case 'scan_blocks': return { matches: [{ name: 'minecraft:spruce_log', positions: [log] }] };
+      case 'go_to':
+        assert.deepEqual(args.pos, log);
+        return { arrived: true };
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, log);
+        stock.set('minecraft:spruce_log', 1);
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return { mainHand: pickaxe };
+      case 'get_blocks':
+        assert.deepEqual(args.size, [11, 9, 11]);
+        assert.equal(stock.get('minecraft:crafting_table'), 1, 'Carry the workbench before scouting for stone');
+        assert.equal(stock.get('minecraft:stick'), 5);
+        throw reachStoneSurvey;
+      default: assert.fail(`Unexpected ${name} while packing for the quarry`);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, async (item, amount) => {
+    const [ingredient, cost] = recipes[item];
+    assert.ok(stock.get(ingredient) >= cost);
+    stock.set(ingredient, stock.get(ingredient) - cost);
+    stock.set(item, (stock.get(item) ?? 0) + amount);
+  }, { table, bed: [228, 63, -166] }), error => error === reachStoneSurvey);
+});
+
 test('crafts the earned stone kit on supported ground when the camp table is far away', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const campTable = [42, 71, -30];
