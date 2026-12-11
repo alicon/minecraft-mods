@@ -1469,7 +1469,13 @@ export async function cutScoutingFoothold(action, player, detour) {
         if (!result) hidden.push(block);
         else if (!result.broken) return false;
       }
-      if (hidden.length === remaining.length) return false;
+      if (hidden.length === remaining.length) {
+        // 09EZBf: the snow above a stair can fall away when its support is cut.
+        const fresh = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
+        if (!fresh?.cells || fresh.stats?.unloadedChunks || fresh.cells.some(({ x, y, z }) =>
+          hidden.some(pos => x === pos[0] && y === pos[1] && z === pos[2]))) return false;
+        break;
+      }
       remaining = hidden;
     }
   } else {
@@ -1656,6 +1662,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     : playerAction(...args), playerAction);
   const visited = [];
   const rejectedSteps = new Set();
+  const rejectedClimbs = new Set();
   const triedAnimals = new Map();
   const triedFlowers = new Set();
   const blockedShelters = new Set();
@@ -1976,7 +1983,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     let remaining = Infinity;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, undefined, 90, {
-        leaveCanopy, preferPasture: terrain === 'downhill', avoidReversal,
+        // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
+        leaveCanopy, preferPasture: terrain === 'downhill', avoidReversal, rejectedClimbs,
         onDryArrival: liveTarget && (position => { remaining = distance(position); }),
       });
     pursuit = liveTarget && { id: liveTarget.id, closest: Math.min(closest, remaining), advancing: remaining <= closest - 0.5 };
