@@ -561,7 +561,7 @@ test('assisted benchmark restores enter their native campaign phases', { timeout
   }
 });
 
-test('the adoption scout moves on to wool when it already has enough wood for a bed', { timeout: 10_000 }, async t => {
+test('the adoption scout moves on to wool when it already has enough wood for a bed', { timeout: 20_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-bed-planks-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -625,10 +625,14 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
     bridgeFingerprint: createHash('sha256').update(authToken).digest('hex'),
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-    cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+    // Leave startup time for the full suite's concurrent runners.
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
-  }), error => /Reached wool scouting/.test(error.stderr));
+  }), error => {
+    assert.match(error.stderr, /Reached wool scouting/, error.signal ?? error.message);
+    return true;
+  });
   assert.equal(timberSweeps, 1);
 });
 
