@@ -3471,7 +3471,8 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
       case 'observe': {
         const hit = String(aim) === '0,63,0' && terrain.has('0,64,0') ? [0, 64, 0] : aim;
         const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
-        return { ...player, health, position, timeOfDay,
+        const gameTime = timeOfDay === 1_000 ? 25_000 : timeOfDay;
+        return { ...player, health, position, timeOfDay, gameTime,
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
@@ -3636,6 +3637,64 @@ test('a watcher request after the first dugout landing cannot interrupt the shel
   assert.equal(await yieldWheel(), false, 'Discard the scouting request based on the old position');
   await ask('new-plan');
   assert.equal(await yieldWheel(), true, 'A fresh plan can take over after the shelter exit');
+});
+
+test('aoBWoq: a slow night still leaves time for the dugout exit to clear at dawn', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const terrain = new Map();
+  for (let x = 49; x <= 57; x++) {
+    for (let z = -3; z <= 5; z++) {
+      const surface = x <= 50 ? 69 : 70;
+      for (let y = 65; y < surface; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
+    }
+  }
+  const cap = '53,69,1';
+  const plank = { id: 'minecraft:oak_planks', count: 5, slot: 8 };
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 53.50109352789152, y: 70, z: 1.583436191560793 } };
+  const hiddenArcher = { type: 'minecraft:skeleton', distance: 5.4, lineOfSight: false };
+  const beforeDawn = Array.from({ length: 596 }, (_, i) => 10_627 + Math.floor(i * (23_997 - 10_627) / 595));
+  const ticks = [...beforeDawn, 24_018, 24_043, 24_075, 24_096, 24_121];
+  let aim;
+  let sealed = false;
+  let poll = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'get_inventory': return { slots: [plank], mainHand: plank };
+      case 'select_slot': return { mainHand: plank };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
+        const block = terrain.get(String(aim));
+        return { ...player, gameTime, timeOfDay: gameTime % 24_000,
+          threats: sealed && gameTime >= 24_018 && gameTime <= 24_096 ? [hiddenArcher] : [],
+          crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block':
+        assert.ok(terrain.delete(String(args.pos)));
+        if (sealed) {
+          assert.equal(String(args.pos), cap);
+          assert.equal(ticks[poll], 24_121, 'Open the cap after a fresh dawn check clears the threat');
+          sealed = false;
+        } else if (args.pos[0] === 53 && args.pos[2] === 1) player.position.y = args.pos[1];
+        return { broken: true };
+      case 'place_block':
+        assert.equal(String(args.pos), cap);
+        terrain.set(cap, cell(...args.pos, 'oak_planks'));
+        sealed = true;
+        return { blockAtPos: plank.id };
+      case 'go_to':
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player, {
+    waitThroughNight: true,
+    wait: async () => { assert.ok(++poll < ticks.length); },
+  }), true);
+  assert.equal(player.position.y, 70);
 });
 
 test('a dugout stair still works after snow falls away with its support', async () => {
