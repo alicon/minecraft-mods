@@ -388,9 +388,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       const player = aimed?.inWorld ? aimed : await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
       const hit = player.crosshair;
+      // OXzo9w: clear verified headroom above our footing even when the animal is uphill.
       const leavesBlockHead = livestock && present.pos && hit?.pos && /_leaves$/.test(hit.block)
         && movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`)
-        && hit.pos[1] >= Math.floor(present.pos[1]) && !player.threats?.some(threat => threat.distance <= 6);
+        && hit.pos[1] > Math.floor(player.position.y) && !player.threats?.some(threat => threat.distance <= 6);
       if (player.onGround && hit?.pos && plantClearances < 3
           && (leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
         plantClearances++;

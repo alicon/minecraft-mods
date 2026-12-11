@@ -5650,6 +5650,36 @@ test('a blocked wool hunt takes a surveyed rise toward a sheep one block higher'
   assert.ok(walked);
 });
 
+test('OXzo9w: a wool hunt clears head-level leaves on the approach to higher ground', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 185, type: 'minecraft:sheep', pos: [-53.5, 69, 124.14], distance: 5.57 };
+  const leaves = { type: 'block', block: 'minecraft:oak_leaves', pos: [-58, 68, 123] };
+  let cleared = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: -58.30000001192093, y: 67, z: 123.70354668022561 },
+        crosshair: leaves,
+      };
+      case 'look': return {};
+      case 'go_to':
+        assert.equal(args.entityId, sheep.id);
+        return { arrived: false, reason: 'blocked by minecraft:oak_leaves at -58,68,123 (head); break it or go around' };
+      case 'break_block':
+        assert.deepEqual(args.pos, leaves.pos);
+        cleared = true;
+        return { broken: true };
+      case 'get_blocks': assert.fail('The hunt detoured before clearing the verified head-level blocker');
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, item => item === 'minecraft:white_wool', () => !cleared);
+  assert.ok(cleared);
+});
+
 test('a wool hunt leaves a flock across a drop when surveyed footing cannot reach it', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 7, type: 'minecraft:sheep', pos: [-37.12, 73, -66.28] };
