@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { askCompanionToStay, safeInteractionFooting } from './expedition-gear.mjs';
+import { askCompanionToStay, retryCompanionStay } from './expedition-gear.mjs';
 import {
   breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, reachQuarryLanding, settleOnDryStep, swimToDryGround,
 } from './expedition-home.mjs';
@@ -10,9 +10,7 @@ import {
 import { caveSurvey, rightWallTorch } from './expedition-cave-route.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
-const CAMP_STAY_RADIUS = 4;
 const headingFrom = (from, to) => [Math.sign(to[0] - from[0]), Math.sign(to[2] - from[2])];
-const distanceToTile = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
 
 async function surveyAt(action, here) {
   const volume = await action('get_blocks', { center: here, size: [17, 15, 17], format: 'json' });
@@ -25,28 +23,6 @@ async function traverse(action, from, to) {
   if (to[1] > from[1]) return climbQuarry(action, to);
   if (to[1] < from[1]) return reachQuarryLanding(action, to);
   return walkFlat(action, to);
-}
-
-async function retryCompanionStay(action, camp, survey, dog, campDog) {
-  // 9Exrre: after a missed stay cue, step closer on dry ground before trying again.
-  const player = await action('observe');
-  const companion = await campDog(8);
-  if (!safeInteractionFooting(player) || player.onFire || !sameTile(feet(player), camp)
-      || !companion?.pos || companion.sleeping || companion.recentlyHurt || companion.health < 9) return false;
-  const distance = tile => distanceToTile(tile, companion.pos);
-  if (distance(camp) > CAMP_STAY_RADIUS) return false;
-  if (companion.sitting) return true;
-  const nearer = survey.nextSteps(camp).filter(tile => tile[1] === camp[1]
-    && distance(tile) < companion.distance && survey.nextSteps(tile).some(back => sameTile(back, camp)))
-    .sort((a, b) => distance(a) - distance(b))[0];
-  if (!nearer || !await walkFlat(action, nearer)) return false;
-  try {
-    const ready = await campDog(8);
-    return ready?.pos && distanceToTile(camp, ready.pos) <= CAMP_STAY_RADIUS
-      && (ready.sitting || await askCompanionToStay(action, dog));
-  } finally {
-    assert.ok(await walkFlat(action, camp), 'Could not return to the surveyed cave entrance');
-  }
 }
 
 async function placeRightTorch(action, here, cells, heading) {
@@ -124,7 +100,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   const firstSurvey = await surveyAt(action, camp);
   const opening = firstSurvey?.opening(camp);
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');
-  assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog, campDog),
+  assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog),
     'Mushroom did not stay at the entrance camp');
   let current = camp;
   try {

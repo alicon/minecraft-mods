@@ -5,7 +5,8 @@ import {
   breakVisible, climbQuarry, descendQuarry, leaveQuarry, lightPassage,
   mineVisible, settleOnDryStep,
 } from './expedition-home.mjs';
-import { askCompanionToStay } from './expedition-gear.mjs';
+import { askCompanionToStay, retryCompanionStay } from './expedition-gear.mjs';
+import { caveSurvey } from './expedition-cave-route.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 
 import {
@@ -99,8 +100,10 @@ export async function runStripMining(action, fixture, announce, capture) {
 
   await goal(camp, 'Preparing strip mine');
   const entities = await action('get_entities', { type: DOG, radius: 8 });
-  if (!entities?.entities.some(entity => entity.uuid === dog && entity.sitting)) {
-    assert.ok(await askCompanionToStay(action, dog), 'Mushroom did not stay at the mine entrance');
+  if (!entities?.entities.some(entity => entity.uuid === dog && entity.sitting) && !await askCompanionToStay(action, dog)) {
+    const volume = await action('get_blocks', { center: camp, size: [5, 7, 5], format: 'json' });
+    assert.ok(volume?.cells && !volume.stats?.unloadedChunks && await retryCompanionStay(action, camp, caveSurvey(volume.cells), dog),
+      'Mushroom did not stay at the mine entrance');
   }
   const kit = await action('get_inventory');
   assert.ok(stockAmount(kit, 'water_bucket') || stockAmount(kit, 'cobblestone'), 'Carry water or solid blocks before opening the mine');
