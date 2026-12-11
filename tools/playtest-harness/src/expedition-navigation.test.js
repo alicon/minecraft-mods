@@ -5,6 +5,22 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a desert scout leaves clearance at the cactus beside its turn', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [90, 73, -30];
+  const target = [80, 73, -30];
+  const terrain = [cell(89, 73, -31, 'cactus')];
+  for (let x = 78; x <= 92; x++) {
+    for (let z = -34; z <= -27; z++) terrain.push(cell(x, 72, z, 'sand'));
+  }
+  let route;
+  const waypoint = dryWaypoint(terrain, start, [], target, 'surface', new Set(), undefined, [target],
+    { plannedRoute: path => { route = path; } });
+  assert.ok(waypoint);
+  assert.deepEqual(route.at(-1), target);
+  assert.ok(route.every(([x, , z]) => Math.abs(x - 89) + Math.abs(z + 31) > 1));
+});
+
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
   const { timberApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];

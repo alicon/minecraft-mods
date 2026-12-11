@@ -527,7 +527,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
   });
 }
 
-function clearWalkingLine(block, start, target, [fromX, fromZ]) {
+function clearWalkingLine(block, start, target, [fromX, fromZ], cactusMargins) {
   const [x, y, z] = target;
   const dx = x + 0.5 - fromX;
   const dz = z + 0.5 - fromZ;
@@ -544,6 +544,7 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
     for (let bx = Math.floor(px - sweptRadius); bx <= Math.floor(px + sweptRadius); bx++) {
       for (let bz = Math.floor(pz - sweptRadius); bz <= Math.floor(pz + sweptRadius); bz++) {
         const footing = block(bx, y - 1, bz);
+        if (cactusMargins.size && cactusMargins.has(`${bx},${y},${bz}`)) return false;
         if (!hasDrySupport(footing) || /_(?:leaves|log)$/.test(footing)
             || !gap(block(bx, y, bz)) || !gap(block(bx, y + 1, bz))) return false;
       }
@@ -577,6 +578,15 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       minimumHazardClearance = 0 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  // Leave a column beside cactus for the player's width and movement drift.
+  const cactusMargins = new Set();
+  for (const { x, y, z, b } of cells) {
+    if (b !== 'minecraft:cactus') continue;
+    for (const [dx, dz] of CARDINAL) {
+      cactusMargins.add(`${x + dx},${y},${z + dz}`);
+      cactusMargins.add(`${x + dx},${y - 1},${z + dz}`);
+    }
+  }
   const openGrass = (x, y, z) => block(x, y - 1, z) === 'minecraft:grass_block'
     && [0, 1, 2, 3].every(dy => gap(block(x, y + dy, z)));
   const fix = strongholdFrontier?.surfaceFix;
@@ -712,7 +722,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const feet = block(tx, ty, tz);
         // Slabs and stairs are footing wherever they are, not only in strongholds.
         const supported = hasStrongholdSupport(support);
-        if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
+        if (seen.has(key) || cactusMargins.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
               || ty < y && !knownAir.has(String([tx, y + 1, tz]))))
@@ -837,7 +847,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (let index = levelEnd - 1; index >= length; index--) {
       const target = best[index];
       if (distance(start, target) > distance(start, next)
-          && clearWalkingLine(block, start, target, smoothFrom)) return target;
+          && clearWalkingLine(block, start, target, smoothFrom, cactusMargins)) return target;
     }
   }
   return next;
