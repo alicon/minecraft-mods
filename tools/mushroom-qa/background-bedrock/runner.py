@@ -66,6 +66,12 @@ def verified_observation(case, evidence):
     if case in FEED_CASES:
         before, after, maximum = (number(key) for key in ("healthBefore", "healthAfter", "maxHealth"))
         remaining = 1 if case == "survival-feed" else 2
+        if "interactionAccepted" in evidence and evidence.get("interactionAccepted") is not True:
+            return False
+        if "startTick" in evidence or "endTick" in evidence:
+            if not (type(evidence.get("startTick")) is int and type(evidence.get("endTick")) is int
+                    and evidence["endTick"] > evidence["startTick"]):
+                return False
         return (0 < before <= maximum and after == min(before + 3, maximum)
                 and number("treatsBefore") == 2 and number("treatsAfter") == remaining
                 and evidence.get("orderedSit") is False)

@@ -499,3 +499,18 @@ class BackgroundBedrockTest(unittest.TestCase):
                 self.assertEqual((result.get("status"), result.get("assignment_id")), ("passed", key))
                 tick(home)
                 self.assertEqual(worker.call_args.args[2:4], ("owner-walk", 119))
+
+    def test_feeding_receipt_rejects_zero_tick_or_unaccepted_interactions(self):
+        from runner import verified_observation
+
+        valid = {
+            "healthBefore": 14, "healthAfter": 17, "maxHealth": 20,
+            "treatsBefore": 2, "treatsAfter": 1, "orderedSit": False,
+            "interactionAccepted": True, "startedFullHealth": False, "startTick": 100, "endTick": 108,
+        }
+        self.assertTrue(verified_observation("survival-feed", valid))
+        self.assertFalse(verified_observation("survival-feed", {**valid, "interactionAccepted": False}))
+        self.assertFalse(verified_observation("survival-feed", {**valid, "endTick": 100}))
+        self.assertFalse(verified_observation("survival-feed", {**valid, "endTick": 99}))
+        full = {**valid, "healthBefore": 20, "healthAfter": 20, "startedFullHealth": True}
+        self.assertTrue(verified_observation("survival-feed", full))
