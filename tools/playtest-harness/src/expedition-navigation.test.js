@@ -337,6 +337,43 @@ test('the wool scout cuts a snow-covered step back to dry ground on 09EZBf', asy
   assert.deepEqual(cuts, [stair]);
 });
 
+test('the wool scout clears the leaf blocking a surveyed climb out of zPG1IK', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const west = [3, 77, 13];
+  const east = [4, 77, 13];
+  const rim = [5, 80, 15];
+  let cells = [cell(3, 76, 13, 'stone'), cell(4, 76, 13, 'stone'),
+    ...[77, 78, 79].map(y => cell(5, y, 13, 'dirt')),
+    cell(5, 78, 14, 'dirt'), cell(5, 79, 14), cell(...rim, 'oak_leaves'),
+    ...[[5, 15], [5, 16], [6, 16], [6, 17], [7, 17], [7, 18], [8, 18]].map(([x, z]) => cell(x, 79, z))];
+  let position = [4.25, 77, 13.5];
+  let aim;
+  const cuts = [];
+  const state = () => ({ inWorld: true, onGround: true, health: 19.33, food: 20,
+    position: { x: position[0], y: position[1], z: position[2] },
+    crosshair: aim && { pos: aim, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(aim))?.b } });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return state();
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        cuts.push(args.pos);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
+        return { broken: true };
+      case 'go_to':
+        position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true, position, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, state(), [west, east, west, east, west, east], undefined, 'grass',
+    new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() });
+  assert.deepEqual(cuts, [[5, 78, 13], [5, 79, 13], [5, 79, 14], rim]);
+  assert.deepEqual(position.map(Math.floor), rim);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];
