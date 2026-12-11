@@ -632,6 +632,65 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
   assert.equal(timberSweeps, 1);
 });
 
+test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 10_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-horizon-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const report = join(root, 'report');
+  const status = join(report, 'status');
+  const player = {
+    name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    health: 20, food: 10, gameTime: 3700, position: { x: -13.630858, y: 82, z: 299.502709 },
+    yaw: -451.17395, pitch: 4,
+  };
+  const oak = [40, 70, 302];
+  const cells = [[-14, 81, 299], [-13, 80, 299], [-12, 80, 299],
+    [-14, 81, 300], [-14, 80, 301], [-14, 79, 302]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' }));
+  let firstStep;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    let result = {};
+    if (name === 'observe') result = player;
+    if (name === 'get_inventory') result = { slots: [] };
+    if (name === 'get_blocks') result = { cells };
+    if (name === 'scan_blocks') {
+      const center = args.center ?? Object.values(player.position).map(Math.floor);
+      const inRange = oak.every((value, axis) => Math.abs(value - center[axis]) <= args.radius);
+      result = { matches: inRange ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [] };
+    }
+    const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
+    if (name === 'go_to') {
+      firstStep = args.pos;
+      delete reply.result;
+      reply.error = { code: -32603, message: 'Recorded the first timber scouting step' };
+    }
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await mkdir(report);
+  await writeFile(status, 'ready');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => /Recorded the first timber scouting step/.test(error.stderr));
+  assert.deepEqual(firstStep, [-12, 81, 299]);
+});
+
 test('the timber scout finishes a productive climb or leaves it when all safe uphill steps are blocked (9is9Yc)', { timeout: 60_000 }, async t => {
   const { requestName, grantName } = await import('./expedition-wheel.mjs');
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-climb-'));
