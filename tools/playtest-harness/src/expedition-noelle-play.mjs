@@ -10,8 +10,10 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
 export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pond-swim', 'zigzag-run', 'circle-run',
   'sheep-chase', 'pet-marathon'];
-// The meadow fixture puts a two-deep pond 18-24 blocks east of home.
+// Match the pond footprint in ExpeditionNoellePlayClientScenario.
 export const POND = [21, 0, 0];
+const NEAR_POND_EDGE = 18;
+const FAR_POND_EDGE = 25;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -75,13 +77,15 @@ async function reachPlayDestination(action, uuid, destination, { exact = false }
 }
 
 // Mushroom should come to the owner within `seconds` once he is free to follow.
-export async function cameAlong(action, uuid, { seconds = 20, near = 8, confirmations = 1, wait = setTimeout, onStall } = {}) {
+export async function cameAlong(action, uuid, {
+  seconds = 20, near = 8, confirmations = 1, wait = setTimeout, onStall, atDestination,
+} = {}) {
   let closeSamples = 0;
   let closestGap = Infinity;
   let lastProgress = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
-    if (dog && dog.distance <= near) {
+    if (dog && dog.distance <= near && (!atDestination || atDestination(dog.pos))) {
       if (++closeSamples >= confirmations) return true;
       closestGap = dog.distance;
       lastProgress = second;
@@ -173,10 +177,17 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     }
     log('Fed and petted Mushroom three times in a row');
   } else if (profile === 'pond-swim') {
-    // Straight through the pond and out the far side; Mushroom has to swim or go around.
-    for (const pos of [offset(home, [16, 0, 0]), offset(home, POND), offset(home, [28, 0, 0])]) await walk(action, pos);
-    if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom did not make it across the pond');
-    await walk(action, home);
+    // Wait for Mushroom on the destination bank, whether he swims or takes the dry path around.
+    for (const leg of [[16, 0, 0], POND, [28, 0, 0]]) {
+      if (!await walk(action, offset(home, leg))) throw new Error('Noelle could not reach the far bank');
+    }
+    if (!await cameAlong(action, uuid, {
+      wait, seconds: 30, atDestination: ([x]) => x >= home[0] + FAR_POND_EDGE,
+    })) throw new Error('Mushroom did not make it across the pond');
+    if (!await walk(action, home)) throw new Error('Noelle could not return to the home bank');
+    if (!await cameAlong(action, uuid, {
+      wait, seconds: 30, atDestination: ([x]) => x < home[0] + NEAR_POND_EDGE,
+    })) throw new Error('Mushroom did not follow Noelle back across the pond');
     log('Swam across the pond and back with Mushroom');
   } else if (profile === 'zigzag-run') {
     // Hide and seek: sprint away in sharp zigzags, then stop and see if he finds her.

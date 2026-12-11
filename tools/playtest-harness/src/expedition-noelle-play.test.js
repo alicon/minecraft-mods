@@ -325,6 +325,46 @@ test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   ]);
 });
 
+test('hgCp9C: Noelle waits for Mushroom to reach each bank before walking on', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  let reachedFarBank = false;
+  let reachedHomeBank = false;
+  const play = async (name, args) => {
+    if (name !== 'go_to') return action(name, args);
+    const x = args.pos[0];
+    if (x === 0) assert.equal(reachedFarBank, true, 'wait on the far bank before returning');
+    if (x === 12) assert.equal(reachedHomeBank, true, 'wait on the home bank before leaving');
+    const result = await action(name, args);
+    if (x === 28) state.dog = [24.89, 64, -6.11];
+    if (x === 0) state.dog = [18.5, 64, 0];
+    return result;
+  };
+  helpers.wait = async () => {
+    if (state.player[0] === 28) {
+      reachedFarBank = true;
+      state.dog = [25.5, 64, -6.11];
+    }
+    if (state.player[0] === 0) {
+      reachedHomeBank = true;
+      state.dog = [7, 64, 0];
+    }
+  };
+  assert.equal(await playLikeNoelle(play, UUID, [0, 64, 0], 'pond-swim', helpers), true);
+});
+
+test('pond-swim stops at a crossing waypoint the player could not reach', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const blocked = (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 21) return { arrived: false, reason: 'no route' };
+    return action(name, args);
+  };
+  await assert.rejects(playLikeNoelle(blocked, UUID, [0, 64, 0], 'pond-swim', helpers),
+    /Noelle could not reach the far bank/);
+  assert.deepEqual(state.walks, [[16, 64, 0]]);
+});
+
 test('hide and seek cannot pass after skipping an unfinished zigzag leg', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
