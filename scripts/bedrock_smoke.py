@@ -58,8 +58,9 @@ def prepare_server(server_zip, server_dir, world, *, transport="raknet"):
         "content-log-level": "warning",
     }
     if transport == "raknet":
-        # Headless script tests do not have clients. An isolated port pair
-        # keeps their server from claiming the retail Switch's NetherNet discovery socket.
+        # Script probes run in the server without a player joining.
+        properties["online-mode"] = "false"
+        # An isolated port pair keeps their server off the Switch discovery socket.
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ipv4, \
                 socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as ipv6:
             ipv4.bind(("0.0.0.0", 0))

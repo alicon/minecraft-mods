@@ -15,7 +15,7 @@ from bedrock_smoke import SmokeWorld, exercise_world, expect_line, install_addon
 
 
 class BedrockServerPreparationTests(unittest.TestCase):
-    def test_headless_ports_and_native_switch_transport_are_separate(self):
+    def test_disposable_smoke_uses_offline_ports_and_switch_keeps_native_transport(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archive = root / "server.zip"
@@ -33,10 +33,13 @@ class BedrockServerPreparationTests(unittest.TestCase):
             smoke = properties(headless)
             self.assertEqual(smoke["transport"], "raknet")
             self.assertEqual(smoke["enable-lan-visibility"], "false")
+            self.assertEqual(smoke["online-mode"], "false")
+            self.assertEqual(smoke["allow-list"], "true")
             for key in ("server-port", "server-portv6"):
                 self.assertGreater(int(smoke[key]), 1023)
             switch = properties(native)
             self.assertEqual(switch["transport"], "nethernet")
+            self.assertNotIn("online-mode", switch)
             self.assertNotIn("server-port", switch)
             self.assertNotIn("server-portv6", switch)
 
