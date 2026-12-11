@@ -2041,9 +2041,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     const safeToEat = player.onGround && !player.threats?.some(threat => threat.distance <= 12);
     const emergencyFood = 'minecraft:rotten_flesh';
+    // ewQ7hf: use the emergency ration when its four food points let a wounded scout regenerate.
+    const canStartHealing = player.health <= 14 && player.food >= 14;
     const meal = [...COOKED_FOOD, BREAD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
-      ?? (player.food <= 8 && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
+      ?? ((player.food <= 8 || canStartHealing) && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if (player.food <= 16 && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
       pursuit = undefined;
       await reportScouting?.('Ate a meal before scouting for wool.');
