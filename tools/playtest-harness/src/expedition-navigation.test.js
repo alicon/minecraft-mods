@@ -3573,6 +3573,49 @@ test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async ()
   assert.deepEqual(decisions, ['Crossed to a new dry shore. Continuing the wool search.']);
 });
 
+test('a crossing that closes on the flock counts as daylight pursuit (hsxCok)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const flock = [115, 71, 59];
+  const bank = 92.463;
+  const z = 19.233;
+  const trail = Array.from({ length: 8 }, () => [75, 63, 19]);
+  // Straighten the surveyed crossing, keeping the trial's shore elevations and landing.
+  const terrain = [cell(75, 62, 19, 'sand'), cell(92, 62, 20),
+    ...Array.from({ length: 16 }, (_, i) => cell(76 + i, 62, 19, 'water')),
+    ...Array.from({ length: 7 }, (_, i) => cell(92 + i, 62, 19))];
+  const nextWalk = new Error('Continued toward the flock');
+  const surveyedShelter = new Error('Surveyed the ground for shelter');
+  for (const arrivalTick of [10_613, 11_500]) {
+    let x = 75.5;
+    const action = async (name, args) => {
+      const inWater = x >= 76 && x < bank;
+      const timeOfDay = x >= bank ? arrivalTick : 10_254;
+      if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: !inWater,
+        inWater, air: 300, health: 20, food: 17, timeOfDay, gameTime: timeOfDay, threats: [],
+        position: { x, y: inWater ? 62.45 : 63, z } };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5 }] };
+      if (name === 'get_entities') return { entities: [{ id: 2595, type: 'minecraft:sheep', pos: flock,
+        distance: Math.hypot(x - flock[0], 63 - flock[1], z - flock[2]) }] };
+      if (name === 'get_blocks') {
+        if (args.size[0] === 9) throw surveyedShelter;
+        return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      }
+      if (name === 'go_to') {
+        assert.equal(x, bank);
+        assert.ok(args.pos[0] > 92);
+        throw nextWalk;
+      }
+      assert.equal(name, 'move');
+      x = Math.min(bank, x + 2);
+      return {};
+    };
+    const expected = arrivalTick === 10_613 ? nextWalk : surveyedShelter;
+    await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+      error => error === expected);
+  }
+});
+
 test('a stalled wool scout crosses the three-block stream to the dandelions in pGkQja', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const dandelion = 'minecraft:dandelion';

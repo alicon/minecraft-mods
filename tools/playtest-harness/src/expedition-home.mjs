@@ -1965,6 +1965,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     scoutingTrail.length = 0;
     return true;
   };
+  const trackPursuit = (target, origin, landing) => {
+    // y9ReYI: compare earlier footing and the landing against the same sighting when the target moves.
+    const distance = ([x, y, z]) => Math.hypot(x - target.pos[0], y - target.pos[1], z - target.pos[2]);
+    const start = [origin.x, origin.y, origin.z];
+    const earlier = pursuit?.footing ?? start;
+    const best = distance(earlier) < distance(start) ? earlier : start;
+    const closest = distance(best);
+    const remaining = landing ? distance(landing) : Infinity;
+    pursuit = {
+      id: target.id,
+      footing: remaining < closest ? landing : best,
+      advancing: remaining <= closest - 0.5,
+    };
+  };
   const crossScoutingShore = async (player, acceptBank) => {
     const tile = feet(player);
     if (!player.onGround || player.inWater || player.health < 12 || player.food <= 6 || isBedtime(player)
@@ -2284,7 +2298,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             if (await crossScoutingShore(here, ([x, y, z]) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
                 < flock.distance)
-              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) continue;
+              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
+              // hsxCok: a dry landing closer to the flock counts as progress through a crossing.
+              const landed = flock && await action('observe');
+              if (landed?.onGround && !landed.inWater && landed.position) {
+                const { x, y, z } = landed.position;
+                trackPursuit(flock, here.position, [x, y, z]);
+              }
+              continue;
+            }
           }
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
@@ -2335,22 +2357,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         preferPasture: !target && !lastSeen,
         onDryArrival: liveTarget && (position => { landing = position; }),
       });
-    if (liveTarget) {
-      // y9ReYI: judge earlier footing and the new landing against the same sighting when the target moves.
-      const distance = ([x, y, z]) => Math.hypot(x - liveTarget.pos[0], y - liveTarget.pos[1], z - liveTarget.pos[2]);
-      const start = [here.position.x, here.position.y, here.position.z];
-      const earlier = pursuit?.footing ?? start;
-      const best = distance(earlier) < distance(start) ? earlier : start;
-      const closest = distance(best);
-      const remaining = landing ? distance(landing) : Infinity;
-      pursuit = {
-        id: liveTarget.id,
-        footing: remaining < closest ? landing : best,
-        advancing: remaining <= closest - 0.5,
-      };
-    } else {
-      pursuit = undefined;
-    }
+    if (liveTarget) trackPursuit(liveTarget, here.position, landing);
+    else pursuit = undefined;
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;
