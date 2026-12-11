@@ -871,7 +871,7 @@ try {
   } else if (stage === 'prepared-adoption') {
     const { campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     await narrate('Objective', 'Adopt Mushroom from camp and give him a meal.');
-    companion = await adoptAtNight(action, campaign.camp, craft);
+    companion = await adoptAtNight(action, campaign.camp, craft, { prepareStoneKit: false });
     assert.ok(await feedAdoptedDog(action, companion, campaign.camp.bed), 'Mushroom did not eat the offered meal');
   } else if (stage === 'prepared-iron-field') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
@@ -2111,7 +2111,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
-      ...policy, observedTrail, timberSite: checkpoint.timberSite,
+      ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
       tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
       tendSupplies: fleetReview && reviewFleetBoundary,
     });
@@ -2140,7 +2140,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     await narrate('Objective', priorDog
       ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
       : 'Sleep at camp, meet Mushroom, and feed him.');
-    checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, { priorDog, confirmReplacement });
+    checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
+      priorDog, confirmReplacement, prepareStoneKit: stage !== 'adoption',
+    });
     companion = checkpoint.dog;
     if (checkpoint.fieldRecovery) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_camp_reached',

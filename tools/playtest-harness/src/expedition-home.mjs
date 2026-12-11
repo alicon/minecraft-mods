@@ -2343,7 +2343,7 @@ async function reachQuarryWorkbench(action, bed, table) {
   return false;
 }
 
-async function prepareCamp(action, craft, table, bed) {
+async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
   const checked = new Set();
   const wanted = /:(?:stone|coal_ore|\w+_log)$/;
   let madeFurnace = false;
@@ -2359,6 +2359,7 @@ async function prepareCamp(action, craft, table, bed) {
     if (player.food < 18 && count(inventory, MUTTON) > 1 && await eatExpeditionMeal(action, player, MUTTON)) {
       continue;
     }
+    if (!prepareStoneKit) break;
     if (!madeFurnace && count(inventory, 'minecraft:cobblestone') >= 8
         && (await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') {
       await craft('minecraft:furnace', 1);
@@ -2422,7 +2423,7 @@ async function cookAtCamp(action, craft) {
   }
 }
 
-async function provisionCampBeforeSleep(action, craft, bed) {
+async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
@@ -2439,6 +2440,8 @@ async function provisionCampBeforeSleep(action, craft, bed) {
     job++;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
+    // iuftYb: when adoption is the goal, spend daylight on Mushroom's meal instead of stocking the expedition kit.
+    if (!prepareStoneKit && dogMealCount(inventory) >= 2) break;
     const rawMeals = count(inventory, MUTTON);
     stocked = rawMeals >= dogMeals && count(inventory, 'minecraft:cooked_mutton') >= 2
       && count(inventory, STONE_PICKAXE) > 0 && count(inventory, FURNACE) > 0;
@@ -2453,6 +2456,7 @@ async function provisionCampBeforeSleep(action, craft, bed) {
         continue;
       }
     }
+    if (!prepareStoneKit) break;
     const timber = inventory.slots.reduce((total, { id, count: amount }) => {
       if (id.endsWith('_log')) return total + amount * 4;
       if (id.endsWith('_planks')) return total + amount;
@@ -2460,7 +2464,7 @@ async function provisionCampBeforeSleep(action, craft, bed) {
     }, 0);
     if (timber >= 32 || !await harvestReachableLog(action, bed)) break;
   }
-  if (!stocked) await cookAtCamp(action, craft);
+  if (prepareStoneKit && !stocked) await cookAtCamp(action, craft);
   const visited = [];
   const rejectedSteps = new Set();
   for (let step = 0; step < 24; step++) {
@@ -3394,7 +3398,7 @@ async function openTableForBed(action, craft, timberSite) {
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies, prepareStoneKit = true } = {}) {
   // nMqtTx: use a carried bed when it fits safely nearby before looking for another.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
   let bedPos;
@@ -3416,7 +3420,7 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   if (bedToCraft) await craft(bedToCraft, 1);
   await action('stop', { closeScreen: true });
   bedPos ??= await placeBeside(action, bedToCraft);
-  await prepareCamp(action, craft, table, bedPos);
+  await prepareCamp(action, craft, table, bedPos, prepareStoneKit);
   return { table, bed: bedPos };
 }
 
@@ -3550,9 +3554,9 @@ async function useNativeBed(action, bed) {
 }
 
 export async function adoptAtNight(action, camp, craft,
-    { fallen, priorDog, confirmReplacement } = {}) {
+    { fallen, priorDog, confirmReplacement, prepareStoneKit = true } = {}) {
   const { door, entrance } = camp;
-  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed);
+  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
   if (carriedBed) {
@@ -3631,7 +3635,7 @@ export async function adoptAtNight(action, camp, craft,
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
-      leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door),
+      leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door) || !prepareStoneKit,
       due: player.gameTime + Math.max(0, 11_500 - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
