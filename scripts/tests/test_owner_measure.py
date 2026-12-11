@@ -168,6 +168,54 @@ class OwnerMeasureTest(unittest.TestCase):
         progress = measure.ship_comparison_progress(self.home, pin)['linux']
         self.assertEqual((progress['state'], progress['pairs'][self.stage]), ('queued', 0))
 
+    def test_bedrock_digest_matches_current_pins_and_separates_partial_comparisons(self):
+        mac, linux = self.home / 'mac-bedrock', self.home / 'background-bedrock'
+        releases = self.home / 'releases'
+        for folder in (mac, linux, releases):
+            folder.mkdir()
+        at = '2026-12-09T02:00:00Z'
+        observed = '2026-12-09T02:01:00Z'
+        base, revision = self.spec['base'], self.candidate
+        runner_hashes = {'runner.py': '7' * 64}
+        measure.write_json(releases / 'production-mac-bedrock.json', dict(
+            candidate=f'mac-bedrock-{revision}', revision=revision, at=at, bench_source=runner_hashes))
+        measure.write_json(mac / 'bench-source.json', dict(revision=revision, files=runner_hashes))
+        measure.write_json(releases / 'production-background-bedrock.json', dict(
+            candidate=f'background-bedrock-{revision}', revision=revision, previous_pin=base, at=at,
+            bundle_sha256='8' * 64, addon_sha256='9' * 64, native={'verified': True}))
+        measure.write_json(linux / 'config.json', dict(
+            bundle_sha256='8' * 64, linux_gameplay=dict(revision=revision, addon_sha256='9' * 64)))
+
+        run = 'mac-bedrock-20261209T020100000000Z'
+        receipt = mac / 'evidence' / run / 'mac-bedrock-result.json'
+        receipt.parent.mkdir(parents=True)
+        last = dict(run=run, revision=base, status='passed', observed_at=observed)
+        for rev in (base, revision):
+            last['revision'] = rev
+            measure.write_json(mac / 'rotation.json', {'result': last})
+            measure.write_json(receipt, last)
+            evidence = measure.reconcile(self.home)['bedrock']
+            expected = 'passed' if rev == revision else 'awaiting first result'
+            self.assertEqual(evidence['mac']['scheduled']['state'], expected)
+            self.assertEqual(evidence['linux']['comparison']['state'], 'queued')
+
+        work = measure.comparison_dir(self.home, base, revision, measure.DEFAULT_CASES)
+        work.mkdir(parents=True)
+        plan = dict(base=base, candidate=revision, platform='linux-bedrock',
+                    cases=list(measure.DEFAULT_CASES), pairs_per_case=measure.PAIRS_PER_CASE)
+        measure.write_json(work / 'plan.json', plan)
+        score = dict(pairs=1, base_passes=1, candidate_passes=1, complete=True)
+        summary = {case: score for case in measure.DEFAULT_CASES}
+        measure.write_json(work / 'summary.json', summary)
+        self.assertEqual(measure.reconcile(self.home)['bedrock']['linux']['comparison']['state'],
+                         'insufficient evidence')
+
+        summary = {case: dict(score, pairs=measure.PAIRS_PER_CASE) for case in measure.DEFAULT_CASES}
+        measure.write_json(work / 'summary.json', summary)
+        self.assertEqual(measure.reconcile(self.home)['bedrock']['linux']['comparison']['state'], 'complete')
+        measure.write_json(work / 'plan.json', dict(plan, candidate=base))
+        self.assertEqual(measure.reconcile(self.home)['bedrock']['linux']['comparison']['state'], 'queued')
+
     def test_public_pass_needs_matching_review_frames_and_published_worker_receipt(self):
         trial = self.home / 'bench/runs' / self.candidate / self.stage / 'seed-42-a/when/expedition-survival.test'
         (trial / 'progress-screenshots').mkdir(parents=True)
