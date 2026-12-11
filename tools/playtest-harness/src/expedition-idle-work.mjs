@@ -102,16 +102,6 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
   }
-  const [x, y, z] = origin;
-  const alternatives = [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]];
-  tried.add(String(origin));
-  const tile = alternatives.find(candidate => !tried.has(String(candidate)) && viable(candidate));
-  if (tile) {
-    const fresh = await action('observe');
-    if (!safeIdleWork(fresh) || fresh.gameTime + 15 >= due) return;
-    tried.add(String(tile));
-    const moved = await action('go_to', { pos: tile, stopDistance: 0.4, maxTicks: 15 });
-    return { job: 'scout', arrived: moved?.arrived === true };
-  }
+  // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
   return lookAround();
 }
