@@ -466,6 +466,32 @@ test('an emergency swim looks outside the local view for reachable dry ground', 
   assert.equal(largeViews, 4);
 });
 
+test('a wool scout keeps swimming to a new bank when the searched shore is closer', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const shore = [-2, -1, 29, 30].map(x => cell(x, 62, 0, 'dirt'));
+  const water = Array.from({ length: 29 }, (_, x) => cell(x, 62, 0, 'water'));
+  const terrain = [...shore, ...water];
+  let x = 0.5;
+  let wideViews = 0;
+  const observe = () => ({ inWorld: true, health: 20, air: 300, onGround: x >= 29, inWater: x < 29,
+    position: { x, y: x < 29 ? 62.45 : 63, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      if (args.size[0] > 35) wideViews++;
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+        Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    assert.equal(name, 'move');
+    assert.deepEqual(args, { yaw: -90, forward: true, jump: true, ticks: 14 });
+    x = Math.min(29.5, x + 2);
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, observe(), false, undefined, { acceptBank: ([x]) => x >= 8 }), true);
+  assert.equal(x, 29.5);
+  assert.equal(wideViews, 4);
+});
+
 test('a wool scout can finish a swim when surface bobs take extra observations', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   // d1TnIe surfaced near z=206 and stopped at z=233 with the bank at z=237.
