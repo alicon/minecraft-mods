@@ -4148,7 +4148,7 @@ export async function adoptAtNight(action, camp, craft,
     if (attemptsRemaining === 0) break;
     // t4Khsp: step out of an archer's firing lane before waiting at a field bed.
     if (!door && !bedtime && player.threats?.some(threat =>
-      ARCHER.test(threat.type) && threat.distance <= ARCHER_WARNING_DISTANCE && threat.lineOfSight === true)
+      ARCHER.test(threat.type) && threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.lineOfSight === true)
       && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps)) {
       attemptsRemaining--;
       continue;
