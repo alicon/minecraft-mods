@@ -255,22 +255,32 @@ test('clearing crystals swims out of unsupported runoff before stopping to eat',
     { x: 16, y: 40, z: 23, b: 'minecraft:water' },
   ];
   const bankReached = new Error('Started swimming toward the bank');
+  const interrupts = [];
   const action = async (name, args) => {
     if (name === 'observe') return player;
-    if (name === 'set_reflexes') return {};
+    if (name === 'set_reflexes') {
+      if (args && 'interruptOnDamage' in args) interrupts.push(args.interruptOnDamage);
+      return { interruptOnDamage: interrupts.at(-1) ?? true };
+    }
     if (name === 'get_entities') return { entities: {
       'mushroom_yorkie:mushroom_yorkie': [{ uuid: 'original', health: 12 }],
       'minecraft:end_crystal': [{ uuid: 'crystal', pos: [33, 105, 24] }],
+      'minecraft:area_effect_cloud': [{ pos: [17.53, 42.31, 19.66], distance: 2.94, radius: 3.49 }],
     }[args.type] ?? [] };
     if (name === 'get_blocks') return { cells };
+    assert.fail(`Expected an emergency swim before ${name}`);
+  };
+  action.evade = async (name, args) => {
     if (name === 'move') {
       assert.ok(args.forward && args.jump);
       assert.ok(args.yaw > 45 && args.yaw < 135, 'Swim west to the dry bank instead of south with the current');
+      assert.deepEqual(interrupts, [false]);
       throw bankReached;
     }
-    assert.fail(`Expected a swim before ${name}`);
+    return action(name, args);
   };
   await assert.rejects(clearGeneratedCrystals(action, 'original', () => {}), error => error === bankReached);
+  assert.deepEqual(interrupts, [false, true]);
 });
 
 test('a fighter stranded on the dry lip of a pool can escape dragon breath through water', async () => {

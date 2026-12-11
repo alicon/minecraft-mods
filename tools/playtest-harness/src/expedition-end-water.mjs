@@ -18,7 +18,17 @@ export async function swimToEndBank(action, player, { allows, runoffOnly = false
   const target = [bankX, route.surface + 1, bankZ];
   if (!allows(target)) return false;
   const yaw = Math.atan2(x - bankX - 0.5, bankZ + 0.5 - z) * 180 / Math.PI;
-  return Boolean((await action('move', { yaw, forward: true, jump: true, ticks: runoffOnly ? 8 : 14 }))?.completed);
+  const move = { yaw, forward: true, jump: true, ticks: runoffOnly ? 8 : 14 };
+  if (!runoffOnly) return Boolean((await action('move', move))?.completed);
+  // A breath damage tick must not cancel the short swim and leave us in the current.
+  const evade = action.evade ?? action;
+  const restoreInterrupt = (await evade('set_reflexes'))?.interruptOnDamage;
+  if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
+  try {
+    return Boolean((await evade('move', move))?.completed);
+  } finally {
+    if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: true });
+  }
 }
 
 export function swimOutOfEndRunoff(action, player, hazards) {
