@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from bedrock_canary import DEFAULT_CASES, PAIRS_PER_CASE, comparison_dir
 from measure_visual import latest_visual_outcome, visual_findings
 from supervisor import QA_HOME, epoch, read_json, write_json
 from visual_review import SHA, SLUG
@@ -240,6 +241,70 @@ def candidate_queue(home):
     return queue
 
 
+def bedrock_comparison(home, base, candidate):
+    if not matches(SHA, base) or base == candidate:
+        return None
+    work = comparison_dir(home, base, candidate, DEFAULT_CASES)
+    plan = aggregate(home, work / 'plan.json')
+    expected = dict(base=base, candidate=candidate, platform='linux-bedrock',
+                    cases=list(DEFAULT_CASES), pairs_per_case=PAIRS_PER_CASE)
+    if any(plan.get(key) != value for key, value in expected.items()):
+        return dict(state='queued', **expected)
+
+    summary = aggregate(home, work / 'summary.json')
+    scores = {}
+    keys = ('pairs', 'base_passes', 'candidate_passes')
+    for case in DEFAULT_CASES:
+        row = summary.get(case, {})
+        if not isinstance(row, dict) or not all(type(row.get(key)) is int for key in keys):
+            continue
+        pairs = row['pairs']
+        if not 0 <= row['base_passes'] <= pairs <= PAIRS_PER_CASE or not 0 <= row['candidate_passes'] <= pairs:
+            continue
+        scores[case] = {key: row[key] for key in keys}
+
+    all_scored = all(scores.get(case, {}).get('pairs') == PAIRS_PER_CASE for case in DEFAULT_CASES)
+    exhausted = all(case in scores and summary[case].get('complete') is True for case in DEFAULT_CASES)
+    state = 'complete' if all_scored else 'running'
+    if exhausted and not all_scored:
+        state = 'insufficient evidence'
+    return dict(state=state, scores=scores, **expected)
+
+
+def bedrock_status(home):
+    result = {}
+    for host, target in (('mac', 'mac-bedrock'), ('linux', 'background-bedrock')):
+        pin = aggregate(home, home / 'releases' / f'production-{target}.json')
+        rev, at = pin.get('revision'), pin.get('at')
+        result[host] = {'state': 'awaiting verified pin'}
+        if not matches(SHA, rev) or pin.get('candidate') != f'{target}-{rev}' or not epoch(at):
+            continue
+        lane = home / target
+        if host == 'linux':
+            config = aggregate(home, lane / 'config.json')
+            gameplay = config.get('linux_gameplay', {})
+            if (gameplay.get('revision') != rev or config.get('bundle_sha256') != pin.get('bundle_sha256')
+                    or not matches(DIGEST, pin.get('bundle_sha256')) or pin.get('native', {}).get('verified') is not True
+                    or gameplay.get('addon_sha256') != pin.get('addon_sha256')
+                    or not matches(DIGEST, pin.get('addon_sha256'))):
+                continue
+            result[host] = dict(revision=rev, at=at, comparison=bedrock_comparison(home, pin.get('previous_pin'), rev))
+        else:
+            source = aggregate(home, lane / 'bench-source.json')
+            if source.get('revision') != rev or not pin.get('bench_source') or source.get('files') != pin['bench_source']:
+                continue
+            result[host] = dict(revision=rev, at=at, scheduled={'state': 'awaiting first result'})
+            rotation = aggregate(home, lane / 'rotation.json').get('result', {})
+            run = rotation.get('run')
+            if not matches(r'mac-bedrock-[0-9TZ]+', run):
+                continue
+            receipt = aggregate(home, lane / 'evidence' / run / 'mac-bedrock-result.json')
+            if (receipt == rotation and receipt.get('revision') == rev and epoch(receipt.get('observed_at')) >= epoch(at)
+                    and receipt.get('status') in ('passed', 'failed', 'blocked')):
+                result[host]['scheduled'] = dict(state=receipt['status'], run=run, at=receipt['observed_at'])
+    return result
+
+
 def reconcile(home):
     meta = home / 'meta-supervisor'
     with (meta / 'measure.lock').open('a') as lock:
@@ -250,6 +315,7 @@ def reconcile(home):
         released = {h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')}
         result = dict(declared_gate=gate, candidate_queue=candidate_queue(home),
                       shipped=released, ship_comparison_progress=ship_comparison_progress(home, released),
+                      bedrock=bedrock_status(home),
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'
