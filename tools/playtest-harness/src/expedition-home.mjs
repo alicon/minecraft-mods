@@ -59,6 +59,7 @@ export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
+const LIVESTOCK_REAPPROACH_GAIN = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
@@ -1713,7 +1714,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           || heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
       const deferred = deferredAnimals.get(entity.id);
       // A different route can reach a closer approach even if the animal stayed put.
-      return !deferred || entity.distance <= deferred.distance - 12
+      return !deferred || entity.distance <= deferred.distance - LIVESTOCK_REAPPROACH_GAIN
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };
@@ -1789,15 +1790,18 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         detour = scoutingDetour(scoutingTrail);
         if (detour) {
           pursuit = undefined;
-          if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
-          if (!target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round)
+          const flock = target === sheep ? sheep : undefined;
+          // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
+          if ((flock || !target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round))
               && here.health >= 12 && here.food > 6 && !isBedtime(here)
               && !here.threats?.some(threat => threat.distance <= 12)
               && !attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) {
             attemptedShoreDepartures.push(tile);
             const searched = [...visited, ...scoutingTrail];
-            if (await leaveSearchedShore(action, here, ([x, , z]) =>
-              searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
+            if (await leaveSearchedShore(action, here, ([x, y, z]) =>
+              (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
+                <= flock.distance - LIVESTOCK_REAPPROACH_GAIN)
+              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
               await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
               detour = undefined;
               scoutingTrail.length = 0;
@@ -1806,6 +1810,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
               continue;
             }
           }
+          if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
