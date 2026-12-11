@@ -22,6 +22,13 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
     if (tried.has('look')) return;
     tried.add('look');
     await action('look', { yaw: (pose.yaw ?? 0) + 55 });
+    // IwrBHc: keep the clear view when a waiting survey ends facing a block.
+    if (pose.crosshair?.type === 'miss') {
+      const facing = await action('observe');
+      if (safeIdleWork(facing) && facing.gameTime + 12 < due && facing.crosshair?.type === 'block') {
+        await action('look', { yaw: pose.yaw ?? 0 });
+      }
+    }
     return { job: 'survey' };
   };
   if (lookOnly) return lookAround();
