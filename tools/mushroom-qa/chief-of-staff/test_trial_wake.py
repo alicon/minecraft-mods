@@ -93,3 +93,28 @@ class TrialWakeTest(unittest.TestCase):
                 reports, offset = wake.standing_trials(0, 0, 8)
                 self.assertEqual(reports, [failed.resolve()])
                 self.assertEqual(offset, ledger.stat().st_size)
+
+    def test_standing_delivery_reuses_an_existing_visual_judgment_with_native_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            runs = root / 'bench/runs/rev/S1-stone/seed-1/stamp-standing-linux/reports'
+            reviewed = runs / 'expedition-survival.reviewed'
+            missing_frame = runs / 'expedition-survival.missing'
+            for report in (reviewed, missing_frame):
+                (report / 'progress-screenshots').mkdir(parents=True)
+                (report / 'visual-review.json').write_text(json.dumps({
+                    'class': 'scouting-loop', 'evidence_frames': ['95-deep-0001.png'],
+                    'player_would': 'Scout another direction.', 'rule': 'Leave a repeated route.',
+                    'confidence': 1,
+                }))
+            (reviewed / 'progress-screenshots/95-deep-0001.png').touch()
+            finished = datetime.now(timezone.utc).isoformat()
+            ledger.write_text(''.join(json.dumps({
+                'event': 'trial', 'completed_at': finished, 'trial': str(report), 'why': 'failed',
+            }) + '\n' for report in (reviewed, missing_frame)))
+            with patch.object(wake, 'QA', root):
+                reports, offset = wake.standing_trials(0, 0, 8)
+                self.assertEqual(reports, [missing_frame.resolve()])
+                self.assertEqual(offset, ledger.stat().st_size)
