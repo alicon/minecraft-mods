@@ -1902,15 +1902,42 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     await swimToDryGround(action, player);
     player = await action('observe');
   }
-  const { cells } = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
   const bed = item.endsWith('_bed');
-  const spots = nearbyBuildingSpots(cells, player.position, bed).map(pos => ({ pos, clear: [] }));
-  if (bed || table) {
-    spots.push(...buildingSpotsWithGroundCover(cells, player.position, bed));
+  const spotsAt = (cells, position) => {
+    const spots = nearbyBuildingSpots(cells, position, bed).map(pos => ({ pos, clear: [] }));
+    if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed));
+    return spots.filter(({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
+      && (!placementAllowed || placementAllowed(pos)));
+  };
+  const inspect = async () => {
+    const view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
+    return spotsAt(view.cells, player.position);
+  };
+  let spots = await inspect();
+  if (!spots.length && bed && required && safeCompanionWait(player)) {
+    // ad7868: climb out of the dip to a dry stance with room for both halves.
+    const start = feet(player);
+    const terrain = await action('get_blocks', { center: start, size: [15, 9, 15], format: 'json' });
+    if (terrain?.cells && !terrain.stats?.unloadedChunks) {
+      const targets = terrain.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
+        && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= 3 && Math.abs(y + 1 - start[1]) <= 2)
+        .map(({ x, y, z }) => [x, y + 1, z])
+        .filter(([x, y, z]) => spotsAt(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }).length);
+      let route;
+      if (targets.length && dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined, targets,
+        { survey: terrain, searchSteps: 4, plannedRoute: path => { route = path; } })) {
+        for (const step of route) {
+          const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
+          if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, true, 14)) break;
+          player = await action('observe');
+          if (!safeCompanionWait(player)) break;
+          spots = await inspect();
+          if (spots.length) break;
+        }
+      }
+    }
   }
   for (const { pos, clear } of spots) {
-    if (avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
-        || (placementAllowed && !placementAllowed(pos))) continue;
     for (const cover of clear) await action('break_block', { pos: cover, maxTicks: 25 });
     if (bed) {
       // Bed orientation uses the player's rotation on the server.

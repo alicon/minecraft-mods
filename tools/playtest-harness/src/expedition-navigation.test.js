@@ -1021,6 +1021,45 @@ test('the starter bed can use two solid tiles covered in snow layers', async () 
   assert.deepEqual(await placeBeside(action, bed), foot);
 });
 
+test('a bed carried out of a dip is placed from the nearest dry shelf', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:white_bed';
+  const start = [630, 75, 252];
+  const shelf = [631, 76, 252];
+  const blocks = [cell(630, 74, 252), cell(631, 75, 252), cell(629, 75, 251, 'crafting_table')];
+  for (let x = 629; x <= 634; x++) {
+    for (let z = 247; z <= 250; z++) blocks.push(cell(x, 76, z));
+  }
+  let stance = start;
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: bed, slot: 3, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: bed } };
+      case 'observe': {
+        const [x, y, z] = stance;
+        return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
+      }
+      case 'get_blocks': return { cells: blocks, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        moves.push(args.pos);
+        stance = args.pos;
+        return { arrived: true, position: args.pos };
+      case 'look': return {};
+      case 'place_block': {
+        assert.deepEqual(stance, shelf);
+        const [x, y, z] = args.pos;
+        assert.equal(y, 77);
+        blocks.push(cell(x, y, z, 'white_bed'), cell(x, y, z - 1, 'white_bed'));
+        return { placed: true, blockAtPos: bed };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await placeBeside(action, bed))[1], 77);
+  assert.deepEqual(moves, [shelf]);
+});
+
 test('gravel placement requires a server block before the miner reuses the material', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const gravel = 'minecraft:gravel';
