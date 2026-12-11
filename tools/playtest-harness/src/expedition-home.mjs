@@ -1403,11 +1403,16 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
-      if ((fromShore || overWater) && !route?.waypoint) return false;
+      if ((fromShore || overWater) && !route?.waypoint) {
+        if (!acceptBank) return false;
+        widerCells ??= await surveyOpenWater(action, center);
+        route = waterExitWaypoint(widerCells, center, center[1] + 6, { fromShore, toward, bank, acceptBank });
+        if (!route?.waypoint) return false;
+      }
       if (player.inWater && bank && !route?.waypoint && cells && !acceptBank) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
       }
-      if (player.inWater && !leaveShelf && player.air >= 270 && route && !route.waypoint
+      if (player.inWater && (!leaveShelf || acceptBank) && player.air >= 270 && route && !route.waypoint
           && player.position.y >= route.surface - 0.6) {
         // Crossing on purpose (openWaterYaw), the bank we just left is not a way on (tw0fsT: six times the player waded
         // into a lake toward a stronghold fix 40 blocks off, saw no far bank, and swam back to the near shore).
@@ -1460,6 +1465,30 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
+async function leaveSearchedShore(action, player, acceptBank) {
+  const start = feet(player);
+  const terrain = await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
+  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const water = new Set(terrain.cells.filter(({ b }) => isWaterColumnBlock(b))
+    .map(({ x, y, z }) => String([x, y, z])));
+  const facesWater = ([x, y, z]) => [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+    .some(([nx, nz]) => water.has(String([nx, y - 1, nz])));
+  let approach = [];
+  if (!facesWater(start)) {
+    const step = dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined, undefined, {
+      survey: terrain, acceptEndpoint: facesWater, plannedRoute: route => { approach = route; },
+    });
+    if (!step) return false;
+  }
+  for (const step of approach) {
+    const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
+    if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, !moved?.arrived, 12)) return false;
+  }
+  const edge = approach.length ? await action('observe') : player;
+  if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
+  return swimToDryGround(action, edge, true, undefined, { acceptBank });
+}
+
 export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
     { tendShelter, tendSupplies } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
@@ -1474,6 +1503,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const blockedShelters = new Set();
   const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
+  const attemptedShoreDepartures = [];
   const deferredAnimals = new Map();
   let detour;
   let shelter;
@@ -1720,6 +1750,22 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         if (detour) {
           pursuit = undefined;
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+          if (!target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round)
+              && here.health >= 12 && here.food > 6 && !isBedtime(here)
+              && !here.threats?.some(threat => threat.distance <= 12)
+              && !attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) {
+            attemptedShoreDepartures.push(tile);
+            const searched = [...visited, ...scoutingTrail];
+            if (await leaveSearchedShore(action, here, ([x, , z]) =>
+              searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
+              await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
+              detour = undefined;
+              scoutingTrail.length = 0;
+              stalls = 0;
+              recoveredFromWater = false;
+              continue;
+            }
+          }
           sheepSighting = undefined;
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');

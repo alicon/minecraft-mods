@@ -1742,6 +1742,44 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
   assert.ok(scouting.some(message => message.startsWith('The route keeps returning')));
 });
 
+test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));
+  const water = Array.from({ length: 30 }, (_, index) => cell(index - 1, 62, 0, 'water'));
+  const terrain = [...shore, ...water];
+  const trail = Array.from({ length: 8 }, (_, index) => [-3 - index % 2, 63, 0]);
+  let x = -2.5;
+  const observe = () => {
+    const inWater = x >= -1 && x < 29;
+    return { inWorld: true, onGround: !inWater, inWater, air: 300, health: 20, food: 20, timeOfDay: 6000,
+      position: { x, y: inWater ? 62.45 : 63, z: 0.5 }, threats: [] };
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_inventory') {
+      return { slots: x >= 29 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+        Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-2, 63, 0], 'Walk to the surveyed water entry before swimming');
+      assert.equal(args.maxTicks, 40);
+      x = -1.5;
+      return { arrived: true };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.yaw, -90);
+    assert.equal(args.jump, observe().inWater);
+    x = Math.min(29.5, x + 2);
+    return {};
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined, undefined, trail), 'white');
+  assert.equal(x, 29.5);
+});
+
 test('a scout with mixed wool retraces dry ground when it loops after losing sight of the flock', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const floor = Array.from({ length: 24 }, (_, i) => cell(80 + i, 62, 41, 'grass_block'));
