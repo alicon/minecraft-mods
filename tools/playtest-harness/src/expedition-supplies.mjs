@@ -27,7 +27,7 @@ import {
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
-  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
+  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -622,15 +622,13 @@ const perchedOn = new Map();
 const longSwing = new Set();
 async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
-  // One reflex for every route: no step while a creeper is within 6 blocks (QBzSwY: three creepers
-  // closed from 11 to 2 blocks while 1-block route nudges jiggled the player in place, and it was blown up at 16.8 HP).
-  // Back off first; the caller sees an unfinished step and replans.
+  // Back off from close creepers that can reach the route (QBzSwY, VQuUFY).
   const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
     && lastPlayer.threats?.some(isCloseCreeper);
   if (creeper) {
     dodgingCreeper = true;
     try {
-      if (await retreatFromNearbyMob(playerAction, lastPlayer, [], new Set()).catch(() => false)) {
+      if (await retreatFromCloseCreeper(playerAction, lastPlayer).catch(() => false)) {
         return { arrived: false, reason: 'backed away from a creeper' };
       }
     } finally {

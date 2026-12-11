@@ -1206,6 +1206,11 @@ export function isCloseCreeper(threat) {
   return threat.type === 'minecraft:creeper' && threat.distance <= 6;
 }
 
+export async function retreatFromCloseCreeper(action, player) {
+  const threats = player.threats?.filter(isCloseCreeper);
+  return Boolean(threats?.length) && retreatFromNearbyMob(action, { ...player, threats }, [], new Set());
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning) {
   // A scouting walk can cover ten blocks before the next observation.
@@ -1240,7 +1245,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
-    if (!candidate || (creeper && await separatedByRock(action, player, candidate))) continue;
+    if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat.lineOfSight))) continue;
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
@@ -1539,10 +1544,18 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
     { volume, longDryRoute: true });
 }
 
-async function separatedByRock(action, player, threat) {
+async function separatedByRock(action, player, threat, lineOfSight) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = threat.pos;
-  if (!player.onGround || Math.abs(y - ty) < 6) return false;
+  if (!player.onGround || lineOfSight === true) return false;
+  const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|cobblestone)$/;
+  if (Math.abs(y - ty) < 6) {
+    if (lineOfSight !== false) return false;
+    // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
+    const center = [Math.floor(tx), Math.floor(ty) + 1, Math.floor(tz)];
+    const view = await action('get_blocks', { center, size: [3, 2, 3], format: 'json' });
+    return !view?.stats?.unloadedChunks && view?.cells?.length === 18 && view.cells.every(({ b }) => solidRock.test(b));
+  }
   const from = [x, y + 1.3, z];
   const to = [tx, ty + 1.3, tz];
   const [upper, lower] = y > ty ? [from, to] : [to, from];
@@ -1552,8 +1565,7 @@ async function separatedByRock(action, player, threat) {
   const center = low.map((value, index) => value + Math.floor(size[index] / 2));
   const view = await action('get_blocks', { center, size, format: 'json' });
   if (!view || view.stats?.unloadedChunks) return false;
-  const rock = new Set(view.cells.filter(cell =>
-    /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|cobblestone)$/.test(cell.b))
+  const rock = new Set(view.cells.filter(cell => solidRock.test(cell.b))
     .map(cell => String([cell.x, cell.y, cell.z])));
   let layers = 0;
   for (let height = Math.ceil(lower[1]); height < high[1]; height++) {

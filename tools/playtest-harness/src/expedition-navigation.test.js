@@ -4474,6 +4474,52 @@ test('QAOHuL: escaping a close creeper takes priority over a nearer spider', asy
     `Retreat stepped toward the creeper at ${walks[0]}`);
 });
 
+test('VQuUFY: a cut stair stays usable while nearby creepers are sealed in rock', async () => {
+  const { retreatFromCloseCreeper } = await import('./expedition-home.mjs');
+  const creepers = [
+    { id: 160, pos: [98.5, -41, -225.5], distance: 4.1 },
+    { id: 161, pos: [99.5, -41, -227.5], distance: 5.8 },
+    { id: 308, pos: [88.4, -39, -220.58], distance: 10 },
+  ].map(creeper => ({ ...creeper, type: 'minecraft:creeper', hostile: true, lineOfSight: false }));
+  const player = { onGround: true, health: 20, position: { x: 96.5, y: -44, z: -223.5 },
+    threats: [...creepers, { id: 159, type: 'minecraft:zombie_villager', distance: 6.6, lineOfSight: false }] };
+  const floor = [cell(96, -45, -224, 'stone'), cell(97, -46, -224, 'stone'), cell(95, -45, -224, 'stone')];
+  const burial = creepers.slice(0, 2).flatMap(({ pos }) => {
+    const [x, y, z] = pos.map(Math.floor);
+    return [-1, 0, 1].flatMap(dx => [-1, 0, 1].flatMap(dz => [0, 1].map(dy =>
+      cell(x + dx, y + dy, z + dz, 'stone'))));
+  });
+  let breached = false;
+  const walks = [];
+  const terrain = Array.from(new Map([...floor, ...burial].map(block =>
+    [[block.x, block.y, block.z].join(','), block])).values());
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: creepers };
+    if (name === 'get_blocks') return { cells: terrain.filter(({ x, y, z }) =>
+      !(breached && x === 97 && y === -41 && z === -225)
+      && [x, y, z].every((value, axis) => {
+        const start = args.center[axis] - Math.floor(args.size[axis] / 2);
+        return value >= start && value < start + args.size[axis];
+      })) };
+    if (name === 'set_reflexes') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: true };
+    }
+    if (name === 'stop') return {};
+    assert.fail(name);
+  };
+  const walkStair = async () => {
+    if (await retreatFromCloseCreeper(action, player)) return false;
+    return (await action('go_to', { pos: [97, -45, -224] })).arrived;
+  };
+  assert.equal(await walkStair(), true);
+  assert.deepEqual(walks, [[97, -45, -224]]);
+  breached = true;
+  assert.equal(await walkStair(), false);
+  assert.equal(walks.filter(pos => pos[0] === 97).length, 1);
+});
+
 test('solid rock above or below keeps a separated creeper from trapping a scout in retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const cases = [
