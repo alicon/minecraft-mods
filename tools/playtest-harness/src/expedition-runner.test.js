@@ -779,7 +779,7 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
   assert.equal(craftRequests, 0);
 });
 
-test('the timber scout releases a timed-out walk before waiting to land', { timeout: 25_000 }, async t => {
+test('the timber scout waits for a landing and swims back to shore after a fall (LP0n1N)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-landing-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -789,9 +789,13 @@ test('the timber scout releases a timed-out walk before waiting to land', { time
   const cells = Array.from({ length: 6 }, (_, i) =>
     ({ x: -14 - i, y: 76, z: -65, b: 'minecraft:grass_block' }));
   let walking = false;
-  let walkingStarted = false;
+  let walks = 0;
   let stops = 0;
   let resumed = false;
+  let swimming = false;
+  let swam = false;
+  const shore = [{ x: -46, y: 61, z: -8, b: 'minecraft:water' },
+    { x: -45, y: 61, z: -8, b: 'minecraft:stone' }];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
@@ -799,25 +803,30 @@ test('the timber scout releases a timed-out walk before waiting to land', { time
     const { name } = params;
     const reply = { jsonrpc: '2.0', id };
     let result = {};
-    if (name === 'observe') result = { ...player, onGround: !walking,
-      position: { ...player.position, y: walking ? 77.42 : 77 }, agent: { goTo: walking } };
-    if (name === 'get_blocks') result = { cells };
+    if (name === 'observe') result = { ...player, onGround: !walking && !swimming, inWater: swimming, air: 300,
+      position: swimming ? { x: -45.6024, y: 61.358, z: -7.4781 }
+        : swam ? { x: -44.5, y: 62, z: -7.5 }
+          : { ...player.position, y: walking ? 77.42 : 77 }, agent: { goTo: walking } };
+    if (name === 'get_blocks') result = { cells: swimming || swam ? shore : cells };
     if (name === 'get_inventory') result = { slots: [] };
     if (name === 'scan_blocks') {
       result = { matches: [] };
-      if (walkingStarted && !walking) {
-        resumed = true;
-        reply.error = { code: -32603, message: 'Timber scout resumed after landing' };
-      }
+      if (walks === 1 && !walking) resumed = true;
+      if (swam) reply.error = { code: -32603, message: 'Timber scout resumed on the dry bank' };
     }
     if (name === 'go_to') {
-      walkingStarted = true;
-      walking = true;
+      walks++;
+      walking = walks === 1;
+      swimming = walks === 2;
       result = { arrived: false };
     }
     if (name === 'stop' && walking) {
       walking = false;
       stops++;
+    }
+    if (name === 'move' && swimming && params.arguments?.forward && params.arguments?.jump) {
+      swimming = false;
+      swam = true;
     }
     if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
     response.end(JSON.stringify(reply));
@@ -839,11 +848,12 @@ test('the timber scout releases a timed-out walk before waiting to land', { time
       MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
-    assert.match(error.stderr, /Timber scout resumed after landing/);
+    assert.match(error.stderr, /Timber scout resumed on the dry bank/);
     return true;
   });
   assert.equal(stops, 1);
   assert.equal(resumed, true);
+  assert.equal(swam, true);
 });
 
 test('the timber scout keeps descending past the first bench of a barren ridge (8Sihs3)', { timeout: 25_000 }, async t => {
