@@ -31,6 +31,14 @@ if (bench / 'results.py').is_file():
     sys.path.insert(0, str(bench))
     import results as bench_results
 
+review_module = Path(__file__).resolve().parents[1]
+if not (review_module / 'visual_review.py').is_file():
+    review_module = QA / 'meta-supervisor'
+validate_visual_review = None
+if (review_module / 'visual_review.py').is_file():
+    sys.path.insert(0, str(review_module))
+    from visual_review import validate as validate_visual_review
+
 
 def review_trial(report):
     result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
@@ -66,6 +74,17 @@ def register():
     temp.replace(HERE / "wake-thread")
 
 
+def has_visual_judgment(report):
+    review = report / 'visual-review.json'
+    if validate_visual_review is None or review.is_symlink() or not review.is_file():
+        return False
+    try:
+        validate_visual_review(json.loads(review.read_text()), report)
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return True
+
+
 def standing_trials(offset, since, limit):
     """Read only completed public standing trials from the existing review ledger."""
     ledger = QA / 'tight-loop/ledger.jsonl'
@@ -98,7 +117,8 @@ def standing_trials(offset, since, limit):
                 parent = parent.parent
             if (completed >= since and parent.name.endswith(('-standing-mac', '-standing-linux'))
                     and report.name.startswith('expedition-survival.') and report.is_dir()
-                    and any(report.is_relative_to(root) for root in roots)):
+                    and any(report.is_relative_to(root) for root in roots)
+                    and not has_visual_judgment(report)):
                 reports.append(report)
     return reports, offset
 
