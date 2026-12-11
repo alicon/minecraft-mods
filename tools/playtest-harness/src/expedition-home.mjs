@@ -1825,8 +1825,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
           || heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
       const deferred = deferredAnimals.get(entity.id);
-      // A different route can reach a closer approach even if the animal stayed put.
-      return !deferred || entity.distance <= deferred.distance - LIVESTOCK_REAPPROACH_GAIN
+      // 82i1VU: a much closer approach earns a retry even when the whole original gap was under twelve blocks.
+      return !deferred || deferred.distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, deferred.distance / 3)
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };

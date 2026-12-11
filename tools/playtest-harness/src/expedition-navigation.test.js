@@ -2172,6 +2172,45 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
   assert.ok(scouting.some(message => message.startsWith('The route keeps returning')));
 });
 
+test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ledge = { x: -194.514, y: 112, z: 1.356 };
+  const afterPickup = { x: -194.579, y: 112, z: -6.470 };
+  const firstSighting = { id: 4543, type: 'minecraft:sheep', pos: [-199.46, 117, -7.2], distance: 11.08 };
+  const closerSighting = { ...firstSighting, pos: [-199.07, 116, -3.93], distance: 6.53 };
+  const trail = Array.from({ length: 7 }, (_, i) => [-195, 112, 1 + i % 2]);
+  const grass = [-195, -194, -193, -192, -191, -190].map(x => cell(x, 111, -7, 'grass_block'));
+  grass.push(cell(-196, 111, -7, 'grass_block'), cell(-197, 112, -7, 'grass_block'));
+  let inventoryReads = 0;
+  let sightings = 0;
+  let approach;
+  const decisions = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        inventoryReads++;
+        return { slots: [{ id: 'minecraft:white_wool', count: approach ? 3 : inventoryReads === 1 ? 0 : 1 }] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 19, food: 17, timeOfDay: 6000,
+          position: inventoryReads === 1 ? ledge : afterPickup };
+      case 'get_entities':
+        return { entities: [sightings++ === 0 ? firstSighting : closerSighting] };
+      case 'get_blocks':
+        return sightings < 2 ? { cells: [] } : { cells: grass };
+      case 'go_to':
+        assert.deepEqual(args.pos, [-197, 113, -7], 'Take the supported uphill approach to the sheep');
+        approach = args.pos;
+        return { arrived: true, position: approach, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  const color = await gatherWool(action, async () => false, undefined, undefined,
+    message => decisions.push(message), trail);
+  assert.equal(color, 'white');
+  assert.ok(decisions.some(message => message.startsWith('The route keeps returning')));
+  assert.ok(decisions.some(message => message.startsWith('Saw a sheep about 7 blocks away')));
+});
+
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));
