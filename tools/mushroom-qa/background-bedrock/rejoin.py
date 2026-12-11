@@ -14,6 +14,8 @@ CASE = "bedrock-rejoin"
 TITLE = "Headless player join and rejoin"
 CADENCE = 6 * 3600
 RETRY = 3600
+# Mushroom starts following at four blocks in the Bedrock behavior pack.
+FOLLOW_START_DISTANCE = 4
 WORKER = "dads-beast-linux"
 ARCHIVE = "bedrock-server-1.26.70.3.zip"
 ARCHIVE_SHA256 = "495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb"
@@ -88,7 +90,7 @@ def verified_portal_rejoin(visits):
                     or not isinstance(dog, str) or not dog or owner == dog
                     or server["ownerDimension"] != "minecraft:nether"
                     or server["dogDimension"] != "minecraft:nether" or server["sitting"] is not False
-                    or server["health"] != 20 or type(distance) not in (int, float) or not 0 <= distance <= 3):
+                    or server["health"] != 20 or type(distance) not in (int, float) or not 0 <= distance <= FOLLOW_START_DISTANCE):
                 return False
         except (KeyError, TypeError):
             return False

@@ -280,10 +280,13 @@ class BackgroundBedrockTest(unittest.TestCase):
         server = {"ownerId": "owner", "dogId": "dog", "ownerDimension": "minecraft:nether",
                   "dogDimension": "minecraft:nether", "sitting": False, "distance": 1.8, "health": 20}
         visits = [{"client": client, "server": server}, {"client": client, "server": dict(server)}]
-        self.assertTrue(rejoin.verified_portal_rejoin(visits))
+        for distance in (3.5272499685880585, 4):
+            with self.subTest(distance=distance):
+                visits[1]["server"]["distance"] = distance
+                self.assertTrue(rejoin.verified_portal_rejoin(visits))
         for key, value in (("dogId", "replacement"), ("ownerId", "visitor"),
                            ("dogDimension", "minecraft:overworld"), ("sitting", True),
-                           ("distance", float("nan")), ("health", 17)):
+                           ("distance", float("nan")), ("distance", 4.01), ("health", 17)):
             with self.subTest(key=key):
                 self.assertFalse(rejoin.verified_portal_rejoin(
                     [visits[0], {"client": client, "server": dict(server, **{key: value})}]))
