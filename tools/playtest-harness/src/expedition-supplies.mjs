@@ -3234,6 +3234,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let trunk;
   let horizonTimber;
   let ascent;
+  let descendingRidge = false;
   // 9is9Yc: keep following the dry climb while it gains height.
   const action = (...args) => ascent && positionAtStart?.onGround && !positionAtStart.inWater
     && !positionAtStart.onFire && !positionAtStart.dead && positionAtStart.position.y > ascent.height
@@ -3372,11 +3373,15 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       } else {
         const sustainedSearch = !target && walksWithoutTimber >= 12;
+        // 8Sihs3: finish descending a barren ridge before scouting uphill again.
+        const ridgeHeight = 96;
+        const ridgeDescent = 8;
+        descendingRidge = !target && (y >= ridgeHeight || descendingRidge && y > ridgeHeight - ridgeDescent);
         if (sustainedSearch && walksWithoutTimber === 12) {
-          await narrate('Decision', y >= 96 ? 'No timber in sight. Leave the high ground by a dry route.'
+          await narrate('Decision', descendingRidge ? 'No timber in sight. Leave the high ground by a dry route.'
             : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
-        const terrain = !target && y >= 96 ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
+        const terrain = descendingRidge ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
