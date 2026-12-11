@@ -2528,6 +2528,65 @@ test('nearby cocoa finishes two brown wool and one light gray wool in bcODq9', a
   assert.deepEqual(crafted, ['minecraft:brown_dye', 'minecraft:brown_wool']);
 });
 
+test('mixed wool finishes with nearby squid ink before chasing the distant flock in RLCOu8', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, food: 18, air: 300,
+    dimension: 'minecraft:overworld', timeOfDay: 9978, threats: [],
+    position: { x: 146.62757, y: 63, z: 453.49856 } };
+  const sheep = { id: 1541, type: 'minecraft:sheep', pos: [196.81, 63, 484.71], distance: 59.08 };
+  // The frames show squid, but the trial did not query their positions. Simulate one within hunt range.
+  const squid = { id: 8, type: 'minecraft:squid', pos: [150.5, 62, 455.5], distance: 4.5 };
+  const ink = 'minecraft:ink_sac';
+  const dye = 'minecraft:black_dye';
+  const black = 'minecraft:black_wool';
+  const gray = 'minecraft:gray_wool';
+  const stock = new Map([[black, 2], [gray, 1], ['minecraft:brown_wool', 1], ['minecraft:mutton', 5]]);
+  let killed = false;
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: Array.from(stock, ([id, count]) => ({ id, count })) };
+      case 'observe': return { ...player, crosshair: { id: squid.id } };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_entities':
+        if (args.type === 'sheep') return { entities: [sheep] };
+        if (args.type === squid.type) return { entities: killed ? [] : [squid] };
+        assert.equal(args.type, 'item');
+        return { entities: [{ id: 9, item: { id: ink } }] };
+      case 'go_to':
+        assert.ok([squid.id, 9].includes(args.entityId), 'Collect ink before walking farther for sheep');
+        if (args.entityId === 9) {
+          pickedUp = true;
+          stock.set(ink, 1);
+        }
+        return { arrived: true };
+      case 'look': return {};
+      case 'attack_entity':
+        assert.equal(args.entityId, squid.id);
+        killed = true;
+        return {};
+      default: assert.fail(`Collect ink before scouting farther. Unexpected ${name}`);
+    }
+  };
+  const crafted = [];
+  const craft = async (item, amount) => {
+    assert.ok(pickedUp);
+    assert.equal(amount, 1);
+    crafted.push(item);
+    if (item === dye) {
+      assert.ok(stock.delete(ink));
+      stock.set(dye, 1);
+    } else {
+      assert.equal(item, black);
+      assert.ok(stock.delete(dye));
+      assert.ok(stock.delete(gray));
+      stock.set(black, stock.get(black) + 1);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, craft), 'black');
+  assert.deepEqual(crafted, [dye, black]);
+});
+
 test('mixed wool uses a single collected dye to complete the most common color', async () => {
   const { matchWoolWithDye } = await import('./expedition-home.mjs');
   const stock = { slots: [{ id: 'minecraft:white_wool', count: 2 }, { id: 'minecraft:black_wool', count: 1 },

@@ -25,6 +25,7 @@ export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungl
 const WOOL = /^minecraft:(.+)_wool$/;
 const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
+const INK_SAC = 'minecraft:ink_sac';
 const FIELD_GUIDE = 'mushroom_yorkie:field_guide';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
@@ -105,6 +106,7 @@ const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
   white: { 'minecraft:lily_of_the_valley': 1, 'minecraft:bone_meal': 1 },
+  black: { [INK_SAC]: 1 },
   yellow: { 'minecraft:dandelion': 1, 'minecraft:sunflower': 2 },
   red: { 'minecraft:poppy': 1, 'minecraft:red_tulip': 1, 'minecraft:rose_bush': 2 },
   light_gray: { 'minecraft:oxeye_daisy': 1, 'minecraft:azure_bluet': 1, 'minecraft:white_tulip': 1 },
@@ -222,7 +224,7 @@ export async function findDyeSource(action, player, stock, tried) {
   const sources = new Map();
   for (const [color, ingredients] of Object.entries(WOOL_DYES)) {
     for (const [drop, dyeYield] of Object.entries(ingredients)) {
-      if (drop === 'minecraft:bone_meal') continue;
+      if (drop === 'minecraft:bone_meal' || drop === INK_SAC) continue;
       sources.set(DYE_SOURCE_BLOCKS[drop] ?? drop, { drop, color, dyeYield });
     }
   }
@@ -2110,6 +2112,32 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
+    // RLCOu8: take a nearby dye source that can finish the bed before chasing a distant flock.
+    if (mixed && !dyeTarget && (!target || target.distance > LIVESTOCK_HUNT_RANGE)
+        && count(inventory, 'minecraft:black_wool') + availableDye(inventory, 'black') === 2
+        && player.dimension === 'minecraft:overworld' && player.timeOfDay < 10_500 && player.onGround
+        && !player.onFire && player.health >= 12 && player.food > 6 && player.air >= 240 && safeToEat) {
+      const squid = (await action('get_entities', { type: 'minecraft:squid', radius: LIVESTOCK_HUNT_RANGE, max: 8 }))
+        ?.entities.find(entity => entity.distance <= LIVESTOCK_HUNT_RANGE && !triedAnimals.has(entity.id)
+          && Math.abs(entity.pos[1] - player.position.y) <= 2);
+      if (squid) {
+        triedAnimals.set(squid.id, round);
+        pursuit = undefined;
+        const safeToHunt = async () => {
+          const owner = await action('observe');
+          return owner?.inWorld && !owner.dead && !owner.onFire && owner.health >= 12 && owner.air >= 240
+            && Math.hypot(owner.position.x - player.position.x, owner.position.z - player.position.z) <= LIVESTOCK_HUNT_RANGE
+            && !owner.threats?.some(threat => threat.distance <= 12);
+        };
+        await reportScouting?.('A nearby squid can provide the last dye for the bed.');
+        await hunt(action, squid, item => item === INK_SAC, safeToHunt);
+        const owner = await action('observe');
+        if (owner?.inWater) {
+          assert.ok(await swimToDryGround(action, owner), 'Could not return to a dry bank after gathering dye');
+        }
+        continue;
+      }
+    }
     const dyeSource = mixed && (meal || player.food > 12) && target === sheep
       ? dyeTarget ?? await findDyeSource(action, player, inventory, triedDyeSources) : null;
     if (dyeSource && (dyeTarget || !target || dyeSource.distance < target.distance)) {
