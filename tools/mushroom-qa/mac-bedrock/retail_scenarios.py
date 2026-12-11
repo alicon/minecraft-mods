@@ -72,9 +72,9 @@ def pending_assignment(home, fixtures):
     return None
 
 
-def expect_phase(session, name, label, *, seconds=55, advanced=None):
+def expect_phase(session, name, label, *, seconds=55, advanced=None, allow_loading=False):
     def observed():
-        rows = session.read_fixture(f"scenario-{name}")
+        rows = session.read_fixture(f"scenario-{name}", allow_loading=allow_loading)
         for row in rows:
             text = " ".join(row["text"].upper().split())
             if text == "TEST ERROR":
@@ -127,7 +127,7 @@ def exercise_trail(session):
             raise Blocked(f"Native movement did not confirm {next_label}.")
     session.save()
     session.enter(expect_position=False)
-    expect_phase(session, "trail-reopened", "TEST TRAIL SAVED", seconds=110)
+    expect_phase(session, "trail-reopened", "TEST TRAIL SAVED", seconds=110, allow_loading=True)
     return ["same dog follows on three native trail legs", "trail position and original dog saved across reopening"]
 
 
@@ -156,7 +156,7 @@ def exercise_adoption(session, assignment):
                if trail else assignment.fixture)
     session.prepare_fixture(fixture)
     session.enter(expect_position=False)
-    expect_phase(session, "ready", "TEST BED READY", seconds=110)
+    expect_phase(session, "ready", "TEST BED READY", seconds=110, allow_loading=True)
     session.publish("playing", "Placing the bed with the retail Survival controls.")
     session.ui("key", use)
     adopted = "TEST DOG ADOPTED"
@@ -171,7 +171,7 @@ def exercise_adoption(session, assignment):
     expect_phase(session, "fed", "TEST MEAL VERIFIED")
     session.save()
     session.enter(expect_position=False)
-    expect_phase(session, "reopened", "TEST REOPEN VERIFIED", seconds=110,
+    expect_phase(session, "reopened", "TEST REOPEN VERIFIED", seconds=110, allow_loading=True,
                  advanced="TEST WALK EAST" if trail else None)
     verified = ["native bed placement", "sleep adoption", "native feeding", "same dog and health after reopen"]
     if trail:
