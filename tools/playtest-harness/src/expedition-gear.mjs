@@ -646,7 +646,12 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
 }
 
 export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, confirmSitChange = false } = {}) {
-  if ((inPlace || confirmSitChange) && !safeInteractionFooting(await action('observe'), { inPlace })) return false;
+  if (inPlace || confirmSitChange) {
+    const player = await action('observe');
+    // 8pVQTX: when approaching would be unsafe, give a cue only from current cover and within reach.
+    inPlace ||= !safeInteractionFooting(player);
+    if (!safeInteractionFooting(player, { inPlace })) return false;
+  }
   if (confirmSitChange && !inPlace) {
     // A shown treat gets Mushroom's attention while the player closes the gap.
     await showCompanionRecallFood(action);
