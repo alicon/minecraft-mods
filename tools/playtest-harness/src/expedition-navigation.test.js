@@ -5464,6 +5464,41 @@ test('QocMey: start dinner only when the batch fits before the camp work deadlin
   }
 });
 
+test('GLjByp: keep the furnace and wait for night when dinner cannot be set up', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [3, 63, 105];
+  const blocked = [3, 63, 108];
+  const slots = [
+    { id: 'minecraft:mutton', count: 7, slot: 1 },
+    { id: 'minecraft:jungle_planks', count: 4, slot: 2 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 3 },
+    { id: 'minecraft:furnace', count: 1, slot: 4 },
+  ];
+  const waiting = new Error('Started waiting by the bed');
+  let attempted = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 15, threats: [], timeOfDay: 8250, gameTime: 8250, position: { x: 3.5, y: 63, z: 106.5 } };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
+      case 'get_blocks': return { cells: [cell(3, 62, 108, 'grass_block')] };
+      case 'place_block':
+        assert.deepEqual(args.pos, blocked);
+        attempted = true;
+        return { placed: false, reason: 'blocked' };
+      case 'look':
+        assert.ok(attempted, 'Try the surveyed support before deferring cooking');
+        throw waiting;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, () => assert.fail('Fuel is available')),
+    error => error === waiting);
+});
+
 test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [125, 80, 120] };
