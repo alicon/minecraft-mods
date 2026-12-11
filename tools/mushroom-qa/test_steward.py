@@ -11,11 +11,11 @@ import steward
 LANE = 'Switch · Bedrock'
 
 
-def result(home, index, at, status, reason='', scenario='causeway', seed=None):
+def result(home, index, at, status, reason='', scenario='causeway', seed=None, revision=None):
     folder = home / 'switch-evidence' / f'run-{index}{f"-s{seed}" if seed else ""}'
     folder.mkdir(parents=True)
     (folder / 'lane-result.json').write_text(json.dumps({
-        'run': folder.name, 'status': status, 'reason': reason, 'scenario_id': scenario,
+        'run': folder.name, 'status': status, 'reason': reason, 'scenario_id': scenario, 'revision': revision,
         'finished_utc': steward.datetime.fromtimestamp(at, steward.timezone.utc).isoformat()}))
 
 
@@ -82,6 +82,26 @@ class ActionTests(RuleTests):
     def loop(self, start=0):
         for i in range(start, start + 6):
             result(self.home, i, self.now - 3000 + (i - start) * 300, 'blocked', 'same block')
+
+    def test_repeats_only_pause_the_installed_release(self):
+        releases = self.home / 'releases'
+        releases.mkdir()
+        cutover = steward.datetime.fromtimestamp(self.now - 600, steward.timezone.utc).isoformat()
+        (releases / steward.PRODUCTION_PINS[LANE]).write_text(json.dumps({'revision': 'current', 'at': cutover}))
+        result(self.home, 0, self.now - 4000, 'passed', revision='previous')
+        for i in range(1, 5):
+            result(self.home, i, self.now - 3000 + i * 400, 'blocked', 'same block', revision='previous')
+        result(self.home, 5, self.now - 400, 'passed', revision='current')
+        result(self.home, 6, self.now - 300, 'blocked', 'same block', revision='previous')
+        pause = self.home / 'switch-supervisor/paused'
+        steward.step(self.home, self.now, log=lambda _: None)
+        self.assertFalse(pause.exists())
+
+        for i in range(4):
+            result(self.home, 7 + i, self.now - 300 + i * 70, 'passed', revision='current')
+        state = steward.step(self.home, self.now + 600, log=lambda _: None)
+        self.assertTrue(pause.exists())
+        self.assertEqual(state['lanes'][LANE]['verdict']['runs'], 4)
 
     def test_pauses_then_relaunches_on_a_code_change_and_only_its_own_pause(self):
         self.loop()

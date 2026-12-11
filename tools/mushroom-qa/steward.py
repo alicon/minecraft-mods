@@ -4,8 +4,8 @@
 Runs as a meta-supervisor worker every few minutes. It reads only each lane's result files and acts only
 through the lane's pause file, GitHub issues and a one-line Codex queue notice. It never edits code or data.
 
-One rule: every stretch of rig time has to buy new information. A run is new information when the lane hasn't
-seen it in the last LOOKBACK:
+One rule: every stretch of rig time has to buy new information. A run is new information when the current
+release hasn't produced the same outcome in the last LOOKBACK:
   - a pass: its scenario and variation seed (an unseeded pass repeats itself);
   - a failure: its scenario and failure reason (IDs, numbers and paths stripped);
   - a blocked run (nothing was tested): only its reason, whatever the scenario.
@@ -106,6 +106,17 @@ def runs(home, lane, since):
                     'reason': str(result.get('reason') or ''), 'folder': str(path.parent),
                     'revision': result.get('revision'), 'started': stamp(result.get('started_utc'))})
     return sorted(out, key=lambda row: row['at'])
+
+
+def production_runs(home, lane, since):
+    pin = read_json(home / 'releases' / PRODUCTION_PINS[lane])
+    shipped_at = stamp(pin.get('at'))
+    revisions = tuple(value for key in ('revision', 'rejoin_revision') if (value := pin.get(key)))
+    return [
+        row for row in runs(home, lane, max(since, shipped_at))
+        if (row['started'] or row['at']) >= shipped_at
+        and (not revisions or not row['revision'] or row['revision'] in revisions)
+    ]
 
 
 def novelty(history):
@@ -222,7 +233,7 @@ def step(home, now, github=None, notify=None, log=print):
             elif closed:
                 resumed_because = 'issue closed'
             elif entry.get('paused_at'):
-                history = novelty(runs(home, lane, now - HISTORY))
+                history = novelty(production_runs(home, lane, now - HISTORY))
                 if any(row['new'] and row['at'] > entry['paused_at'] for row in history):
                     resumed_because = 'new evidence after pause'
             if resumed_because:
@@ -233,7 +244,7 @@ def step(home, now, github=None, notify=None, log=print):
             continue
         if pause.exists():
             continue  # paused by the owner or another tool: not ours to judge or resume
-        history = runs(home, lane, now - HISTORY)
+        history = production_runs(home, lane, now - HISTORY)
         verdict = loop_verdict(history, now, after=entry.get('resumed_at', 0))
         if verdict:
             reason = f"{OWNER}\npaused at {datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='seconds')}: " \
@@ -270,14 +281,7 @@ def review(home, now, state, github, log=print):
     for lane, (_, _, pause_name, _, _) in LANES.items():
         if (home / pause_name).exists():
             continue
-        pin = read_json(home / 'releases' / PRODUCTION_PINS[lane])
-        shipped_at = stamp(pin.get('at'))
-        revisions = tuple(value for key in ('revision', 'rejoin_revision') if (value := pin.get(key)))
-        completed = [
-            row for row in runs(home, lane, max(now - REVIEW_EVERY, shipped_at))
-            if (row['started'] or row['at']) >= shipped_at
-            and (not revisions or not row['revision'] or row['revision'] in revisions)
-        ][-25:]
+        completed = production_runs(home, lane, now - REVIEW_EVERY)[-25:]
         if completed:
             summary[lane] = [{k: row[k] for k in ('run', 'status', 'scenario', 'reason')} for row in completed]
             receipts.update({(lane, row['run']): row for row in completed})
