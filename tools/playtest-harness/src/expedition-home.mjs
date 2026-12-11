@@ -3231,7 +3231,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
-  if (!animal && !looseMeal && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
+  // VHExB2: finish gathering nearby crops when we can turn hay into bread at camp.
+  if (!looseMeal && (hayForFood || !animal) && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
     { stayNearby, keepCompanion, shelterEntrance, hayForFood })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });

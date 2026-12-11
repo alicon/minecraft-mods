@@ -5419,11 +5419,12 @@ test('LYu2O0: scout from an empty camp food scan before returning to the bed', a
 
 for (const tablePacked of [false, true]) {
   test(tablePacked
-    ? 'a sheltered adoption camp turns hay into bread with its packed workbench'
+    ? 'a sheltered adoption camp gathers hay with a packed workbench even when sheep pass nearby'
     : 'a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
     const { prepareShelteredCamp } = await import('./expedition-home.mjs');
     const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: tablePacked ? undefined : [4, 64, 1] };
     const hay = [6, 64, 0];
+    const sheep = { id: 20, type: 'minecraft:sheep', pos: [1.5, 64, 1.5], distance: 2 };
     const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [6.5, 64, 0.5], distance: 2 };
     const floor = Array.from({ length: 9 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
       .map(z => cell(x, 63, z, 'sandstone'))).flat();
@@ -5443,7 +5444,10 @@ for (const tablePacked of [false, true]) {
         case 'get_inventory': return { slots: stock };
         case 'get_blocks': return { cells: [...floor, ...(!harvested ? [cell(...hay, 'hay_block')] : []),
           ...(placed ? [cell(...placed, 'crafting_table')] : [])] };
-        case 'get_entities': return { entities: harvested && !stock.some(item => item.id === drop.item.id) ? [drop] : [] };
+        case 'get_entities':
+          assert.notEqual(args.type, sheep.type, 'Keep collecting the reachable hay before trying a hunt');
+          if (harvested && !stock.some(item => item.id === drop.item.id)) return { entities: [drop] };
+          return { entities: tablePacked && !harvested ? [sheep] : [] };
         case 'select_slot': return { mainHand: stock.find(item => item.slot === args.slot) };
         case 'place_block':
           assert.ok(harvested, 'Place the packed workbench after finding hay');
