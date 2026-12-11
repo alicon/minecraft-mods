@@ -29,6 +29,18 @@ test('an isolated gravel blockage can be cleared from the dry side', async () =>
   assert.equal(caveSurvey(cells.slice(0, -1)).gravelFace([0, 0, 0]), undefined);
 });
 
+test('gravel can be cleared when the cave stair drops immediately behind it', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const here = [40, 19, 92];
+  const face = [40, 19, 93];
+  const landing = [40, 18, 94];
+  const stone = [[40, 18, 92], [40, 18, 93], [40, 22, 93], [40, 17, 94], [40, 21, 94]].map(pos => block(pos));
+  const gravel = block(face, 'minecraft:gravel');
+  assert.deepEqual(caveSurvey([...stone, gravel]).gravelFace(here), face);
+  assert.deepEqual(caveSurvey(stone).nextSteps(face).find(([, , z]) => z === landing[2]), landing);
+  assert.equal(caveSurvey([...stone, gravel, block(landing, 'minecraft:lava')]).gravelFace(here), undefined);
+});
+
 test('a shrieker warning takes priority over the water and lava shown on the HUD', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const hazards = [block([1, 0, 0], 'minecraft:lava'), block([0, 0, 1], 'minecraft:water')];
