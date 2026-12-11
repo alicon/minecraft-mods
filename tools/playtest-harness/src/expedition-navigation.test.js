@@ -3304,6 +3304,29 @@ test('xnuGEQ: a daytime interruption returns to the field bed and declares the s
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
 });
 
+test('safe waiting at a bed follows native daylight even at a slow server tick rate', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-3, 71, 9];
+  let day = 4200;
+  let slept = false;
+  const action = async (name, args) => {
+    if (name === 'look') return {};
+    if (name === 'observe') {
+      return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: day, gameTime: day,
+        dimension: 'minecraft:overworld', position: { x: -2.5, y: 71, z: 7.5 } };
+    }
+    if (name === 'get_entities') return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'interact_block');
+    assert.ok(day >= 12_542);
+    assert.deepEqual(args.pos, bed);
+    slept = true;
+    return { screenOpened: 'InBedChatScreen' };
+  };
+  action.idlePulse = async () => { day += 30; return true; };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older', priorDog: 'mushroom' }), 'mushroom');
+});
+
 test('night cover requires headroom, a solid roof, and a way out', async () => {
   const { nearestCover } = await import('./expedition-navigation.mjs');
   const alcove = [
