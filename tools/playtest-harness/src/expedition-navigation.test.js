@@ -3248,6 +3248,77 @@ test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugou
   assert.deepEqual(walks, [[-120, 62, -31], [-120, 63, -30], [-120, 64, -29]]);
 });
 
+test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const surface = [924, 87, 89];
+  const firstStep = [924, 85, 90];
+  const support = [924, 84, 90];
+  const floorPosition = { x: 924.5250883072592, y: 84, z: 89.50044737078272 };
+  const stoppedPosition = { x: 924.5126034812453, y: 84, z: 89.69999998807907 };
+  const terrain = new Map();
+  for (let x = 921; x <= 927; x++) {
+    for (let z = 86; z <= 92; z++) {
+      const grassY = x === 927 && z >= 89 ? 85 : 86;
+      for (let y = 83; y <= grassY; y++) terrain.set(String([x, y, z]), cell(x, y, z, y === grassY ? 'grass_block' : 'dirt'));
+    }
+  }
+  terrain.set(String(surface), cell(...surface, 'snow'));
+  terrain.set('924,87,90', cell(924, 87, 90, 'snow'));
+  const stack = { id: 'minecraft:cobblestone', count: 16, slot: 5 };
+  const pickaxe = { id: 'minecraft:diamond_pickaxe', count: 1, slot: 8, maxDamage: 1561, damage: 0 };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 43,
+    position: { ...floorPosition, y: surface[1] } };
+  let mainHand = stack;
+  let aim;
+  let capped = false;
+  let jumped = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        return { cells: [...terrain.values()].filter(({ x, y, z }) =>
+          [x, y, z].every((value, axis) => Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'get_inventory': return { slots: [stack, pickaxe], mainHand };
+      case 'select_slot':
+        mainHand = args.slot === pickaxe.slot ? pickaxe : stack;
+        return { mainHand };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        const block = terrain.get(String(aim));
+        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block':
+        assert.notDeepEqual(args.pos, support);
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!capped && args.pos[1] < surface[1]) player.position = { ...floorPosition, y: args.pos[1] };
+        if (String(args.pos) === '924,86,90') terrain.delete('924,87,90');
+        return { broken: true };
+      case 'place_block':
+        capped = true;
+        terrain.set(String(args.pos), cell(...args.pos, 'cobblestone'));
+        return { blockAtPos: stack.id };
+      case 'go_to':
+        if (String(args.pos) === String(firstStep)) {
+          assert.deepEqual(player.position, floorPosition);
+          player.position = stoppedPosition;
+          return { arrived: false, reason: `blocked by minecraft:dirt at ${support} (feet); break it or go around` };
+        }
+        assert.ok(jumped, 'Reach the first stair before continuing up');
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      case 'move':
+        assert.deepEqual(player.position, stoppedPosition);
+        assert.ok(args.forward && args.jump && Math.abs(args.yaw - 0.9025832) < 0.01);
+        jumped = true;
+        player.position = { x: 924.5, y: 85, z: 90.5 };
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.ok(jumped && terrain.has(String(support)));
+  assert.deepEqual(player.position, { x: 924.5, y: 87, z: 92.5 });
+});
+
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 5_850, health: 16,
