@@ -3965,8 +3965,17 @@ export async function recoverPlacedFurnace(action, furnace) {
     const position = player?.position;
     const outOfReach = position && Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y - 1.62,
       z + 0.5 - position.z) > 4;
-    const campFurniture = hit?.block === 'minecraft:crafting_table' || hit?.block?.endsWith('_bed');
-    if (outOfReach || hit?.entity === DOG || campFurniture) {
+    if (!outOfReach) {
+      if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
+          && (await breakVisible(action, hit.pos))?.broken) {
+        removal = await breakVisible(action, furnace, undefined, clearLeaves);
+      } else if (hit?.block === 'minecraft:grass_block' || /_(?:leaves|log)$/.test(hit?.block ?? '')) {
+        removal = await recoverLowFurnaceFace(action, furnace, player);
+      }
+    }
+    // If the sightline stays blocked, look for another supported side of the furnace.
+    const obstructed = (hit?.pos && String(hit.pos) !== String(furnace)) || hit?.type === 'entity' || hit?.entity === DOG;
+    if (!removal?.broken && (outOfReach || obstructed)) {
       const stances = [y, y - 1, y + 1].flatMap(footY => [
         [x - 1, footY, z], [x + 1, footY, z], [x, footY, z - 1], [x, footY, z + 1],
       ]);
@@ -3983,11 +3992,6 @@ export async function recoverPlacedFurnace(action, furnace) {
         if (removal?.broken) break;
         player = await action('observe');
       }
-    } else if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
-        && (await breakVisible(action, hit.pos))?.broken) {
-      removal = await breakVisible(action, furnace, undefined, clearLeaves);
-    } else if (hit?.block === 'minecraft:grass_block' || /_(?:leaves|log)$/.test(hit?.block ?? '')) {
-      removal = await recoverLowFurnaceFace(action, furnace, player);
     }
   }
   if (!removal?.broken) return false;
