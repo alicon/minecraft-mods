@@ -2122,6 +2122,56 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
   assert.ok(collected);
 });
 
+test('the wool scout tries another flower from the same footing after a missed aim in Jay5GL', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const position = { x: -137.49981551956017, y: 66, z: -121.473908216614 };
+  const inventory = { slots: [
+    { id: 'minecraft:brown_wool', count: 2 }, { id: 'minecraft:white_wool', count: 1 },
+    { id: 'minecraft:light_gray_wool', count: 1 }, { id: 'minecraft:dandelion', count: 1 },
+  ] };
+  const dandelion = [-136, 66, -120];
+  const poppy = [-138, 66, -121];
+  const firstAim = { pos: [-137, 66, -121], block: 'minecraft:short_grass' };
+  const secondAim = { pos: poppy, block: 'minecraft:poppy' };
+  const reachedPoppy = new Error('Reached the next flower without walking away');
+  const aims = [];
+  let flower;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return inventory;
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, position, crosshair };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks':
+        return { matches: args.blocks.includes('minecraft:poppy') ? [
+          { name: 'minecraft:poppy', positions: [poppy, [-139, 66, -120], [-142, 67, -119]] },
+          { name: 'minecraft:dandelion', positions: [dandelion, [-119, 66, -120]] },
+        ] : [] };
+      case 'get_blocks':
+        if (args.size.every(length => length === 1)) {
+          const [x, y, z] = args.center;
+          flower = [x, y + 1, z];
+          return { cells: [cell(x, y, z, 'grass_block')] };
+        }
+        return { cells: [cell(-138, 65, -122), cell(-137, 65, -122)] };
+      case 'look':
+        if (args.yaw !== undefined) {
+          aims.push(flower);
+          crosshair = String(flower) === String(dandelion) ? firstAim : secondAim;
+        }
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, poppy);
+        throw reachedPoppy;
+      case 'go_to': assert.fail('Try the surveyed poppy before leaving the patch');
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground'),
+    undefined, () => assert.fail('No bed ingredients have been crafted yet')), error => error === reachedPoppy);
+  assert.deepEqual(aims, [dandelion, poppy]);
+});
+
 test('the wool scout takes the other surveyed exit after repeating a ledge switchback (FbeqUB)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const north = [174, 63, 68];
