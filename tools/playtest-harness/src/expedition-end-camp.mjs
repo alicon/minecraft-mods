@@ -67,7 +67,9 @@ export function planEndCamp(cells, dogPosition, player) {
           if ([...placements, ...threshold].some(pos => close(pos, entrance) > 4.1)) continue;
           // Keep the walk-in side open until the far edge is built (WnHsXv).
           const sillOrder = [...threshold].sort((a, b) => close(b, entrance) - close(a, entrance));
-          plans.push({ mat, entrance, placements, threshold: sillOrder });
+          const sideSteps = neighbors(entrance).filter(pos => open(pos)
+            && !footprint.has(String(pos)) && !blocked.has(String(pos)));
+          plans.push({ mat, entrance, placements, threshold: sillOrder, sideSteps });
         }
       }
     }
@@ -125,8 +127,9 @@ export async function shelterAtEndArrival(action, uuid, report) {
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
-  const buildCover = async (positions, entrance) => {
+  const buildCover = async (positions, plan, reachEntrance) => {
     if (!positions.length) return;
+    const entrance = plan?.entrance;
     await hold(action, COBBLE);
     let scaffoldPick;
     const restoreFloor = async () => {
@@ -136,8 +139,9 @@ export async function shelterAtEndArrival(action, uuid, report) {
     };
     for (const pos of positions) {
       let placed;
+      let result;
       for (let retry = 0; retry < 3 && placed !== COBBLE; retry++) {
-        const result = await action('place_block', { pos });
+        result = await action('place_block', { pos });
         placed = result?.blockAtPos;
         // A finished roof edge can hide the next face from above. Back on
         // the floor the placement check can find a clear side approach (w987o1).
@@ -164,6 +168,21 @@ export async function shelterAtEndArrival(action, uuid, report) {
           }
         }
         if (placed !== COBBLE) await setTimeout(150);
+      }
+      // A wall can hide the roof face from the bridge's last work position.
+      // Try the surveyed dry tiles beside the entrance before giving up.
+      if (placed !== COBBLE && needsClearance(result) && plan && pos[1] === entrance[1] + 2) {
+        if (scaffoldPick) {
+          await restoreFloor();
+          await hold(action, COBBLE);
+        }
+        for (const side of plan.sideSteps) {
+          await reachEntrance();
+          const moved = await action('go_to', { pos: side, stopDistance: 0.3, maxTicks: 28 });
+          if (!moved?.arrived || !await settleOnDryStep(action, side, setTimeout, false, 12)) continue;
+          placed = (await action('place_block', { pos }))?.blockAtPos;
+          if (placed === COBBLE) break;
+        }
       }
       assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
     }
@@ -233,7 +252,7 @@ export async function shelterAtEndArrival(action, uuid, report) {
       }
     };
     await reachEntrance();
-    await buildCover(plan.placements, plan.entrance);
+    await buildCover(plan.placements, plan, reachEntrance);
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
     await buildCover(plan.threshold.slice(0, -1));
