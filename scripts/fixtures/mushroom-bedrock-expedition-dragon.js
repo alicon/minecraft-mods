@@ -3,16 +3,17 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const DRAGON = "minecraft:ender_dragon";
-const ORIGIN = { x: 34.5, y: 72, z: 0.5 };
+// Put the observer within reach of the dragon's breath at the exit fountain.
+const ORIGIN = { x: 9.5, y: 72, z: 0.5 };
 
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const over = world.getDimension("overworld");
     const end = world.getDimension("the_end");
     await world.tickingAreaManager.createTickingArea("mushroom_dragon_probe", {
-      dimension: end, from: { x: 0, y: 64, z: -8 }, to: { x: 47, y: 78, z: 15 },
+      dimension: end, from: { x: -16, y: 64, z: -16 }, to: { x: 47, y: 78, z: 15 },
     });
-    end.fillBlocks(new BlockVolume({ x: 23, y: 71, z: -7 }, { x: 44, y: 71, z: 7 }), "minecraft:end_stone");
+    end.fillBlocks(new BlockVolume({ x: 4, y: 71, z: -7 }, { x: 19, y: 71, z: 7 }), "minecraft:end_stone");
     const owner = spawnSimulatedPlayer({ dimension: over, x: 5.5, y: 100, z: 5.5 }, "DragonObserver", GameMode.Survival);
     owner.teleport({ x: 100.5, y: 50, z: 0.5 }, { dimension: end, forceProvidedPositionOnDimensionChange: true });
     for (let tick = 0; tick < 60 && owner.dimension.id !== end.id; tick += 2) await system.waitTicks(2);
@@ -50,11 +51,12 @@ world.afterEvents.worldLoad.subscribe(async () => {
         dragons: end.getEntities({ type: DRAGON }).map(dragon => dragon.location), clouds: clouds.map(cloud => cloud.location),
         owner: owner.location, dog: dog.isValid ? dog.location : null, fireballs, impacts,
       }));
-      // In a reused world an old cloud can still be loaded. The arena owner
-      // never throws a potion, so a newly created cloud after the dragon's
-      // projectile is its native breath even when only one hit event fires.
-      if ((fireballs > 0 || impacts > 0) && clouds.length) {
-        console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_OBSERVED " + JSON.stringify(clouds.map(cloud => [cloud.id, cloud.location])));
+      // Perched breath can create a cloud directly. The only player in this
+      // disposable arena uses no potions, and pre-existing clouds are excluded.
+      if (clouds.length) {
+        console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_OBSERVED " + JSON.stringify({
+          clouds: clouds.map(cloud => [cloud.id, cloud.location]), fireballs, impacts,
+        }));
         const cloud = clouds[0].location;
         const y = Math.floor(cloud.y);
         const x = Math.floor(cloud.x);

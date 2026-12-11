@@ -2,7 +2,7 @@
   "name": "minecraft-mods-bedrock-tools",
   "private": true,
   "scripts": {
-    "check": "tsc --project tsconfig.json"
+    "check": "tsc --project tsconfig.json && node --experimental-vm-modules --test tests/*.test.mjs"
   },
   "devDependencies": {
     "@minecraft/creator-tools": "0.21.0",
