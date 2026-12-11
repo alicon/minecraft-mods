@@ -223,7 +223,7 @@ export function hasPlacedBed(cells, [x, y, z], item) {
     && cells.some(cell => cell.y === y && cell.b === item && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
 }
 
-function buildingSpots(cells, player, bed, fitsAir) {
+function buildingSpots(cells, player, bed, fitsAir, allowAdjacent) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const fits = (x, y, z) => fitsAir(blocks.get(`${x},${y},${z}`))
     && hasDrySupport(blocks.get(`${x},${y - 1},${z}`));
@@ -238,7 +238,9 @@ function buildingSpots(cells, player, bed, fitsAir) {
         const dx = x + 0.5 - player.x;
         const dz = z + 0.5 - player.z;
         const reach = Math.hypot(dx, dz);
-        if (reach < 1.1 || reach > 3.6 || !fits(x, y, z)) continue;
+        // A full block must clear the player's 0.6-block-wide collision box on one axis.
+        const clearOfPlayer = Math.abs(dx) >= 0.8 || Math.abs(dz) >= 0.8;
+        if ((reach < 1.1 && (!allowAdjacent || !clearOfPlayer)) || reach > 3.6 || !fits(x, y, z)) continue;
         // The native placement tool looks at the supporting block's top face.
         // Vanilla extends the head of the bed away from the player.
         const head = Math.abs(dx) > Math.abs(dz)
@@ -257,15 +259,15 @@ function buildingSpots(cells, player, bed, fitsAir) {
   return spots.sort((a, b) => b.adjacent.length - a.adjacent.length || a.score - b.score);
 }
 
-export function nearbyBuildingSpots(cells, player, bed) {
-  return buildingSpots(cells, player, bed, id => id === undefined).map(({ pos }) => pos);
+export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
+  return buildingSpots(cells, player, bed, id => id === undefined, allowAdjacent).map(({ pos }) => pos);
 }
 
-export function buildingSpotsWithGroundCover(cells, player, bed) {
+export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
   const clearable = id => id === 'minecraft:snow' || coverType.test(id);
   const cover = new Set(cells.filter(({ b }) => clearable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
-  return buildingSpots(cells, player, bed, id => id === undefined || clearable(id)).flatMap(({ pos, head, adjacent }) => {
+  return buildingSpots(cells, player, bed, id => id === undefined || clearable(id), allowAdjacent).flatMap(({ pos, head, adjacent }) => {
     const space = bed ? [pos, head, ...adjacent].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]) : [pos];
     const covered = new Map(space.filter(point => cover.has(point.join(','))).map(point => [point.join(','), point]));
     return covered.size ? [{ pos, clear: [...covered.values()] }] : [];

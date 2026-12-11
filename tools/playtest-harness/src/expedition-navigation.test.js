@@ -13868,6 +13868,33 @@ test('camp placement releases the last meal input before selecting the workbench
   assert.deepEqual(await placeBeside(action, table), pos);
 });
 
+test('a workbench fits next to the player on a narrow jungle trunk (pmTk72)', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: 5.3, y: 94, z: 0.447 };
+  const spot = [5, 95, -1];
+  const trunk = [
+    cell(5, 93, 0, 'jungle_log'),
+    cell(5, 94, -1, 'jungle_log'),
+    cell(5, 94, 1, 'jungle_log'),
+  ];
+  let placed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'get_inventory': return { slots: [{ id: table, slot: 0, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'get_blocks': return { cells: placed ? [cell(...spot, 'crafting_table')] : trunk };
+      case 'place_block':
+        assert.deepEqual(args.pos, spot);
+        placed = true;
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), spot);
+});
+
 test('starter crafting finds a higher terrace and clears the plant above its support', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
