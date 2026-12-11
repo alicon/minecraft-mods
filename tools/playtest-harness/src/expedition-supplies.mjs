@@ -3289,14 +3289,17 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk?.distance <= 6 || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
         && (await underRock(x, y, z)) === false) {
-      const here = [x, y, z].map(Math.floor);
-      const terrace = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [5, 9, 5], format: 'json' });
-      if (trunk?.distance <= 6 || (terrace && !terrace.stats?.unloadedChunks && hasOpenTerrace(terrace.cells, here))) {
-        if (ascent.returning) {
-          walksWithoutTimber = 0;
-          if (ascent.abandonTarget) lookElsewhereUntil = step + 8;
-        }
+      if (ascent.returning) {
+        // dOkUXP: reaching the old trail height outdoors ends the backtrack.
+        walksWithoutTimber = 0;
+        if (ascent.abandonTarget) lookElsewhereUntil = step + 8;
         ascent = undefined;
+      } else {
+        const here = [x, y, z].map(Math.floor);
+        const terrace = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [5, 9, 5], format: 'json' });
+        if (trunk?.distance <= 6 || (terrace && !terrace.stats?.unloadedChunks && hasOpenTerrace(terrace.cells, here))) {
+          ascent = undefined;
+        }
       }
     }
     if (trunk?.distance <= 6 && !ascent) {
