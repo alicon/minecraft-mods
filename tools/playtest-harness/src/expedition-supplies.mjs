@@ -3244,7 +3244,6 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     ? withControllerWheel('gaining height on the timber scout climb', () => bridgeAction(...args))
     : bridgeAction(...args);
   let chopped = false;
-  let harvestedFromDryRoute = false;
   let walksWithoutTimber = 0;
   let lookElsewhereUntil = 0;
   const bearing = createScoutingBearing();
@@ -3316,9 +3315,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
               continue;
             }
             if (harvest) {
-              harvestedFromDryRoute = approach === 'in-reach';
               chopped = true;
-              break;
+              if (approach !== 'in-reach') await recoverTrunkDrops(trunk);
+              // Y5SBaE: Cutting a trunk can yield fewer carried logs than the recipe needs.
+              positionAtStart = await action('observe');
+              continue;
             }
           }
           rejectedTrunks.add(trunkColumn(trunk.logs[0]));
@@ -3429,22 +3430,25 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     positionAtStart = next;
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
-  async function logCount() {
-    const inventory = await action('get_inventory');
-    return inventory.slots.filter(stack => stack.id === trunk.name)
-      .reduce((count, stack) => count + stack.count, 0);
-  }
-  if (!harvestedFromDryRoute && await logCount() < 3) {
+
+  async function recoverTrunkDrops({ name, logs }) {
+    const needsDrops = async () => {
+      const inventory = await action('get_inventory');
+      return carriedWoodInPlanks(inventory) < planksNeeded
+        && inventory.slots.filter(stack => stack.id === name)
+          .reduce((count, stack) => count + stack.count, 0) < logs.length;
+    };
+    if (!await needsDrops()) return;
     // go_to may reach the horizontal point with the logs still below.
-    if (!await walk(trunk.logs[0], 0.8, alternate)) {
+    if (!await walk(logs[0], 0.8, alternate)) {
       await narrate('Decision', 'Logs fell across unsafe ground. Look for reachable wood from dry footing.');
       return;
     }
-    for (let height = 0; height < 3 && (await logCount()) < 3; height++) {
+    for (let height = 0; height < 3 && await needsDrops(); height++) {
       if (!(await descendFromCanopy(await action('observe')))) break;
     }
-    if (await logCount() < 3) {
-      if (await walk(trunk.logs[0], 0.3, alternate)) await setTimeout(300);
+    if (await needsDrops()) {
+      if (await walk(logs[0], 0.3, alternate)) await setTimeout(300);
     }
   }
 }
