@@ -10230,6 +10230,46 @@ test('the sheep scout waits for its only dry descent instead of rejecting it at 
   assert.equal(rejected.size, 0);
 });
 
+test('the scout finishes a surveyed one-block descent after the drop guard stops at its rim (y4Qqxr)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-12, 99, -56];
+  const landing = [-12, 98, -57];
+  const sheep = [-5.06, 82, -63.5];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -11.53687218798202, y: 99, z: -55.498125747538276 } };
+  const rim = { x: -11.558061466941147, y: 99, z: -56.28187119131031 };
+  const ground = [cell(-12, 98, -56, 'grass_block'), cell(-12, 99, -56, 'leaf_litter')];
+  const floor = cell(-12, 97, -57, 'grass_block');
+  for (const floorStillPresent of [true, false]) {
+    const rejected = new Set();
+    let nudged = false;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') {
+        const cells = args.center[1] === 99 || floorStillPresent ? [...ground, floor] : ground;
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, landing);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+          position: [-11.57, 99, -56.12], player: { onGround: true } };
+      }
+      if (name === 'move') {
+        assert.ok(floorStillPresent);
+        assert.equal(args.forward, true);
+        assert.equal(args.ticks, 1);
+        assert.ok(Math.abs(args.yaw + 165) < 1);
+        nudged = true;
+        return {};
+      }
+      assert.equal(name, 'observe');
+      return { ...player, position: nudged ? { x: -11.54, y: 98, z: -56.5 } : rim };
+    };
+    assert.equal(await stepOut(action, player, [start], sheep, 'elevation', rejected), floorStillPresent);
+    assert.equal(nudged, floorStillPresent);
+    assert.equal(rejected.size, floorStillPresent ? 0 : 1);
+  }
+});
+
 test('an exhausted quarry remains skipped after reattachment until its blocked footing changes', async () => {
   const { quarryFooting, repeatedQuarryEntrance } = await import('./expedition-home.mjs');
   const entrance = [911, 73, 205];
