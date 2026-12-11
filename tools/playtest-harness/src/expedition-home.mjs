@@ -1215,9 +1215,10 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   // 20T3fI: Once the trunk is yielding wood, finish the harvest and collect the drops before handing over.
   const reason = 'finishing the productive timber harvest';
   let progressing = false;
+  let skippedBuriedLog = false;
   const harvest = (...args) => progressing ? withControllerWheel(reason, () => action(...args)) : action(...args);
   const pendingLogs = new Set(logs.map(String));
-  for (const pos of logs) {
+  trunk: for (const pos of logs) {
     if (!pendingLogs.has(String(pos))) continue;
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
     let clearedLeaves = 0;
@@ -1239,7 +1240,16 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       // 54KtTg: clear successive leaves in the mining ray from safe footing.
       // Bound the clearing so a blocked log cannot consume the whole scout.
       const leaf = clearedLeaves < 4 && !belowFeet && /_leaves$/.test(block);
-      if (!plannedLog && !leaf) break;
+      if (!plannedLog && !leaf) {
+        // A buried base can be left in place while we collect the accessible part of the trunk.
+        if (belowFeet && pos[1] < Math.floor(y) && safeCompanionWait(player)
+            && logs.some(log => log[0] === pos[0] && log[2] === pos[2]
+              && log[1] >= Math.floor(y) && pendingLogs.has(String(log)))) {
+          skippedBuriedLog = true;
+          continue trunk;
+        }
+        break;
+      }
       const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog ? 100 : 30 });
       if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedStarterBreak(harvest, blocker))) {
         if (cleared) mined = cleared;
@@ -1264,10 +1274,11 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         await retreatFromNearbyMob(action, player, visited, rejectedSteps, 16);
       }
     }
+    if (skippedBuriedLog) break;
     return false;
   }
   if (progressing && collectDrops) await withControllerWheel(reason, collectDrops);
-  return true;
+  return skippedBuriedLog ? (progressing && 'partial') : true;
 }
 
 export async function descendExpeditionCanopy(action, player, {

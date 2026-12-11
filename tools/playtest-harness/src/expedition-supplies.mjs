@@ -3301,10 +3301,17 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
           pos => walk(pos, 2.8, alternate));
         if (approach !== 'routed') {
-          if (approach !== 'unreachable' && await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs)) {
-            harvestedFromDryRoute = approach === 'in-reach';
-            chopped = true;
-            break;
+          if (approach !== 'unreachable') {
+            const harvest = await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs);
+            if (harvest === 'partial') {
+              positionAtStart = await action('observe');
+              continue;
+            }
+            if (harvest) {
+              harvestedFromDryRoute = approach === 'in-reach';
+              chopped = true;
+              break;
+            }
           }
           rejectedTrunks.add(trunkColumn(trunk.logs[0]));
           await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');

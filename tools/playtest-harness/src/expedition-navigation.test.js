@@ -5129,6 +5129,33 @@ test('starter trunk harvests the exposed logs that block the lower target (gIUQy
   assert.deepEqual(broken, [top, middle, bottom]);
 });
 
+test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9, FAIZhr)', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  for (const { base, blocker, block, position } of [
+    { base: [-586, 62, 12], blocker: [-586, 62, 11], block: 'minecraft:sand',
+      position: { x: -585.498, y: 63, z: 9.88 } },
+    { base: [49, 89, -15], blocker: [49, 89, -14], block: 'minecraft:grass_block',
+      position: { x: 49.499, y: 90, z: -11.88 } },
+  ]) {
+    const logs = [base, [base[0], base[1] + 1, base[2]], [base[0], base[1] + 2, base[2]]];
+    const swings = [];
+    let collected = false;
+    const action = async (name, { pos, center } = {}) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position };
+      if (name === 'get_blocks') {
+        assert.deepEqual(center, blocker);
+        return { cells: [cell(...blocker, block)] };
+      }
+      assert.equal(name, 'break_block');
+      swings.push(pos);
+      return String(pos) === String(base) ? { status: 'blocked', blockedAt: blocker } : { broken: true };
+    };
+    assert.equal(await chopStarterTrunk(action, logs, [], new Set(), () => { collected = true; }), 'partial');
+    assert.deepEqual(swings, logs);
+    assert.equal(collected, true);
+  }
+});
+
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const entrance = [1, 65, 0];
