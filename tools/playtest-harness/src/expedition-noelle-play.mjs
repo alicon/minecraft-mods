@@ -4,6 +4,7 @@
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
+import { showCompanionRecallFood } from './expedition-gear.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
@@ -202,10 +203,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   } else if (profile === 'pond-swim') {
     const waitOnBank = (waypoint, atBank) => cameAlong(action, uuid, {
       wait, seconds: 30, atDestination: ([x]) => atBank(x),
-      // h8toUP: when Mushroom stops closing the gap, go to him and reunite on the intended bank.
+      // h8toUP and G0xlOQ: go back for a stalled dog and show food so he follows away from the scent.
       onStall: regroup && (async position => {
         log('Going back for Mushroom before leaving the bank');
         if (!await regroup(position)) return false;
+        await showCompanionRecallFood(action);
         const player = await action('observe');
         if (onDryPlayGround(player) && atBank(player.position.x)) return true;
         return await walk(action, waypoint);

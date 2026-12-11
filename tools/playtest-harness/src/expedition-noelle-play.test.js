@@ -353,37 +353,54 @@ test('hgCp9C: Noelle waits for Mushroom to reach each bank before walking on', a
   assert.equal(await playLikeNoelle(play, UUID, [0, 64, 0], 'pond-swim', helpers), true);
 });
 
-test('h8toUP: Noelle goes to Mushroom when he stalls along the destination bank', async () => {
+const pondStalls = [
+  { trial: 'h8toUP', scentStop: [78.18, 71.12, 174.18], gaps: [13.9, 13.86, 13.86],
+    meeting: [77, 71, 170], bankVisits: 1 },
+  { trial: 'G0xlOQ', scentStop: [71.29, 71.18, 173.51], gaps: [13.73, 13.81, 13.81],
+    meeting: [71, 71, 171], bankVisits: 2 },
+];
+
+for (const stall of pondStalls) test(`${stall.trial}: Noelle leads stalled Mushroom away with food`, async () => {
+  const { scentStop, gaps, meeting, bankVisits } = stall;
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
   const home = [48, 71, 160];
   const center = [69, 71, 160];
   const farBank = [76, 71, 160];
-  const scentStop = [78.18, 71.12, 174.18];
-  const gaps = [13.9, 13.86, 13.86];
+  const food = { id: 'minecraft:mutton', count: 6, slot: 3 };
   const meetings = [];
   let samples = 0;
+  let visits = 0;
+  let slot = 0;
+  const inventory = () => ({ slots: [food], selectedSlot: slot, mainHand: slot === food.slot ? food : undefined });
   helpers.regroup = async position => {
     meetings.push(position);
     assert.equal(samples, gaps.length);
-    state.player = [77, 71, 170];
+    state.player = meeting;
     return true;
   };
   const play = async (name, args) => {
-    if (name === 'get_entities' && state.player[0] === farBank[0]) {
+    if (name === 'get_inventory') return inventory();
+    if (name === 'select_slot') {
+      slot = args.slot;
+      return inventory();
+    }
+    if (name === 'get_entities' && visits === 1 && !meetings.length) {
       const distance = gaps[Math.min(samples++, gaps.length - 1)];
       return { entities: [{ uuid: UUID, pos: scentStop, distance, health: 12, sitting: false, sleeping: false }] };
     }
-    if (name === 'go_to' && String(args.pos) === String(home)) {
+    if (name === 'go_to' && meetings.length) {
       assert.deepEqual(meetings, [scentStop]);
-      assert.deepEqual(state.player, center, 'the swim back still goes through the pond');
+      assert.equal(slot, food.slot, 'show Mushroom the mutton before walking away');
+      if (args.pos[0] === home[0]) assert.deepEqual(state.player, center, 'the swim back still goes through the pond');
     }
     const result = await action(name, args);
-    if (name === 'go_to' && args.pos[0] === farBank[0]) state.dog = scentStop;
+    if (name === 'go_to' && args.pos[0] === farBank[0] && ++visits === 1) state.dog = scentStop;
+    if (name === 'observe') result.health = 20;
     return result;
   };
   assert.equal(await playLikeNoelle(play, UUID, home, 'pond-swim', helpers), true);
-  assert.equal(state.walks.filter(pos => String(pos) === String(farBank)).length, 1);
+  assert.equal(visits, bankVisits);
 });
 
 test('pond-swim stops at a crossing waypoint the player could not reach', async () => {
