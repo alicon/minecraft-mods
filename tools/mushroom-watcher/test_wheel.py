@@ -654,6 +654,20 @@ class DropGuardTest(unittest.TestCase):
         cells = [c for c in self.floor() if not (c['x'] == 0 and c['z'] in (1, 2))]
         self.assertIn('drops', wheel.drop_refusal({'forward': True}, (0.5, 10, 0.5), 0, cells))
 
+    def test_refuses_the_open_column_between_canopy_samples(self):
+        # 0ES29G: forward enters [11, -4] before reaching the next log at [12, -4].
+        cells = [
+            {'x': 11, 'y': 89, 'z': -3, 'b': 'minecraft:oak_leaves'},
+            {'x': 11, 'y': 81, 'z': -4, 'b': 'minecraft:grass_block'},
+            {'x': 12, 'y': 89, 'z': -4, 'b': 'minecraft:oak_log'},
+            {'x': 13, 'y': 89, 'z': -4, 'b': 'minecraft:oak_leaves'},
+        ]
+        step = {'forward': True, 'ticks': 6}
+        here, yaw = (11.7, 90.0, -2.9), -112.53
+        self.assertIn('drops', wheel.drop_refusal(step, here, yaw, cells) or '')
+        cells.append({'x': 11, 'y': 89, 'z': -4, 'b': 'minecraft:dirt'})
+        self.assertIsNone(wheel.drop_refusal(step, here, yaw, cells))
+
     def test_refuses_lava_to_the_right(self):
         # Facing south (+z), right is west (-x).
         lava = {'x': -1, 'y': 8, 'z': 0, 'b': 'minecraft:lava'}
