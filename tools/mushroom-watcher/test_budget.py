@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
@@ -29,6 +30,15 @@ class BudgetTest(unittest.TestCase):
         self.assertFalse(budget.allows('deep'))
         self.assertTrue(budget.allows('look'))
         budget.record('gpt-5', 'drive', {'prompt_tokens': 200_000})  # $1.25 total
+        self.assertFalse(budget.allows('look'))
+
+    def test_saved_limit_updates_running_watcher_without_restarting(self):
+        home = Path(self.home.name)
+        budget.record('gpt-5', 'drive', {'prompt_tokens': 800_000})
+        self.assertFalse(budget.allows('drive'))
+        budget.watch_spend.set_limit(home, 2.50)
+        self.assertTrue(budget.allows('drive'))
+        budget.watch_spend.set_limit(home, 0)
         self.assertFalse(budget.allows('look'))
 
     def test_call_refuses_before_spending(self):

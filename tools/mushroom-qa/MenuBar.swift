@@ -30,10 +30,26 @@ struct QALoopState: Decodable, Sendable {
     let statusLabel: String
 }
 
+struct WatcherBudget: Decodable, Sendable {
+    let dailyUsd: Double
+    let spentUsd: Double
+    let lookCeilingUsd: Double
+    let phase: String
+
+    var status: String {
+        switch phase {
+        case "paused": "OpenAI API calls paused"
+        case "looks-only": "Fast looks only"
+        default: "Available"
+        }
+    }
+}
+
 struct Fleet: Decodable, Sendable {
     let web: WebState
     let qa: QALoopState?
     let runners: [Runner]
+    let watcherBudget: WatcherBudget?
     let runnerError: String?
 }
 
@@ -207,7 +223,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             entry.state = Self.trialMix() == name ? .on : .off
         }
         trialMix.submenu = trialMixChoices
-        row("Avatar control · \(Self.jevSpendLabel())")
+        row("Avatar control")
         for (name, label) in Self.avatarPolicies {
             row("  \(label)", command: "avatar:\(name)").state = Self.avatarPolicy() == name ? .on : .off
         }
@@ -332,7 +348,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         .appendingPathComponent("MushroomQA/jev-spend.json")
     static let avatarPolicies: [(String, String)] = [
         ("search", "Search · tune the AI mix trial by trial"),
-        ("hybrid", "AI control · until the OpenAI credit runs out"),
+        ("hybrid", "AI control"),
         ("alternate", "Mix · AI and rules take turns"),
         ("rules", "Rules only"),
     ]
@@ -345,15 +361,12 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         return name
     }
 
-    // Today's OpenAI API spend by the watcher's fast brain (brain/spend/<date>.json), the credit AI control uses.
     static func jevSpendLabel() -> String {
-        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
-        let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MushroomQA/brain/spend/\(day).json")
-        guard let data = try? Data(contentsOf: file),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let spent = object["usd"] as? Double else { return "no OpenAI credit used today" }
-        return String(format: "$%.2f of OpenAI credit today", spent)
+        guard let data = try? Data(contentsOf: jevSpendFile),
+              let ledger = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let spent = ledger["spentUsd"] as? Double,
+              let cap = ledger["capUsd"] as? Double else { return "No recorded spend" }
+        return String(format: "$%.2f of $%.2f", spent, cap)
     }
 
     func setAvatarPolicy(_ name: String) {
@@ -433,7 +446,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-B", script.path, command]
+        let action = command.hasPrefix("budget:") ? ["budget-set", String(command.dropFirst("budget:".count))] : [command]
+        process.arguments = ["-B", script.path] + action
         process.standardOutput = output
         process.standardError = output
         try process.run()
@@ -448,8 +462,23 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
 
 struct MushroomSettings: View {
     @ObservedObject var model: MushroomMenu
+    @State private var budgetInput = ""
 
     var body: some View {
+        TabView {
+            general
+                .tabItem { Label("General", systemImage: "gearshape") }
+            chief
+                .tabItem { Label("Chief of Staff", systemImage: "person.crop.circle") }
+            gameplay
+                .tabItem { Label("Gameplay", systemImage: "gamecontroller") }
+            budget
+                .tabItem { Label("Budget", systemImage: "creditcard") }
+        }
+        .frame(width: 505, height: 420)
+    }
+
+    private var general: some View {
         Form {
             Section("Appearance") {
                 Toggle("Show menu bar icon", isOn: $model.showMenuBarIcon)
@@ -478,6 +507,20 @@ struct MushroomSettings: View {
                     .disabled(model.working || web?.available != true)
                 }
             }
+            Section("QA Loop") {
+                let qa = model.snapshot?.qa
+                LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
+                Button(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop") {
+                    model.run(qa?.enabled == true ? "qa-stop" : "qa-start")
+                }
+                .disabled(model.working || qa?.available != true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var chief: some View {
+        Form {
             Section("Chief of Staff") {
                 ForEach(MushroomMenu.chiefFields, id: \.self) { field in
                     Picker(field, selection: Binding(get: { model.chiefValue(field) },
@@ -487,6 +530,12 @@ struct MushroomSettings: View {
                 }
                 Text("Changing a setting relaunches the active chief.").font(.caption)
             }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var gameplay: some View {
+        Form {
             Section("Strategy") {
                 Picker("How fixes happen", selection: Binding(
                     get: { MushroomMenu.strategy() },
@@ -510,20 +559,52 @@ struct MushroomSettings: View {
                 )) {
                     ForEach(MushroomMenu.avatarPolicies, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                Text("AI control lets the watcher's fast brain (OpenAI API credit) take the wheel, with the slow brain and coach on Codex and Jev's quick choices on OpenRouter. \(MushroomMenu.jevSpendLabel()). When the credit runs out, rules take over on their own.")
+                Text("AI control can use the OpenAI API watcher, Codex coaching, and Jev on OpenRouter. The Rules controller continues when their calls are unavailable.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("QA Loop") {
-                let qa = model.snapshot?.qa
-                LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
-                Button(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop") {
-                    model.run(qa?.enabled == true ? "qa-stop" : "qa-start")
-                }
-                .disabled(model.working || qa?.available != true)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 660)
+    }
+
+    private var budget: some View {
+        let watcher = model.snapshot?.watcherBudget
+        let input = Double(budgetInput)
+        return Form {
+            Section("OpenAI API watcher · this Mac") {
+                LabeledContent("Today’s spend", value: watcher?.spentUsd.formatted(.currency(code: "USD")) ?? "Checking…")
+                LabeledContent("Status", value: watcher?.status ?? "Checking…")
+                LabeledContent("Daily limit (USD)") {
+                    HStack {
+                        TextField("Amount", text: $budgetInput)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 84)
+                        Button("Save") { model.run("budget:" + budgetInput) }
+                            .disabled(model.working || watcher == nil || input == watcher?.dailyUsd
+                                      || input?.isFinite != true || (input ?? -1) < 0)
+                    }
+                }
+                if let watcher {
+                    Text("Steering pauses at the daily limit. Fast looks can continue up to \(watcher.lookCeilingUsd.formatted(.currency(code: "USD"))). The ledger resets at local midnight.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let problem = model.problem {
+                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("Other providers") {
+                LabeledContent("Jev · OpenRouter", value: MushroomMenu.jevSpendLabel())
+                LabeledContent("Codex", value: "ChatGPT plan")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { setBudgetInput(watcher?.dailyUsd) }
+        .onChange(of: watcher?.dailyUsd, perform: setBudgetInput)
+    }
+
+    private func setBudgetInput(_ limit: Double?) {
+        if let limit {
+            budgetInput = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), limit)
+        }
     }
 }
 
