@@ -691,6 +691,74 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the timber scout keeps descending past the first bench of a barren ridge (8Sihs3)', { timeout: 25_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-descent-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const crest = [-146, 99, -508];
+  const bench = [-153, 94, -508];
+  // Footing from the two surveyed routes at 20:45:03.204 and 20:45:05.253.
+  const downhill = [94, 94, 94, 94, 93, 92, 91, 89, 88, 88, 88, 88];
+  const ridge = [
+    ...[99, 98, 96, 96, 95, 95, 94, 94].map((y, i) => [-146 - i, y, -508]),
+    ...downhill.map((y, i) => [-153 - i, y, -507]),
+    ...[94, 94, 94, 94, 95, 95, 96, 97, 97, 98, 99].map((y, i) => [-152, y, -509 - i]),
+  ].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:terracotta' }));
+  let feet = [-310, 72, -550];
+  let warmupWalks = 0;
+  const ridgeWalks = [];
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const reply = { jsonrpc: '2.0', id };
+    let result = {};
+    const [x, y, z] = feet;
+    if (name === 'observe') result = { name: 'Player0', dimension: 'minecraft:overworld',
+      inWorld: true, onGround: true, health: 20, food: 15, gameTime: 3400,
+      position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_inventory') result = { slots: [] };
+    if (name === 'scan_blocks') result = { matches: [] };
+    if (name === 'get_blocks') result = { cells: y > 80 ? ridge
+      : Array.from({ length: 11 }, (_, i) => ({ x: x + i, y: y - 1, z, b: 'minecraft:sand' })) };
+    if (name === 'go_to') {
+      if (y <= 80) feet = ++warmupWalks === 12 ? crest : args.pos;
+      else {
+        ridgeWalks.push(args.pos);
+        feet = bench;
+        if (ridgeWalks.length === 2) reply.error = { code: -32603, message: 'Recorded both ridge steps' };
+      }
+      result = { arrived: true, position: [feet[0] + 0.5, feet[1], feet[2] + 0.5] };
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'ready');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 20_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.match(error.stderr, /Recorded both ridge steps/,
+      `After ${warmupWalks} warmup walks and ridge steps ${JSON.stringify(ridgeWalks)}: ${error.stderr || error.stdout.slice(-2500)}`);
+    return true;
+  });
+  assert.deepEqual(ridgeWalks, [bench, [-153, 94, -507]]);
+});
+
 test('the timber scout finishes a productive climb or leaves it when all safe uphill steps are blocked (9is9Yc)', { timeout: 60_000 }, async t => {
   const { requestName, grantName } = await import('./expedition-wheel.mjs');
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-climb-'));
