@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "platform": "linux-bedrock",
+  "scope": "bedrock",
+  "rungs": [
+    {
+      "id": "bedrock-adopt",
+      "parent": "S0-adopt",
+      "level": 1,
+      "label": "Adopt Mushroom and persist domestic care",
+      "driver": "bds-smoke",
+      "flags": ["--verify-adoption", "--verify-care-persistence"],
+      "native_marker": "MUSHROOM_BEDROCK_WAKE_REPLACEMENT_PASS",
+      "timeout_seconds": 180
+    },
+    {
+      "id": "bedrock-domestic-care",
+      "parent": "S0-adopt",
+      "level": 2,
+      "label": "Fetch toys, verify parity treats, and fly in Creative",
+      "driver": "bds-smoke",
+      "flags": ["--verify-fetch", "--verify-flight"],
+      "native_marker": "MUSHROOM_FLIGHT_PASS",
+      "timeout_seconds": 240
+    },
+    {
+      "id": "bedrock-terrain-vehicles",
+      "parent": "S1-stone",
+      "level": 1,
+      "label": "Follow across narrow trails, water edges, boats, and woodland squirrels",
+      "driver": "bds-smoke",
+      "flags": ["--verify-expedition-trail", "--verify-boat", "--verify-woodland"],
+      "native_marker": "MUSHROOM_WOODLAND_REOPENED",
+      "timeout_seconds": 240
+    },
+    {
+      "id": "bedrock-camp-vest",
+      "parent": "S1-stone",
+      "level": 2,
+      "label": "Equip scute vest protection and mark a persistent safe camp",
+      "driver": "bds-smoke",
+      "flags": ["--verify-expedition-vest", "--verify-expedition-camp"],
+      "native_marker": "MUSHROOM_EXPEDITION_CAMP_REOPENED",
+      "timeout_seconds": 210
+    },
+    {
+      "id": "bedrock-nether-travel",
+      "parent": "S3-nether",
+      "level": 1,
+      "label": "Cross Nether and End portals with same-dog identity and minecart orders",
+      "driver": "bds-smoke",
+      "flags": ["--verify-expedition-travel"],
+      "native_marker": "MUSHROOM_MINECART_PASS",
+      "timeout_seconds": 270
+    },
+    {
+      "id": "bedrock-portal-rejoin",
+      "parent": "S3-nether",
+      "level": 2,
+      "label": "Headless NetherNet client walks through a portal and rejoins after restart",
+      "driver": "bedrock-visit",
+      "mode": "portal",
+      "native_marker": "MUSHROOM_OWNER_REJOIN",
+      "timeout_seconds": 420
+    },
+    {
+      "id": "bedrock-end-dragon",
+      "parent": "S6-dragon",
+      "level": 1,
+      "label": "Retreat from Ender Dragon breath and complete native End victory",
+      "driver": "bds-smoke",
+      "flags": ["--verify-expedition-dragon", "--verify-expedition-victory"],
+      "native_marker": "MUSHROOM_EXPEDITION_NATIVE_DRAGON_VICTORY",
+      "timeout_seconds": 300
+    }
+  ]
+}
