@@ -4085,7 +4085,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
       const [x, , z] = feet(player);
       // gHKuqU: the rim still supports a 0.6-block-wide player until their whole body fits.
       // Take short steps toward the center of the verified opening while still on its rim.
-      if (x === landing[0] && z === landing[2] && Math.max(Math.abs(dx), Math.abs(dz)) > 0.2) {
+      if (x === landing[0] && z === landing[2] && (dx !== 0 || dz !== 0)) {
         await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: confirmStopped ? 1 : 2 });
       }
     }
