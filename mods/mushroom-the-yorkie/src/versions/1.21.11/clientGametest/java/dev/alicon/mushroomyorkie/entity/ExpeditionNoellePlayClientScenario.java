@@ -16,6 +16,7 @@ import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -47,15 +48,23 @@ final class ExpeditionNoellePlayClientScenario {
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			var home = owner.blockPosition().above(7);
+			var start = owner.blockPosition();
+			var meadowMin = start.offset(-8, 0, -14);
+			var meadowMax = start.offset(56, 0, 14);
+			int meadowY = start.getY() + 7;
+			// Pick the height before changing terrain. A fixed lift from a cave spawn can put the meadow below flowing water.
+			for (BlockPos column : BlockPos.betweenClosed(meadowMin.offset(-1, 0, -1), meadowMax.offset(1, 0, 1))) {
+				meadowY = Math.max(meadowY, level.getHeight(Heightmap.Types.WORLD_SURFACE, column.getX(), column.getZ()) + 1);
+			}
+			var home = start.atY(meadowY);
 			// A flat meadow with room for the 40-block wander and the run to the next spot.
-			for (BlockPos pos : BlockPos.betweenClosed(home.offset(-8, -1, -14), home.offset(56, -1, 14))) {
+			for (BlockPos pos : BlockPos.betweenClosed(meadowMin.atY(meadowY - 1), meadowMax.atY(meadowY - 1))) {
 				level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
 			}
-			for (BlockPos pos : BlockPos.betweenClosed(home.offset(-8, 0, -14), home.offset(56, 4, 14))) {
-				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
-			}
 			// A two-deep pond 18-24 blocks east for the pond-swim profile (expedition-noelle-play.mjs POND).
+			for (BlockPos pos : BlockPos.betweenClosed(home.offset(18, -3, -3), home.offset(24, -3, 3))) {
+				level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+			}
 			for (BlockPos pos : BlockPos.betweenClosed(home.offset(18, -2, -3), home.offset(24, -1, 3))) {
 				level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState());
 			}
