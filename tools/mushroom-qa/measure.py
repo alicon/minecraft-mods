@@ -319,6 +319,9 @@ def reconcile(home):
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'
+        backlog = aggregate(home, home / 'chief-of-staff/standing-review-backlog.json')
+        if backlog:
+            result['standing_visual_review_backlog'] = backlog
         if result != read_json(path):
             write_json(path, result)
         return result
