@@ -1145,7 +1145,7 @@ async function engageMountedThreat(action, player, target) {
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
-  warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance) {
+  warningDistance = 7, creeperWarning = 16, skeletonWarning) {
   // A scouting walk can cover ten blocks before the next observation.
   let danger;
   let pursuit;
@@ -1159,7 +1159,10 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
     const woundedUnderFire = (ranged || threat.type === 'minecraft:witch') && player.health <= 14;
-    const normalWarning = ranged ? skeletonWarning : warningDistance;
+    // NBlC7w: an unshielded scout gives a visible archer room before taking the first hit.
+    const exposedWithoutShield = ranged && threat.lineOfSight === true && player.offhand?.id !== SHIELD;
+    const rangedWarning = exposedWithoutShield ? Math.max(warningDistance, 16) : warningDistance;
+    const normalWarning = ranged ? skeletonWarning ?? rangedWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
     // Mounted spear zombies close fast. The native threat list can omit their horse (#648).

@@ -8167,6 +8167,41 @@ test('a hit while chopping starter wood abandons the trunk and retreats from the
   assert.ok(retreated);
 });
 
+test('NBlC7w: a healthy unshielded scout retreats from a visible skeleton before the first hit', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 2946, type: 'minecraft:skeleton', distance: 9.42, hostile: true,
+    pos: [-234.5, 88, -282.83] };
+  const threat = { id: skeleton.id, type: skeleton.type, distance: 9.6, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    position: { x: -235.3, y: 87, z: -273.5 }, threats: [threat] };
+  // The survey shows grass under a stone overhang on the dry route south.
+  const terrain = [-274, -273, -272].flatMap(z => [
+    cell(-236, 86, z, 'grass_block'), cell(-236, z === -272 ? 89 : 90, z, 'stone'),
+  ]);
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [skeleton] };
+      case 'get_blocks': return { cells: terrain };
+      case 'set_reflexes': case 'look': return {};
+      case 'observe': return player;
+      case 'go_to':
+        walks.push(args.pos);
+        return { arrived: true, position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walks, [[-236, 87, -272]]);
+  assert.equal(await retreatFromNearbyMob(action, {
+    ...player, threats: [{ ...threat, lineOfSight: false }],
+  }, [], new Set()), false);
+  assert.equal(await retreatFromNearbyMob(action, {
+    ...player, offhand: { id: 'minecraft:shield' },
+  }, [], new Set()), false);
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set(), 7, 16, 7), false);
+});
+
 test('a skeleton hit during a short retreat forces a new observation before scouting', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const skeleton = { id: 5843, type: 'minecraft:skeleton', hostile: true, distance: 3.5, pos: [163.7, 87, 49.3] };
