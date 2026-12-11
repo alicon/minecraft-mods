@@ -3128,6 +3128,49 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
+test('a dusk scout mines a reachable terracotta dugout with the starter pickaxe (MVDePC)', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta'].flatMap((type, layer) =>
+    [64, 65, 66].flatMap(z => [493, 494, 495, 496, 497].map(x => cell(x, 92 + layer, z, type))));
+  const player = { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: 10_507, threats: [],
+    position: { x: 494.64, y: 96, z: 64.5 } };
+  const options = { waitThroughNight: true, allowNearbySite: true };
+  const checkedCut = new Error('Started mining the red terracotta layer');
+  for (const damage of [58, 0]) {
+    const slots = [{ id: 'minecraft:crafting_table', slot: 0, count: 1 },
+      { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage, maxDamage: 59 },
+      { id: 'minecraft:oak_planks', slot: 8, count: 5 }];
+    let mainHand = slots[0];
+    let position = player.position;
+    let aim;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'go_to':
+          assert.deepEqual(args.pos, [494, 96, 65]);
+          position = { x: 494.5, y: 96, z: 65.5 };
+          return { arrived: true };
+        case 'get_inventory': return { slots, mainHand };
+        case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { mainHand };
+        case 'look': aim = args.at; return {};
+        case 'observe': return { ...player, position, crosshair: aim && {
+          pos: aim, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(aim))?.b,
+        } };
+        case 'break_block':
+          assert.equal(damage, 0, 'Keep the shaft closed if the pickaxe cannot finish the route');
+          assert.equal(mainHand.id, 'minecraft:wooden_pickaxe');
+          assert.deepEqual(args.pos, [494, position.y - 1, 65]);
+          if (position.y === 95) throw checkedCut;
+          position = { ...position, y: 95 };
+          return { broken: true };
+        default: assert.fail(name);
+      }
+    };
+    if (damage) assert.equal(await shelterUnderRangedFire(action, player, options), false);
+    else await assert.rejects(shelterUnderRangedFire(action, player, options), error => error === checkedCut);
+  }
+});
+
 test('a scout can take one supported step away from arrows to a usable dugout site', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = [];
