@@ -17,9 +17,11 @@ from supervisor import QA_HOME, epoch, inspect_job, job_target, launchctl, read_
 
 try:
     from control import APPLICATION_PAUSE, status
+    import watch_spend
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mushroom-multiverse"))
     from control import APPLICATION_PAUSE, status
+    import watch_spend
 
 WEB_JOBS = tuple(f"com.alicon.mushroom-multiverse-{part}" for part in ("web", "origin", "tunnel"))
 QA_JOB = 'com.alicon.mushroom-qa-supervisor'
@@ -152,9 +154,15 @@ def responding(port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("snapshot", "start", "stop", "login-on", "login-off",
-                                           "qa-open", "qa-start", "qa-stop"))
+                                           "qa-open", "qa-start", "qa-stop", "budget-set"))
+    parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     services = WebServices(QA_HOME, Path.home() / "Library/LaunchAgents")
+    if args.action == "budget-set":
+        watch_spend.set_limit(QA_HOME, args.value)
+        return
+    if args.value is not None:
+        parser.error("Only budget-set accepts a value.")
     if args.action == "snapshot":
         try:
             runners = status(QA_HOME)["runners"]
@@ -163,7 +171,8 @@ def main():
             runners = []
             error = "QA runner status unavailable"
         print(json.dumps({"web": services.status(), "runners": runners, "runner_error": error,
-                          "qa": qa_loop(QA_HOME, services.agents)}))
+                          "qa": qa_loop(QA_HOME, services.agents),
+                          "watcher_budget": watch_spend.snapshot(QA_HOME)}))
         return
     lock = QA_HOME / "menu-bar/services.lock"
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

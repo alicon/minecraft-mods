@@ -8,11 +8,13 @@ Each check answers "is this part of the fleet doing its job right now?" with one
 The strip's overall verdict is the worst state among the checks (off counts as fine).
 Everything is read from files the services already write; nothing here starts or changes anything.
 """
-from datetime import datetime, date, timezone
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import time
+
+import watch_spend
 
 STEWARD_OWNER = 'mushroom-qa-steward'
 APP_OWNER = 'mushroom-qa-application'
@@ -156,16 +158,16 @@ def heartbeat(key, label, path, field, now, limit):
 
 
 def watcher_spend(home, now):
-    ledger = read_json(home / 'brain/spend' / f'{date.today().isoformat()}.json')
-    spent = float(ledger.get('usd') or 0)
-    try:
-        cap = float(os.environ.get('MUSHROOM_WATCH_DAILY_USD', '3'))
-    except ValueError:
-        cap = 3.0
-    share = spent / cap if cap else 0
-    state = 'ok' if share < 0.8 else 'warn' if share < 1.25 else 'bad'
-    note = '' if share < 1 else ' · driving paused for today' if share < 1.25 else ' · all calls paused for today'
-    return check('spend', 'AI spend', state, f'${spent:.2f} of ${cap:.0f} today (Mac){note}')
+    budget = watch_spend.snapshot(home)
+    spent, cap = budget['spent_usd'], budget['daily_usd']
+    mode = budget['phase']
+    state = 'bad' if mode == 'paused' else 'warn' if spent >= 0.8 * cap else 'ok'
+    note = {
+        'paused': ' · OpenAI API calls paused for today',
+        'looks-only': ' · OpenAI API steering paused for today',
+        'available': '',
+    }[mode]
+    return check('spend', 'OpenAI API watcher', state, f'${spent:.2f} of ${cap:.2f} today (Mac){note}')
 
 
 def disk(home):

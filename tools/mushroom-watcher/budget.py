@@ -2,18 +2,24 @@
 
 Every call goes through call(). It records the call's real token usage and costs it with PRICES. The day's spend is
 kept per host in QA_HOME/brain/spend/<date>.json, shared by every watcher process on the machine. The cap is
-MUSHROOM_WATCH_DAILY_USD per host (default 3, so two hosts stay under about $180 a month):
+the local OpenAI watcher budget (or MUSHROOM_WATCH_DAILY_USD when no setting has been saved):
   - under the cap: everything runs;
   - at the cap: only 'look' calls run (cheap fast-brain commentary). Driving, the slow brain and sleep wait;
-  - at 1.25 times the cap: nothing runs until tomorrow (local time).
+  - at 1.25 times the cap: OpenAI API calls pause until the next local day.
 """
-import datetime
 import fcntl
 import json
 import os
 import sys
 import urllib.request
 from pathlib import Path
+
+try:
+    import watch_spend
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+    import watch_spend
+
 
 # USD per million tokens: (input, cached input, output). Override with MUSHROOM_WATCH_PRICES as JSON.
 PRICES = {'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0),
@@ -34,10 +40,7 @@ def qa_home():
 
 
 def cap():
-    try:
-        return float(os.environ.get('MUSHROOM_WATCH_DAILY_USD', '3'))
-    except ValueError:
-        return 3.0
+    return watch_spend.limit(qa_home())
 
 
 def prices(model):
@@ -57,21 +60,16 @@ def cost(model, usage):
 
 
 def ledger(day=None):
-    return qa_home() / 'brain' / 'spend' / f'{day or datetime.date.today().isoformat()}.json'
+    return watch_spend.ledger(qa_home(), day)
 
 
 def spent(day=None):
-    try:
-        return json.loads(ledger(day).read_text()).get('usd', 0.0)
-    except (OSError, ValueError):
-        return 0.0
+    return watch_spend.spent(qa_home(), day)
 
 
 def allows(kind):
-    used, limit = spent(), cap()
-    if used >= limit * 1.25:
-        return False
-    return used < limit or kind in ESSENTIAL
+    mode = watch_spend.phase(spent(), cap())
+    return mode == 'available' or (mode == 'looks-only' and kind in ESSENTIAL)
 
 
 def record(model, kind, usage):

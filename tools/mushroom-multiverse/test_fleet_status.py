@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from fleet_status import fleet_status
+from fleet_status import fleet_status, watcher_spend
+import watch_spend
 
 
 def write(path, value):
@@ -67,6 +68,21 @@ class FleetStatusTests(unittest.TestCase):
         write(self.home / 'dads-beast/pool-state.json', {'linux': {'disk_admission': True}})
         write(self.home / 'bench/results/revision/bedrock-switch-recent.json', {'scope': 'bedrock'})
         self.assertEqual(self.states()[1]['java'], 'warn')
+
+
+    def test_watcher_status_uses_the_effective_api_limit(self):
+        path = watch_spend.ledger(self.home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"usd": 7.44}')
+        with patch.dict('os.environ', {'MUSHROOM_WATCH_DAILY_USD': ''}), \
+                patch('watch_spend.legacy_watcher_limit', return_value='70'):
+            row = watcher_spend(self.home, 0)
+            self.assertEqual(row['state'], 'ok')
+            self.assertEqual(row['detail'], '$7.44 of $70.00 today (Mac)')
+            watch_spend.set_limit(self.home, 5)
+            row = watcher_spend(self.home, 0)
+            self.assertEqual(row['state'], 'bad')
+            self.assertIn('OpenAI API calls paused', row['detail'])
 
 
 if __name__ == '__main__':
