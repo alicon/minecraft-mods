@@ -14,6 +14,7 @@ export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pon
 export const POND = [21, 0, 0];
 const NEAR_POND_EDGE = 18;
 const FAR_POND_EDGE = 25;
+const NEARBY_CREEPER_RANGE = 10;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -51,15 +52,28 @@ async function walk(action, pos, stopDistance = 1) {
 const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
   && player.onGround && !player.inWater && !player.onFire;
 
+async function visiblePlayCreepers(action, player) {
+  const type = 'minecraft:creeper';
+  const visible = player.threats?.filter(threat => threat.type === type && threat.lineOfSight
+    && threat.distance <= NEARBY_CREEPER_RANGE);
+  if (!visible?.length) return;
+  const view = await action('get_entities', { type, radius: NEARBY_CREEPER_RANGE });
+  const positions = (view?.entities ?? []).filter(entity => entity.pos && visible.some(threat => threat.id === entity.id))
+    .map(entity => entity.pos);
+  return positions.length ? positions : undefined;
+}
+
 // Survey a change of level before moving. A free play destination can use a reachable alternative.
 async function reachPlayDestination(action, uuid, destination, { exact = false } = {}) {
   let player = await action('observe');
   if (!onDryPlayGround(player)) return false;
-  if (destination[1] === Math.floor(player.position.y)) {
+  let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
+  if (!creepers && destination[1] === Math.floor(player.position.y)) {
     const arrived = await walk(action, destination);
     if (arrived || exact) return arrived;
     player = await action('observe');
     if (!onDryPlayGround(player)) return false;
+    creepers = await visiblePlayCreepers(action, player);
   }
   const dog = await findMushroom(action, uuid, 12);
   if (!dog) return false;
@@ -68,10 +82,12 @@ async function reachPlayDestination(action, uuid, destination, { exact = false }
   const survey = await action('get_blocks', { center: start, size: [17, 9, 17], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
   let route = [];
-  dryWaypoint(survey.cells, start, [], destination, 'grass', undefined, undefined, exact ? [destination] : undefined, {
-    minimumRange: exact ? 0 : 3, searchSteps: 8, stayNear: { pos: dog.pos, radius: 8 },
-    plannedRoute: path => { route = path; },
-  });
+  // FPTQqh: choose dry ground away from a close creeper when the next play spot is flexible.
+  dryWaypoint(survey.cells, start, [], creepers ? undefined : destination, 'grass',
+    undefined, creepers, exact ? [destination] : undefined, {
+      minimumRange: exact ? 0 : 3, searchSteps: 8, stayNear: { pos: dog.pos, distance: 8 },
+      hazardsUseBlockCenters: true, plannedRoute: path => { route = path; },
+    });
   for (const step of route) if (!await walk(action, step, 0.4)) return false;
   return route.length > 0;
 }
