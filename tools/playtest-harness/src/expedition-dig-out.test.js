@@ -1,12 +1,14 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-function world(blocks) {
+function world(blocks, position = { x: 464.3, y: 20, z: 1445.7 }) {
   const broken = [];
+  const x = Math.floor(position.x);
+  const z = Math.floor(position.z);
   const act = async (name, args) => {
-    if (name === 'observe') return { inWorld: true, dead: false, position: { x: 464.3, y: 20, z: 1445.7 } };
+    if (name === 'observe') return { inWorld: true, dead: false, position };
     if (name === 'get_blocks') {
-      return { cells: Object.entries(blocks).map(([y, b]) => ({ x: 464, y: Number(y), z: 1445, b })) };
+      return { cells: Object.entries(blocks).map(([y, b]) => ({ x, y: Number(y), z, b })) };
     }
     if (name === 'break_block') {
       broken.push(args.pos);
@@ -40,13 +42,24 @@ test('a scout spawns inside powder snow and clears both occupied blocks before s
   assert.deepEqual(broken, [[464, 21, 1445], [464, 20, 1445]]);
 });
 
+test('a scout clears powder snow at its feet even when the crosshair misses', async () => {
+  const { clearPowderSnow } = await import('./expedition-dig-out.mjs');
+  const { act, broken } = world({ 86: 'minecraft:snow_block', 87: 'minecraft:powder_snow' },
+    { x: 0.5, y: 87, z: 0.5 });
+  const player = { ...await act('observe'), crosshair: { type: 'miss' } };
+  assert.equal(await clearPowderSnow(act, player), true);
+  assert.deepEqual(broken, [[0, 87, 0]]);
+});
+
 test('a scout facing powder snow across the trail leaves it alone', async () => {
   const { clearPowderSnow } = await import('./expedition-dig-out.mjs');
+  const { act, broken } = world({ 19: 'minecraft:stone' });
   const player = {
-    inWorld: true, position: { x: 464.3, y: 20, z: 1445.7 },
+    ...await act('observe'),
     crosshair: { block: 'minecraft:powder_snow', pos: [464, 21, 1447] },
   };
-  assert.equal(await clearPowderSnow(() => assert.fail('The block is outside the player'), player), false);
+  assert.equal(await clearPowderSnow(act, player), false);
+  assert.deepEqual(broken, []);
 });
 
 test('a powder snow exit cuts a short supported passage and avoids a deep drop', async () => {
