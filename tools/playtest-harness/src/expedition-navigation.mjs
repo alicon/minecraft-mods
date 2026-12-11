@@ -115,9 +115,11 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   if (surface === undefined) return null;
   while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
   const departure = at(x, surface + 1, z);
+  // Hanging vines let the swimmer pass through the surface column (uLl6lU).
+  const swimClearance = id => gap(id) || id === 'minecraft:vine';
   // A lily pad can be the starting perch above surveyed water (yM1T6w).
   const floatingPerch = departure === 'minecraft:lily_pad' && gap(at(x, surface + 2, z));
-  if (surface + 2 > ceiling || (!gap(departure) && !floatingPerch)) return null;
+  if (surface + 2 > ceiling || (!swimClearance(departure) && !floatingPerch)) return null;
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];
@@ -158,7 +160,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (isWaterColumnBlock(support) && swimClearance(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {

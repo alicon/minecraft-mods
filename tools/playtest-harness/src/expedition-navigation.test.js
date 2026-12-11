@@ -591,6 +591,17 @@ test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in
   assert.deepEqual(moves.map(({ yaw }) => Math.round(yaw)), [90, 90, -169, 90]);
 });
 
+test('uLl6lU: a swimmer can leave the water under hanging vines', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const terrain = [
+    cell(27, 62, -59, 'water'), cell(27, 63, -59, 'vine'),
+    cell(27, 62, -58, 'water'), cell(27, 63, -58, 'vine'),
+    cell(27, 62, -57, 'grass_block'), cell(27, 62, -56, 'grass_block'),
+  ];
+  assert.deepEqual(waterExitWaypoint(terrain, [27, 62, -59], 68),
+    { surface: 62, waypoint: [27, -57] });
+});
+
 test('an emergency swim looks outside the local view for reachable dry ground', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const water = Array.from({ length: 41 }, (_, x) => cell(x, 62, 0, 'water'));
