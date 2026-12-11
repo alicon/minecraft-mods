@@ -3711,16 +3711,19 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
       && (await action('break_block', { pos: hit.pos, maxTicks: 30 }))?.broken) {
     hit = await aimAtBlock(action, aim);
   }
-  if (hit?.type === 'entity' && String(aim.at) === String(pos)) {
+  const [x, y, z] = pos;
+  const overhang = String(hit?.pos) === `${x},${y + 1},${z}`;
+  if ((overhang || hit?.type === 'entity') && String(aim.at) === String(pos)) {
     const player = await action('observe');
-    if (!player?.inWorld || !player.onGround || player.dead) return null;
-    const [x, y, z] = pos;
+    if (!player?.inWorld || !player.onGround || player.dead || !player.position) return null;
     const dx = x + 0.5 - player.position.x;
     const dz = z + 0.5 - player.position.z;
     const sideX = Math.abs(dz) > Math.abs(dx) ? 0.4 : 0;
     const sideZ = sideX ? 0 : 0.4;
-    // uXIBSa: keep the current footing and look around a mob before swinging.
-    const edges = [[0, -0.4, 0], [sideX, 0, sideZ], [-sideX, 0, -sideZ], [0, 0.4, 0]];
+    // f8SV8M, uXIBSa: aim around the obstruction from the same footing before swinging.
+    const edges = overhang
+      ? [[Math.max(-0.48, Math.min(0.48, -dx)), -0.3, Math.max(-0.48, Math.min(0.48, -dz))]]
+      : [[0, -0.4, 0], [sideX, 0, sideZ], [-sideX, 0, -sideZ], [0, 0.4, 0]];
     for (const [offsetX, offsetY, offsetZ] of edges) {
       const toX = dx + offsetX;
       const toZ = dz + offsetZ;

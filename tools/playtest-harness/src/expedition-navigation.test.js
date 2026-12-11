@@ -4719,6 +4719,39 @@ test('an animal masking a stair block can be avoided by aiming at its exposed ed
   assert.deepEqual(broken, [pos]);
 });
 
+test('a quarry cut reaches the exposed dirt face below an overhang (f8SV8M)', async () => {
+  const { breakVisible } = await import('./expedition-home.mjs');
+  const pos = [12, 63, 21];
+  const overhang = [12, 64, 21];
+  const player = { inWorld: true, onGround: true,
+    position: { x: 12.032673081227571, y: 63, z: 22.30000001192093 } };
+  let aim;
+  let faceOpen = true;
+  const broken = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': aim = args; return {};
+      case 'observe': {
+        // The near face is at z=22. The center aim hits the block directly above it.
+        const radians = Math.PI / 180;
+        const distance = (player.position.z - 22) / -Math.cos(aim.yaw * radians);
+        const x = player.position.x - distance * Math.sin(aim.yaw * radians);
+        const y = player.position.y + 1.62 - distance * Math.tan(aim.pitch * radians);
+        const visible = faceOpen && x >= 12 && x < 13 && y >= 63 && y < 64;
+        return { ...player, crosshair: { type: 'block', pos: visible ? pos : overhang, block: 'minecraft:dirt' } };
+      }
+      case 'get_inventory': return { slots: [] };
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok((await breakVisible(action, pos))?.broken);
+  assert.deepEqual(broken, [pos]);
+  faceOpen = false;
+  assert.equal(await breakVisible(action, pos), null);
+  assert.deepEqual(broken, [pos]);
+});
+
 test('packing a starter table can clear the leaf block actually in its sightline', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const table = [-461, 69, -292];
