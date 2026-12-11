@@ -7,7 +7,7 @@ import { hasCompanionWalkRoute, standingTile } from './expedition-companion-teth
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
@@ -27,7 +27,8 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|terracotta|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
+const requiresPickaxe = block => MINEABLE.test(block) || TERRACOTTA.test(block);
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
 const FRACTIONAL_ROUTE_SUPPORT = new Map([['minecraft:dirt_path', 0.9], ['minecraft:mud', 0.875]]);
@@ -3712,7 +3713,7 @@ export async function adoptAtNight(action, camp, craft,
 }
 
 async function selectBreakingTool(action, block, requirePickaxe = false) {
-  const kind = DIGGABLE.test(block) ? 'shovel' : (MINEABLE.test(block) || requirePickaxe) ? 'pickaxe'
+  const kind = DIGGABLE.test(block) ? 'shovel' : (requiresPickaxe(block) || requirePickaxe) ? 'pickaxe'
     : CHOPPABLE.test(block) || WOODEN_DOOR.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
@@ -4886,6 +4887,16 @@ export async function shelterUnderRangedFire(action, player, {
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
     ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
   if (!material) return false;
+
+  // MVDePC: verify that the pickaxe can finish the exit before opening a terracotta shaft.
+  const cuts = new Set([...plan.dig, ...plan.exit.flatMap(({ clear }) => clear)].map(String));
+  const cutBlocks = volume.cells.filter(({ x, y, z }) => cuts.has(String([x, y, z]))).map(({ b }) => b);
+  if (cutBlocks.some(block => TERRACOTTA.test(block))) {
+    const pickaxeUses = [material, ...cutBlocks].filter(requiresPickaxe).length;
+    const remaining = stock.slots.filter(({ id }) => TOOL_TIERS.some(tier => id === `minecraft:${tier}_pickaxe`))
+      .reduce((total, stack) => total + durability(stack), 0);
+    if (remaining < pickaxeUses) return false;
+  }
 
   // Finish a committed shelter from dig to safe exit (vTQ2gz: the watcher jumped out between verified cuts).
   return withControllerWheel('finishing the dugout', () =>
