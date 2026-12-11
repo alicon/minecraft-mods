@@ -1220,7 +1220,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   for (const pos of logs) {
     if (!pendingLogs.has(String(pos))) continue;
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
-    let clearedLeaf = false;
+    let clearedLeaves = 0;
     while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
@@ -1236,7 +1236,9 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const blockerKey = String(blocker);
       const plannedLog = blockerKey !== String(pos) && pendingLogs.has(blockerKey)
         && WOOD_LOGS.includes(block?.replace(/^minecraft:/, ''));
-      const leaf = !clearedLeaf && !belowFeet && /_leaves$/.test(block);
+      // 54KtTg: clear successive leaves in the mining ray from safe footing.
+      // Bound the clearing so a blocked log cannot consume the whole scout.
+      const leaf = clearedLeaves < 4 && !belowFeet && /_leaves$/.test(block);
       if (!plannedLog && !leaf) break;
       const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog ? 100 : 30 });
       if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedStarterBreak(harvest, blocker))) {
@@ -1247,7 +1249,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         pendingLogs.delete(blockerKey);
         progressing = true;
       } else {
-        clearedLeaf = true;
+        clearedLeaves++;
       }
       mined = await harvest('break_block', { pos, maxTicks: 100 });
     }
