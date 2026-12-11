@@ -1539,6 +1539,9 @@ async function surveyOpenWater(action, [x, y, z]) {
 export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw, acceptBank } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
+  const stalledStrokes = new Map();
+  const edge = (x, z, nextX, nextZ) => String([x, z, nextX, nextZ]);
+  const skipEdge = (...positions) => (stalledStrokes.get(edge(...positions)) ?? 0) >= 2;
   let bank;
   let widerCells;
   let chartOrigin;
@@ -1548,6 +1551,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   while (true) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
     const center = feet(player);
+    const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6, { ...options, skipEdge });
     const standing = player.onGround && !player.inWater;
     // A boat can support the player without giving them a route back over land.
     const overWater = standing && await standingOverWater(action, center);
@@ -1559,23 +1563,23 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       settlePolls = 0;
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
-      let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
+      let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if ((fromShore || overWater) && !route?.waypoint) {
         if (!acceptBank) return false;
         widerCells ??= await surveyOpenWater(action, center);
-        route = waterExitWaypoint(widerCells, center, center[1] + 6, { fromShore, toward, bank, acceptBank });
+        route = plan(widerCells, { fromShore, toward, bank, acceptBank });
         if (!route?.waypoint) return false;
       }
       if (player.inWater && bank && !route?.waypoint && cells && !acceptBank) {
-        route = waterExitWaypoint(cells, center, center[1] + 6);
+        route = plan(cells);
       }
       if (player.inWater && (!leaveShelf || acceptBank) && player.air >= 270 && route && !route.waypoint
           && player.position.y >= route.surface - 0.6) {
         // Crossing on purpose (openWaterYaw), the bank we just left is not a way on (tw0fsT: six times the player waded
         // into a lake toward a stronghold fix 40 blocks off, saw no far bank, and swam back to the near shore).
         const crossing = Number.isFinite(openWaterYaw);
-        if (cells && toward && !bank && !crossing) route = waterExitWaypoint(cells, center, center[1] + 6);
+        if (cells && toward && !bank && !crossing) route = plan(cells);
         if (!route?.waypoint) {
           // From open water the bank can be out of the ordinary walking view.
           // Chart one wider area while the player has air, then reuse it as we swim.
@@ -1584,9 +1588,9 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
             widerCells = await surveyOpenWater(action, center);
             chartOrigin = center;
           }
-          const chart = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank, acceptBank });
+          const chart = plan(widerCells, { toward, bank, acceptBank });
           if (acceptBank && !chart?.waypoint) return false;
-          route = chart?.waypoint || crossing ? chart ?? route : waterExitWaypoint(widerCells, center, center[1] + 6) ?? route;
+          route = chart?.waypoint || crossing ? chart ?? route : plan(widerCells) ?? route;
         }
       }
       if (route?.bank) bank = route.bank;
@@ -1597,6 +1601,21 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
         await action('move', { yaw, forward: true, jump: player.inWater, ticks: 14 });
+        const advanced = await action('observe');
+        if (!advanced?.position) return false;
+        // bKLgX1: bobbing at the same bank lip is not a successful stroke.
+        const [x, , z] = center;
+        const nextX = x + Math.sign(waypoint[0] - x);
+        const nextZ = z + Math.sign(waypoint[1] - z);
+        const attemptedEdge = edge(x, z, nextX, nextZ);
+        const distance = Math.hypot(advanced.position.x - player.position.x, advanced.position.z - player.position.z);
+        if (distance < 0.12) {
+          stalledStrokes.set(attemptedEdge, (stalledStrokes.get(attemptedEdge) ?? 0) + 1);
+        } else {
+          stalledStrokes.delete(attemptedEdge);
+        }
+        player = advanced;
+        continue;
       } else if (Number.isFinite(openWaterYaw) && route && player.inWater && player.air >= 270
           && player.position.y >= route.surface - 0.6 && player.health >= 8) {
         // Hold a bearing through breathing water until a surveyed bank becomes reachable.

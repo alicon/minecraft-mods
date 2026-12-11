@@ -108,7 +108,7 @@ export function isWaterColumnBlock(id) {
 }
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
@@ -128,7 +128,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       const tx = px + dx;
       const tz = pz + dz;
       const key = `${tx},${tz}`;
-      if (visited.has(key)) continue;
+      if (visited.has(key) || skipEdge?.(px, pz, tx, tz)) continue;
       visited.add(key);
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
