@@ -4493,7 +4493,7 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
   assert.deepEqual(player.position, { x: 924.5, y: 87, z: 92.5 });
 });
 
-test('ZQMbbm: a hit while cutting a dugout stair does not invalidate a safe landing', async () => {
+test('the dugout scout checks footing and resumes a stair cut interrupted by combat', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const cap = [-108, 71, -97];
   const firstStep = [-108, 70, -96];
@@ -4512,6 +4512,8 @@ test('ZQMbbm: a hit while cutting a dugout stair does not invalidate a safe land
   let aim;
   let capped = false;
   let landingSamples = 0;
+  let interruptedCut;
+  let retriedCut = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_blocks':
@@ -4532,6 +4534,12 @@ test('ZQMbbm: a hit while cutting a dugout stair does not invalidate a safe land
         return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
+        if (walks.length === 1 && !interruptedCut) {
+          interruptedCut = args.pos;
+          player.health = 16;
+          return { broken: false, reason: 'interrupted: took damage from minecraft:skeleton #3570 (health 16.0)' };
+        }
+        if (walks.length === 1 && String(args.pos) === String(interruptedCut)) retriedCut = true;
         assert.ok(terrain.delete(String(args.pos)));
         if (!capped) player.position.y = args.pos[1];
         if (String(args.pos) !== String(firstStep)) return { broken: true };
@@ -4557,6 +4565,7 @@ test('ZQMbbm: a hit while cutting a dugout stair does not invalidate a safe land
     }
   };
   assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.ok(retriedCut, 'Finish the interrupted cut from the same stair before moving');
   assert.deepEqual(walks, [firstStep, [-108, 71, -95], [-108, 72, -94]]);
 });
 

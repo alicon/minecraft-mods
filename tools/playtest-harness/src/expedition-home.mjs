@@ -5348,7 +5348,16 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
-      if ((await breakVisible(action, block))?.broken) continue;
+      let removed = await breakVisible(action, block);
+      if (!removed?.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed?.reason ?? '')) {
+        // jUnTUk and dATVjH: resume the stair cut once from the last verified landing after combat interrupted it.
+        if (await settleOnDryStep(action, footing, wait, true, 8, feet, { allowNudge: false })) {
+          const settled = await action('observe');
+          if (settled?.inWorld && settled.onGround && !settled.dead && !settled.inWater && !settled.onFire && settled.health >= 8
+              && String(feet(settled)) === String(footing)) removed = await breakVisible(action, block);
+        }
+      }
+      if (removed?.broken) continue;
       // Snow can fall away after the preceding cut removes its support.
       const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
       if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
