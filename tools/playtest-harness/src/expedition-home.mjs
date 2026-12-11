@@ -883,18 +883,21 @@ export async function stepOut(action, player, visited, destination, preferredGro
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
-    // The player's feet can overlap a ledge even when the center is outside
-    // that column. Start the next route from the actual supporting block.
-    const overlap = 0.3;
+    // PdRQpE: crouch back onto the supporting ledge before scouting farther.
+    // Include the edge of the native 0.6f-wide collision box.
+    const supportReach = 0.5 + Math.fround(0.6) / 2;
     const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
       .map(([dx, dz]) => [x + dx, y, z + dz])
-      .filter(([tx, , tz]) => Math.abs(player.position.x - tx - 0.5) < 0.5 + overlap
-        && Math.abs(player.position.z - tz - 0.5) < 0.5 + overlap);
+      .filter(([tx, , tz]) => Math.abs(player.position.x - tx - 0.5) <= supportReach
+        && Math.abs(player.position.z - tz - 0.5) <= supportReach);
     const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
       preferredGround, rejectedSteps, avoid, adjacentSupport, footing);
-    if (support) {
-      const centered = await action('go_to', { pos: support, stopDistance: 0.3, maxTicks: Math.min(maxTicks, 24) });
-      if (!centered?.arrived && centered?.reason) onBlocked?.(centered.reason);
+    if (support && adjacentSupport.some(tile => String(tile) === String(support))) {
+      const dx = support[0] + 0.5 - player.position.x;
+      const dz = support[2] + 0.5 - player.position.z;
+      const centered = await action('move', { forward: true, sneak: true,
+        yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: Math.min(maxTicks, 7) });
+      if (centered?.reason) onBlocked?.(centered.reason);
       const settled = await settleOnDryStep(action, support, setTimeout, true);
       if (!settled) rejectedSteps.add(dryStepKey(center, support));
       return settled;

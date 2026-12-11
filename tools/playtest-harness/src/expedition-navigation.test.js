@@ -8803,9 +8803,36 @@ test('a grounded stair landing gets time for lateral drift to settle within its 
   assert.equal(sample, readings.length);
 });
 
+test('a timber scout at the native collision edge can return to the supporting ledge', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 1.300000011920929, y: 72, z: 111.05105433280917 } };
+  const terrain = [
+    cell(0, 71, 111, 'packed_ice'), cell(1, 70, 111, 'packed_ice'),
+    cell(0, 72, 110, 'packed_ice'),
+  ];
+  const moves = [];
+  let settledObservations = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to' || name === 'move') {
+      moves.push({ name, ...args });
+      return { arrived: true };
+    }
+    assert.equal(name, 'observe');
+    settledObservations++;
+    return { ...player, position: { x: 0.5, y: 72, z: 111.5 } };
+  };
+  const moved = await stepOut(action, player, [[1, 72, 111]], undefined, 'surface');
+  assert.deepEqual(moves.map(({ name, forward, sneak }) => ({ name, forward, sneak })),
+    [{ name: 'move', forward: true, sneak: true }]);
+  assert.ok(moves[0].yaw > 0 && moves[0].yaw < 90, 'crouch west and south onto the ledge');
+  assert.equal(settledObservations, 2);
+  assert.equal(moved, true);
+});
+
 test('a grounded player overhanging a drop centers on the supporting shelf before scouting farther', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
-  const ledge = [-78, 66, -13];
   const uphill = [-74, 70, -13];
   const player = { inWorld: true, onGround: true, health: 20,
     position: { x: -78.089, y: 66, z: -12.507 } };
@@ -8813,16 +8840,17 @@ test('a grounded player overhanging a drop centers on the supporting shelf befor
   const moves = [];
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells: terrain, stats: { unloadedChunks: 0 } };
-    if (name === 'go_to') {
-      moves.push(args.pos);
-      assert.deepEqual(args.pos, ledge);
-      return { arrived: true, position: [-77.5, 66, -12.5] };
+    if (name === 'move') {
+      moves.push(args);
+      return {};
     }
     assert.equal(name, 'observe');
     return { ...player, position: { x: -77.5, y: 66, z: -12.5 } };
   };
   assert.equal(await stepOut(action, player, [], uphill, 'iron'), true);
-  assert.deepEqual(moves, [ledge]);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && moves[0].sneak);
+  assert.ok(Math.abs(moves[0].yaw + 90) < 1, 'crouch east onto the shelf');
 });
 
 test('a village path supports the next one-block rise despite its fractional collision height', async () => {
