@@ -791,6 +791,62 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(save.call_count, 2)
                     self.assertNotIn("activate", [entry.args[0] for entry in ui.call_args_list])
 
+    def test_reopen_confirms_position_with_the_frame_it_keeps(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder,
+                                            "fixture": str(home / "fixture.mcworld")})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            menu = [{"text": "Worlds (5)", "x": .18, "y": .176},
+                    {"text": runner.TITLE, "x": .10, "y": .677, "selected": True}]
+            current = []
+            in_world = False
+            saves = 0
+            proof_reads = []
+
+            def coordinates(x, z):
+                return [{"text": f"Position: {x}, 221, {z}"}]
+
+            # The original receipt used the first reading and kept the next frame.
+            reopened = iter([coordinates(3, 8), coordinates(8, 0), coordinates(8, 0)])
+
+            def key(_, name):
+                nonlocal in_world, current
+                if name == "enter":
+                    in_world = True
+                    current = coordinates(5, 0)
+                elif name == "w":
+                    current = coordinates(8, 0)
+                elif name == "c":
+                    current = coordinates(8, 0) if current == [{"text": "Crafting"}] else [{"text": "Crafting"}]
+
+            def frame(proof=None):
+                if not in_world:
+                    return menu
+                if saves:
+                    reading = next(reopened)
+                    if proof == "reopened":
+                        proof_reads.append(runner.position(reading))
+                    return reading
+                return current
+
+            def save():
+                nonlocal in_world, saves
+                in_world = False
+                saves += 1
+
+            with patch.object(session, "prepare_fixture"), patch.object(session, "publish"), \
+                    patch.object(session, "ui", side_effect=key), patch.object(session, "frame", side_effect=frame), \
+                    patch.object(session, "save", side_effect=save), patch("runner.time.sleep"), \
+                    patch.object(session, "attached", side_effect=lambda: {session.world} if in_world else set()):
+                result = session.exercise()
+
+            self.assertEqual(result["played_position"], (8, 221, 0))
+            self.assertEqual(result["reopened_position"], (8, 221, 0))
+            self.assertEqual(proof_reads, [(3, 221, 8), (8, 221, 0), (8, 221, 0)])
+            self.assertEqual(saves, 2)
+
     def test_desktop_unlock_clears_dispatch_and_visible_window_guards(self):
         for witness in ("dispatch", "visible-window"):
             with self.subTest(witness=witness), TemporaryDirectory() as tmp:

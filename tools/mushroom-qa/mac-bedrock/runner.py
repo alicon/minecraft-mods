@@ -408,6 +408,22 @@ class Session:
             raise Blocked("The disposable QA save is no longer the open world.")
         return self.frame(proof)
 
+    def wait_for_position(self, message, *, seconds, proof=None, allow_loading=False):
+        previous = None
+
+        def confirmed():
+            nonlocal previous
+            current = None
+            with suppress(UnreadableFrame):
+                current = position(self.read_fixture(proof, allow_loading=allow_loading))
+            matched = current if current == previous else None
+            previous = current
+            return matched
+
+        # A single rendered frame can yield a plausible but wrong OCR reading.
+        # When proof is requested, the confirming capture becomes the receipt.
+        return self.waits_for(confirmed, message, seconds=seconds)
+
     def client_identity(self, pid):
         return [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), self.config["client"]]
 
@@ -509,7 +525,7 @@ class Session:
             return None
         return rows[0]
 
-    def enter(self, *, expect_position=True):
+    def enter(self, *, expect_position=True, proof=None):
         def world_row():
             return self.fixture_row(self.frame())
 
@@ -560,8 +576,8 @@ class Session:
         if not expect_position:
             return None
         self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
-        return self.waits_for(lambda: position(self.read_fixture(allow_loading=True)),
-                              "No coordinate HUD in the disposable world.", seconds=110)
+        return self.wait_for_position("No confirmed coordinate HUD in the disposable world.",
+                                      seconds=110, proof=proof, allow_loading=True)
 
     def save(self):
         if not self.in_fixture():
@@ -577,7 +593,7 @@ class Session:
                                    seconds=25)
         if exact_label(frame, "Crafting"):
             self.ui("key", self.config.get("inventory_key", "c"))
-            self.waits_for(lambda: position(self.read_fixture()), "The inventory did not close.", seconds=25)
+            self.wait_for_position("The inventory did not close.", seconds=25)
         if not exact_label(frame, "Save & Quit"):
             self.ui("key", "escape")
         self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.", seconds=25)
@@ -647,7 +663,8 @@ class Session:
                 raise Blocked("The disposable QA save closed before movement.")
             self.ui("key", key)
             time.sleep(0.5)
-            moved = position(self.read_fixture("movement")) or first
+            moved = self.wait_for_position("Could not confirm the coordinates after keyboard movement.",
+                                           seconds=10, proof="movement")
             if moved != first:
                 break
         if moved == first:
@@ -658,11 +675,10 @@ class Session:
         self.waits_for(lambda: exact_label(self.read_fixture("inventory"), "Crafting"),
                        "The Survival inventory did not open.", seconds=35)
         self.ui("key", inventory_key)
-        moved = self.waits_for(lambda: position(self.read_fixture()), "The inventory did not return to gameplay.", seconds=30)
+        moved = self.wait_for_position("The inventory did not return to gameplay.", seconds=30, proof="played")
         self.publish("playing", "Native movement and Survival inventory verified. Saving the disposable world.")
         self.save()
-        restored = self.enter()
-        self.read_fixture("reopened")
+        restored = self.enter(proof="reopened")
         if restored != moved:
             raise Blocked(f"The reopened position {restored} differed from the last played position {moved}.")
         self.save()
