@@ -10502,6 +10502,41 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
   }
 });
 
+test('a wool scout keeps a descent that settles after a drop stop (GnFOst)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-76, 93, -17];
+  const landing = [-76, 91, -19];
+  const sheep = [-75.77, 88, -19.58];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -75.42449812158662, y: 93, z: -16.508799939871242 } };
+  const ground = [cell(-76, 92, -17, 'grass_block'), cell(-76, 91, -18, 'grass_block'),
+    cell(-76, 90, -19, 'grass_block'), cell(-76, 87, -20, 'grass_block')];
+  const rim = { x: -75.48591798333436, y: 92, z: -18.12982915950713 };
+  const settled = [
+    { x: -75.4993928659506, y: 91, z: -18.485363095390998 },
+    { x: -75.49971822144093, y: 91, z: -18.49394757967434 },
+  ];
+  for (const reachesLanding of [true, false]) {
+    let polls = 0;
+    const rejected = new Set();
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: ground, stats: { unloadedChunks: 0 } };
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, landing);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+          position: [-75.49, 92, -18.13], player: { onGround: true } };
+      }
+      assert.equal(name, 'observe', 'confirm the landing without more movement input');
+      const position = reachesLanding && polls > 0 ? settled[Math.min(polls - 1, 1)] : rim;
+      polls++;
+      return { ...player, position };
+    };
+    assert.equal(await stepOut(action, player, [start], sheep, 'elevation', rejected, undefined, undefined, 22),
+      reachesLanding);
+    assert.equal(rejected.size, reachesLanding ? 0 : 1);
+  }
+});
+
 test('an exhausted quarry remains skipped after reattachment until its blocked footing changes', async () => {
   const { quarryFooting, repeatedQuarryEntrance } = await import('./expedition-home.mjs');
   const entrance = [911, 73, 205];
