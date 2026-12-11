@@ -2883,16 +2883,6 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
     if (timber >= 32 || !await harvestReachableLog(action, bed)) break;
   }
   if (prepareStoneKit && !stocked) await cookAtCamp(action, craft);
-  const visited = [];
-  const rejectedSteps = new Set();
-  for (let step = 0; step < 24; step++) {
-    const player = await action('observe');
-    const here = feet(player);
-    if (Math.hypot(...here.map((axis, index) => axis - bed[index])) <= 2) return;
-    visited.push(here);
-    await stepOut(action, player, visited, bed, false, rejectedSteps);
-  }
-  throw new Error('Could not walk back to the bed after collecting camp supplies');
 }
 
 async function clearFeedingObstruction(action, pos, owner, dog) {
@@ -4031,6 +4021,7 @@ async function useNativeBed(action, bed, onMissing) {
 
 export async function adoptAtNight(action, camp, craft,
     { fallen, priorDog, confirmReplacement, prepareStoneKit = true, beforeLeavingShelter, replaceFieldCamp } = {}) {
+  // FmGYBI: the bed approach below uses native reach, including from a lower terrace.
   if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
