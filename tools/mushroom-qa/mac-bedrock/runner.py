@@ -97,7 +97,8 @@ def client_pid():
 
 
 def open_files(pid):
-    command = ("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn")
+    # Darwin reports paths from the process. Skip mount metadata lookups that can block past our deadline.
+    command = ("/usr/sbin/lsof", "-b", "-nP", "-p", str(pid), "-Fn")
     try:
         output = executable(*command)
     except subprocess.TimeoutExpired:
