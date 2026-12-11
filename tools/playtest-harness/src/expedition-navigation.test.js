@@ -13807,6 +13807,24 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('a timber scout takes a two-block drop only with a surveyed way onward (VLJ50Q)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 97, 1];
+  const snowLedge = [
+    cell(0, 96, 1, 'stone'), cell(0, 94, 2, 'dirt'), cell(0, 95, 2, 'snow'),
+    cell(-1, 93, 2, 'stone'), cell(-2, 91, 2, 'stone'), cell(-3, 90, 2, 'stone'),
+    cell(-4, 88, 2, 'stone'), cell(1, 96, 1, 'stone'),
+  ];
+  const choose = (terrain, checkDropExit) => dryWaypoint(terrain, start, [], undefined, 'downhill',
+    new Set(), undefined, undefined, { allowTwoBlockDrop: true, checkDropExit });
+  assert.deepEqual(choose(snowLedge, false), [0, 95, 2]);
+  assert.deepEqual(choose(snowLedge, true), [1, 97, 1]);
+
+  const traversable = [...snowLedge, cell(1, 94, 2, 'stone'), cell(2, 93, 2, 'stone'),
+    cell(3, 92, 2, 'stone')];
+  assert.deepEqual(choose(traversable, true), [0, 95, 2]);
+});
+
 test('a starter scout takes the new bearing off a barren ridge without campaign settings (sYld6J)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const here = [6, 81, 174];
