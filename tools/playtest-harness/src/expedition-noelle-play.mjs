@@ -52,7 +52,9 @@ const onDryPlayGround = player => player?.position && player.inWorld && !player.
 async function walkPlayTrail(action, route, wait) {
   for (const pos of route) {
     const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
-    if (!moved?.arrived || !await settleOnDryStep(action, pos, wait)) return false;
+    // kzX6On: settle into a planned step down when the walker stops over its edge.
+    const atLanding = moved?.arrived || moved?.reason?.startsWith('landed at y ');
+    if (!atLanding || !await settleOnDryStep(action, pos, wait)) return false;
   }
   return true;
 }

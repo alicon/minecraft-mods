@@ -165,8 +165,12 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
   const { action, state, helpers } = world();
   const home = [0, 44, 0];
   const seat = [0.50, 44, -0.12];
-  const dry = new Set([String(home), '0,44,-1', '0,44,-2']);
-  for (let x = 0; x <= 40; x++) dry.add(`${x},44,-3`);
+  const dry = new Set(Array.from({ length: 8 }, (_, z) => `0,44,${-z}`));
+  for (let x = 1; x <= 10; x++) {
+    const y = x >= 4 && x <= 8 ? 46 : x === 3 || x === 9 ? 45 : 44;
+    dry.add(`${x},${y},-7`);
+  }
+  for (let x = 10; x <= 40; x++) dry.add(`${x},44,-8`);
   const cells = [...dry].map(tile => {
     const [x, y, z] = tile.split(',').map(Number);
     return { x, y: y - 1, z, b: 'minecraft:grass_block' };
@@ -176,8 +180,18 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
   )));
   state.player = home;
   state.dog = seat;
+  let descended = false;
+  let aboveLanding = false;
   const play = async (name, args) => {
     if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'observe' && aboveLanding) {
+      return { inWorld: true, onGround: true, health: 20, position: { x: 9.3, y: 46, z: -6.5 } };
+    }
+    if (name === 'move' && aboveLanding) {
+      aboveLanding = false;
+      descended = true;
+      return;
+    }
     if (name === 'go_to' && state.sitting && !dry.has(String(args.pos))) {
       state.player = args.pos[0] === 13 ? [14.19, 63.07, 6.82] : [10.79, 63, 5.46];
       return { arrived: false, position: state.player, reason: 'drop of more than 3 blocks ahead, stopped' };
@@ -192,7 +206,12 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
     if (name === 'get_entities' && Math.hypot(...state.dog.map((axis, i) => axis - state.player[i])) > args.radius) {
       return { entities: [] };
     }
-    return action(name, args);
+    const result = await action(name, args);
+    if (name === 'go_to' && !state.sitting && String(args.pos) === '9,45,-7') {
+      aboveLanding = true;
+      return { arrived: false, position: [9.3, 46, -6.5], reason: 'landed at y 46 on top of 9,45,-7 instead of in it' };
+    }
+    return result;
   };
   const pet = helpers.pet;
   let excursion;
@@ -208,6 +227,7 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
     && Math.hypot(x - outward[i - 1][0], z - outward[i - 1][2]) > 1));
   assert.ok(state.walks.every(step => dry.has(String(step))));
   assert.ok(state.walks.length > excursion.length);
+  assert.equal(descended, true);
   assert.equal(state.sitting, false);
 });
 
