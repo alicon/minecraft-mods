@@ -159,6 +159,21 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
         self.assertEqual(run.call_count, 2)
 
+    def test_world_inspection_uses_process_paths_without_blocking_mount_lookups(self):
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile", "game_directory": "/game",
+        })
+        session.pid = 123
+
+        def inspect(*command):
+            if "-b" not in command:
+                raise subprocess.TimeoutExpired(command, 8)
+            return f"p123\nn/profile/runtime.dll\nn/game/Minecraft.Windows.exe\nn{session.world}/db/LOCK\n"
+
+        with patch.object(runner, "executable", side_effect=inspect) as run:
+            self.assertTrue(session.in_fixture())
+        run.assert_called_once_with("/usr/sbin/lsof", "-b", "-nP", "-p", "123", "-Fn")
+
     def test_retail_ocr_reads_adoption_instead_of_stalling_at_bed_placement(self):
         qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
         if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
