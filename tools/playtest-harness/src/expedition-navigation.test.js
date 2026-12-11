@@ -1326,6 +1326,31 @@ test('a starter stranded over a long drop walks onto a surveyed branch toward ti
   assert.deepEqual(moves, [branch]);
 });
 
+test('a starter scout steps back onto the leaf supporting its overhanging feet', async () => {
+  const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
+  const start = { x: 0.336, y: 83, z: -0.110 };
+  const cells = [cell(0, 82, 0, 'oak_leaves'), cell(0, 81, -1, 'oak_leaves')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'move') {
+      assert.equal(args.sneak, true);
+      assert.equal(args.forward, true);
+      assert.ok(args.yaw < 0 && args.yaw > -25, 'Step toward the surveyed supporting leaf');
+      moves.push(args);
+      return {};
+    }
+    assert.equal(name, 'observe');
+    return { inWorld: true, onGround: true, health: 20, position: { x: 0.45, y: 83, z: 0.3 } };
+  };
+
+  assert.equal(await stepOffStarterCanopy(action, { position: start }, [[0, 83, -1]], undefined, new Set()), true);
+  assert.equal(moves.length, 1);
+  assert.equal(await stepOffStarterCanopy(action, { position: { ...start, z: -0.4 } },
+    [[0, 83, -1]], undefined, new Set()), false);
+  assert.equal(moves.length, 1);
+});
+
 test('canopy descent waits for the scout to land after picking up wood', async () => {
   const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
   const player = {
