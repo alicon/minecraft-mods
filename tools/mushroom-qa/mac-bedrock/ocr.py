@@ -119,9 +119,9 @@ def read_frame(frame):
                              for cutoff, invert in ((150, True), (165, False), (200, False)))
             if (title_play and any(button(settings_bounds, cutoff, invert=False) == "settings"
                                    for cutoff in (None, 150))
-                    and any(button((.752, .817, .90, .876), cutoff) in {
+                    and any(button((.752, .817, .90, .876), cutoff, invert=invert) in {
                         "dressing room", "oressing foom", "dressing foom", "dressing foor",
-                    } for cutoff in (None, 165))):
+                    } for cutoff, invert in ((None, True), (165, True), (150, False)))):
                 return [marked("Play", .50, play_y, .39)]
 
         resume = button((.20, .334, .395, .389), 170)

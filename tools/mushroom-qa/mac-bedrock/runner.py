@@ -584,11 +584,24 @@ class Session:
             self.save()
         if self.attached():
             raise Blocked("A world opened before the fixture reset.")
+        previous_packs = fixture_pack_lists(self.world)
         if self.world.exists():
             reset_world(archive, self.world)
         else:
             stage_world(archive, self.world)
         self.fixture_packs = fixture_pack_lists(self.world)
+        if self.pid and previous_packs != self.fixture_packs:
+            # Bedrock caches the previous add-on stack for this world folder.
+            self.ensure_background()
+            if self.attached():
+                raise OtherWorldOpen("A world opened before switching the QA fixture packs.")
+            old_pid = self.pid
+            with suppress(ProcessLookupError):
+                os.kill(old_pid, signal.SIGTERM)
+            self.waits_for(lambda: client_pid() != old_pid,
+                           "The idle retail client did not close for the fixture pack change.", seconds=18)
+            self.connect()
+            self.waits_for(ready_for_reset, "Waiting for the restarted retail client to reach its menu.", seconds=55)
         self.progress = "fixture-staged"
 
     def exercise(self):

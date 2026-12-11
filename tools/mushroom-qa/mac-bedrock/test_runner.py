@@ -518,6 +518,28 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(capture.call_count, 2)
         reset.assert_called_once_with(archive, session.world)
 
+    def test_changed_fixture_pack_list_restarts_only_the_idle_qa_client(self):
+        home = Path("/example")
+        archive = home / "fixture.mcworld"
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        session.pid = 42
+        menu = [{"text": "Worlds", "x": 0.19, "y": 0.17}]
+        previous = {"world_behavior_packs.json": [{"pack_id": "stale", "version": [0, 1, 17]}]}
+        staged = {"world_behavior_packs.json": [{"pack_id": "qa", "version": [0, 1, 16]}]}
+        for first in (previous, staged):
+            with self.subTest(first=first), patch.object(session, "connect") as connect, \
+                    patch.object(session, "attached", return_value=set()), \
+                    patch.object(session, "frame", return_value=menu), patch.object(session, "ensure_background"), \
+                    patch("runner.stage_world"), patch("runner.client_pid", return_value=None), \
+                    patch("runner.fixture_pack_lists", side_effect=[first, staged]), patch("runner.os.kill") as stop:
+                session.prepare_fixture(archive)
+                self.assertEqual(session.fixture_packs, staged)
+                self.assertEqual(connect.call_count, 2 if first != staged else 1)
+                if first != staged:
+                    stop.assert_called_once_with(42, runner.signal.SIGTERM)
+                else:
+                    stop.assert_not_called()
+
     def test_wait_for_menu_yields_if_another_world_opens(self):
         home = Path("/example")
         session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
