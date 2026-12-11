@@ -65,6 +65,7 @@ const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const EXPEDITION_SWORD_DURABILITY = 40;
 export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
+const ARCHER_WARNING_DISTANCE = 16;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
@@ -311,6 +312,14 @@ function isBelowFootprint({ x, y, z }, blockX, blockY, blockZ) {
 export function durableExpeditionSword(inventory) {
   return SWORDS.slice(0, -1).find(id => inventory.slots.some(stack =>
     stack.id === id && durability(stack) >= EXPEDITION_SWORD_DURABILITY));
+}
+
+export function canPauseForHealingMeal(player) {
+  // Qnvjhi: finish getting out of an archer's firing lane before stopping to eat.
+  return player?.inWorld && !player.dead && !player.screen
+    && player.health < 16 && player.food < 18 && player.onGround && !player.inWater
+    && !player.threats?.some(threat => threat.distance <= 6
+      || (threat.distance <= ARCHER_WARNING_DISTANCE && threat.lineOfSight !== false && ARCHER.test(threat.type)));
 }
 
 export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
@@ -1260,7 +1269,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const woundedUnderFire = (ranged || threat.type === 'minecraft:witch') && player.health <= 14;
     // NBlC7w: an unshielded scout gives a visible archer room before taking the first hit.
     const exposedWithoutShield = ranged && threat.lineOfSight === true && player.offhand?.id !== SHIELD;
-    const rangedWarning = exposedWithoutShield ? Math.max(warningDistance, 16) : warningDistance;
+    const rangedWarning = exposedWithoutShield ? Math.max(warningDistance, ARCHER_WARNING_DISTANCE) : warningDistance;
     const normalWarning = ranged ? skeletonWarning ?? rangedWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
