@@ -5126,6 +5126,10 @@ test('a starter scout harvests the exposed log from its current footing (2nz1Ni)
   const actions = [];
   const action = async (name, args) => {
     actions.push(name);
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, [-82, 74, 419]);
+      return { cells: [] };
+    }
     assert.equal(name, 'break_block');
     assert.deepEqual(args, { pos: log, maxTicks: 100 });
     return { broken: true };
@@ -5135,7 +5139,43 @@ test('a starter scout harvests the exposed log from its current footing (2nz1Ni)
 
   assert.equal(await harvest(player), true);
   assert.equal(await harvest({ ...player, crosshair: { ...player.crosshair, pos: [-82, 73, 420] } }), undefined);
-  assert.deepEqual(actions, ['break_block', 'collect']);
+  assert.deepEqual(actions, ['get_blocks', 'break_block', 'collect']);
+});
+
+test('an aimed starter harvest keeps the next log at foot height in the same trunk (hxMOh6)', async () => {
+  const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
+  const aimed = [-586, 64, 12];
+  const next = [-586, 63, 12];
+  const buried = [-586, 62, 12];
+  const player = {
+    inWorld: true, onGround: true, health: 20,
+    position: { x: -585.5008668221426, y: 63, z: 11.344938713701008 },
+    crosshair: { type: 'block', pos: aimed, block: 'minecraft:oak_log' },
+  };
+  let lowerReachable = true;
+  let threats = [];
+  const swings = [];
+  let collected = 0;
+  const action = async (name, { pos, center } = {}) => {
+    if (name === 'observe') return { ...player, threats };
+    if (name === 'get_blocks') {
+      assert.deepEqual(center, next);
+      return { cells: [cell(...next, 'oak_log')] };
+    }
+    assert.equal(name, 'break_block');
+    assert.notDeepEqual(pos, buried);
+    swings.push(pos);
+    return lowerReachable || String(pos) === String(aimed) ? { broken: true } : { reason: 'out of reach' };
+  };
+  assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), true);
+  assert.deepEqual(swings, [aimed, next]);
+  assert.equal(collected, 1);
+  lowerReachable = false;
+  assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), 'partial');
+  assert.equal(collected, 2);
+  threats = [{ distance: 8 }];
+  assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), false);
+  assert.equal(collected, 2);
 });
 
 test('a timed out starter break keeps the active swing until the log is gone', async () => {
@@ -5228,6 +5268,33 @@ test('starter trunk harvests the exposed logs that block the lower target (gIUQy
   };
   assert.equal(await chopStarterTrunk(action, [bottom, middle, top], [], new Set()), true);
   assert.deepEqual(broken, [top, middle, bottom]);
+});
+
+test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9, FAIZhr)', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  for (const { base, blocker, block, position } of [
+    { base: [-586, 62, 12], blocker: [-586, 62, 11], block: 'sand',
+      position: { x: -585.498, y: 63, z: 9.88 } },
+    { base: [49, 89, -15], blocker: [49, 89, -14], block: 'grass_block',
+      position: { x: 49.499, y: 90, z: -11.88 } },
+  ]) {
+    const logs = [base, [base[0], base[1] + 1, base[2]], [base[0], base[1] + 2, base[2]]];
+    const swings = [];
+    let collected = false;
+    const action = async (name, { pos, center } = {}) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position };
+      if (name === 'get_blocks') {
+        assert.deepEqual(center, blocker);
+        return { cells: [cell(...blocker, block)] };
+      }
+      assert.equal(name, 'break_block');
+      swings.push(pos);
+      return String(pos) === String(base) ? { status: 'blocked', blockedAt: blocker } : { broken: true };
+    };
+    assert.equal(await chopStarterTrunk(action, logs, [], new Set(), () => { collected = true; }), 'partial');
+    assert.deepEqual(swings, logs);
+    assert.equal(collected, true);
+  }
 });
 
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
