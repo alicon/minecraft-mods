@@ -1484,8 +1484,12 @@ async function separatedByRock(action, player, threat) {
 
 export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const recent = trail.slice(-8);
+  if (recent.length < 8) return null;
   const origin = recent.at(-1);
-  if (recent.length < 8 || recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
+  // Ahr2ek: a scout that keeps retracing the same footholds is stuck even on a slope.
+  const earlier = new Set(recent.slice(0, 4).map(String));
+  const retraced = recent.slice(4).every(tile => earlier.has(String(tile)));
+  if (!retraced && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     return null;
   }
   const anchor = trail.slice(0, -8).findLast(([x, y, z]) => {

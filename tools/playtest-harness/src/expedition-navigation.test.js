@@ -11717,6 +11717,19 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('Ahr2ek: returning to the same footholds on a slope triggers scouting recovery', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const upper = [-542, 108, -2];
+  const lower = [-542, 107, 2];
+  const trail = [upper, lower, upper, lower, upper, lower, upper, lower];
+  assert.deepEqual(scoutingDetour(trail)?.origin, lower);
+
+  const switchback = trail.slice(0, 4).concat([
+    [-542, 109, -2], [-542, 110, 2], [-542, 111, -2], [-542, 112, 2],
+  ]);
+  assert.equal(scoutingDetour(switchback), null);
+});
+
 test('an uphill timber backtrack chooses the observed higher ground beyond the loop', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upperTrail = [-58, 63, 34];
