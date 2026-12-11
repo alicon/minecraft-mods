@@ -191,6 +191,63 @@ test('the wool scout returns to the placed table to craft the bed', async () => 
   }), error => error === bedCrafted);
 });
 
+test('the camp uses a bed in the backpack before scouting for wool', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const bedItem = 'minecraft:red_bed';
+  const tableItem = 'minecraft:crafting_table';
+  const campBed = [-3, 71, -11];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 712,
+    position: { x: -3.472, y: 71, z: -7.618 } };
+  const slots = [
+    { id: 'minecraft:cobblestone', slot: 4, count: 16 },
+    { id: 'minecraft:cooked_beef', slot: 11, count: 64 },
+    { id: bedItem, slot: 12, count: 1 },
+    { id: tableItem, slot: 13, count: 1 },
+  ];
+  const blocks = [
+    cell(-3, 70, -12, 'grass_block'), cell(-3, 70, -11, 'grass_block'),
+    cell(-3, 70, -10, 'grass_block'), cell(-3, 71, -10, 'leaf_litter'), cell(-3, 72, -10, 'oak_leaves'),
+    cell(-5, 70, -9, 'grass_block'), cell(-5, 72, -9, 'oak_leaves'),
+  ];
+  const crafted = [];
+  let selectedSlot = 2;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots, selectedSlot };
+      case 'get_container': return { slots: slots.map(({ slot }) => ({ slot, invSlot: slot, section: 'player' })) };
+      case 'click_slot':
+        slots.find(stack => stack.slot === args.slot).slot = args.hotbar;
+        return {};
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { mainHand: slots.find(stack => stack.slot === selectedSlot) };
+      case 'observe': return player;
+      case 'get_blocks': return { cells: blocks };
+      case 'look':
+      case 'stop': return {};
+      case 'place_block': {
+        const [stack] = slots.splice(slots.findIndex(entry => entry.slot === selectedSlot), 1);
+        blocks.push({ x: args.pos[0], y: args.pos[1], z: args.pos[2], b: stack.id });
+        if (stack.id === bedItem) {
+          assert.deepEqual(args.pos, campBed);
+          blocks.push(cell(-3, 71, -12, 'red_bed'));
+        }
+        return { placed: true, blockAtPos: stack.id };
+      }
+      case 'interact_block': return { screenOpened: 'CraftingScreen' };
+      case 'go_to':
+        assert.deepEqual(args.pos, campBed);
+        return { arrived: true };
+      case 'scan_blocks':
+      case 'get_entities': assert.fail('Started a bed or sheep search with a usable bed in the backpack');
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  assert.deepEqual(await prepareAdoptionCamp(action, async item => crafted.push(item),
+    () => assert.fail('No animal scouting needed')), { bed: campBed, table: [-5, 71, -9] });
+  assert.deepEqual(crafted, ['minecraft:furnace']);
+});
+
 test('a missed observation after crafting the furnace does not lose the new camp', async () => {
   const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
