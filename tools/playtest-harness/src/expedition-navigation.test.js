@@ -5081,6 +5081,30 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('starter trunk clears successive leaves on the way to the third log (54KtTg)', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [[-2, 110, 11], [-2, 111, 11], [-2, 112, 11]];
+  const leaves = [[0, 111, 10], [0, 111, 11]];
+  const remaining = [...leaves];
+  const swings = [];
+  let collected = false;
+  const action = async (name, { pos, center } = {}) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 0.3, y: 109, z: 11.48 } };
+    if (name === 'get_blocks') return { cells: [cell(...center, 'minecraft:spruce_leaves')] };
+    assert.equal(name, 'break_block');
+    swings.push(pos);
+    if (String(pos) === String(logs[2]) && remaining.length) {
+      return { status: 'blocked', blockedAt: remaining[0] };
+    }
+    if (String(pos) === String(remaining[0])) remaining.shift();
+    return { broken: true };
+  };
+  assert.equal(await chopStarterTrunk(action, logs, [], new Set(), () => { collected = true; }), true);
+  assert.deepEqual(swings, [logs[0], logs[1], logs[2], leaves[0], logs[2], leaves[1], logs[2]]);
+  assert.equal(collected, true);
+});
+
 test('starter trunk harvests the exposed logs that block the lower target (gIUQyu)', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const bottom = [49, 67, 33];
