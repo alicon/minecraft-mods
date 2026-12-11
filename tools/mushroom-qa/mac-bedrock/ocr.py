@@ -120,6 +120,10 @@ def read_frame(frame):
                 text = " ".join(read_line(ImageOps.invert(ink)).upper().split())
                 if text in labels:
                     return [{"text": text}]
+            # A Field Guide form hides the HUD. Require both landmarks, regardless of the paw count.
+            if (button((.293, .247, .517, .296), 170, .7).startswith("paws earned:")
+                    and button((.43, .568, .629, .623), 170, .7) == "next page"):
+                return [{"text": "MUSHROOM FIELD GUIDE"}]
             return []
 
         def marked(label, x, y, swatch):
