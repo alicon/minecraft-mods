@@ -74,32 +74,49 @@ def read_frame(frame):
     if coordinates and not frame.stem.startswith("scenario-"):
         return [{"text": coordinates, "x": .09, "y": .23}]
     with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
-        # Read anchored labels as single lines so the nearby panorama cannot merge with them.
-        def button(bounds, threshold=None, scale=1, invert=True):
-            image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
-            if scale != 1:
-                image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
-            if threshold is not None:
-                image = image.point(lambda level: 255 if (level >= threshold + (0 if invert else 1)) != invert else 0)
+        def crop(bounds):
+            return grey.crop(tuple(round(n * length) for n, length in zip(bounds, grey.size * 2)))
+
+        def read_line(image):
             reader.SetPageSegMode(PSM.SINGLE_LINE)
             reader.SetImage(ImageOps.expand(image, 12, fill=255))
             return reader.GetUTF8Text().strip().casefold()
 
+        # Read anchored labels as single lines so the nearby panorama cannot merge with them.
+        def button(bounds, threshold=None, scale=1, invert=True):
+            image = crop(bounds)
+            if scale != 1:
+                image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
+            if threshold is not None:
+                image = image.point(lambda level: 255 if (level >= threshold + (0 if invert else 1)) != invert else 0)
+            return read_line(image)
+
         if frame.stem.startswith("scenario-"):
+            action_bar = (.31, .73, .69, .795)
             labels = ("TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
                       "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED", "TEST WALK EAST", "TEST WALK SOUTH",
                       "TEST WALK WEST", "TEST TRAIL SETTLING", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
             for left, top, right, bottom, cutoff, scale in (
-                (.31, .73, .69, .795, 170, 1),
-                (.31, .73, .69, .795, 195, .7),
-                (.31, .73, .69, .795, 150, 1),
-                (.31, .73, .69, .795, None, .7),
+                (*action_bar, 170, 1),
+                (*action_bar, 195, .7),
+                (*action_bar, 150, 1),
+                (*action_bar, None, .7),
                 (.19, .797, .81, .896, 170, .7),
                 (.19, .75, .81, .846, 170, .7),
                 (.41, .744, .59, .783, 150, .8),
                 (.38, .75, .62, .777, 130, 1),
             ):
                 text = " ".join(button((left, top, right, bottom), cutoff, scale).upper().split())
+                if text in labels:
+                    return [{"text": text}]
+            # Isolate the white glyphs and shrink the pixel font without blurring its strokes.
+            ink = crop(action_bar).point(lambda level: 255 if level >= 220 else 0)
+            bounds = ink.getbbox()
+            if bounds:
+                ink = ink.crop(bounds)
+                half_size = tuple(max(1, round(length / 2)) for length in ink.size)
+                ink = ink.resize(half_size, Image.Resampling.NEAREST)
+                text = " ".join(read_line(ImageOps.invert(ink)).upper().split())
                 if text in labels:
                     return [{"text": text}]
             return []
