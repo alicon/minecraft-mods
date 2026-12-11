@@ -2333,6 +2333,49 @@ test('the wool scout leaves a ledge after the first return from a dead end (bD2q
   await assert.rejects(gatherWool(action, async () => false), error => error === reachedExit);
 });
 
+test('the wool scout steps across a branch to a checked grass landing (dDbZhw)', async () => {
+  const { descendExpeditionCanopy, gatherWool } = await import('./expedition-home.mjs');
+  let position = [-96.69, 116, -20.62];
+  let cells = [
+    cell(-97, 115, -21, 'oak_leaves'),
+    cell(-96, 115, -21, 'oak_leaves'), cell(-96, 116, -21, 'oak_leaves'),
+    cell(-95, 115, -21, 'oak_leaves'), cell(-95, 116, -21, 'oak_leaves'),
+    cell(-96, 111, -21), cell(-96, 112, -21, 'leaf_litter'),
+    cell(-95, 112, -21), cell(-95, 113, -21, 'leaf_litter'),
+  ];
+  const walks = [];
+  const cuts = [];
+  const reachedGround = new Error('The wool search resumed on grass');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        if (position[1] === 112) throw reachedGround;
+        return { slots: [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: position[1] === 112 ? 19 : 20, food: 20,
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        walks.push(args.pos);
+        assert.deepEqual(args.pos, [-96, 116, -21]);
+        position = [-95.5, 116, -20.5];
+        return { arrived: true, position, player: { onGround: true } };
+      case 'break_block':
+        cuts.push(args.pos);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
+        if (String(args.pos) === '-96,115,-21') position = [-95.5, 112, -20.5];
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+
+  await assert.rejects(gatherWool(action, player => descendExpeditionCanopy(action, player)), reachedGround);
+  assert.deepEqual(walks, [[-96, 116, -21]]);
+  assert.deepEqual(cuts, [[-96, 116, -21], [-96, 115, -21]]);
+});
+
 test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ice = [257, 63, 175];
