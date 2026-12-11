@@ -1,7 +1,7 @@
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+import { aimAtEntity, companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
   regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
@@ -629,7 +629,16 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     // A valid walking route can still end with grass or terrain in the way.
     for (const step of recallStances(settled.pos).slice(0, 3)) {
       triedWalk = true;
-      if (!await walkStance(step, settled.pos) || !await visible(action, dog.id)) continue;
+      if (!await walkStance(step, settled.pos)) continue;
+      const aimed = await aimAtEntity(action, dog.id);
+      if (aimed?.crosshair?.id !== dog.id) {
+        // P8XqN5: clear a plant blocking the cue from dry footing before moving again.
+        const hit = aimed?.crosshair;
+        if (!safeFooting(aimed) || aimed.onFire || hit?.type !== 'block' || !hit.pos
+          || !/^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block)
+          || !(await action('break_block', { pos: hit.pos, maxTicks: 8 }))?.broken
+          || !await visible(action, dog.id)) continue;
+      }
       const waiting = await findDog();
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');

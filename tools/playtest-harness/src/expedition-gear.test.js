@@ -839,6 +839,55 @@ test('camp recall empties the hand after the watcher selects a stick', async () 
   assert.equal(sitting, false);
 });
 
+test('camp recall clears grass from the first reachable sightline in P8XqN5', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 2531, uuid: 'original', health: 12, pos: [-82.49, 75, -22.22] };
+  const start = [-82.5, 75, -21.5];
+  const stance = [-84.478, 75, -20.459];
+  const grass = { type: 'block', block: 'minecraft:short_grass', pos: [-83, 75, -22] };
+  const cells = [[-83, -23], [-83, -22], [-84, -22], [-85, -22], [-85, -21]].map(([x, z]) => (
+    { x, y: 74, z, b: 'minecraft:grass_block' }
+  ));
+  cells.push({ x: -83, y: 75, z: -22, b: grass.block });
+  let owner = start;
+  let sitting = false;
+  let obstructed = true;
+  let crosshair = { id: dog.id };
+  const events = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y, z }, crosshair };
+      case 'get_entities': return { entities: [{ ...dog, sitting,
+        distance: Math.hypot(x - dog.pos[0], y - dog.pos[1], z - dog.pos[2]) }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return stock();
+      case 'look':
+        crosshair = owner === stance && obstructed ? grass : { id: dog.id };
+        return {};
+      case 'select_slot': return {};
+      case 'go_to':
+        owner = String(args.pos) === '-85,75,-21' ? stance
+          : [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true };
+      case 'break_block':
+        assert.deepEqual(args.pos, grass.pos);
+        assert.equal(owner, stance);
+        obstructed = false;
+        events.push('cleared grass');
+        return { broken: true };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = !sitting;
+        if (!sitting) events.push(['recalled from', owner]);
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [-82, 75, -23], async step => events.push(step)), true);
+  assert.deepEqual(events, ['ready', 'seated', 'cleared grass', 'waiting-at-distance', ['recalled from', stance], 'followed']);
+});
+
 test('a camp recall interrupted by a hostile releases the dog from the reachable stance', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 17, uuid: 'original', health: 12, pos: [0.7, 64, 0.5] };
