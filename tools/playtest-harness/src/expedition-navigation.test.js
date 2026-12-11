@@ -4213,6 +4213,7 @@ test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food'
         return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
           timeOfDay: 1551, position, crosshair: { pos: camp.door }, threats: [] };
       case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells: [] };
       case 'get_entities': return { entities: [meal] };
       case 'go_to':
         walked.push(args.pos ?? args.entityId);
@@ -4229,6 +4230,49 @@ test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food'
   await prepareShelteredCamp(action, () => assert.fail('Only food is needed'), camp, { prepareStoneKit: false });
   assert.deepEqual(walked, [camp.entrance, meal.id, [51, 96, 13]]);
   assert.ok(slots.includes(meal.item));
+});
+
+test('7a7A5Q: check the reachable cabin chest for a first meal before leaving to forage', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [248, 113, 144], door: [251, 113, 145], entrance: [253, 112, 145] };
+  const chest = [250, 113, 144];
+  const slots = ['birch_log', 'crafting_table', 'wooden_sword', 'wooden_pickaxe', 'stick', 'birch_planks']
+    .map((item, i) => ({ id: `minecraft:${item}`, slot: [0, 1, 5, 6, 7, 8][i], count: i === 5 ? 5 : 1 }));
+  // The recorded run never opened the chest. Supply bread to exercise the successful pickup.
+  const bread = { id: 'minecraft:bread', count: 2 };
+  let aimed;
+  let screen;
+  const calls = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 2411,
+        position: { x: 250.36400350139232, y: 113, z: 145.50758731655858 }, screen,
+        crosshair: aimed && { pos: aimed, block: 'minecraft:chest' } };
+      case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells: [cell(...chest, 'chest')] };
+      case 'look': aimed = args.at; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, chest, 'Check the chest before opening the door');
+        calls.push('chest');
+        screen = 'ContainerScreen';
+        return { screenOpened: screen };
+      case 'get_container': return { slots: [{ ...bread, section: 'container' }] };
+      case 'transfer_items':
+        assert.deepEqual(args, { to: 'player', item: bread.id });
+        slots.push(bread);
+        calls.push('bread');
+        return { moved: bread.count };
+      case 'stop':
+        assert.equal(args.closeScreen, true);
+        screen = undefined;
+        calls.push('close');
+        return {};
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('Only food is needed'), camp, { prepareStoneKit: false });
+  assert.deepEqual(calls, ['chest', 'bread', 'close']);
+  assert.equal(screen, undefined);
 });
 
 test('a desert shelter turns harvested hay into bread at its nearby workbench', async () => {

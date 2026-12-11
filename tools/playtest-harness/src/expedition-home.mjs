@@ -3129,7 +3129,7 @@ export async function feedFieldCompanion(action, { uuid, pos }) {
   }
 }
 
-export async function packCampChestMeals(action, camp) {
+export async function packCampChestMeals(action, camp, { allowReentry = true } = {}) {
   if (!camp?.door) return false;
   const player = await action('observe');
   if (!safeCompanionWait(player) || player.screen) return false;
@@ -3140,6 +3140,7 @@ export async function packCampChestMeals(action, camp) {
   const chests = survey.cells.filter(cell => cell.b === 'minecraft:chest');
   if (!chests.length) return false;
   if (await packVisibleCampChest(action, player, chests)) return true;
+  if (!allowReentry) return false;
 
   // A post-adoption checkpoint can reopen just outside the furnished house.
   const site = shelteredBed(survey.cells, camp.bed);
@@ -3638,7 +3639,11 @@ async function prepareCampWithCover(action, craft, camp,
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
       || player.threats?.some(threat => threat.distance <= 8)) return;
-  const stock = await action('get_inventory');
+  let stock = await action('get_inventory');
+  // 7a7A5Q: check the shelter's reachable chest for the first meal before foraging outdoors.
+  if (dogMealCount(stock) < 2 && await packCampChestMeals(action, camp, { allowReentry: false })) {
+    stock = await action('get_inventory');
+  }
   const needFood = dogMealCount(stock) < 2;
   const normalForageFirst = needFood && player.food <= 10;
   const canMakeStoneKit = prepareStoneKit
