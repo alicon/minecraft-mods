@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3271,6 +3271,13 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
       await setTimeout(125);
       positionAtStart = await action('observe');
+    }
+    if (!ascent) {
+      const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs);
+      if (harvested !== undefined) {
+        positionAtStart = await action('observe');
+        if (harvested || !positionAtStart?.onGround) continue;
+      }
     }
     assert.ok(positionAtStart?.onGround && !positionAtStart.dead && positionAtStart.health >= 8,
       'Could not scout for wood safely');
