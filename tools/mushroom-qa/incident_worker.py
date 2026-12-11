@@ -21,6 +21,7 @@ from visual_review import public_trial, validate
 from providers import CODEX_APP, advise, run_provider
 from qa_team import IMPLEMENTATION_MODEL, operator_context
 from supervisor import QA_HOME, inspect_job, start_job, write_json
+import agy_harness
 
 MAX_REVIEW_RETRY = 900
 NATIVE_CANDIDATE_REVIEW_DELAY = 45
@@ -327,10 +328,27 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
             if probe and probe.get('rejected_offsets'):
                 prompt += '\nChoose different offsets from the rejected native candidate recorded in the focused evidence.'
     config = read_packet(home / 'meta-supervisor/config.json')
-    model = config.get('implementation_model', IMPLEMENTATION_MODEL)
-    cli = config.get('codex_path', CODEX_APP)
+    harness = agy_harness.selected_harness(home, config=config, config_key='implementation_harness')
 
     def implement(checkout, root):
+        if harness == 'agy':
+            binary = agy_harness.agy_binary(config=config)
+            agy_model, agy_effort = agy_harness.agy_model_and_effort(
+                home, role='implementation', config=config, model_key='agy_implementation_model',
+            )
+            argv = agy_harness.build_agy_command(
+                binary, model=agy_model, effort=agy_effort, access='workspace-write',
+                output_format='stream-json' if activity else 'json',
+            )
+            if activity:
+                activity.log('Starting the implementation agent in the isolated checkout',
+                             owner='Antigravity', stage='Implementing a candidate')
+                _, error = run_provider(argv, None, False, prompt, checkout, 220, on_event=activity.provider_event)
+            else:
+                _, error = run_provider(argv, None, False, prompt, checkout, 220)
+            return error
+        model = config.get('implementation_model', IMPLEMENTATION_MODEL)
+        cli = config.get('codex_path', CODEX_APP)
         output = root / 'implementation.txt'
         argv = [cli, 'exec', '--ignore-user-config', '--ephemeral', '-C', str(checkout), '-s', 'workspace-write',
                 '-c', 'sandbox_workspace_write.network_access=false', '-m', model, '-o', str(output), '-']

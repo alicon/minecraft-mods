@@ -56,10 +56,10 @@ Reply with JSON only: {"lessons": [{"when": "...", "lesson": "...", "because": "
 "seen": 1}]}""" % MAX_LESSONS
 
 
-def api_key():
+def api_key(required=True):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import watch  # noqa: E402  (same key lookup as the watcher)
-    return watch.api_key()
+    return watch.api_key(required=required)
 
 
 def load(path, default):
@@ -193,7 +193,9 @@ def main():
     parser.add_argument('--every', type=float, default=0, help='sleep again every N seconds (0: once)')
     parser.add_argument('--model', default='gpt-5')
     args = parser.parse_args()
-    key = api_key()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import budget  # noqa: E402
+    key = api_key(required=not (budget.via_agy('sleep') or budget.via_codex('sleep')))
     while True:
         try:
             count = sleep_once(args.model, key)

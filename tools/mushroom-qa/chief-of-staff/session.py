@@ -9,6 +9,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ HERE = QA / 'chief-of-staff'
 OFF = QA / 'chief-of-staff-off'
 HARNESS_PAUSED = QA / 'meta-supervisor/application-paused'
 CLAUDE = Path.home() / '.local/bin/claude'
+AGY = Path(shutil.which('agy') or str(Path.home() / '.local/bin/agy'))
 
 
 def session_id():
@@ -54,6 +56,10 @@ def profile():
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def agy_started():
+    return (HERE / 'agy-started').exists()
+
+
 def command(settings, charter):
     harness = settings.get('Harness', 'Claude')
     model = settings.get(harness + ' Model', 'Default')
@@ -63,6 +69,14 @@ def command(settings, charter):
         if effort != 'Default':
             args.extend(['-c', f'model_reasoning_effort="{effort}"'])
         return [str(CODEX), *args, 'Read CLAUDE-TO-CODEX-HANDOFF.md and the current plans. ' + charter]
+    if harness.lower() in ('antigravity', 'agy'):
+        if effort != 'Default' and not str(model).startswith('gemini-pro-orchestrator'):
+            args.extend(['--effort', effort])
+        if agy_started():
+            return [str(AGY), *args, '--mode', 'auto', '--continue']
+        prompt = ('Use your schedule tool to self-pace every few minutes and follow this charter:\n\n'
+                  + charter)
+        return [str(AGY), *args, '--mode', 'auto', '--prompt-interactive', prompt]
     if effort != 'Default':
         args.extend(['--effort', effort])
     identity = session_id()
@@ -92,10 +106,16 @@ def main():
         started = time.time()
         code = subprocess.call(command(settings, charter), pass_fds=(seat.fileno(),))
         quick = time.time() - started < 20
+        harness = settings.get('Harness', 'Claude').lower()
+        if harness in ('antigravity', 'agy') and not quick:
+            (HERE / 'agy-started').write_text('1\n')
         failures = failures + 1 if quick and code != 0 else 0
-        if failures >= 3 and settings.get('Harness') != 'Codex':
+        if failures >= 3 and harness != 'codex':
             # A resume that keeps failing at once means the stored conversation is unusable: start a new one.
-            (HERE / 'session-id').unlink(missing_ok=True)
+            if harness in ('antigravity', 'agy'):
+                (HERE / 'agy-started').unlink(missing_ok=True)
+            else:
+                (HERE / 'session-id').unlink(missing_ok=True)
             failures = 0
         print('\nChief of staff session ended. Relaunching in 5 s (close this window or use the menu to stop).')
         time.sleep(5)

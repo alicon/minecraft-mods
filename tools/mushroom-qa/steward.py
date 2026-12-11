@@ -285,7 +285,8 @@ def review(home, now, state, github, log=print):
     body = {'model': 'gpt-5', 'reasoning_effort': 'medium', 'response_format': {'type': 'json_object'},
             'messages': [{'role': 'user', 'content': content}]}
     try:
-        reply = budget.call(body, watch.api_key(), 180, 'deep')
+        key = watch.api_key(required=not (budget.via_agy('deep') or budget.via_codex('deep')))
+        reply = budget.call(body, key, 180, 'deep')
         anomalies = json.loads(reply['choices'][0]['message']['content']).get('anomalies', [])
     except Exception as error:  # an unavailable brain must not stop the rule
         log(f'review skipped: {error}')

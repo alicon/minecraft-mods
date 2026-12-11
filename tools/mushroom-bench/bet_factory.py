@@ -18,6 +18,11 @@ from gate_runtime import prepare_linux
 from kb import KNOWLEDGE_DATABASE, writer
 from thermostat import CAP
 
+_QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+import agy_harness
+
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED = ('tools/mushroom-bench/', 'tools/mushroom-pool/', 'tools/mushroom-release/',
@@ -184,12 +189,36 @@ def generate(config, worktree, row, lineage):
         prompt += (f'\nA retired ancestor was #{lineage["issue"]} at {lineage["candidate"]}. '
                    f'Its gate recorded {lineage["gate_reason"]}. Inspect the useful mechanism only as evidence '
                    'and implement the new proposal from the live base.')
+    env = {key: value for key, value in os.environ.items()
+           if key not in ('GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK')}
+    if config.get('harness') == 'agy':
+        argv = agy_harness.build_agy_command(
+            config.get('agy') or agy_harness.agy_binary(),
+            model=config.get('model'),
+            effort=config.get('effort'),
+            access='workspace-write',
+            output_format='json',
+        )
+        with subprocess.Popen(argv, cwd=worktree, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, encoding='utf-8', errors='replace', start_new_session=True,
+                              env=env) as process:
+            try:
+                stdout, _ = process.communicate(prompt, timeout=config['timeout_seconds'])
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                raise
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, argv)
+        _, _, _, error = agy_harness.parse_agy_output(stdout, output_format='json')
+        if error:
+            raise RuntimeError(f'Antigravity (agy) builder failed: {error}')
+        return
     args = [config['codex'], 'exec', '--ignore-user-config', '--ephemeral', '-C', str(worktree),
             '-s', 'workspace-write', '-c', 'approval_policy="never"']
     if config['model']:
         args += ['-m', config['model']]
-    env = {key: value for key, value in os.environ.items()
-           if key not in ('GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK')}
     with subprocess.Popen([*args, '-'], cwd=worktree, stdin=subprocess.PIPE, text=True,
                           start_new_session=True, env=env) as process:
         try:

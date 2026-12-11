@@ -233,6 +233,41 @@ class ProviderTest(unittest.TestCase):
             self.assertEqual(providers.advise(Path(tmp), 'research', 'test'), ('carbon', 'A safer scenario'))
             self.assertIn('exec', run.call_args_list[0].args[0])
 
+    def test_inference_json_routes_profiles_to_agy_with_images_and_events(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            qa = Path(tmp)
+            meta = qa / 'meta-supervisor'
+            supervisor.write_json(qa / 'inference.json', {'harness': 'agy', 'agy_model': 'gemini-4-neon', 'agy_effort': 'high'})
+            frame = qa / 'frame.png'
+            frame.write_bytes(b'\x89PNG')
+            run.return_value = ('{"score":0}', None)
+            events = []
+            provider, answer = providers.advise(meta, 'campaign-vision', 'Inspect', images=[frame], on_event=events.append)
+            self.assertEqual(provider, 'agy-vision')
+            self.assertEqual(answer, '{"score":0}')
+            argv = run.call_args.args[0]
+            prompt = run.call_args.args[3]
+            self.assertIn('--add-dir', argv)
+            self.assertIn('stream-json', argv)
+            self.assertIn(str(frame.resolve()), prompt)
+
+    def test_run_provider_parses_agy_json_envelope_and_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'fake-agy'
+            script.write_text(
+                "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n"
+                '{"conversation_id":"c1","status":"SUCCESS","response":"{\\"ok\\":true}","usage":{"input_tokens":10,"cache_read_tokens":4,"output_tokens":3}}\n'
+                "EOF\n"
+            )
+            script.chmod(0o755)
+            events = []
+            argv = providers.agy_harness.build_agy_command(script, output_format='json')
+            answer, error = providers.run_provider(argv, None, False, 'hello', tmp, 10, on_event=events.append)
+            self.assertIsNone(error)
+            self.assertEqual(answer, '{"ok":true}')
+            self.assertEqual(events[-1], {'type': 'turn.completed',
+                                          'usage': {'input_tokens': 10, 'cached_input_tokens': 4, 'output_tokens': 3}})
+
 
 if __name__ == '__main__':
     unittest.main()

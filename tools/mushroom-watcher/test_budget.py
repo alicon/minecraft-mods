@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -97,6 +98,40 @@ class BudgetTest(unittest.TestCase):
         self.assertNotIn(shot, trimmed[1]['content'])
         self.assertIn(shot, trimmed[3]['content'])
         self.assertIn(shot, messages[1]['content'])  # the original history is untouched
+
+    def fake_agy(self, answer):
+        script = os.path.join(self.home.name, 'agy')
+        payload = json.dumps({'conversation_id': 'c1', 'status': 'SUCCESS', 'response': answer})
+        with open(script, 'w') as handle:
+            handle.write(f"#!/bin/sh\ncat > {self.home.name}/agy-prompt\ncat <<'EOF'\n{payload}\nEOF\n")
+        os.chmod(script, 0o755)
+        return mock.patch.object(budget, 'AGY', script)
+
+    def test_agy_handles_slow_and_fast_calls_at_zero_api_cost(self):
+        body = {'model': 'gpt-5', 'response_format': {'type': 'json_object'}, 'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'plan please'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgo='}}]}],
+            'tools': [{'type': 'function', 'function': {'name': 'dig', 'parameters': {}}}]}
+        with open(os.path.join(self.home.name, 'inference.json'), 'w') as handle:
+            json.dump({'harness': 'agy'}, handle)
+        with self.fake_agy('{"why": "wall", "skill_calls": [{"name": "dig", "arguments": {"dir": "up"}}]}'), \
+                mock.patch('urllib.request.urlopen') as post:
+            reply = budget.call(body, '', 5, 'deep')
+            post.assert_not_called()
+        self.assertEqual(reply['model'], 'agy')
+        self.assertEqual(reply['choices'][0]['message']['tool_calls'][0]['function']['name'], 'dig')
+        self.assertEqual(budget.spent(), 0.0)
+        with open(os.path.join(self.home.name, 'agy-prompt')) as handle:
+            prompt = handle.read()
+            self.assertIn('plan please', prompt)
+            self.assertIn('frame-0.png', prompt)
+
+        with mock.patch.dict(os.environ, {'MUSHROOM_WATCH_VIA': 'agy'}), \
+                self.fake_agy('{"line": "looking"}'), mock.patch('urllib.request.urlopen') as post:
+            fast = budget.call({'model': 'gpt-5-mini', 'messages': [{'role': 'user', 'content': 'look'}]}, '', 5, 'look')
+            post.assert_not_called()
+        self.assertEqual(fast['model'], 'agy')
+        self.assertEqual(fast['choices'][0]['message']['content'], '{"line": "looking"}')
 
 
 if __name__ == '__main__':

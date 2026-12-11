@@ -59,6 +59,15 @@ class TeamTests(unittest.TestCase):
         (meta / 'scenario-scout.json').write_text(json.dumps({'provider': 'carbon'}))
         self.assertEqual(scout_runtime()['harness'], 'Antigravity CLI')
 
+    def test_inference_json_reports_antigravity_runtimes_across_qa_team(self):
+        (self.home / 'inference.json').write_text(json.dumps({'harness': 'agy', 'agy_model': 'gemini-4-neon', 'agy_effort': 'high'}))
+        agents = {role['id']: role for role in qa_team.agent_browser(self.home)['agents']}
+        self.assertEqual(agents['incident-reviewer']['runtime'],
+                         {'harness': 'Antigravity CLI', 'model': 'gemini-4-neon', 'effort': 'high', 'scripted': False})
+        self.assertEqual(agents['harness-repair']['runtime']['harness'], 'Antigravity CLI')
+        self.assertEqual(agents['scenario-scout']['runtime']['harness'], 'Antigravity CLI')
+        self.assertEqual(agents['strategy-researcher']['runtime']['harness'], 'Antigravity CLI web search')
+
     def test_delayed_telemetry_uses_coordinator_without_claiming_verified_play(self):
         lane = {'platform': 'Mac · Java', 'runs': [], 'observed': 15,
                 'supervision': {'active': 4, 'starting': 1, 'state': 'capacity_limited'}}

@@ -204,6 +204,14 @@ def score_frame(qa_home, frame, card, taste):
     prompt = f'{QUESTION}\n{RULE}\n\nNotes on good play\n{taste}\n\nState card\n{card}'
     cli = qa_home / 'meta-supervisor' / 'providers.py'
     with TemporaryDirectory(prefix='mushroom-observer-') as context:
+        ctx = Path(context)
+        inference = qa_home / 'inference.json'
+        if inference.is_file():
+            (ctx / 'inference.json').write_bytes(inference.read_bytes())
+        cfg = qa_home / 'meta-supervisor/config.json'
+        if cfg.is_file():
+            (ctx / 'meta-supervisor').mkdir(exist_ok=True)
+            (ctx / 'meta-supervisor/config.json').write_bytes(cfg.read_bytes())
         result = subprocess.run([sys.executable, str(cli), 'campaign-vision', '--qa-home', context,
                                  '--image', str(frame), '--timeout', '90', '--json'],
                                 input=prompt, text=True, capture_output=True, check=True, timeout=240)

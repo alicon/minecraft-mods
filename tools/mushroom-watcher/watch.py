@@ -80,15 +80,19 @@ you'd do differently: a smarter move, a chance to help Mushroom, something fun, 
 You get the player's controls until you give them back. Leave it false while play is going well."""
 
 
-def api_key():
+def api_key(required=True):
     if os.environ.get('OPENAI_API_KEY'):
         return os.environ['OPENAI_API_KEY']
     if sys.platform != 'darwin':
+        if not required:
+            return ''
         sys.exit('Set OPENAI_API_KEY to run the Linux watcher')
     found = subprocess.run(['security', 'find-generic-password', '-s', 'mushroom-watcher', '-w'],
                            capture_output=True, text=True)
     if found.returncode == 0 and found.stdout.strip():
         return found.stdout.strip()
+    if not required:
+        return ''
     sys.exit('No OpenAI key: set OPENAI_API_KEY or add a keychain item named mushroom-watcher')
 
 
@@ -288,7 +292,7 @@ def main():
     parser.add_argument('--min-gap', type=float, default=12, help='seconds between spoken lines')
     parser.add_argument('--reminder', type=float, default=26, help='speak again about the same trouble after this long')
     args = parser.parse_args()
-    key = api_key()
+    key = api_key(required=not budget.via_agy('look'))
     report = args.report or latest_report()
     if not report:
         sys.exit('No running report found')

@@ -45,6 +45,7 @@ if not (HERE / 'visual_review.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-qa'))
 if not (HERE / 'results.py').is_file():
     sys.path.insert(0, str(HERE.parent / 'mushroom-bench'))
+import agy_harness
 from results import startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
@@ -143,15 +144,26 @@ def pick_next(queue, busy_rungs, now, max_age_s=6 * 3600):
     return None, fresh
 
 
+def read_strategy_config(path=STRATEGY_FILE):
+    try:
+        data = json.loads(Path(path).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def read_strategy(path=STRATEGY_FILE):
     """The strategy name and its worker count; unknown or missing falls back to one at a time."""
-    try:
-        name = json.loads(Path(path).read_text()).get('strategy', DEFAULT_STRATEGY)
-    except (OSError, ValueError, AttributeError):
-        name = DEFAULT_STRATEGY
+    name = read_strategy_config(path).get('strategy', DEFAULT_STRATEGY)
     if name not in STRATEGIES:
         name = DEFAULT_STRATEGY
     return name, STRATEGIES[name]
+
+
+def worker_harness(path=STRATEGY_FILE):
+    return agy_harness.selected_harness(
+        QA, env_var='TIGHT_LOOP_HARNESS', config=read_strategy_config(path), config_key='harness', default='codex',
+    )
 
 
 def trial_outcome(trial, status):
@@ -283,10 +295,11 @@ fixable in one PR, comment the root cause and plan on #{number} and stop.
 """
 
 
-def worker_prompt(item, worktree: Path):
+def worker_prompt(item, worktree: Path, harness='codex'):
     trial = item['trial']
     if item.get('bug'):
-        return worker_prompt({**item, 'bug': None}, worktree) + BUG.format(**item['bug'])
+        return worker_prompt({**item, 'bug': None}, worktree, harness=harness) + BUG.format(**item['bug'])
+    identity = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
     if item.get('why') == 'jittery':
         deep_hint = ('\nThis trial is JITTERY: the camera swung 120+ degrees within 1.5 s many times (review line jit = '
                      'snaps per 10 min). Find in actions.jsonl which actions flip yaw back and forth and make the '
@@ -312,7 +325,7 @@ Do this:
    your existing worktree {worktree} on the assigned branch. Preserve existing work and resume it. Code lives in
    tools/playtest-harness/src. Add a small test from the trial's real numbers. Run the full harness suite from
    tools/playtest-harness: `node --test src/*.test.js` and keep it at 0 failures. Comment the rule with the trial id.
-   Commit, push the assigned branch and open a PR. Identify yourself as Codex for the active gh account.
+   Commit, push the assigned branch and open a PR. Identify yourself as {identity} for the active gh account.
    Include the exact claim marker mushroom-review-{item['claim']} in every issue, comment or PR you create.
    For a fix that changes the gameplay outcome of this rung, put <!-- mushroom-rung-fix:{item['rung']} -->
    on its own line in the PR body. Use it only when the fix addresses a failure in this rung.
@@ -729,11 +742,13 @@ def worker(job, folder, lock_fd):
             git(REPO, 'fetch', '-q', 'origin', 'main')
             options = ['--detach'] if job['public_only'] else ['-b', branch]
             git(REPO, 'worktree', 'add', *options, str(tree), 'origin/main')
+    harness = worker_harness()
+    harness_label = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
     if not answer.exists() or not answer.read_text().strip():
         reference_action, reference_frames = '', ()
         if target and job.get('reference_trial'):
             reference_action, reference_frames = measurement_reference(RUNS, Path(job['reference_trial']), target)
-        prompt = worker_prompt(job, tree) if not target else (
+        prompt = worker_prompt(job, tree, harness=harness) if not target else (
             f"Review the public native Minecraft trial in {trial} for class {target}. "
             f"The filed rule is {job.get('rule')!r}. The action proposed in the filed example is {reference_action!r}. "
             "The first image is the current trial sheet. Any following images are from the filed example. "
@@ -774,12 +789,16 @@ def worker(job, folder, lock_fd):
         if not sheet.is_file():
             # Older public runs can have only the sheet produced by review_trial.sh.
             sheet = STATE / 'sheets' / (trial.name.split('.')[-1] + '.png')
+        schema_path = None
+        attached_images = []
         if sheet.is_file() and sheet.resolve() == sheet:
-            schema = folder / 'answer-schema.json'
-            save(schema, MEASUREMENT_SCHEMA if target else ANSWER_SCHEMA)
-            args.extend(['--output-schema', str(schema), '-i', str(sheet)])
+            schema_path = folder / 'answer-schema.json'
+            save(schema_path, MEASUREMENT_SCHEMA if target else ANSWER_SCHEMA)
+            args.extend(['--output-schema', str(schema_path), '-i', str(sheet)])
+            attached_images.append(sheet)
             for frame in reference_frames:
                 args.extend(['-i', str(frame)])
+                attached_images.append(frame)
         if not target and (folder / 'answer-schema.json').is_file():
             prompt += ("\nReturn the requested disposition in disposition. For visual_review answer: "
                        "What would a competent player have done differently? Name exactly one general rule, "
@@ -792,13 +811,29 @@ def worker(job, folder, lock_fd):
         elif target and not (folder / 'answer-schema.json').is_file():
             save(tmp, {'measurement': {'class': target, 'outcome': 'unclear', 'evidence_frames': []}})
             os.replace(tmp, answer)
-        env = dict(os.environ, PATH=f"{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
+        env = dict(os.environ, PATH=f"{HOME / '.local/bin'}:{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
         # --image accepts multiple arguments. End its list before selecting stdin.
         if not answer.is_file() or not answer.stat().st_size:
-            subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
-                           pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
-            if not tmp.read_text().strip():
-                raise ValueError('Codex returned an empty review')
+            if harness == 'agy':
+                binary = agy_harness.agy_binary(env_var='TIGHT_LOOP_AGY')
+                model, effort = agy_harness.agy_model_and_effort(
+                    QA, role='review' if job['public_only'] else 'worker',
+                    model_env='TIGHT_LOOP_MODEL', effort_env='TIGHT_LOOP_EFFORT',
+                )
+                text, _, _, error = agy_harness.run_agy(
+                    prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
+                    access='read-only' if job['public_only'] else 'full-access',
+                    output_format='json', json_schema=schema_path,
+                    images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
+                )
+                if error or not (text or '').strip():
+                    raise RuntimeError(f'Antigravity (agy) returned {error or "an empty review"}')
+                tmp.write_text(text)
+            else:
+                subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
+                               pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+                if not tmp.read_text().strip():
+                    raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)
     if not public_trial(root_of(trial), trial) or (target and not opportunity(root_of(trial), trial)):
         return
@@ -825,7 +860,7 @@ def worker(job, folder, lock_fd):
                 save(trial / 'visual-review.json', review)
                 disposition += '\n\n```json\n' + json.dumps(review, indent=2) + '\n```'
     body = folder / 'public.md'
-    body.write_text(f"<!-- {marker} -->\nCodex for {author} reviewed trial `{job['id']}` "
+    body.write_text(f"<!-- {marker} -->\n{harness_label} for {author} reviewed trial `{job['id']}` "
                     f"at `{job['revision'][:12]}` ({job['rung']}).\n\n{disposition}\n")
     url = gh('issue', 'comment', '553', '-R', PROJECT, '--body-file', str(body))
     receipt(url)
