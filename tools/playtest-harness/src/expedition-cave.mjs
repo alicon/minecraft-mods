@@ -27,9 +27,7 @@ async function traverse(action, from, to) {
   return walkFlat(action, to);
 }
 
-async function parkCompanion(action, camp, survey, dog, campDog) {
-  if ((await campDog(8))?.sitting || await askCompanionToStay(action, dog)) return true;
-
+async function retryCompanionStay(action, camp, survey, dog, campDog) {
   // 9Exrre: after a missed stay cue, step closer on dry ground before trying again.
   const player = await action('observe');
   const companion = await campDog(8);
@@ -121,10 +119,13 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   }
 
   await narrate('Objective', 'Scout the surface for a cave entrance or ravine');
+  // SZM2Nv: ask Mushroom to stay while he's close, before surveying the descent.
+  const stayed = (await campDog(8))?.sitting || await askCompanionToStay(action, dog);
   const firstSurvey = await surveyAt(action, camp);
   const opening = firstSurvey?.opening(camp);
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');
-  assert.ok(await parkCompanion(action, camp, firstSurvey, dog, campDog), 'Mushroom did not stay at the entrance camp');
+  assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog, campDog),
+    'Mushroom did not stay at the entrance camp');
   let current = camp;
   try {
     for (const next of opening) {

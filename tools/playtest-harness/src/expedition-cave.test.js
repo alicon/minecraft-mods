@@ -1,6 +1,60 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('ravine expedition asks Mushroom to stay before surveying the approach', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [-592, 107, -144];
+  const caveEntrance = [-591, 107, -144];
+  const dog = { uuid: 'original', id: 227, health: 12, sleeping: false, recentlyHurt: false };
+  const nearCamp = { pos: [-592.27, 107, -145.09], distance: 1.77 };
+  const lateSightings = [
+    { pos: [-592.96, 107, -145.9], distance: 2.81 },
+    { pos: [-593.69, 106.92, -146.71], distance: 3.89 },
+    { pos: [-594.09, 106.23, -147.14], distance: 4.54 },
+    { pos: [-594.31, 105.34, -147.37], distance: 5.06 },
+  ];
+  const cells = Array.from({ length: 6 }, (_, step) => ({ x: camp[0] + step, y: 106, z: -144, b: 'minecraft:grass_block' }))
+    .concat([{ x: -586, y: 105, z: -144, b: 'minecraft:stone' },
+      { x: -585, y: 104, z: -144, b: 'minecraft:stone' }]);
+  const enteredCave = new Error('Cave traversal reached');
+  const events = [];
+  let sitting = false;
+  let surveyed = false;
+  let aims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        surveyed = true;
+        events.push('survey');
+        return { cells };
+      case 'get_inventory': return { selectedSlot: 0, slots: [] };
+      case 'get_entities': {
+        const sighting = !surveyed || sitting ? nearCamp : lateSightings[Math.min(aims, 3)];
+        return { entities: [{ ...dog, ...sighting, sitting }] };
+      }
+      case 'observe': return {
+        position: { x: -591.5, y: 107, z: -143.5 }, onGround: true, inWorld: true, health: 20, threats: [],
+        crosshair: aims && !surveyed ? { type: 'entity', id: dog.id } : { type: 'miss' },
+      };
+      case 'look': aims++; return { yaw: 147.42, pitch: 24.1 };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = true;
+        events.push('stay');
+        return { success: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, caveEntrance);
+        assert.equal(sitting, true);
+        throw enteredCave;
+      default: assert.fail(name);
+    }
+  };
+  const quiet = async () => {};
+  await assert.rejects(runCaveExpedition(action, { camp, dog: dog.uuid, targetY: -53 }, quiet, quiet, quiet),
+    error => error === enteredCave);
+  assert.deepEqual(events, ['stay', 'survey']);
+});
+
 test('cave expedition steps closer when the entrance stay cue misses', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [0, 70, 0];
