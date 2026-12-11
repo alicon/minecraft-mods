@@ -353,6 +353,39 @@ test('hgCp9C: Noelle waits for Mushroom to reach each bank before walking on', a
   assert.equal(await playLikeNoelle(play, UUID, [0, 64, 0], 'pond-swim', helpers), true);
 });
 
+test('h8toUP: Noelle goes to Mushroom when he stalls along the destination bank', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [48, 71, 160];
+  const center = [69, 71, 160];
+  const farBank = [76, 71, 160];
+  const scentStop = [78.18, 71.12, 174.18];
+  const gaps = [13.9, 13.86, 13.86];
+  const meetings = [];
+  let samples = 0;
+  helpers.regroup = async position => {
+    meetings.push(position);
+    assert.equal(samples, gaps.length);
+    state.player = [77, 71, 170];
+    return true;
+  };
+  const play = async (name, args) => {
+    if (name === 'get_entities' && state.player[0] === farBank[0]) {
+      const distance = gaps[Math.min(samples++, gaps.length - 1)];
+      return { entities: [{ uuid: UUID, pos: scentStop, distance, health: 12, sitting: false, sleeping: false }] };
+    }
+    if (name === 'go_to' && String(args.pos) === String(home)) {
+      assert.deepEqual(meetings, [scentStop]);
+      assert.deepEqual(state.player, center, 'the swim back still goes through the pond');
+    }
+    const result = await action(name, args);
+    if (name === 'go_to' && args.pos[0] === farBank[0]) state.dog = scentStop;
+    return result;
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'pond-swim', helpers), true);
+  assert.equal(state.walks.filter(pos => String(pos) === String(farBank)).length, 1);
+});
+
 test('pond-swim stops at a crossing waypoint the player could not reach', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
