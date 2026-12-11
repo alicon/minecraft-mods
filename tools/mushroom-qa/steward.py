@@ -349,7 +349,7 @@ def main():
     now = time.time()
     if args.dry_run:
         for lane in LANES:
-            print(lane, json.dumps(loop_verdict(runs(home, lane, now - HISTORY), now)))
+            print(lane, json.dumps(loop_verdict(production_runs(home, lane, now - HISTORY), now)))
         return 0
     try:
         github = GitHub(home)

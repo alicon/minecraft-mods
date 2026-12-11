@@ -94,6 +94,10 @@ class ActionTests(RuleTests):
         result(self.home, 5, self.now - 400, 'passed', revision='current')
         result(self.home, 6, self.now - 300, 'blocked', 'same block', revision='previous')
         pause = self.home / 'switch-supervisor/paused'
+        with patch.object(sys, 'argv', ['steward', '--qa-home', str(self.home), '--dry-run']), \
+                patch('builtins.print') as output:
+            self.assertEqual(steward.main(), 0)
+            output.assert_any_call(LANE, 'null')
         steward.step(self.home, self.now, log=lambda _: None)
         self.assertFalse(pause.exists())
 
