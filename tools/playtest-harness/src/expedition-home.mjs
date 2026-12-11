@@ -1702,7 +1702,7 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw, acceptBank } = {}) {
+export async function swimToDryGround(playerAction, player, leaveShelf = false, toward, { openWaterYaw, acceptBank } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
@@ -1714,8 +1714,14 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   let distanceInOpenWater = 0;
   let pulses = 0;
   let settlePolls = 0;
+  let advancedLastStroke = false;
   while (true) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
+    // r9B6pR: let an advancing swim finish its next stroke and verify footing before handing off.
+    const action = player.inWater && bank && advancedLastStroke
+      ? (...args) => withControllerWheel('swimming toward the surveyed bank', () => playerAction(...args))
+      : playerAction;
+    advancedLastStroke = false;
     const center = feet(player);
     const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6, { ...options, skipEdge });
     const standing = player.onGround && !player.inWater;
@@ -1775,7 +1781,8 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         const nextZ = z + Math.sign(waypoint[1] - z);
         const attemptedEdge = edge(x, z, nextX, nextZ);
         const distance = Math.hypot(advanced.position.x - player.position.x, advanced.position.z - player.position.z);
-        if (distance < 0.12) {
+        advancedLastStroke = distance >= 0.12;
+        if (!advancedLastStroke) {
           stalledStrokes.set(attemptedEdge, (stalledStrokes.get(attemptedEdge) ?? 0) + 1);
         } else {
           stalledStrokes.delete(attemptedEdge);
