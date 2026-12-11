@@ -62,6 +62,43 @@ test('command spam presses ten times and stands Mushroom back up', async () => {
   assert.equal(state.pets, 10);
 });
 
+test('a missed sit cue in rising water brings both back to dry ground before retrying', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const home = [0.5, 53, 0.5];
+  const swimmer = [1.25, 54.17, 1.08];
+  let sweptIntoWater = false;
+  let regrouped = false;
+  const pet = helpers.pet;
+  helpers.pet = async () => {
+    if (regrouped) return pet();
+    state.player = [1.7043, 53, 0.2867];
+    state.dog = swimmer;
+    sweptIntoWater = true;
+    return false;
+  };
+  helpers.regroup = async (position, options) => {
+    assert.deepEqual(position, swimmer);
+    assert.deepEqual(options, { waitForBank: true });
+    sweptIntoWater = false;
+    regrouped = true;
+    state.player = [0, 53, 0];
+    state.dog = [1.06, 53, 0.99];
+    return true;
+  };
+  const live = async (name, args) => {
+    if (name === 'observe' && sweptIntoWater) {
+      const [x, y, z] = state.player;
+      return { inWorld: true, onGround: true, inWater: true, health: 20, position: { x, y, z } };
+    }
+    return action(name, args);
+  };
+
+  await playLikeNoelle(live, UUID, home, 'command-spam', helpers);
+  assert.equal(regrouped, true);
+  assert.equal(state.pets, 10);
+});
+
 test('command spam gets back within reach after a missed cue before moving on', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();

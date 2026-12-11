@@ -1129,7 +1129,8 @@ try {
       pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
         useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
       stay: () => askCompanionToStay(action, companion),
-      regroup: async position => regroupExpeditionCompanion(action, companion, position, [], {
+      regroup: async (position, { waitForBank = false } = {}) => regroupExpeditionCompanion(action, companion, position, [], {
+        waitForBank,
         confirmWalkable: true,
         reachRetreatedDog: Boolean(await recentCampRetreat()),
       }),
