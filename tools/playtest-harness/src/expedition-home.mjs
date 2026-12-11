@@ -10,7 +10,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
-  scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
+  scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1851,7 +1851,16 @@ export async function leaveSearchedShore(action, player, acceptBank) {
     const step = dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined, undefined, {
       survey: terrain, acceptEndpoint: facesWater, plannedRoute: route => { approach = route; },
     });
-    if (!step) return false;
+    if (!step) {
+      // Tm1415: if no shore walk reaches water level, step down only when the water leads to a walkable bank.
+      if (!player.onGround || player.inWater || player.air < 270 || player.health < 12) return false;
+      const entry = shoreDropEntry(terrain.cells, start, acceptBank);
+      if (!entry) return false;
+      const dx = entry[0] + 0.5 - player.position.x;
+      const dz = entry[1] + 0.5 - player.position.z;
+      await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 8 });
+      return swimToDryGround(action, await action('observe'), false, undefined, { acceptBank });
+    }
   }
   for (const step of approach) {
     const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });

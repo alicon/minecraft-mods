@@ -651,6 +651,50 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('Tm1415: a stranded scout steps down into surveyed water with a walkable bank', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: 57.5, y: 65, z: -544.5 } };
+  const start = [57, 65, -545];
+  const entry = [57, 62, -546];
+  const bank = [61, 63, -554];
+  const waterTiles = [[57, -546], [57, -547], [58, -547], [59, -547], [59, -548],
+    ...Array.from({ length: 7 }, (_, i) => [60, -548 - i])];
+  const terrain = [
+    cell(57, 64, -545, 'sand'), cell(57, 65, -544, 'sandstone'), cell(57, 66, -544, 'sand'),
+    cell(58, 65, -545, 'stone'), cell(58, 66, -545, 'stone'), cell(58, 64, -546, 'sand'),
+    ...waterTiles.map(([x, z]) => cell(x, 62, z, 'water')),
+    cell(57, 61, -546, 'water'), cell(61, 62, -554), cell(61, 62, -555),
+  ];
+  const moves = [];
+  let falling = true;
+  const acceptBank = tile => String(tile) === String(bank);
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') {
+      if (falling) {
+        falling = false;
+        return { ...player, onGround: false, position: { x: 57.5, y: 64, z: -545.8 } };
+      }
+      const [x, y, z] = moves.length === 1 ? entry : bank;
+      return { ...player, onGround: moves.length > 1, inWater: moves.length === 1,
+        position: { x: x + 0.5, y: y + (moves.length === 1 ? 0.8 : 0), z: z + 0.5 } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await leaveSearchedShore(action, player, acceptBank), true);
+  assert.ok(moves[0].forward && !moves[0].jump && Math.abs(moves[0].yaw) === 180);
+  assert.ok(moves[1].forward && moves[1].jump);
+  moves.length = 0;
+  terrain.push(cell(entry[0], start[1] - 1, entry[2], 'stone'));
+  assert.equal(await leaveSearchedShore(action, player, acceptBank), false);
+  terrain.pop();
+  terrain.splice(-2);
+  assert.equal(await leaveSearchedShore(action, player, acceptBank), false);
+  assert.deepEqual(moves, []);
+});
+
 test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T6w)', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
