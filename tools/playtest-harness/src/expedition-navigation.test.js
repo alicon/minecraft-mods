@@ -3187,6 +3187,41 @@ test('solid rock above or below keeps a separated creeper from trapping a scout 
   }
 });
 
+test('EtBCx1: a scout lets the native creeper retreat finish after an interrupted walk', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 379,
+    position: { x: -211.418, y: 78, z: 7.7 },
+    threats: [{ id: 4893, type: 'minecraft:creeper', distance: 3.4, lineOfSight: true, hissing: true }] };
+  const creeper = { id: 4893, hostile: true, pos: [-211.5, 80, 5.01], distance: 3.36 };
+  const terrain = Array.from({ length: 6 }, (_, i) => cell(-212, 77, 7 + i, 'dirt'));
+  for (const z of [8, 9, 10]) terrain.push(cell(-212, 78, z, 'grass_block'));
+  const activeMovement = [14, 0];
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [creeper] };
+      case 'get_blocks': return { cells: terrain };
+      case 'set_reflexes': return { evadeCreepers: true };
+      case 'go_to':
+        walks++;
+        assert.deepEqual(args.pos, [-212, 78, 12]);
+        return { arrived: false, reason: 'interrupted: fleeing a creeper', ticks: 7,
+          position: [-211.42, 79.25, 7.83] };
+      case 'observe': return { ...player, agent: { moveTicksLeft: activeMovement.shift() } };
+      default: assert.fail(`Keep the active retreat input. Received ${name}.`);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.equal(walks, 1);
+  assert.deepEqual(activeMovement, []);
+
+  // The shared walk guard can delegate this same retreat before the outer walk starts.
+  const guardedWalk = (name, args) => name === 'go_to'
+    ? { arrived: false, reason: 'backed away from a creeper' }
+    : action(name, args);
+  assert.equal(await retreatFromNearbyMob(guardedWalk, player, [], new Set()), true);
+});
+
 test('retreat navigation rejects a route whose first step would approach the threat', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0)];

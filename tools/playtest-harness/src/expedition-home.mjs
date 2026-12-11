@@ -1133,12 +1133,24 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   if (restoreCharge) disable.chargeRanged = false;
   if (Object.keys(disable).length) await action('set_reflexes', disable);
   try {
+    const evade = action.evade ?? action;
     let interruptedByCombat = false;
+    let nativeFlee = false;
     // Take the escape step before regrouping with Mushroom (8gb7Pw).
-    const moved = await stepOut(action.evade ?? action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
+    const moved = await stepOut(evade, player, visited, away, undefined, rejectedSteps, undefined, hazards,
       pursuit ? 40 : 90, { onBlocked: reason => {
-        interruptedByCombat = reason.includes('took damage') || reason.includes('committed to');
+        nativeFlee = reason === 'interrupted: fleeing a creeper';
+        interruptedByCombat = reason.includes('took damage') || reason.includes('committed to')
+          || reason === 'backed away from a creeper';
       } });
+    // EtBCx1: a stop immediately after the native flee took over cut its movement short.
+    if (nativeFlee) {
+      for (let check = 0; check < 8; check++) {
+        await setTimeout(125);
+        if (!((await evade('observe'))?.agent?.moveTicksLeft > 0)) break;
+      }
+      return true;
+    }
     // A hit or reflex interruption can change health and footing even when the retreat barely moved.
     if (moved || interruptedByCombat) return true;
   } finally {
