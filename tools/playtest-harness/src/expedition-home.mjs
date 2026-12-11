@@ -1204,22 +1204,43 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   const reason = 'finishing the productive timber harvest';
   let progressing = false;
   const harvest = (...args) => progressing ? withControllerWheel(reason, () => action(...args)) : action(...args);
+  const pendingLogs = new Set(logs.map(String));
   for (const pos of logs) {
+    if (!pendingLogs.has(String(pos))) continue;
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
-    if (mined?.status === 'blocked' && mined.blockedAt) {
+    let clearedLeaf = false;
+    while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
-      // Clear foliage in the mining ray without cutting away the player's footing.
-      if (player?.inWorld && player.onGround && !player.dead && player.health >= 8
-          && blocker[1] >= Math.floor(player.position.y)) {
-        const survey = await harvest('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
-        if (/_leaves$/.test(survey?.cells?.[0]?.b)
-            && (await harvest('break_block', { pos: blocker, maxTicks: 30 }))?.broken) {
-          mined = await harvest('break_block', { pos, maxTicks: 100 });
-        }
+      if (!player?.inWorld || !player.onGround || player.dead || player.health < 8) break;
+      const { x, y, z } = player.position;
+      const belowFeet = blocker[1] < Math.floor(y);
+      // A full support block can overlap the player's 0.6-block-wide footprint.
+      if (belowFeet && Math.abs(blocker[0] + 0.5 - x) < 0.8 && Math.abs(blocker[2] + 0.5 - z) < 0.8) break;
+      const survey = await harvest('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
+      const block = survey?.cells?.[0]?.b;
+      if (survey?.stats?.unloadedChunks) break;
+      // gIUQyu: harvest an exposed log in the way before trying the lower log again.
+      const blockerKey = String(blocker);
+      const plannedLog = blockerKey !== String(pos) && pendingLogs.has(blockerKey)
+        && WOOD_LOGS.includes(block?.replace(/^minecraft:/, ''));
+      const leaf = !clearedLeaf && !belowFeet && /_leaves$/.test(block);
+      if (!plannedLog && !leaf) break;
+      const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog ? 100 : 30 });
+      if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedStarterBreak(harvest, blocker))) {
+        if (cleared) mined = cleared;
+        break;
       }
+      if (plannedLog) {
+        pendingLogs.delete(blockerKey);
+        progressing = true;
+      } else {
+        clearedLeaf = true;
+      }
+      mined = await harvest('break_block', { pos, maxTicks: 100 });
     }
     if (mined?.broken || (!mined && await finishObservedStarterBreak(harvest, pos))) {
+      pendingLogs.delete(String(pos));
       progressing = true;
       continue;
     }
