@@ -21,7 +21,10 @@ DIGITS = {
 
 def fixture_coordinates(grey):
     """Read the pinned fixture's one/three/one-digit HUD when every cell matches."""
-    if grey.size not in {(2400, 1360), (2400, 1365), (2400, 1368)}:
+    rows = (302, 307, 312, 317, 321, 326, 330, 335)
+    width, height = grey.size
+    # At the pinned capture width, the HUD anchors verify its placement.
+    if width != 2400 or height <= rows[-1]:
         return None
 
     pixels = grey.load()
@@ -30,7 +33,7 @@ def fixture_coordinates(grey):
         columns = [round(x + 4.8 * step) for step in range(width)]
         return " ".join(
             "".join("1" if pixels[column, row] >= 160 else "0" for column in columns)
-            for row in (302, 307, 312, 317, 321, 326, 330, 335)
+            for row in rows
         )
 
     if (glyph(17) != "11110 10001 11110 10000 10000 10000 10000 00000"

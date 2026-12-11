@@ -212,6 +212,16 @@ class RunnerTest(unittest.TestCase):
             rows = ocr.read_frame(frame)
         self.assertEqual([row["text"] for row in rows], ["Loading"])
 
+    def test_retail_ocr_reads_the_same_position_before_save_and_after_reopen(self):
+        qa = Path.home() / "Library/Application Support/MushroomQA/mac-bedrock"
+        if not (qa / "tessdata/eng.traineddata").is_file() or not (qa / "ocr-vendor").is_dir():
+            self.skipTest("Requires the Mac Bedrock runner's pinned OCR dependencies")
+        # The archived captures have the same HUD geometry despite a shorter window.
+        for phase in ("played", "reopened"):
+            with self.subTest(phase=phase), patch.object(ocr, "__file__", str(qa / "ocr.py")):
+                frame = Path(__file__).with_name("test-fixtures") / f"position-{phase}.png"
+                self.assertEqual(runner.position(ocr.read_frame(frame)), (8, 221, 0))
+
     def test_save_with_a_stalled_loading_dialog_sends_no_input(self):
         session = runner.Session(Path("/qa"), {
             "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
@@ -274,7 +284,7 @@ class RunnerTest(unittest.TestCase):
         frame.pixels = {}
         for x, signature in samples:
             frame.pixels.update(cells(x, signature))
-        for height in (1365, 1368):
+        for height in (1354, 1365, 1368):
             with self.subTest(height=height):
                 frame.size = (2400, height)
                 self.assertEqual(fixture_coordinates(frame), "position: 7, 221, 0")
