@@ -2747,13 +2747,18 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
   await action('go_to', { pos: bed, stopDistance: 1.6, maxTicks: 55 });
 }
 
-async function cookAtCamp(action, craft) {
+async function observeAfterLanding(action) {
   let player = await action('observe');
-  // ecogcP: let a camp pickup hop finish before deciding whether to cook.
+  // ecogcP, htkfJJ: let a short hop or drop finish before giving up on a ground task.
   for (let check = 0; check < 4 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
     await setTimeout(125);
     player = await action('observe');
   }
+  return player;
+}
+
+async function cookAtCamp(action, craft) {
+  const player = await observeAfterLanding(action);
   const supplies = await action('get_inventory');
   if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.health < 14
       || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
@@ -3816,13 +3821,13 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
       }
       return;
     }
-    const player = await action('observe');
+    const player = await observeAfterLanding(action);
     if (!canForage(player)) return;
     if (await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
       { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
         hayForFood: Boolean(table) }) !== false) continue;
     // LYu2O0: An empty scan at the door is a reason to look from fresh ground before bedtime.
-    const scout = await action('observe');
+    const scout = await observeAfterLanding(action);
     if (!canForage(scout)) return;
     visited.push(feet(scout));
     if (!await stepOut(action, scout, visited, undefined, 'grass', rejected, undefined, undefined,

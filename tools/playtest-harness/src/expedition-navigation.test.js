@@ -5091,6 +5091,52 @@ test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food'
   assert.ok(slots.includes(meal.item));
 });
 
+test('htkfJJ: finish the drop from the shelter door before looking for the first meal', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [-21, 65, 34], door: [-22, 65, 32], entrance: [-22, 64, 30] };
+  const inside = [-22, 65, 34];
+  const slots = ['crafting_table', 'oak_log', 'torch', 'cobblestone', 'oak_planks', 'wooden_sword',
+    'stick', 'wooden_pickaxe', 'birch_planks'].map((item, slot) => ({ id: `minecraft:${item}`, slot, count: 1 }));
+  // The native trace never made a food scan. Offer a meal only once the player has landed.
+  const meal = { id: 21, distance: 1, pos: [-21.5, 64, 29.5], item: { id: 'minecraft:apple', count: 2 } };
+  let outside = false;
+  let firstPorchObservation = true;
+  let onGround = true;
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const falling = outside && firstPorchObservation;
+        if (outside) firstPorchObservation = false;
+        onGround = !falling;
+        return {
+          inWorld: true, dimension: 'minecraft:overworld', health: 20, food: 20, onGround,
+          timeOfDay: falling ? 1598 : outside ? 1608 : 1414,
+          position: falling ? { x: -21.50955053298941, y: 64.76636799395752, z: 30.688226951693466 }
+            : outside ? { x: -21.5, y: 64, z: 30.5 } : { x: -21.4966, y: 65, z: 34.4971 },
+          crosshair: { pos: camp.door },
+        };
+      }
+      case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells: [] };
+      case 'get_entities':
+        assert.ok(outside && onGround, 'Look for food from dry footing');
+        return { entities: [meal] };
+      case 'go_to':
+        walked.push(args.pos ?? args.entityId);
+        if (args.entityId === meal.id) slots.push(meal.item);
+        else outside = String(args.pos) === String(camp.entrance);
+        return { arrived: true };
+      case 'look': return {};
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('Only food is needed'), camp, { prepareStoneKit: false });
+  assert.ok(slots.includes(meal.item), 'Gather the meal after landing');
+  assert.deepEqual(walked, [camp.entrance, meal.id, inside]);
+});
+
 test('7a7A5Q: check the reachable cabin chest for a first meal before leaving to forage', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [248, 113, 144], door: [251, 113, 145], entrance: [253, 112, 145] };
