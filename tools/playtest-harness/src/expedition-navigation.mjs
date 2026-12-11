@@ -655,8 +655,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // ybCGpa, Z9Fg4t: Leave a clear column beside fire and lava in case they spread.
   // Cactus needs the same clearance for the player's width and movement drift.
   const hazardMargins = new Set();
+  let surveyedLava = false;
   for (const { x, y, z, b } of cells) {
     if (!/^minecraft:(?:cactus|fire|soul_fire|lava)$/.test(b)) continue;
+    surveyedLava ||= b === 'minecraft:lava';
     for (const [dx, dz] of CARDINAL) {
       hazardMargins.add(`${x + dx},${y},${z + dz}`);
       hazardMargins.add(`${x + dx},${y - 1},${z + dz}`);
@@ -920,10 +922,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   plannedRoute?.(best);
   const dx = first[0] - start[0];
   const dz = first[2] - start[2];
-  if (longDryRoute && first[1] !== start[1]) return first;
+  // EmdTmu: keep separate endpoints for elevation changes around lava, so the
+  // native walker cannot shortcut a surveyed descent and climb as one segment.
+  const splitAtHeightChange = longDryRoute || surveyedLava;
+  if (splitAtHeightChange && first[1] !== start[1]) return first;
   const straight = best.findIndex((step, index) =>
     step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
-    || (longDryRoute && step[1] !== start[1]));
+    || (splitAtHeightChange && step[1] !== start[1]));
   const length = straight < 0 ? best.length : straight;
   const next = best[Math.min(MAX_WALK_SEGMENT, length) - 1];
   if (smoothFrom && !hazards.length && !stayNear && !targets && !rejectedSteps.size && !explorationState?.failedZones.length) {

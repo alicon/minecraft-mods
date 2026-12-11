@@ -162,6 +162,22 @@ test('a wool scout keeps the hillside lava flow clear of its descent (Z9Fg4t)', 
     'Leave a dry column beside the flow at both feet and head height');
 });
 
+test('a walk past lava stops at the first height change for a fresh survey (EmdTmu)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [7, 89, -11];
+  const target = [7, 89, -16];
+  const terrain = [cell(6, 90, -15, 'lava'), cell(7, 88, -11)];
+  terrain.push(cell(7, 88, -12), cell(7, 87, -13), cell(7, 87, -14),
+    cell(7, 87, -15), cell(7, 88, -16));
+
+  let route;
+  const next = dryWaypoint(terrain, start, [], target, 'surface', new Set(), undefined, [target],
+    { plannedRoute: path => { route = path; } });
+
+  assert.deepEqual(route?.at(-1), target);
+  assert.deepEqual(next, [7, 89, -12]);
+});
+
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
   const { scoutApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];
