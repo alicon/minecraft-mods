@@ -1400,9 +1400,10 @@ export async function descendExpeditionCanopy(action, player, {
       || player.threats?.some(threat => threat.distance <= 12))) return null;
   const start = feet(player);
   const [x, y, z] = start;
-  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
-    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
-  const landing = canopyLanding(column?.cells ?? [], start, player.health, { starterRecovery });
+  const volume = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
+    size: [3, starterRecovery ? 11 : 7, 3], format: 'json' });
+  const landing = !volume?.stats?.unloadedChunks
+    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery });
   if (!landing) {
     return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
       ? action('observe') : null;
@@ -1416,7 +1417,7 @@ export async function descendExpeditionCanopy(action, player, {
     // A 0.6-block-wide player still fits in this column at a 0.2-block offset.
     if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.2) {
       // 4R08CU: clear loose cover over a checked drop before cutting its support.
-      if (column.cells.some(cell => cell.y === y && cell.b === 'minecraft:snow')) {
+      if (volume.cells.some(cell => cell.x === x && cell.y === y && cell.z === z && cell.b === 'minecraft:snow')) {
         const cleared = await action('break_block', { pos: start, maxTicks: 30 });
         if (!cleared?.broken) return null;
         player = await action('observe');
