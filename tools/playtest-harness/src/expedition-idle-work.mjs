@@ -35,11 +35,11 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
   const origin = coords(pose).map(Math.floor);
   const area = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
-  const viable = tile => {
+  const viable = (tile, cells = area.cells) => {
     const point = tile.map((value, axis) => value + (axis === 1 ? 0 : 0.5));
     return tile[1] === origin[1] && range(point, anchor) <= leash
       && (!companion || range(point, companion.pos) <= 5)
-      && String(dryWaypoint(area.cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
+      && String(dryWaypoint(cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
         { searchSteps: 3 })) === String(tile);
   };
   const drops = await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
@@ -67,12 +67,21 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
     return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered: Math.max(0, count(after) - count(before)) };
   }
-  const tree = area.cells.find(({ x, y, z, b }) => naturalLog.test(b)
-    && !tried.has(String([x, y, z]))
-    && range([x + 0.5, y + 0.5, z + 0.5], [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2
-    && area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
-      && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3));
-  if (tree && !surveyFirst && pose.gameTime + 70 < due) {
+  const tree = !surveyFirst && pose.gameTime + 70 < due && area.cells.find(log => {
+    const { x, y, z, b } = log;
+    if (!naturalLog.test(b) || tried.has(String([x, y, z]))
+        || range([x + 0.5, y + 0.5, z + 0.5], [pose.position.x, pose.position.y + 1.62, pose.position.z]) > 3.2
+        || !area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
+          && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3)) return false;
+
+    // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
+    const [startX, footY, startZ] = origin;
+    if (y < footY || area.cells.some(cell => cell.x === x && cell.z === z && cell.y >= footY + 2 && cell.y < y)) {
+      return false;
+    }
+    return (x === startX && z === startZ) || viable([x, footY, z], area.cells.filter(cell => cell !== log));
+  });
+  if (tree) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
