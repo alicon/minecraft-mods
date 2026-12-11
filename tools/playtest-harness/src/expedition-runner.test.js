@@ -850,6 +850,77 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the timber scout leaves a shelf after the climb retraces its footing (CVhfgC)', { timeout: 25_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-shelf-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const report = join(root, 'report');
+  const status = join(report, 'status');
+  const trail = [[-128, 63, -64], [-128, 63, -63], [-130, 63, -63], [-135, 63, -62],
+    [-134, 63, -62], [-133, 63, -62], [-132, 63, -62], [-133, 63, -62],
+    [-133, 65, -66], [-135, 66, -66], [-135, 67, -67], [-136, 67, -67],
+    [-137, 67, -67], [-138, 67, -67], [-139, 67, -67], [-141, 67, -67],
+    [-141, 67, -66], [-142, 67, -66], [-141, 67, -66]];
+  const cells = [...trail, [-133, 63, -63], [-133, 64, -64], [-133, 64, -65], [-134, 65, -66], [-140, 67, -67],
+    [-130, 63, -62], [-131, 63, -62], [-136, 63, -62], [-135, 63, -63],
+    ...Array.from({ length: 11 }, (_, i) => [-142 - i, 66, -66])]
+    .map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  let walked = 0;
+  let nextStep;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const [x, y, z] = trail[walked];
+    let result = {};
+    if (name === 'observe') result = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true,
+      onGround: true, health: 20, food: 20, gameTime: 3000, position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_inventory') result = { slots: [] };
+    if (name === 'get_blocks') result = { cells: cells.filter(cell =>
+      ['x', 'y', 'z'].every((axis, i) => Math.abs(cell[axis] - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    if (name === 'scan_blocks') result = { matches: [{ name: 'minecraft:oak_log',
+      positions: [[-135, 73, -56], [-135, 74, -56], [-135, 75, -56]] }] };
+    const reply = { jsonrpc: '2.0', id };
+    if (name === 'go_to') {
+      if (walked === trail.length - 1) {
+        nextStep = args.pos;
+        reply.error = { code: -32603, message: 'Recorded the next shelf waypoint' };
+      } else {
+        // Replay the archived footing through the reversal, then read the controller's next choice.
+        walked++;
+        const [tx, ty, tz] = args.pos;
+        result = { arrived: true, position: [tx + 0.5, ty, tz + 0.5] };
+      }
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await mkdir(report);
+  await writeFile(status, 'ready');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.match(error.stderr, /Recorded the next shelf waypoint/, `moves: ${walked}\n${error.stdout.slice(-4500)}`);
+    return true;
+  });
+  assert.match(await readFile(join(report, 'playtest.log'), 'utf8'), /No safe step up remains on this route/);
+  assert.equal(nextStep[1], 66, `expected a dry step off the shelf, got ${nextStep}`);
+});
+
 test('a timber scout that stalls on the coast swims to a new bank nearer the known trees (XCnvcp)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-crossing-'));
   const source = join(root, 'tools/playtest-harness/src');
