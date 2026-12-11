@@ -1565,6 +1565,44 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
   await assert.rejects(gatherWool(action, async () => false), error => error === startedDigging);
 });
 
+test('a wool scout uses a dugout with a supported sand wall at dusk (j6UpN2)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const here = [54, 63, -182];
+  const [x, y, z] = here;
+  const makeColumn = (dx, dz, ...blocks) => blocks.map((block, height) => cell(x + dx, y - 4 + height, z + dz, block));
+  // Keep the native survey's shaft, four walls, and north stair. The other exits meet sand or water.
+  const terrain = [
+    ...makeColumn(0, 0, 'dirt', 'dirt', 'dirt', 'grass_block'),
+    ...makeColumn(1, 0, 'stone', 'dirt', 'dirt', 'dirt', 'sand'),
+    ...makeColumn(0, 1, 'stone', 'dirt', 'dirt', 'sand', 'sand'),
+    ...makeColumn(-1, 0, 'dirt', 'dirt', 'dirt', 'grass_block'),
+    ...makeColumn(-2, 0, 'dirt', 'dirt', 'dirt', 'grass_block'),
+    cell(51, 62, -182, 'water'),
+    ...makeColumn(0, -1, 'dirt', 'dirt', 'dirt', 'grass_block', 'short_grass'),
+    ...makeColumn(0, -2, 'dirt', 'dirt', 'dirt', 'grass_block'),
+    ...makeColumn(0, -3, 'dirt', 'dirt', 'dirt', 'grass_block'),
+  ];
+  const player = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
+    timeOfDay: 11_988, gameTime: 11_988, threats: [], position: { x: 54.5, y, z: -181.5 } };
+  const startedDigging = new Error('Started digging at the verified dusk shelter');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5, slot: 8 }] };
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'look') {
+      assert.deepEqual(args.at, [54, 62, -182]);
+      throw startedDigging;
+    }
+    assert.fail(`Expected to dig before continuing with ${name}`);
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === startedDigging);
+  assert.deepEqual(planEmergencyDugout(terrain, here)?.exit.map(step => step.landing),
+    [[54, 61, -183], [54, 62, -184], [54, 63, -185]]);
+  const unsupported = terrain.filter(({ x, y, z }) => x !== 54 || y !== 61 || z !== -181);
+  assert.equal(planEmergencyDugout(unsupported, here), null);
+});
+
 test('a sheltered wool scout waits out a close skeleton and resumes near a distant daylight spider', async () => {
   await assertWoolScoutResumesAtDawn([{ type: 'minecraft:spider', distance: 14.2 }]);
 });
