@@ -1162,6 +1162,32 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
 }
 
+async function finishObservedStarterBreak(action, pos) {
+  const target = String(pos);
+  let player = await action('observe');
+  if (player?.agent?.breaking !== target) return false;
+  // The bridge can return before the native swing has finished. Keep the
+  // exact swing in charge while the world catches up and verify its result.
+  return withControllerWheel('finishing the active timber swing', async () => {
+    const deadline = performance.now() + 90_000;
+    while (performance.now() < deadline) {
+      if (player?.inWorld) {
+        if (player.dead || player.health < 8 || player.onFire
+            || player.threats?.some(threat => threat.distance < 6)) break;
+        if (player.agent?.breaking !== target) {
+          const survey = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+          return Boolean(survey?.cells && !survey.stats?.unloadedChunks
+            && !survey.cells.some(({ b }) => WOOD_LOGS.includes(b.replace(/^minecraft:/, ''))));
+        }
+      }
+      await setTimeout(250);
+      player = await action('observe');
+    }
+    await action('stop');
+    return false;
+  });
+}
+
 export async function chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops) {
   // 20T3fI: Once the trunk is yielding wood, finish the harvest and collect the drops before handing over.
   const reason = 'finishing the productive timber harvest';
@@ -1182,7 +1208,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         }
       }
     }
-    if (mined?.broken) {
+    if (mined?.broken || (!mined && await finishObservedStarterBreak(harvest, pos))) {
       progressing = true;
       continue;
     }

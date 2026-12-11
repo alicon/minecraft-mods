@@ -4623,6 +4623,28 @@ test('timber scouting continues toward an observed tree while the route gets clo
   assert.equal(x, tree[0]);
 });
 
+test('a timed out starter break keeps the active swing until the log is gone', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [68, 66, 129];
+  const nextLog = [68, 67, 129];
+  let observed = 0;
+  const events = [];
+  const action = async (name, args) => {
+    events.push(name);
+    if (name === 'break_block') return String(args.pos) === String(log) ? null : { broken: true };
+    if (name === 'observe') {
+      return { inWorld: true, health: 20, agent: { breaking: ++observed <= 2 ? String(log) : null } };
+    }
+    if (name === 'get_blocks') {
+      assert.deepEqual(args, { center: log, size: [1, 1, 1], format: 'json' });
+      return { cells: [], stats: { unloadedChunks: 0 } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await chopStarterTrunk(action, [log, nextLog], [], new Set(), () => events.push('collect')), true);
+  assert.deepEqual(events, ['break_block', 'observe', 'observe', 'observe', 'get_blocks', 'break_block', 'collect']);
+});
+
 test('starter trunk retries the log after clearing the leaf blocking its mining ray', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [0, 65, 448];
