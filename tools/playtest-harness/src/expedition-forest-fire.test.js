@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 
-test('the fire-front player pours rescue water from the lookout before regrouping', async t => {
+test('a blocked rescue pour moves closer after the autonomous watch, then regroups', async t => {
   const { runForestFire } = await import('./expedition-forest-fire.mjs');
   const report = await mkdtemp(join(tmpdir(), 'forest-fire-'));
   t.after(() => rm(report, { recursive: true, force: true }));
@@ -24,6 +24,7 @@ test('the fire-front player pours rescue water from the lookout before regroupin
   const markers = [];
   let hand;
   let aim;
+  let approachedRescue = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots };
@@ -41,13 +42,19 @@ test('the fire-front player pours rescue water from the lookout before regroupin
         return { success: true };
       case 'stop': return {};
       case 'look': aim = args.at; return {};
-      case 'observe': return { crosshair: { pos: aim, face: 'up' } };
+      case 'observe':
+        return { onGround: true, crosshair: approachedRescue ? { pos: aim, face: 'up' } : null };
       case 'use_item':
         assert.equal(hand.id, 'minecraft:water_bucket');
         assert.deepEqual(aim, [-17, 63, -49]);
         blocks.set(String(rescue), 'minecraft:water');
         return { success: true };
       case 'go_to':
+        if (String(args.pos) === String(rescue)) {
+          assert.deepEqual(markers, ['forest-fire-rescue']);
+          approachedRescue = true;
+          return { arrived: true };
+        }
         assert.deepEqual(args.pos, assembly);
         return { arrived: true };
       default: assert.fail(`Unexpected action ${name}`);
@@ -57,6 +64,7 @@ test('the fire-front player pours rescue water from the lookout before regroupin
     markers.push(marker);
     if (marker === 'forest-fire-regroup') await live('finished');
   });
+  assert.equal(approachedRescue, true);
   assert.deepEqual(markers, ['forest-fire-rescue', 'forest-fire-rescue-water', 'forest-fire-regroup']);
 });
 

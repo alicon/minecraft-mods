@@ -11,14 +11,22 @@ async function blockAt(action, pos) {
   return volume?.cells?.[0]?.b;
 }
 
-async function useOnFloor(action, item, target) {
+async function useOnFloor(action, item, target, { approach = false } = {}) {
   const support = [target[0], target[1] - 1, target[2]];
   await hold(action, item);
   // A bucket uses the live hit face. Aiming at the floor can hit the near wall.
   if (item.endsWith('_bucket')) {
-    const hit = await aimAtBlock(action, { at: support });
-    assert.ok(String(hit?.pos) === String(support) && hit.face === 'up',
-      `Could not aim the ${item} bucket at the floor below ${target}`);
+    const aimedAtFloor = async () => {
+      const hit = await aimAtBlock(action, { at: support });
+      return String(hit?.pos) === String(support) && hit.face === 'up';
+    };
+    if (!await aimedAtFloor()) {
+      assert.ok(approach, `Could not aim the ${item} bucket at the floor below ${target}`);
+      // The player may leave the lookout once the observation is over.
+      await action('go_to', { pos: target, stopDistance: 2.5, maxTicks: 100 });
+      const player = await action('observe');
+      if (!player?.onGround || player.dead || player.inWater || player.onFire || !await aimedAtFloor()) return;
+    }
     await action('use_item');
     return;
   }
@@ -68,9 +76,9 @@ export async function runForestFire(action, report, narrate, writeMarker) {
   }
   assert.ok(state?.phase === 'rescue' || state?.phase === 'regroup', 'The forest-fire observation did not advance');
   if (state.phase === 'rescue' && state.health > 0) {
-    await narrate('Decision', 'Mushroom is still in danger. Try the water bucket from the dry lookout.');
+    await narrate('Decision', 'Try the rescue water from dry ground.');
     await writeMarker('forest-fire-rescue');
-    await useOnFloor(action, 'minecraft:water_bucket', rescue);
+    await useOnFloor(action, 'minecraft:water_bucket', rescue, { approach: true });
     await setTimeout(300);
     if (await blockAt(action, rescue) === 'minecraft:water') await writeMarker('forest-fire-rescue-water');
     if (obstruction && /_(?:log|leaves)$/.test(await blockAt(action, obstruction) ?? '')
