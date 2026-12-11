@@ -12,6 +12,11 @@ import time
 import urllib.error
 import urllib.request
 
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
+
 EFFORT_SUFFIX = re.compile(r'-(?:low|medium|high|xhigh|max)$')
 ORCHESTRATOR_PREFIX = 'gemini-pro-orchestrator'
 CAPACITY_MARKERS = ('quota', 'rate limit', 'resource_exhausted', 'overloaded', '429')
@@ -392,6 +397,8 @@ def run_agy(prompt, workdir, timeout, *, binary=None, model=None, effort=None, a
             env=env,
             pass_fds=pass_fds,
         ) as process:
+            if live_telemetry is not None:
+                live_telemetry.note_child_pid(process.pid)
             try:
                 if on_event and output_format == 'stream-json':
                     stdout, stderr = _communicate_stream(process, prompt, timeout, on_event)

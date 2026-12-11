@@ -35,6 +35,52 @@ from pool_supervisor import (MAC_BENCH_CLIENT_LOCK, acquire_pool_lock, benchmark
                              ssh_base_cmd, windows_available_gib)  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
+_QA_TOOLS = REPO / 'tools/mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
+
+
+class _TrackedLease:
+    """Delegate all file/lock operations while clearing sibling .owner.json on close."""
+
+    def __init__(self, handle, lock_path, pid):
+        self._handle = handle
+        self._lock_path = lock_path
+        self._pid = pid
+        self._cleared = False
+
+    def _clear(self):
+        if not self._cleared:
+            self._cleared = True
+            if live_telemetry is not None:
+                live_telemetry.clear_slot_owner(self._lock_path, pid=self._pid)
+
+    def close(self):
+        try:
+            self._clear()
+        finally:
+            self._handle.close()
+
+    def __enter__(self):
+        self._handle.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self._clear()
+        finally:
+            return self._handle.__exit__(exc_type, exc, tb)
+
+    def fileno(self):
+        return self._handle.fileno()
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
 
 @contextmanager
 def pool_lock(pool, timeout=60):
@@ -51,7 +97,8 @@ def gate_queue_path(pool, host):
 def queue_gate_trials(pool, host, timeout, stop):
     """Give one host's gate first claim on new leases while it has unassigned trials."""
     deadline = time.monotonic() + timeout
-    with gate_queue_path(pool, host).open('a') as request:
+    queue_lock = gate_queue_path(pool, host)
+    with queue_lock.open('a') as request:
         while not stop.is_set():
             try:
                 with pool_lock(pool, min(0.5, max(0, deadline - time.monotonic()))):
@@ -65,7 +112,18 @@ def queue_gate_trials(pool, host, timeout, stop):
             stop.wait(min(0.5, remaining))
         else:
             raise RuntimeError(f'Interrupted while queuing {host} gate trials')
-        yield request
+        if live_telemetry is not None:
+            live_telemetry.write_slot_owner(
+                queue_lock,
+                owner_script=Path(sys.argv[0]).name if sys.argv else 'worker.py',
+                role='exam-queue',
+                host=host,
+            )
+        try:
+            yield request
+        finally:
+            if live_telemetry is not None:
+                live_telemetry.clear_slot_owner(queue_lock, pid=os.getpid())
 
 
 def yield_to_gate(pool, host):
@@ -214,6 +272,23 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                     handle.close()
                 claimed = claimed[:budget]
             if claimed:
+                if live_telemetry is not None:
+                    owner_script = Path(sys.argv[0]).name if sys.argv else 'worker.py'
+                    pid = os.getpid()
+                    tracked = []
+                    for slot, handle in claimed:
+                        lock_path = pool / f'bench-{host}-{slot}.lock'
+                        live_telemetry.write_slot_owner(
+                            lock_path,
+                            owner_script=owner_script,
+                            role=role,
+                            host=host,
+                            slot=slot,
+                            pid=pid,
+                            extra={'gate_priority': bool(gate_priority), 'release_smoke': bool(release_smoke)},
+                        )
+                        tracked.append((slot, _TrackedLease(handle, lock_path, pid)))
+                    return tracked
                 return claimed
         if time.monotonic() >= deadline:
             raise TimeoutError(f'No reserved {host} benchmark slot became available with sufficient memory')

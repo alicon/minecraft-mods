@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 from campaign_stalls import observe_campaigns, observe_fleet_outcomes
 import agy_harness
+import live_telemetry
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 CODEX = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -251,11 +252,22 @@ def search_agy(topic, history, *, qa_home=QA_HOME):
     with tempfile.TemporaryDirectory(prefix='mushroom-strategy-') as tmp:
         schema_path = Path(tmp) / 'schema.json'
         schema_path.write_text(json.dumps(STRATEGY_SCHEMA))
-        answer, _, cid, error = agy_harness.run_agy(
-            prompt, tmp, 105, binary=binary, model=model, effort=effort,
-            access='read-only', output_format='stream-json', json_schema=schema_path,
-            allow_web=True, on_event=capture,
-        )
+        with live_telemetry.active_call(
+            qa_home,
+            subsystem='strategy-research',
+            role='research',
+            harness='agy',
+            model=model,
+            effort=effort,
+            target_id=topic,
+            stage='web-search',
+            timeout_s=105,
+        ):
+            answer, _, cid, error = agy_harness.run_agy(
+                prompt, tmp, 105, binary=binary, model=model, effort=effort,
+                access='read-only', output_format='stream-json', json_schema=schema_path,
+                allow_web=True, on_event=capture,
+            )
         if error or not answer:
             raise RuntimeError('The research provider did not complete the search')
         searched = agy_harness.extract_transcript_urls(cid, resolve=True)
@@ -282,7 +294,17 @@ def search(topic, history, *, qa_home=QA_HOME):
         output = Path(tmp) / 'answer.json'
         command = [CODEX, '--search', '--disable', 'shell_tool', '-a', 'never', 'exec', '--ignore-user-config', '--ephemeral',
                    '--skip-git-repo-check', '-s', 'read-only', '--json', '-C', tmp, '-m', MODEL, '-o', str(output), '-']
-        completed = subprocess.run(command, input=prompt, text=True, capture_output=True, timeout=105)
+        with live_telemetry.active_call(
+            qa_home,
+            subsystem='strategy-research',
+            role='research',
+            harness='codex',
+            model=MODEL,
+            target_id=topic,
+            stage='web-search',
+            timeout_s=105,
+        ):
+            completed = subprocess.run(command, input=prompt, text=True, capture_output=True, timeout=105)
         if completed.returncode:
             raise RuntimeError('The research provider did not complete the search')
         searched = set()
@@ -366,6 +388,15 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
                     return
                 with db:
                     db.execute("UPDATE jobs SET status='complete',brief=? WHERE id=?", (json.dumps(brief), job['id']))
+                live_telemetry.record_handoff(
+                    qa_root,
+                    entity_type='strategy_brief',
+                    entity_id=f'{topic}-{job["id"]}',
+                    from_node='strategy-research',
+                    to_node='execution-fleet',
+                    status='complete',
+                    summary=TOPICS[topic][0],
+                )
             last = db.execute("SELECT topic,brief FROM jobs WHERE status='complete' ORDER BY id DESC LIMIT 1").fetchone()
             latest_outcome = None
             for row in db.execute("""SELECT topic,brief FROM jobs WHERE id IN

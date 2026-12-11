@@ -332,5 +332,29 @@ class FixtureAdmissionTest(unittest.TestCase):
             self.assertFalse((work / 'fixtures' / stage['id'] / 'builder-seeds.json').exists())
 
 
+class AutopilotStageHeartbeatTests(unittest.TestCase):
+    def test_publish_stage_writes_mode_status_atomically(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            ok = java_autopilot.publish_stage(
+                home,
+                'compare',
+                'comparing',
+                revision='a' * 40,
+                target='linux-java',
+                step='pairs:S0-adopt,S1-stone',
+            )
+            self.assertTrue(ok)
+            data = json.loads((home / 'release-autopilot/compare-status.json').read_text())
+            self.assertEqual(data['mode'], 'compare')
+            self.assertEqual(data['phase'], 'comparing')
+            self.assertEqual(data['revision'], 'a' * 40)
+            self.assertEqual(data['target'], 'linux-java')
+            self.assertEqual(data['step'], 'pairs:S0-adopt,S1-stone')
+            self.assertTrue(data['updated_at'].endswith('Z'))
+
+
 if __name__ == '__main__':
     unittest.main()

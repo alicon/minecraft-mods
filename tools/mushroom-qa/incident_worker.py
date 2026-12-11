@@ -22,6 +22,7 @@ from providers import CODEX_APP, advise, run_provider
 from qa_team import IMPLEMENTATION_MODEL, operator_context
 from supervisor import QA_HOME, inspect_job, start_job, write_json
 import agy_harness
+import live_telemetry
 
 MAX_REVIEW_RETRY = 900
 NATIVE_CANDIDATE_REVIEW_DELAY = 45
@@ -288,6 +289,15 @@ def queue_windows_reproduction(home, item):
     if request.exists():
         return False
     write_json(request, {'case': case, 'seed': seed, 'bundle_sha256': bundle})
+    live_telemetry.record_handoff(
+        home,
+        entity_type='repro_request',
+        entity_id=item['id'],
+        from_node='incident-worker',
+        to_node='background-bedrock',
+        lane=item.get('platform'),
+        summary=f'Queued reproduction for {case} (seed {seed})',
+    )
     return True
 
 
@@ -340,29 +350,65 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
                 binary, model=agy_model, effort=agy_effort, access='workspace-write',
                 output_format='stream-json' if activity else 'json',
             )
-            if activity:
-                activity.log('Starting the implementation agent in the isolated checkout',
-                             owner='Antigravity', stage='Implementing a candidate')
-                _, error = run_provider(argv, None, False, prompt, checkout, 220, on_event=activity.provider_event)
-            else:
-                _, error = run_provider(argv, None, False, prompt, checkout, 220)
+            with live_telemetry.active_call(
+                home,
+                subsystem='incident-worker',
+                role='implementation',
+                harness='agy',
+                model=agy_model,
+                effort=agy_effort,
+                target_id=item.get('id'),
+                lane=item.get('platform'),
+                stage='implementing',
+                timeout_s=220,
+            ):
+                if activity:
+                    activity.log('Starting the implementation agent in the isolated checkout',
+                                 owner='Antigravity', stage='Implementing a candidate')
+                    _, error = run_provider(argv, None, False, prompt, checkout, 220, on_event=activity.provider_event)
+                else:
+                    _, error = run_provider(argv, None, False, prompt, checkout, 220)
             return error
         model = config.get('implementation_model', IMPLEMENTATION_MODEL)
         cli = config.get('codex_path', CODEX_APP)
         output = root / 'implementation.txt'
         argv = [cli, 'exec', '--ignore-user-config', '--ephemeral', '-C', str(checkout), '-s', 'workspace-write',
                 '-c', 'sandbox_workspace_write.network_access=false', '-m', model, '-o', str(output), '-']
-        if activity:
-            owner = 'Sol' if model.endswith('-sol') else 'Implementation agent'
-            activity.log('Starting the implementation agent in the isolated checkout',
-                         owner=owner, stage='Implementing a candidate')
-            argv.insert(2, '--json')
-            _, error = run_provider(argv, output, False, prompt, checkout, 220, on_event=activity.provider_event)
-        else:
-            _, error = run_provider(argv, output, False, prompt, checkout, 220)
+        with live_telemetry.active_call(
+            home,
+            subsystem='incident-worker',
+            role='implementation',
+            harness='codex',
+            model=model,
+            target_id=item.get('id'),
+            lane=item.get('platform'),
+            stage='implementing',
+            timeout_s=220,
+        ):
+            if activity:
+                owner = 'Sol' if model.endswith('-sol') else 'Implementation agent'
+                activity.log('Starting the implementation agent in the isolated checkout',
+                             owner=owner, stage='Implementing a candidate')
+                argv.insert(2, '--json')
+                _, error = run_provider(argv, output, False, prompt, checkout, 220, on_event=activity.provider_event)
+            else:
+                _, error = run_provider(argv, output, False, prompt, checkout, 220)
         return error
 
-    return produce_candidate(home, item, path, implement, log)
+    result = produce_candidate(home, item, path, implement, log)
+    if isinstance(result, dict) and result.get('handoff'):
+        live_telemetry.record_handoff(
+            home,
+            entity_type='patch_candidate',
+            entity_id=item.get('id', path.stem),
+            from_node='sol-builder',
+            to_node='astra-reviewer',
+            status=result.get('state', 'ready'),
+            lane=item.get('platform'),
+            revision=(result.get('handoff') or {}).get('candidate_revision'),
+            summary='Candidate patch verified offline and handed off for independent review',
+        )
+    return result
 
 
 def review_candidate(home, path, candidate, activity):
@@ -423,6 +469,17 @@ def review_candidate(home, path, candidate, activity):
         handoff['review_history'] = [*(recorded.get('review_history') or []), previous_review][-4:]
     handoff['review'] = dict(fields, decision=review['decision'], **({'policy': policy} if policy else {}))
     write_json(path.with_suffix('.pr.json'), handoff)
+    live_telemetry.record_handoff(
+        home,
+        entity_type='candidate_review',
+        entity_id=path.stem,
+        from_node='astra-reviewer',
+        to_node='execution-fleet' if review['decision'] == 'ready_for_native' else 'sol-builder',
+        status=review['decision'],
+        lane=item.get('platform'),
+        revision=handoff.get('candidate_revision'),
+        summary=fields.get('reason'),
+    )
     activity.log('Recorded the independent candidate review')
 
 

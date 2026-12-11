@@ -276,5 +276,21 @@ class BedrockAutopilotTests(unittest.TestCase):
             )
 
 
+class BedrockAutopilotStageHeartbeatTests(unittest.TestCase):
+    def test_publish_stage_writes_bedrock_status_atomically(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            ok = autopilot.publish_stage(home, 'linux-smoke', revision='b' * 40, step='owner-walk')
+            self.assertTrue(ok)
+            data = json.loads((home / 'release-autopilot/bedrock-promote-status.json').read_text())
+            self.assertEqual(data['mode'], 'bedrock-promote')
+            self.assertEqual(data['target'], autopilot.TARGET)
+            self.assertEqual(data['phase'], 'linux-smoke')
+            self.assertEqual(data['step'], 'owner-walk')
+            self.assertTrue(data['updated_at'].endswith('Z'))
+
+
 if __name__ == '__main__':
     unittest.main()

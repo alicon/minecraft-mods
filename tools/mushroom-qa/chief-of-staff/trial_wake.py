@@ -41,6 +41,10 @@ validate_visual_review = None
 if (review_module / 'visual_review.py').is_file():
     sys.path.insert(0, str(review_module))
     from visual_review import validate as validate_visual_review
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 
 
 def review_trial(report):
@@ -171,6 +175,18 @@ def publish_standing_backlog(state, awaiting, now):
     write_atomic(path, dict(observed_at=observed_at, pending=by_host))
 
 
+def _update_queue_telemetry(state, *, pending_public, pending_standing, queue_depth=None, queue_blocked=False, now=None):
+    """Persist wake-queue metrics into trial-wake.json without altering wake semantics."""
+    ts = time.time() if now is None else now
+    state['pending_public'] = int(pending_public)
+    state['pending_standing'] = int(pending_standing)
+    if queue_depth is not None:
+        state['queue_depth'] = int(queue_depth)
+    state['queue_blocked'] = bool(queue_blocked)
+    state['observed_at'] = datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    save(state)
+
+
 def tick():
     if not STATE.exists() or not (HERE / "wake-thread").exists():
         return
@@ -179,7 +195,8 @@ def tick():
         return
     state = json.loads(STATE.read_text())
     seen = set(state["seen"])
-    pending = sorted((p for p in PUBLIC.glob("*.complete.json") if p.name not in seen), reverse=True)[:BATCH]
+    all_pending_public = sorted((p for p in PUBLIC.glob("*.complete.json") if p.name not in seen), reverse=True)
+    pending = all_pending_public[:BATCH]
     now = time.time()
     batch = state.get('standing_batch')
     awaiting = [Path(report) for report in batch['reports'] if needs_standing_review(Path(report))] if batch else []
@@ -198,21 +215,29 @@ def tick():
         offset = batch['offset']
     else:
         standing, offset = standing_trials(old_offset, since, available)
+    standing_total = len(awaiting) if batch else len(standing)
     if not pending and not standing and now - state["last_wake"] < FALLBACK_SECONDS:
         if not batch and offset != old_offset:
             state['standing_offset'] = offset
-            save(state)
+        _update_queue_telemetry(state, pending_public=len(all_pending_public), pending_standing=standing_total,
+                                queue_blocked=False, now=now)
         return
     if time.time() < state.get("backoff_until", 0):  # #874: no 15 s retry storms
+        _update_queue_telemetry(state, pending_public=len(all_pending_public), pending_standing=standing_total,
+                                queue_blocked=True, now=now)
         return
     thread = (HERE / "wake-thread").read_text().strip()
+    queue_depth = None
     # Keep completions on disk while an earlier wake is still queued.
     if Queue is not None:
         with Queue(thread) as queue:
             pending_submissions = list(queue.submissions())
-        if len(pending_submissions) >= 50 or any(
+        queue_depth = len(pending_submissions)
+        if queue_depth >= 50 or any(
                 len(item['input']) == 1 and item['input'][0].get('type') == 'text'
                 and item['input'][0]['text'].split('\n', 1)[0] == WAKE for item in pending_submissions):
+            _update_queue_telemetry(state, pending_public=len(all_pending_public), pending_standing=standing_total,
+                                    queue_depth=queue_depth, queue_blocked=True, now=now)
             return
     prompt = [WAKE]
     digest = QA / "meta-supervisor/owner-digest.json"
@@ -238,15 +263,29 @@ def tick():
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         delay = min(1800, max(60, state.get("backoff", 30) * 2))
         state.update(backoff=delay, backoff_until=time.time() + delay)
-        save(state)
+        _update_queue_telemetry(state, pending_public=len(all_pending_public), pending_standing=standing_total,
+                                queue_depth=queue_depth, queue_blocked=True, now=time.time())
         raise
     sent_at = time.time()
     if standing:
         state['standing_batch'] = {'reports': list(map(str, standing)), 'offset': offset, 'sent_at': sent_at}
     elif not batch:
         state['standing_offset'] = offset
+    remaining_public = max(0, len(all_pending_public) - len(pending))
     state.update(seen=sorted(seen), last_wake=sent_at, backoff=30, backoff_until=0)
-    save(state)
+    _update_queue_telemetry(state, pending_public=remaining_public, pending_standing=len(standing),
+                            queue_depth=(queue_depth + 1) if queue_depth is not None else None,
+                            queue_blocked=False, now=sent_at)
+    if live_telemetry is not None:
+        live_telemetry.record_handoff(
+            QA,
+            entity_type='wake_signal',
+            entity_id=f'wake-{int(sent_at)}',
+            from_node='tight-loop',
+            to_node='chief-of-staff',
+            status='queued',
+            summary=f'Delivered {len(pending)} public + {len(standing)} standing review(s)',
+        )
 
 
 if __name__ == "__main__":

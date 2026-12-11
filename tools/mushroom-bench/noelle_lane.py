@@ -18,6 +18,13 @@ import time
 QA = Path(os.environ.get('MUSHROOM_QA_HOME', Path.home() / 'Library/Application Support/MushroomQA'))
 LANE = QA / 'noelle-lane'
 HERE = Path(__file__).resolve().parent
+_QA_TOOLS = HERE.parent / 'mushroom-qa'
+if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_QA_TOOLS))
+try:
+    import live_telemetry
+except ImportError:
+    live_telemetry = None
 SEGMENTS = ['S0-adopt', 'S1-stone', 'S6-end-entry']
 CHECK_S = 60
 CREATIVE_SHARE = 75
@@ -103,6 +110,34 @@ def update_checkout(checkout=HERE.parents[1]):
                   {**os.environ, 'NOELLE_LANE_UPDATED': '1'})
 
 
+def publish_status(lane, *, active_revision, live_pin_revision, folder, child=None, draining=False, started=None):
+    """Atomically write $QA_HOME/noelle-lane/status.json for live observability."""
+    try:
+        now_ts = time.time()
+        to_utc = (live_telemetry.utc_now if live_telemetry is not None
+                  else lambda ts=None: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_ts if ts is None else ts)))
+        payload = {
+            'pid': os.getpid(),
+            'standing_pid': getattr(child, 'pid', None) if (child is not None and child.poll() is None) else None,
+            'active_revision': active_revision,
+            'live_pin_revision': live_pin_revision,
+            'draining': bool(draining or (Path(folder) / 'stop-standing').exists()),
+            'state_dir': str(folder),
+            'started_at': to_utc(started) if started is not None else None,
+            'observed_at': to_utc(now_ts),
+        }
+        target = Path(lane) / 'status.json'
+        if live_telemetry is not None:
+            return live_telemetry.write_json_atomic(target, payload)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name('.status.json.tmp')
+        tmp.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+        os.replace(tmp, target)
+        return True
+    except Exception:
+        return False
+
+
 def should_switch(revision, current, started, now, min_pin_s=MIN_PIN_S):
     return current != revision and now - started >= min_pin_s
 
@@ -113,21 +148,42 @@ def run():
     revision = live_pin()
     folder = prepare(revision)
     child = start(folder)
+    publish_status(LANE, active_revision=revision, live_pin_revision=revision, folder=folder,
+                   child=child, draining=False, started=started)
     print(f'{time.strftime("%FT%T")} Noelle lane on {revision[:12]} ({folder.name})', flush=True)
     while True:
         time.sleep(CHECK_S)
         if child.poll() is not None:
+            publish_status(LANE, active_revision=revision, live_pin_revision=revision, folder=folder,
+                           child=child, draining=False, started=started)
             print(f'{time.strftime("%FT%T")} standing exited {child.returncode}', flush=True)
             return child.returncode or 1  # launchd restarts us on the then-live pin
         try:
             current = live_pin()
         except (OSError, ValueError, KeyError):
+            publish_status(LANE, active_revision=revision, live_pin_revision=None, folder=folder,
+                           child=child, draining=False, started=started)
             continue
         if should_switch(revision, current, started, time.time()):
             print(f'{time.strftime("%FT%T")} pin moved {revision[:12]} -> {current[:12]}; draining', flush=True)
             (folder / 'stop-standing').write_text(f'Noelle lane follows the live pin {current}\n')
+            publish_status(LANE, active_revision=revision, live_pin_revision=current, folder=folder,
+                           child=child, draining=True, started=started)
+            if live_telemetry is not None:
+                live_telemetry.record_handoff(
+                    QA,
+                    entity_type='release_pin',
+                    entity_id=current[:12],
+                    from_node='release-pipeline',
+                    to_node='noelle-lane',
+                    status='draining',
+                    revision=current,
+                    summary=f'Draining {revision[:12]} to switch to {current[:12]}',
+                )
             child.wait()
             return 1  # launchd relaunches; the next run starts on the new pin
+        publish_status(LANE, active_revision=revision, live_pin_revision=current, folder=folder,
+                       child=child, draining=False, started=started)
 
 
 def main():
