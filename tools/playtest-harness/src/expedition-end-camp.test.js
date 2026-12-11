@@ -25,6 +25,31 @@ test('End camp rejects a mat over the void and construction on an isolated footh
   assert.equal(planEndCamp(cells, [101.5, 49, 1.5], [101, 49, 1]), null);
 });
 
+test('End camp chooses a reachable lower terrace across supported steps', async () => {
+  const { planLowerEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = [];
+  for (let x = 0; x < 17; x++) {
+    for (let z = 0; z < 13; z++) {
+      cells.push({ x, y: Math.min(55, 51 + Math.floor(Math.max(0, x - 3) / 2)), z, b: 'minecraft:end_stone' });
+    }
+  }
+  const area = { origin: [0, 48, 0], size: [17, 15, 13], cells };
+  const start = [13, 56, 6];
+  const dog = [14.5, 56, 6.5];
+  const route = planLowerEndCamp(area, start, dog);
+  assert.ok(route.length > 0);
+  assert.equal(route.at(-1)[1], 52);
+  assert.ok(route.every((step, i) => {
+    const previous = route[i - 1] ?? start;
+    return Math.abs(step[0] - previous[0]) + Math.abs(step[2] - previous[2]) === 1
+      && Math.abs(step[1] - previous[1]) <= 1
+      && cells.some(block => block.x === step[0] && block.y === step[1] - 1 && block.z === step[2]);
+  }));
+  assert.deepEqual(planLowerEndCamp({ ...area, cells: cells.filter(block => block.x !== 6) }, start, dog), []);
+  const narrow = cells.map(block => ({ ...block, y: Math.min(55, 51 + Math.max(0, block.x - 4)) }));
+  assert.deepEqual(planLowerEndCamp({ ...area, cells: narrow }, start, dog), []);
+});
+
 test('an End camp on the landing terrace keeps ground-level runoff outside the dog and mat', async () => {
   const { planEndCamp } = await import('./expedition-end-camp.mjs');
   // MDL7Os: the water landing on the upper terrace flooded the dog at [60,58,8].
