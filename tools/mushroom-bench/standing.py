@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import fcntl
@@ -43,6 +43,7 @@ from mac_retention import discard_mac_fixture_copy
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_chat_condition, record_hud_condition, summarize
+from review_backpressure import ReviewBackpressure
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
 
@@ -640,6 +641,7 @@ class Backlog:
         if not trials:
             return
         state_path = self.state_dir / f'{host}-trials.json'
+        review_pressure = ReviewBackpressure(self.qa, host) if host in {'mac', 'linux'} else None
         identity = {'bridge_sha256': self.bridge_digest, 'suite_sha256': self.suite_digest,
                     'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
         if host in getattr(self, 'practice_hosts', set()):
@@ -664,7 +666,8 @@ class Backlog:
         information = getattr(self, 'information_value', False)
         ordinary = [index for index, trial in enumerate(trials) if trial.name != END_ENTRY]
         inputs_cache = {}
-        with request_work(self.pool, host, "exploration"), ThreadPoolExecutor() as executor:
+        requesting = False
+        with ExitStack() as demand, ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
                 seed = entry.get('seed')
@@ -721,7 +724,14 @@ class Backlog:
                     self.sync_information(state)
                     write_json(state_path, state)
                     next_information_import = time.monotonic() + (5 if state['information_imports'] else 0)
-                if self.may_admit() and time.monotonic() >= information_retry_at:
+                admits_new = self.may_admit() and (review_pressure is None or review_pressure.allows_admission())
+                if admits_new != requesting:
+                    if admits_new:
+                        demand.enter_context(request_work(self.pool, host, 'exploration'))
+                    else:
+                        demand.close()
+                    requesting = admits_new
+                if admits_new and time.monotonic() >= information_retry_at:
                     starting = (sum(is_starting(self.trial_path(trial, run_id))
                                     for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
                     try:

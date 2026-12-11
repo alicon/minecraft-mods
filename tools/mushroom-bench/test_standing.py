@@ -172,6 +172,25 @@ class StandingBacklogTests(unittest.TestCase):
                          [1, 4, 7, 10, 2, 5, 8, 3, 6, 9])
         self.assertEqual([trial.case[1] for trial in mac if trial.name == ordinary], list(range(1, 11)) * 3)
 
+    def test_review_pressure_holds_new_admission_without_exiting_the_dispatcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = backlog.pool = backlog.state_dir = root
+            backlog.rosters = {'mac': [Trial('trial', 'a' * 40, 20, 'S2', ('seed-1', 1, None))]}
+            backlog.archives = {'a' * 40: (root / 'archive', 'digest')}
+            backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'
+            backlog.guard_digest = None
+            backlog.creative = None
+            backlog.draining = Mock()
+            backlog.may_admit = lambda: not backlog.draining.wait.called
+            with patch('standing.ReviewBackpressure') as pressure, patch('standing.admit_workers') as admit:
+                pressure.return_value.allows_admission.return_value = False
+                backlog.run_host('mac')
+            admit.assert_not_called()
+            backlog.draining.wait.assert_called_once_with(1)
+            self.assertEqual(read_json(root / 'mac-trials.json')['next'], 0)
+
     def test_refills_the_first_free_slot_while_a_trial_is_still_in_progress(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -183,7 +202,7 @@ class StandingBacklogTests(unittest.TestCase):
             old_lease = Mock()
             old_lease.close.side_effect = recycled.set
             backlog = Backlog.__new__(Backlog)
-            backlog.bench = backlog.pool = backlog.state_dir = root
+            backlog.qa = backlog.bench = backlog.pool = backlog.state_dir = root
             backlog.rosters = {'mac': [trial_a, trial_b, trial_c]}
             backlog.archives = {'a' * 40: (root/'archive', 'digest')}
             backlog.bridge_digest = backlog.suite_digest = backlog.plan_digest = 'identity'

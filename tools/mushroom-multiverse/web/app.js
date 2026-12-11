@@ -401,6 +401,15 @@ function controlView(snapshot) {
         snapshot.observed_at&&el("small",{},`Last checked ${date(snapshot.observed_at)}.`)),
     el("div",{class:"actions"},actions(runner)),
     pending.has(runner.id)&&el("small",{class:"muted"},"Action pending"))));
+  const reviewLanes=Object.entries(snapshot.review_backpressure||{});
+  const intake=reviewLanes.length&&el("section",{class:"control-history"},el("h3",{},"Java trial intake"),
+    el("p",{},"Only new standing trials wait for review. Active trials and release checks continue."),
+    el("ul",{},reviewLanes.map(([host,review])=>el("li",{},
+      el("strong",{},host==="mac"?"Mac":"Dad’s Beast"),
+      el("span",{},review.held
+        ? `Waiting for reviews · ${review.pending} queued · resumes at ${review.resume_at}`
+        : review.pause_at==null ? `${review.pending} queued · automatic throttling off`
+          : `${review.pending} queued · holds new trials at ${review.pause_at}`)))));
   const history=el("section",{class:"control-history"},el("h3",{},"Recent actions"),
     snapshot.commands.length?el("ol",{},snapshot.commands.map(row=>el("li",{},
       el("strong",{},`${names[row.target] || row.target} · ${labels[row.action] || row.action}`),
@@ -408,7 +417,7 @@ function controlView(snapshot) {
       el("p",{class:"muted"},"No runner actions recorded."));
   return [el("div",{class:"heading-row"},el("h2",{},"Runner control"),button("Refresh",render,"secondary")),
     !snapshot.can_manage&&el("p",{class:"muted"},"Sign in at mushroommultiverse.com to queue actions."),
-    cards,message,history];
+    intake,cards,message,history];
 }
 
 function catalogPanel(rows) {

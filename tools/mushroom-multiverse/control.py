@@ -153,6 +153,16 @@ def coordinator_health(snapshot, paused):
     return dict(status_label='Running', tone='healthy', problem='No issue reported.', next_action='Use Check now for an immediate refresh.')
 
 
+def review_backpressure(home):
+    lanes = {}
+    for host in ('mac', 'linux'):
+        status = read_state(home / 'bench' / f'review-backpressure-{host}.json')
+        observed = status.get('observed_at')
+        if isinstance(observed, (int, float)) and 0 <= time.time() - observed <= COORDINATOR_STALE_SECONDS:
+            lanes[host] = {key: status.get(key) for key in ('pending', 'held', 'pause_at', 'resume_at')}
+    return lanes
+
+
 def status(home, can_manage=False):
     snapshot = read_state(home / 'meta-supervisor/status.json')
     lanes = snapshot.get('lanes') or {}
@@ -174,7 +184,8 @@ def status(home, can_manage=False):
         runners.append(runner)
     return {'version': 1, 'observed_at': snapshot.get('observed_at'), 'can_manage': can_manage,
             'runners': runners, 'commands': commands, 'java_frontier': snapshot.get('java_frontier'),
-            'providers': read_state(home / 'meta-supervisor/providers.json')}
+            'providers': read_state(home / 'meta-supervisor/providers.json'),
+            'review_backpressure': review_backpressure(home)}
 
 
 def enqueue(home, data, source, now=None):

@@ -35,6 +35,15 @@ class ControlTest(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.home = Path(root.name)
 
+    def test_runner_status_reports_fresh_review_backpressure(self):
+        state = self.home / 'bench'
+        state.mkdir()
+        row = {'pending': 34, 'held': True, 'pause_at': 24, 'resume_at': 12}
+        (state / 'review-backpressure-linux.json').write_text(json.dumps(dict(row, observed_at=480)))
+        (state / 'review-backpressure-mac.json').write_text(json.dumps(dict(row, observed_at=100)))
+        with patch('control.time.time', return_value=500):
+            self.assertEqual(status(self.home)['review_backpressure'], {'linux': row})
+
     def test_enqueue_is_idempotent_and_rejects_arbitrary_targets(self):
         request = command('java', 'restart')
         self.assertEqual(enqueue(self.home, request, 'test', 100), enqueue(self.home, request, 'test', 101))
