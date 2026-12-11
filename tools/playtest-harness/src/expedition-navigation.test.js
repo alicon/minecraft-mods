@@ -1938,6 +1938,36 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
+test('gjUrAO: the wool scout heads toward food on the surface instead of a chicken below it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 15,
+    position: { x: -9.50046, y: 67, z: 13.41946 } };
+  const chickens = [
+    { id: 11, type: 'minecraft:chicken', pos: [-9.07, 58, 5.23], distance: 12.24 },
+    { id: 12, type: 'minecraft:chicken', pos: [-26.22, 66, 30.15], distance: 23.61 },
+  ];
+  const floor = [
+    cell(-11, 66, 13), ...[9, 10, 11, 12, 13].map(z => cell(-12, 65, z)),
+    ...[13, 14, 15, 16, 17, 18].map(z => cell(-10, 66, z)),
+    ...[-10, -11, -12, -13, -14, -15].map(x => cell(x, 65, 20)), cell(-10, 65, 19),
+  ];
+  const walked = new Error('Recorded the first scouting walk');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type ? [] : chickens };
+      case 'get_blocks': return { cells: floor };
+      case 'look': return {};
+      case 'go_to':
+        assert.deepEqual(args.pos, [-10, 66, 20]);
+        throw walked;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === walked);
+});
+
 test('7HcYml: a hungry wool scout harvests and eats reachable berries before walking farther', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bush = [-12, 64, -110];
