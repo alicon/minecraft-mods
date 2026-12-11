@@ -1030,6 +1030,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
       && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])
       && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1)) return true;
+  // GnFOst: downhill momentum can finish a surveyed descent after the guard reports a stop.
+  if (stoppedAtDrop && result.player?.onGround && pos[1] < y - 1
+      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis] + (axis === 1 ? 1 : 0))
+      && await settleOnDryStep(action, pos, setTimeout, true, 8, feet, { allowNudge: false })) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
@@ -4264,7 +4268,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet) {
+  footing = feet, { allowNudge = true } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
@@ -4283,7 +4287,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     // Extend the wait only for a player already supported in the verified
     // destination column. A drift out of it still invalidates the landing.
     if (attempt >= 7 && !previous) return false;
-    if (attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
+    if (allowNudge && attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
       const dx = landing[0] + 0.5 - player.position.x;
       const dz = landing[2] + 0.5 - player.position.z;
       const [x, , z] = feet(player);
