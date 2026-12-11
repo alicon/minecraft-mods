@@ -1894,10 +1894,71 @@ test('mixed wool uses a single collected dye to complete the most common color',
   const craft = [];
   const action = async name => {
     assert.equal(name, 'get_inventory');
-    return { slots: [{ id: 'minecraft:white_wool', count: 3 }] };
+    return { slots: craft.length === 1 ? [{ id: 'minecraft:white_dye', count: 1 }]
+      : [{ id: 'minecraft:white_wool', count: 3 }] };
   };
   assert.equal(await matchWoolWithDye(action, async (item, amount) => craft.push([item, amount]), stock), 'white');
   assert.deepEqual(craft, [['minecraft:white_dye', 1], ['minecraft:white_wool', 1]]);
+});
+
+test('two nearby sunflowers finish two white and one black wool in EICe7L', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sunflower = 'minecraft:sunflower';
+  const dye = 'minecraft:yellow_dye';
+  const wool = 'minecraft:yellow_wool';
+  const sources = [[147, 70, 106], [147, 70, 108]];
+  const stock = new Map([['minecraft:white_wool', 2], ['minecraft:black_wool', 1]]);
+  const inventory = () => ({ slots: Array.from(stock, ([id, count]) => ({ id, count })) });
+  const position = { x: 147.41, y: 70, z: 106.5 };
+  let picked = 0;
+  let aimed = false;
+  const action = async (name, args) => {
+    const [x, y, z] = sources[picked] ?? [];
+    switch (name) {
+      case 'get_inventory': return inventory();
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, position,
+        crosshair: { pos: [x, aimed ? y : y + 1, z] } };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: args.blocks.includes(sunflower)
+        ? [{ name: sunflower, positions: sources.slice(picked).map(([sx, sy, sz]) => [sx, sy + 1, sz]) }] : [] };
+      case 'get_blocks':
+        assert.deepEqual(args.center, [x, y, z]);
+        return { cells: [cell(x, y, z, 'sunflower')] };
+      case 'look':
+        aimed = true;
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, [x, y, z]);
+        assert.equal(crafted.length, 0);
+        picked++;
+        aimed = false;
+        stock.set(sunflower, picked);
+        return { broken: true };
+      default: assert.fail(`Expected to gather dye beside the player, got ${name}`);
+    }
+  };
+  const consume = id => {
+    assert.ok(stock.get(id) > 0, `No ${id} left to craft with`);
+    stock.set(id, stock.get(id) - 1);
+  };
+  const crafted = [];
+  const craft = async (item, quantity) => {
+    assert.equal(quantity, 1);
+    crafted.push(item);
+    if (item === dye) {
+      consume(sunflower);
+      stock.set(dye, (stock.get(dye) ?? 0) + 2);
+    } else {
+      assert.equal(item, wool);
+      consume(dye);
+      consume(stock.get('minecraft:white_wool') ? 'minecraft:white_wool' : 'minecraft:black_wool');
+      stock.set(wool, (stock.get(wool) ?? 0) + 1);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The flowers are on dry ground'), undefined, craft), 'yellow');
+  assert.equal(picked, 2);
+  assert.deepEqual(crafted, [dye, dye, wool, wool, wool]);
+  assert.equal(stock.get(wool), 3);
 });
 
 test('a mixed-wool scout keeps walking toward an observed flower when the next scan would omit it', async () => {
@@ -1908,13 +1969,15 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
   let scanned = false;
   let crushed = false;
   let collected = false;
+  let dyeReady = false;
   let bedReady = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory':
         return { slots: bedReady ? [{ id: 'minecraft:white_wool', count: 3 }] : [
           { id: 'minecraft:white_wool', count: 2 }, { id: 'minecraft:gray_wool', count: 1 },
-          ...(collected ? [{ id: 'minecraft:lily_of_the_valley', count: 1 }] : []),
+          ...(dyeReady ? [{ id: 'minecraft:white_dye', count: 1 }]
+            : collected ? [{ id: 'minecraft:lily_of_the_valley', count: 1 }] : []),
         ] };
       case 'observe':
         return { inWorld: true, onGround: true, health: 20, food: 20, position,
@@ -1947,6 +2010,7 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
     }
   };
   const craft = async item => {
+    if (item === 'minecraft:white_dye') dyeReady = true;
     if (item === 'minecraft:white_wool') bedReady = true;
   };
   assert.equal(await gatherWool(action, () => assert.fail('A dry path leads to the flower'), undefined, craft), 'white');

@@ -95,10 +95,10 @@ const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...R
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
-  white: ['minecraft:lily_of_the_valley', 'minecraft:bone_meal'],
-  yellow: ['minecraft:dandelion'],
-  red: ['minecraft:poppy', 'minecraft:red_tulip'],
-  light_gray: ['minecraft:oxeye_daisy', 'minecraft:azure_bluet', 'minecraft:white_tulip'],
+  white: { 'minecraft:lily_of_the_valley': 1, 'minecraft:bone_meal': 1 },
+  yellow: { 'minecraft:dandelion': 1, 'minecraft:sunflower': 2 },
+  red: { 'minecraft:poppy': 1, 'minecraft:red_tulip': 1, 'minecraft:rose_bush': 2 },
+  light_gray: { 'minecraft:oxeye_daisy': 1, 'minecraft:azure_bluet': 1, 'minecraft:white_tulip': 1 },
 };
 
 const EARLIEST_NATIVE_BEDTIME = 12_542;
@@ -175,20 +175,31 @@ export function woolColor(inventory) {
   return [...colors].find(color => count(inventory, `minecraft:${color}_wool`) >= 3);
 }
 
+function availableDye(inventory, color) {
+  // EICe7L: count the dye each ingredient yields when choosing how to finish a bed.
+  return count(inventory, `minecraft:${color}_dye`)
+    + Object.entries(WOOL_DYES[color]).reduce((total, [item, yieldCount]) => total + count(inventory, item) * yieldCount, 0);
+}
+
 export async function matchWoolWithDye(action, craft, inventory) {
   if (inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) < 3) return;
-  const options = Object.entries(WOOL_DYES).map(([color, ingredients]) => {
+  const options = Object.keys(WOOL_DYES).map(color => {
     const wool = `minecraft:${color}_wool`;
     const dye = `minecraft:${color}_dye`;
     const missing = 3 - count(inventory, wool);
-    return { color, wool, dye, missing, stock: count(inventory, dye),
-      ingredients: ingredients.reduce((total, item) => total + count(inventory, item), 0) };
-  }).filter(option => option.missing > 0 && option.stock + option.ingredients >= option.missing)
+    return { color, wool, dye, missing };
+  }).filter(option => option.missing > 0 && availableDye(inventory, option.color) >= option.missing)
     .sort((a, b) => a.missing - b.missing);
   const recipe = options[0];
   if (!recipe) return;
-  // Each native craft call can select a new recipe as ingredients change.
-  for (let made = recipe.stock; made < recipe.missing; made++) await craft(recipe.dye, 1);
+  let made = count(inventory, recipe.dye);
+  while (made < recipe.missing) {
+    // Native crafting can select a different yield as each ingredient runs out.
+    await craft(recipe.dye, 1);
+    const stock = count(await action('get_inventory'), recipe.dye);
+    assert.ok(stock > made, 'The native dye recipe did not increase the dye stock');
+    made = stock;
+  }
   for (let dyed = 0; dyed < recipe.missing; dyed++) await craft(recipe.wool, 1);
   const after = await action('get_inventory');
   assert.ok(count(after, recipe.wool) >= 3, 'The native dye recipe did not produce three matching blocks');
@@ -196,7 +207,7 @@ export async function matchWoolWithDye(action, craft, inventory) {
 }
 
 export async function findDyeFlower(action, player, stock, tried) {
-  const plants = Object.values(WOOL_DYES).flat().filter(item => !item.endsWith('bone_meal'));
+  const plants = Object.values(WOOL_DYES).flatMap(Object.keys).filter(item => item !== 'minecraft:bone_meal');
   const scan = await action('scan_blocks', { blocks: plants, radius: 24, max: 12 });
   const { x, y, z } = player.position;
   return scan?.matches.flatMap(({ name, positions }) => positions.map(pos => ({ name, pos,
@@ -204,11 +215,9 @@ export async function findDyeFlower(action, player, stock, tried) {
   }))).filter(item => Math.abs(item.pos[1] - y) < 3 && !tried.has(String(item.pos)))
     .sort((a, b) => {
       const score = flower => {
-        const color = Object.keys(WOOL_DYES).find(key => WOOL_DYES[key].includes(flower.name));
+        const color = Object.keys(WOOL_DYES).find(key => WOOL_DYES[key][flower.name]);
         const wool = count(stock, `minecraft:${color}_wool`);
-        const dye = count(stock, `minecraft:${color}_dye`);
-        const ingredients = WOOL_DYES[color].reduce((total, item) => total + count(stock, item), 0);
-        const shortage = Math.max(0, 3 - wool - dye - ingredients);
+        const shortage = Math.max(0, 3 - wool - availableDye(stock, color) - WOOL_DYES[color][flower.name]);
         return flower.distance + shortage * 5;
       };
       return score(a) - score(b);
@@ -216,14 +225,19 @@ export async function findDyeFlower(action, player, stock, tried) {
 }
 
 async function collectFlower(action, player, flower) {
-  const [fx, fy, fz] = flower.pos;
+  // Either half of a tall flower can turn up in the scan. Harvest its base.
+  const [x, y, z] = flower.pos;
+  const below = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+  const base = below?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z && block.b === flower.name);
+  const pos = base ? [x, y - 1, z] : flower.pos;
+  const [fx, fy, fz] = pos;
   const dx = fx + 0.5 - player.position.x;
   const dz = fz + 0.5 - player.position.z;
   const dy = fy + 0.2 - player.position.y - 1.62;
   await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
   await setTimeout(100);
-  if ((await action('observe'))?.crosshair?.pos?.join(',') !== flower.pos.join(',')) return false;
-  if (!(await action('break_block', { pos: flower.pos, maxTicks: 25 }))?.broken) return false;
+  if ((await action('observe'))?.crosshair?.pos?.join(',') !== pos.join(',')) return false;
+  if (!(await action('break_block', { pos, maxTicks: 25 }))?.broken) return false;
   await setTimeout(180);
   const drops = await action('get_entities', { type: 'item', radius: 5 });
   const item = drops?.entities.find(candidate => candidate.item?.id === flower.name);
