@@ -1427,10 +1427,10 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
 
-export function timberApproachStalled(recent, target, { x, z }) {
+export function scoutApproachStalled(recent, target, { x, z }) {
   const [targetX, , targetZ] = target;
   const range = (px, pz) => Math.hypot(targetX - px, targetZ - pz);
-  // Short steps around a bank still count when they close on the tree.
+  // Short steps around a bank still count when they close on the target.
   return recent.length === 8
     && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)
     && range(recent[0][0] + 0.5, recent[0][2] + 0.5) - range(x, z) < 1;
@@ -1900,6 +1900,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       scoutingTrail.push(tile);
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
+        // SMI6pb: keep following short steps that still close on the target.
+        if (detour && target && !scoutApproachStalled(scoutingTrail.slice(-8), target.pos, here.position)) {
+          detour = undefined;
+        }
         if (detour) {
           pursuit = undefined;
           const flock = target === sheep ? sheep : undefined;
