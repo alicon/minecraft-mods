@@ -88,6 +88,39 @@ test('idle pickup queries use an integer radius and honor the fractional camp le
   assert.deepEqual(result, { job: 'gather', arrived: true, item: apple.id, gathered: 1 });
 });
 
+test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const acrossGap = [64, 97, 34];
+  const onDryGround = [61, 96, 34];
+  const player = pose(6174, { timeOfDay: 6174, food: 20,
+    position: { x: 61.4994019140956, y: 96, z: 33.42379865606483 } });
+  const block = ([x, y, z], b) => ({ x, y, z, b: `minecraft:${b}` });
+  const cells = [
+    block(acrossGap, 'birch_log'), block([64, 96, 34], 'birch_log'),
+    block([64, 95, 34], 'birch_log'), block([64, 98, 34], 'birch_leaves'),
+    block([61, 95, 33], 'grass_block'), block([61, 95, 34], 'grass_block'),
+    // A control log on the surveyed near bank is safe to collect.
+    block(onDryGround, 'birch_log'), block([61, 98, 34], 'birch_leaves'),
+  ];
+  let aimed;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'observe': return { ...player, crosshair: { pos: aimed } };
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, onDryGround);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await doIdleWork(action, player, {
+    anchor: [59.5, 96, 32.5], due: 11_500, tried: new Set(), leash: 4,
+  });
+  assert.deepEqual(result, { job: 'gather-wood', block: 'minecraft:birch_log', broken: true });
+});
+
 test('only recent concrete watcher or noticer events supply idle context', async t => {
   const { idleNotice } = await import('./expedition-idle-controller.mjs');
   const dir = await mkdtemp(join(tmpdir(), 'mushroom-idle-'));
