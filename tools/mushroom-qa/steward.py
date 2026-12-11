@@ -48,6 +48,11 @@ LANES = {
     'Windows · Bedrock server': ('background-bedrock/evidence', 'result.json', 'background-bedrock/paused',
                                  'background-bedrock', 216),
 }
+PRODUCTION_PINS = {
+    'Switch · Bedrock': 'production-switch-bedrock.json',
+    'Mac · Bedrock': 'production-mac-bedrock.json',
+    'Windows · Bedrock server': 'production-background-bedrock.json',
+}
 STATE_FILES = {'status.json', 'rotation.json', 'paused', 'config.before', 'supervisor.lock'}
 NUMBER = re.compile(r'(?<![A-Za-z\d.-])[-+]?\d+(?:\.\d+)?')
 IDENTIFIER = re.compile(r'[\w.-]*\d[\w.-]*')  # run IDs, timestamps, coordinates: anything with a digit in it
@@ -98,7 +103,8 @@ def runs(home, lane, since):
         else:
             key = ('*', status, normalize(result.get('reason')))  # blocked: nothing tested, only a new cause is news
         out.append({'at': at, 'run': run, 'key': key, 'status': status, 'scenario': scenario,
-                    'reason': str(result.get('reason') or ''), 'folder': str(path.parent)})
+                    'reason': str(result.get('reason') or ''), 'folder': str(path.parent),
+                    'revision': result.get('revision'), 'started': stamp(result.get('started_utc'))})
     return sorted(out, key=lambda row: row['at'])
 
 
@@ -260,12 +266,21 @@ def review(home, now, state, github, log=print):
         return
     state['reviewed_at'] = now
     summary = {}
+    receipts = {}
     for lane, (_, _, pause_name, _, _) in LANES.items():
         if (home / pause_name).exists():
             continue
-        completed = runs(home, lane, now - REVIEW_EVERY)[-25:]
+        pin = read_json(home / 'releases' / PRODUCTION_PINS[lane])
+        shipped_at = stamp(pin.get('at'))
+        revisions = tuple(value for key in ('revision', 'rejoin_revision') if (value := pin.get(key)))
+        completed = [
+            row for row in runs(home, lane, max(now - REVIEW_EVERY, shipped_at))
+            if (row['started'] or row['at']) >= shipped_at
+            and (not revisions or not row['revision'] or row['revision'] in revisions)
+        ][-25:]
         if completed:
-            summary[lane] = [{k: row[k] for k in ('status', 'scenario', 'reason')} for row in completed]
+            summary[lane] = [{k: row[k] for k in ('run', 'status', 'scenario', 'reason')} for row in completed]
+            receipts.update({(lane, row['run']): row for row in completed})
     if not summary:
         state['last_review'] = []
         return
@@ -280,8 +295,9 @@ def review(home, now, state, github, log=print):
         'You oversee automated Minecraft QA test lanes for a mod about a Yorkie companion. Below is each lane\'s '
         'last hour of runs. Flag anything that looks wrong that a simple repeat counter would miss: wrong world '
         'or game mode, a test that passes without testing anything, impossible timings, or evidence that contradicts '
-        'its verdict. Only report findings grounded in these recorded runs. Reply JSON only: {"anomalies": [{"lane": '
-        '"...", "what": "...", "why_it_matters": "...", "severity": "low|high"}]}\n\n' + json.dumps(summary)[:30000])}]
+        'its verdict. Cite the exact run behind each finding. Reply JSON only: {"anomalies": [{"lane": '
+        '"...", "run": "...", "what": "...", "why_it_matters": "...", "severity": "low|high"}]}\n\n'
+        + json.dumps(summary, ensure_ascii=False))}]
     body = {'model': 'gpt-5', 'reasoning_effort': 'medium', 'response_format': {'type': 'json_object'},
             'messages': [{'role': 'user', 'content': content}]}
     try:
@@ -293,13 +309,22 @@ def review(home, now, state, github, log=print):
         return
     state['last_review'] = anomalies
     for item in anomalies:
-        if item.get('severity') == 'high' and github and item.get('lane') in summary:
-            github.call(f'/repos/{REPO}/issues', {
-                'title': f"{item['lane']}: {str(item.get('what'))[:90]}",
-                'body': (f"Parent: #{LANES[item['lane']][4]} · flagged by the fleet steward's hourly review "
-                         f"(not paused).\n\n**What:** {item.get('what')}\n\n**Why it matters:** "
-                         f"{item.get('why_it_matters')}")})
-            log(f"review filed: {item['lane']}: {item.get('what')}")
+        if not isinstance(item, dict) or item.get('severity') != 'high' or not github:
+            continue
+        lane, run = item.get('lane'), item.get('run')
+        if not isinstance(lane, str) or not isinstance(run, str):
+            continue
+        row = receipts.pop((lane, run), None)
+        if row is None:
+            continue
+        folder = Path(row['folder']).relative_to(home)
+        receipt = folder / LANES[lane][1]
+        github.call(f'/repos/{REPO}/issues', {
+            'title': f"{lane}: {str(item.get('what'))[:90]}",
+            'body': (f"Parent: #{LANES[lane][4]} · flagged by the fleet steward's hourly review.\n\n"
+                     f"**What:** {item.get('what')}\n\n**Why it matters:** {item.get('why_it_matters')}\n\n"
+                     f"QA receipt: `{receipt}`\n\nRecorded outcome: **{row['status']}**.")})
+        log(f"review filed: {lane}: {item.get('what')}")
 
 
 def main():
