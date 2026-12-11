@@ -755,15 +755,14 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (targets?.has(String(start))) return null;
   // V1hZtx: a scout already under cover can follow dry steps beneath it to an open endpoint.
   const leavingCover = avoidOverheadCover && !destination && !targets && hasOverheadCover(...start);
-  const openExplore = Boolean(explorationState && !destination && !targets);
+  // sYld6J: Honor a scout's turn even when the run has no campaign exploration settings.
+  const openExplore = Boolean((explorationState || explorationSector > 0) && !destination && !targets);
   const diversifyTargets = Boolean(targets && (strongholdFrontier && visited.length
     || explorationState && (explorationState.failedZones?.length || explorationState.attempt > 0)));
   const bestRouteCosts = new Map();
   const sectorTurn = openExplore ? (explorationSector === undefined
     ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
-  const exploreAngle = openExplore
-    ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE + sectorTurn
-    : 0;
+  const exploreAngle = (explorationState?.baseAngle ?? 0) + (explorationState?.attempt ?? 0) * GOLDEN_ANGLE + sectorTurn;
   let best = [];
   let bestScore = -Infinity;
   let firstTargetLength = Infinity;
@@ -870,7 +869,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const exploreBonus = openExplore ? (() => {
           const rDist = Math.max(1, distance(start, step));
           const align = ((tx - start[0]) * Math.cos(exploreAngle) + (tz - start[2]) * Math.sin(exploreAngle)) / rDist;
-          const jitter = hashUnit(explorationState.seed, explorationState.attempt, tx, tz) * 0.45;
+          const jitter = explorationState ? hashUnit(explorationState.seed, explorationState.attempt, tx, tz) * 0.45 : 0;
           return align * 2.2 + jitter - failedZonePenalty(step);
         })() : 0;
         const score = (destination

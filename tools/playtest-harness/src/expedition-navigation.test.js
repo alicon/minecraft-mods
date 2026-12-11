@@ -12777,6 +12777,22 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('a starter scout takes the new bearing off a barren ridge without campaign settings (sYld6J)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [6, 81, 174];
+  const visited = [[0, 80, 168], [6, 84, 184], here];
+  const ridge = [80, 80, 80, 81, 81, 82, 82, 82, 83, 83]
+    .map((y, index) => cell(6, y, 174 + index, 'terracotta'));
+  const lowerBench = Array.from({ length: 11 }, (_, index) => cell(5, 79, 173 - index, 'terracotta'));
+  const terrain = [...ridge, cell(5, 83, 183, 'terracotta'), cell(4, 84, 183, 'terracotta'),
+    cell(3, 84, 183, 'terracotta'), cell(5, 80, 174, 'terracotta'), ...lowerBench];
+  const route = explorationSector => dryWaypoint(terrain, here, visited, undefined, 'timber',
+    undefined, undefined, undefined, { explorationSector, avoidOverheadCover: true, allowTwoBlockDrop: true });
+
+  assert.deepEqual(route(0), [6, 84, 183]);
+  assert.deepEqual(route(2), [5, 81, 174]);
+});
+
 test('Ahr2ek: returning to the same footholds on a slope triggers scouting recovery', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upper = [-542, 108, -2];
