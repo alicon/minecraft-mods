@@ -241,6 +241,38 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('clearing crystals swims out of unsupported runoff before stopping to eat', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  // The player in 4EGbnb drifted south from this spot into the void.
+  const player = { inWorld: true, dimension: 'minecraft:the_end', inWater: true, onGround: false,
+    position: { x: 16.30, y: 41.61, z: 22.00 }, health: 14.6, food: 20, gameTime: 9000 };
+  const cells = [
+    { x: 14, y: 41, z: 22, b: 'minecraft:end_stone' },
+    { x: 15, y: 41, z: 22, b: 'minecraft:end_stone' },
+    { x: 16, y: 41, z: 22, b: 'minecraft:water' },
+    { x: 16, y: 40, z: 22, b: 'minecraft:water' },
+    { x: 16, y: 39, z: 22, b: 'minecraft:end_stone' },
+    { x: 16, y: 40, z: 23, b: 'minecraft:water' },
+  ];
+  const bankReached = new Error('Started swimming toward the bank');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_entities') return { entities: {
+      'mushroom_yorkie:mushroom_yorkie': [{ uuid: 'original', health: 12 }],
+      'minecraft:end_crystal': [{ uuid: 'crystal', pos: [33, 105, 24] }],
+    }[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.forward && args.jump);
+      assert.ok(args.yaw > 45 && args.yaw < 135, 'Swim west to the dry bank instead of south with the current');
+      throw bankReached;
+    }
+    assert.fail(`Expected a swim before ${name}`);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, 'original', () => {}), error => error === bankReached);
+});
+
 test('a fighter stranded on the dry lip of a pool can escape dragon breath through water', async () => {
   const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, inWater: false, onGround: true, dimension: 'minecraft:the_end',

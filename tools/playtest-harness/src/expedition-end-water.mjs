@@ -1,7 +1,45 @@
 import { hold } from './expedition-home.mjs';
+import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
 
 const BUCKET = 'minecraft:bucket';
 const WATER_BUCKET = 'minecraft:water_bucket';
+
+export async function swimToEndBank(action, player, { allows, runoffOnly = false }) {
+  if (!player.inWater || (runoffOnly && player.onGround)) return false;
+  const { x, y, z } = player.position;
+  const center = [Math.floor(x), Math.floor(y), Math.floor(z)];
+  const volume = await action('get_blocks', { center, size: [13, 7, 13], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  if (runoffOnly && volume.cells.some(cell => cell.x === center[0] && cell.y === center[1] - 1
+      && cell.z === center[2] && hasDrySupport(cell.b))) return false;
+  const route = waterExitWaypoint(volume.cells, center, center[1] + 3);
+  if (!route?.waypoint) return false;
+  const [bankX, bankZ] = route.waypoint;
+  const target = [bankX, route.surface + 1, bankZ];
+  if (!allows(target)) return false;
+  const yaw = Math.atan2(x - bankX - 0.5, bankZ + 0.5 - z) * 180 / Math.PI;
+  return Boolean((await action('move', { yaw, forward: true, jump: true, ticks: runoffOnly ? 8 : 14 }))?.completed);
+}
+
+export function swimOutOfEndRunoff(action, player, hazards) {
+  const { x, y, z } = player.position;
+  const from = [x, y, z];
+  return swimToEndBank(action, player, {
+    runoffOnly: true,
+    allows: ([bankX, bankY, bankZ]) => {
+      const delta = [bankX + 0.5 - x, bankY - y, bankZ + 0.5 - z];
+      const steps = Math.max(1, Math.ceil(Math.hypot(...delta) * 2));
+      return hazards.every(hazard => {
+        const allowed = Math.min(0, hazardClearance(hazard, from));
+        for (let step = 1; step <= steps; step++) {
+          const position = from.map((coordinate, axis) => coordinate + delta[axis] * step / steps);
+          if (hazardClearance(hazard, position) < allowed) return false;
+        }
+        return true;
+      });
+    },
+  });
+}
 
 export async function keepLandingBucketOnHotbar(action, stock) {
   const buckets = stock.slots.filter(stack => stack.id === WATER_BUCKET);
