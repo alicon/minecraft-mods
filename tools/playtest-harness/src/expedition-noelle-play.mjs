@@ -114,9 +114,14 @@ async function wanderAndReturn(action, wait) {
   // yFyz3P: when leaving Mushroom behind, take a dry route you can walk back.
   if (survey?.cells && survey.stats?.unloadedChunks === 0) {
     const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
-    dryWaypoint(terrain, start, [], offset(start, [range, 0, 0]), 'grass', undefined, undefined, undefined, {
-      survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
-    });
+    const destination = offset(start, [range, 0, 0]);
+    // VKzIBm: take open ground when a dry round trip can avoid a dark overhang.
+    for (const avoidOverheadCover of [true, false]) {
+      dryWaypoint(terrain, start, [], destination, 'grass', undefined, undefined, undefined, {
+        survey, minimumRange: range, searchSteps: 96, avoidOverheadCover, plannedRoute: steps => { route = steps; },
+      });
+      if (route) break;
+    }
   }
   if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
   const stops = trailStops(start, route);

@@ -160,6 +160,42 @@ test('stay-wander walks 40 blocks out and fails when Mushroom leaves his stay sp
   await assert.rejects(playLikeNoelle(bad.action, UUID, [0, 64, 0], 'stay-wander', bad.helpers), /left his stay spot/);
 });
 
+test('VKzIBm: stay-wander takes open ground around an overhang', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 71, 48];
+  state.player = home;
+  state.dog = [-3.69, 71, 49.49];
+  const underOverhang = ([x, , z]) => x >= 27 && z <= 52;
+  const cells = [];
+  for (let x = 0; x <= 42; x++) {
+    for (let z = 41; z <= 55; z++) {
+      cells.push({ x, y: 70, z, b: 'minecraft:grass_block' });
+      if (underOverhang([x, 71, z])) cells.push({ x, y: 76, z, b: 'minecraft:stone' });
+    }
+  }
+  const skeleton = { id: 671, type: 'minecraft:skeleton', distance: 12.4, lineOfSight: true };
+  let fight = false;
+  const pet = helpers.pet;
+  helpers.pet = options => {
+    assert.deepEqual(state.player, home);
+    return pet(options);
+  };
+  const play = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to' && underOverhang(args.pos)) {
+      fight = true;
+      return { arrived: false, reason: 'interrupted: committed to minecraft:skeleton' };
+    }
+    const result = await action(name, args);
+    return name === 'observe' && fight ? { ...result, threats: [skeleton] } : result;
+  };
+  await playLikeNoelle(play, UUID, home, 'stay-wander', helpers);
+  assert.equal(fight, false);
+  assert.ok(state.walks.some(([x, , z]) => x >= 39 && z > 52 && Math.hypot(x, z - 48) >= 40));
+  assert.equal(state.sitting, false);
+});
+
 test('yFyz3P: stay-wander walks back to the seat along the dry route it took out', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
