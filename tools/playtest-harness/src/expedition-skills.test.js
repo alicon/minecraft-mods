@@ -31,6 +31,41 @@ test('avatar queues a skill, observes its handle and cancels between body action
   assert.equal(await boundary(() => assert.fail('duplicate skill')), false);
 });
 
+test('the avatar waits for the reserved dugout action to finish (ptqbo4)', async t => {
+  const { openSkillMailbox } = await import('./expedition-skills.mjs');
+  const { withControllerWheel } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-skills-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const events = [];
+  const boundary = await openSkillMailbox(report, (_, row) => events.push(row));
+  const handle = '8f1535d4cd224a53a12addfe72bd6455';
+  const column = { x: 37.569267136591606, y: 118, z: -6.50002575274762 };
+  const destination = { x: 42, y: 114, z: -10 };
+  const steps = [[37, 118, -7], [38, 118, -7], [39, 117, -7], [40, 116, -7], [41, 115, -7],
+    [42, 114, -7], [42, 114, -8], [42, 114, -9], [42, 114, -10]];
+  const cells = steps.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  let position = column;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 19, position };
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    const [x, y, z] = args.pos;
+    position = { x: x + 0.5, y, z: z + 0.5 };
+    return { arrived: true };
+  };
+  await writeFile(join(report, 'skill-api', 'requests', handle),
+    JSON.stringify({ at: Date.now(), name: 'go_to', args: destination }));
+  await withControllerWheel('finishing the dugout', async () => {
+    const started = await boundary(action);
+    assert.deepEqual(position, column, 'Stay on the surveyed shaft for the first cut');
+    assert.equal(started, false);
+    assert.deepEqual(events, []);
+  });
+  assert.equal(await boundary(action), true);
+  assert.deepEqual(events.at(-1), { handle, name: 'go_to', state: 'succeeded',
+    result: { arrived: true, pos: [42, 114, -10] } });
+});
+
 test('a successful skill reports its actual result through the controller', async t => {
   const { openSkillMailbox } = await import('./expedition-skills.mjs');
   const report = await mkdtemp(join(tmpdir(), 'mushroom-skills-'));

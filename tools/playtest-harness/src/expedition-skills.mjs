@@ -9,6 +9,7 @@ import { breakVisible, durableExpeditionSword, eatExpeditionMeal, expeditionPlay
   settleOnDryStep, strongholdFeet, swimToDryGround, takeCover } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { findClearTarget, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
+import { controllerWheelReason } from './expedition-wheel.mjs';
 
 const HANDLE = /^[0-9a-f]{32}$/;
 const MAX_QUEUE_AGE_MS = 30_000;
@@ -272,7 +273,8 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
   }
 
   return async function runAtBoundary(action) {
-    if (busy) return false;
+    // ptqbo4: keep the current driver through reserved work, including the check after aiming at a dugout floor.
+    if (busy || controllerWheelReason()) return false;
     busy = true;
     try {
       const files = (await readdir(requests)).filter(file => HANDLE.test(file) && !lastChecked.has(file));
