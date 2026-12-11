@@ -694,6 +694,65 @@ test('a submerged wool scout rises for air before aiming and returning to dry gr
   assert.deepEqual(moves, [{ jump: true, ticks: 18 }, { yaw: -90, forward: true, jump: true, ticks: 14 }]);
 });
 
+test('r9B6pR: a surveyed swim checks the stroke before yielding to a shore search', async t => {
+  const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const { requestName, watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'swim-wheel-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const request = join(report, requestName);
+  const at = '2026-12-11T16:33:46.794Z';
+  const ask = intent => writeFile(request, JSON.stringify({ id: intent, at, intent }));
+  const handoffs = [];
+  const yieldWheel = watcherWheel(report, {
+    now: () => Date.parse(at), wait: () => rm(request), log: row => handoffs.push(row.state),
+  });
+  const bank = [99, 63, 34];
+  const terrain = [
+    cell(91, 62, 20), cell(91, 62, 19, 'water'), cell(91, 61, 18, 'water'),
+    ...Array.from({ length: 9 }, (_, i) => cell(91 + i, 62, 18, 'water')),
+    ...Array.from({ length: 15 }, (_, i) => cell(99, 62, 19 + i, 'water')),
+    cell(99, 62, 34), cell(100, 62, 34),
+  ];
+  let position = { x: 91.5, y: 63, z: 20.27 };
+  let strokes = 0;
+  let inWater = false;
+  const pose = () => ({ inWorld: true, inWater, onGround: !inWater, air: 300, health: 20, position });
+  const action = async (name, args) => {
+    const yielded = await yieldWheel();
+    assert.equal(yielded, strokes === 3 && name === 'get_blocks', 'Yield only after a fresh observation shows a stall');
+    switch (name) {
+      case 'get_blocks':
+        if (yielded) throw new Error('Watcher helped after the stall');
+        return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((v, i) =>
+          Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+      case 'observe':
+        if (strokes === 3) await ask('help with the stalled crossing');
+        return pose();
+      case 'move':
+        assert.equal(args.forward, true);
+        if (++strokes === 1) {
+          inWater = true;
+          position = { x: 91.5, y: 61.65, z: 18.25 };
+        } else if (strokes === 2) {
+          assert.ok(Math.abs(args.yaw + 86.47) < 0.1);
+          position = { x: 93.07, y: 62.4, z: 18.0 };
+          await ask('sprint along the shore');
+          return { error: 'action still running after 5700 ms' };
+        } else {
+          assert.equal(strokes, 3);
+        }
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(swimToDryGround(action, pose(), true, undefined,
+    { acceptBank: candidate => String(candidate) === String(bank) }), /Watcher helped after the stall/);
+  assert.deepEqual(handoffs, ['declined', 'yielded', 'resumed']);
+});
+
 test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in place', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [
