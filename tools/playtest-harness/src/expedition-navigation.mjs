@@ -169,14 +169,17 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
-  if (!/_(?:leaves|log)$/.test(support?.b ?? '')) return null;
+  const bamboo = support?.b === 'minecraft:bamboo';
+  if (!bamboo && !/_(?:leaves|log)$/.test(support?.b ?? '')) return null;
   const firstBelow = blocks.filter(cell => cell.y < y - 1 && cell.b !== 'minecraft:leaf_litter')
     .sort((first, second) => second.y - first.y)[0];
   // Snow layers can cover a solid landing. Measure the drop to that floor
   // because the block scan does not include the number of snow layers.
   const floor = firstBelow?.b === 'minecraft:snow'
     ? blocks.find(cell => cell.y === firstBelow.y - 1) : firstBelow;
-  if (!floor || !hasDrySupport(floor.b)) return null;
+  // A stranded scout can cut the top of a bamboo stalk and land on the next intact segment.
+  const nextSegment = bamboo && floor?.b === support.b && floor.y === y - 2;
+  if (!floor || (!hasDrySupport(floor.b) && !nextSegment)) return null;
   const landingY = floor.y + 1;
   const drop = y - landingY;
   // Leave an isolated spawn canopy only after checking the drop to real ground.
