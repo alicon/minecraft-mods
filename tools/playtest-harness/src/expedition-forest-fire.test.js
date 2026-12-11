@@ -1,0 +1,60 @@
+const assert = require('node:assert/strict');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+
+test('the fire-front player pours rescue water from the lookout before regrouping', async t => {
+  const { runForestFire } = await import('./expedition-forest-fire.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'forest-fire-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const ignition = { item: 'minecraft:flint_and_steel', target: [-18, 64, -48] };
+  const rescue = [-17, 64, -49];
+  const assembly = [-22, 64, -50];
+  await writeFile(join(report, 'forest-fire-fixture.json'), JSON.stringify({
+    pattern: 'front', assembly, rescue, ignitions: [ignition],
+  }));
+  const live = phase => writeFile(join(report, 'forest-fire-live.json'), JSON.stringify({
+    phase, burning: true, dog_state: 'Mushroom fleeing', health: 12, max_health: 12,
+  }));
+  await live('rescue');
+
+  const slots = [{ id: ignition.item, slot: 0 }, { id: 'minecraft:water_bucket', slot: 3 }];
+  const blocks = new Map();
+  const markers = [];
+  let hand;
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'select_slot':
+        hand = slots.find(stack => stack.slot === args.slot);
+        return { mainHand: hand };
+      case 'get_blocks': {
+        const block = blocks.get(String(args.center));
+        return { cells: block ? [{ b: block }] : [] };
+      }
+      case 'interact_block':
+        if (hand.id === 'minecraft:water_bucket') return { success: false, result: 'Pass' };
+        assert.deepEqual(args, { pos: [-18, 63, -48], face: 'up' });
+        blocks.set(String(ignition.target), 'minecraft:fire');
+        return { success: true };
+      case 'stop': return {};
+      case 'look': aim = args.at; return {};
+      case 'use_item':
+        assert.equal(hand.id, 'minecraft:water_bucket');
+        assert.deepEqual(aim, [-17, 63, -49]);
+        blocks.set(String(rescue), 'minecraft:water');
+        return { success: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, assembly);
+        return { arrived: true };
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  await runForestFire(action, report, async () => {}, async marker => {
+    markers.push(marker);
+    if (marker === 'forest-fire-regroup') await live('finished');
+  });
+  assert.deepEqual(markers, ['forest-fire-rescue', 'forest-fire-rescue-water', 'forest-fire-regroup']);
+});

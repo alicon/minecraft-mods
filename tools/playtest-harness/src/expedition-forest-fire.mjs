@@ -14,6 +14,12 @@ async function blockAt(action, pos) {
 async function useOnFloor(action, item, target) {
   const support = [target[0], target[1] - 1, target[2]];
   await hold(action, item);
+  // j2wSZU: a bucket pours through item use while aimed at the supporting block.
+  if (item.endsWith('_bucket')) {
+    await action('look', { at: support });
+    await action('use_item');
+    return;
+  }
   await action('interact_block', { pos: support, face: 'up' });
 }
 
