@@ -4306,6 +4306,57 @@ test('2oVF9Y: pick up the missing camp bed and put it down again before sleeping
   assert.deepEqual(camp.bed, placed);
 });
 
+test('a destroyed field bed is replaced while daylight remains (l3GDLq)', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const oldBed = [84, 72, 8];
+  const newBed = [84, 72, 6];
+  const camp = { bed: oldBed };
+  let timeOfDay = 7_000;
+  let missing = false;
+  let replaced = false;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 17, gameTime: timeOfDay, timeOfDay,
+        dimension: 'minecraft:overworld', position: { x: 84.43, y: 72, z: 6.34 },
+      };
+      case 'look': return {};
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: slept ? [{ uuid: 'original', health: 12 }] : [] };
+      case 'get_blocks': {
+        if (missing && !replaced) return { cells: [] };
+        return { cells: [cell(...camp.bed, 'white_bed')] };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, newBed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async () => {
+    if (!missing) {
+      missing = true;
+      timeOfDay += 200;
+    } else {
+      assert.ok(replaced, 'Check the bed again after it disappears during the wait');
+      timeOfDay = 13_000;
+    }
+    return true;
+  };
+  assert.equal(await adoptAtNight(action, camp, undefined, {
+    fallen: 'previous', priorDog: 'original',
+    replaceFieldCamp: async current => {
+      assert.ok(timeOfDay < 12_000, 'Find a replacement before it is too late to sleep');
+      assert.equal(current, camp);
+      assert.ok(missing);
+      current.bed = newBed;
+      replaced = true;
+    },
+  }), 'original');
+});
+
 test('after adoption the player can sleep in a nearby vanilla bed at night', async () => {
   const { sleepNearby } = await import('./expedition-home.mjs');
   const player = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 15_000,
