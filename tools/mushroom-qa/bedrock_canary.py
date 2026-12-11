@@ -29,10 +29,10 @@ TICK_RATE = 20
 
 
 def release_repo(home):
-    staged = home / 'release-autopilot/source'
-    if (staged / 'tools/mushroom-release/bedrock_autopilot.py').is_file():
-        return staged
-    return Path(__file__).resolve().parents[2]
+    for candidate in (home / 'release-autopilot/source', Path(__file__).resolve().parents[2]):
+        if (candidate / 'tools/mushroom-release/bedrock_autopilot.py').is_file():
+            return candidate
+    return home / 'release-autopilot/source'
 
 
 def load_module(name, path):
@@ -43,6 +43,16 @@ def load_module(name, path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_background_modules(home):
+    folder = home / 'background-bedrock'
+    if not all((folder / f'{name}.py').is_file() for name in ('rejoin', 'gameplay', 'runner')):
+        folder = release_repo(home) / 'tools/mushroom-qa/background-bedrock'
+    modules = {}
+    for name in ('rejoin', 'gameplay', 'runner'):
+        modules[name] = load_module(f'_bedrock_compare_{name}', folder / f'{name}.py')
+    return modules['rejoin'], modules['gameplay'], modules['runner']
 
 
 def comparison_dir(home, base, candidate, cases):
@@ -68,14 +78,17 @@ def summarize_pairs(pairs, needed=PAIRS_PER_CASE):
     }
 
 
-def ensure_bundle(home, revision, scratch, autopilot):
+def ensure_bundle(home, revision, scratch, autopilot=None):
     lane = home / 'background-bedrock'
-    prod = read_json(home / 'releases/production-background-bedrock.json')
-    if prod.get('revision') == revision:
-        digest = prod.get('bundle_sha256', '')
-        cached = lane / f'bundle-{digest}.zip'
-        if re.fullmatch(r'[a-f0-9]{64}', digest) and cached.is_file():
-            return cached, digest, prod.get('addon_sha256', '')
+    for candidate in (
+        read_json(home / 'releases/production-background-bedrock.json'),
+        read_json(home / f'releases/background-bedrock-{revision}/release.json'),
+    ):
+        if candidate.get('revision') == revision:
+            digest = candidate.get('bundle_sha256', '')
+            cached = lane / f'bundle-{digest}.zip'
+            if re.fullmatch(r'[a-f0-9]{64}', digest) and cached.is_file():
+                return cached, digest, candidate.get('addon_sha256', '')
     config = read_json(lane / 'config.json')
     linux = config.get('linux_gameplay') or {}
     if linux.get('revision') == revision:
@@ -83,6 +96,19 @@ def ensure_bundle(home, revision, scratch, autopilot):
         cached = lane / f'bundle-{digest}.zip'
         if re.fullmatch(r'[a-f0-9]{64}', digest) and cached.is_file():
             return cached, digest, linux.get('addon_sha256', '')
+    evidence_dir = lane / 'evidence'
+    if evidence_dir.is_dir():
+        for path in sorted(evidence_dir.glob('bedrock-server-*/result.json'), reverse=True):
+            rec = read_json(path)
+            if rec.get('revision') == revision:
+                digest = rec.get('bundle_sha256', '')
+                cached = lane / f'bundle-{digest}.zip'
+                if re.fullmatch(r'[a-f0-9]{64}', digest) and cached.is_file():
+                    return cached, digest, rec.get('addon_sha256', '')
+    if autopilot is None:
+        autopilot = load_module(
+            '_bedrock_compare_autopilot', release_repo(home) / 'tools/mushroom-release/bedrock_autopilot.py',
+        )
     bundle, digest, addon_sha = autopilot.build_bundle_from_revision(revision, scratch / f'build-{revision[:12]}')
     return bundle, digest, addon_sha
 
@@ -192,12 +218,9 @@ def compare_step(home, base, candidate, *, cases=DEFAULT_CASES, pairs_per_case=P
         })
     summary = read_json(work / 'summary.json')
 
-    repo = release_repo(home)
-    autopilot = None
     rejoin = gameplay = runner = None
-    if ensure_bundle_fn is None or run_arm_fn is None:
-        autopilot = load_module('_bedrock_compare_autopilot', repo / 'tools/mushroom-release/bedrock_autopilot.py')
-        rejoin, gameplay, runner = autopilot.load_background_modules()
+    if run_arm_fn is None:
+        rejoin, gameplay, runner = load_background_modules(home)
 
     for case in cases:
         if summary.get(case, {}).get('complete'):
@@ -221,7 +244,7 @@ def compare_step(home, base, candidate, *, cases=DEFAULT_CASES, pairs_per_case=P
                 if ensure_bundle_fn is not None:
                     bundles[label] = ensure_bundle_fn(home, rev, Path(scratch))
                 else:
-                    bundles[label] = ensure_bundle(home, rev, Path(scratch), autopilot)
+                    bundles[label] = ensure_bundle(home, rev, Path(scratch))
             for label, rev in arms:
                 b_path, b_sha, a_sha = bundles[label]
                 key = f'{case}-p{idx:02d}-{label}'

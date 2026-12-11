@@ -96,6 +96,20 @@ class BedrockPairedCompareTests(unittest.TestCase):
                 self.assertIsNone(canary.tick(home))
                 step.assert_not_called()
 
+    def test_ensure_bundle_reuses_cached_bundle_from_evidence_without_autopilot(self):
+        rev = 'd' * 40
+        digest = 'e' * 64
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            lane = home / 'background-bedrock'
+            ev = lane / 'evidence/bedrock-server-20261210T000000000000Z'
+            ev.mkdir(parents=True)
+            cached = lane / f'bundle-{digest}.zip'
+            cached.write_bytes(b'cached-zip')
+            write_json(ev / 'result.json', {'revision': rev, 'bundle_sha256': digest, 'addon_sha256': 'f' * 64})
+            found_path, found_sha, found_addon = canary.ensure_bundle(home, rev, home / 'tmp')
+            self.assertEqual((found_path, found_sha, found_addon), (cached, digest, 'f' * 64))
+
 
 if __name__ == '__main__':
     unittest.main()
