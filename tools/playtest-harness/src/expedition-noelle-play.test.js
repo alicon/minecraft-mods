@@ -402,6 +402,47 @@ test('circle run records only waypoints reached on its planned laps', async () =
   assert.deepEqual(events, Array.from({ length: circlePoints(home).length - 1 }, (_, i) => ['circle-run', i + 1]));
 });
 
+test('FPTQqh: the next play spot opens the gap from a visible creeper', async () => {
+  const { circlePoints, playLikeNoelle } = await load();
+  const { state, action, helpers } = world({ follows: false });
+  const home = [448, 97, 640];
+  const next = [460, 97, 634];
+  const player = [454.25, 97, 640.07];
+  const creeper = { id: 357, type: 'minecraft:creeper', pos: [461.53, 97, 641.53],
+    distance: 7.58, lineOfSight: true };
+  const laps = circlePoints(home);
+  state.player = home;
+  state.dog = [448.35, 97, 639.37];
+  const cells = [];
+  for (let x = 446; x <= 462; x++) {
+    for (let z = 632; z <= 648; z++) cells.push({ x, y: 96, z, b: 'minecraft:grass_block' });
+  }
+  const handoff = [];
+  let lapSteps = 0;
+  const play = async (name, args) => {
+    if (name === 'observe' && lapSteps === laps.length && handoff.length === 0) {
+      const [x, y, z] = player;
+      return { inWorld: true, onGround: true, position: { x, y, z }, threats: [creeper] };
+    }
+    if (name === 'get_entities' && args.type === creeper.type) return { entities: [creeper] };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      if (lapSteps < laps.length) {
+        assert.deepEqual(args.pos, laps[lapSteps++]);
+        return action(name, args);
+      }
+      assert.notDeepEqual(args.pos, next, 'Do not walk toward the creeper and trigger the flee reflex at four blocks');
+      const [x, y, z] = args.pos;
+      handoff.push([x + 0.5, y, z + 0.5]);
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
+  assert.ok(handoff.length >= 3);
+  const gap = pos => Math.hypot(...pos.map((axis, i) => axis - creeper.pos[i]));
+  assert.ok(handoff.every((pos, i) => gap(pos) > gap(i ? handoff[i - 1] : player)));
+});
+
 test('Noelle waits for two close readings with Mushroom after the last lap', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world();
