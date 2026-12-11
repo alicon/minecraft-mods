@@ -14,3 +14,14 @@ test('Java walking requests outlive the native deadline, including game-thread c
   assert.equal(bridgeRequestTimeout('tools/call', { name: 'observe' }), 20_000);
   assert.equal(bridgeRequestTimeout('initialize'), 20_000);
 });
+
+test('Java mining requests wait for the native result of a long bare-hand swing', async () => {
+  const { bridgeRequestTimeout } = await import('./bridge-request-deadline.mjs');
+  const mine = args => bridgeRequestTimeout('tools/call', { name: 'break_block', arguments: args });
+
+  assert.equal(mine({ pos: [-447, 69, -125], maxTicks: 420 }), 30_000);
+  assert.equal(mine({ maxTicks: 40 }), 20_000);
+  assert.equal(mine({}), 20_000);
+  assert.equal(mine({ maxTicks: 600 }), 39_000);
+  assert.equal(mine({ maxTicks: 601 }), 20_000);
+});
