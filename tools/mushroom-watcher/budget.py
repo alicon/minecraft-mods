@@ -21,8 +21,12 @@ except ModuleNotFoundError:
     import watch_spend
 
 
+FAST_MODEL = 'gpt-5.4-mini'
+SLOW_MODEL = 'gpt-5.4'
+
 # USD per million tokens: (input, cached input, output). Override with MUSHROOM_WATCH_PRICES as JSON.
-PRICES = {'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0),
+PRICES = {FAST_MODEL: (0.75, 0.075, 4.50), SLOW_MODEL: (2.50, 0.25, 15.00),
+          'gpt-5-mini': (0.25, 0.025, 2.0), 'gpt-5-nano': (0.05, 0.005, 0.4), 'gpt-5': (1.25, 0.125, 10.0),
           'codex': (0.0, 0.0, 0.0), 'agy': (0.0, 0.0, 0.0)}
 ESSENTIAL = {'look'}
 
@@ -282,9 +286,11 @@ def call(body, key, timeout, kind, *, target_id=None, subsystem=None, lane=None)
         return reply
     if not allows(kind):
         raise OverBudget(f'daily watcher budget reached (${spent():.2f} of ${cap():.2f}); {kind} waits for tomorrow')
+    if body.get('model', '').startswith('gpt-5.4') and body.get('reasoning_effort') == 'minimal':
+        body = {**body, 'reasoning_effort': 'none'}
     request = urllib.request.Request('https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
-    with _track('openai', body.get('model') or 'gpt-5-mini', body.get('reasoning_effort')):
+    with _track('openai', body.get('model') or FAST_MODEL, body.get('reasoning_effort')):
         with urllib.request.urlopen(request, timeout=timeout) as response:
             reply = json.load(response)
     record(body.get('model', ''), kind, reply.get('usage'))

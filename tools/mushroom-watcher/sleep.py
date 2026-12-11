@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sleep: consolidate finished games into long-term lessons, like memory consolidation during sleep.
 
-  sleep.py [--every 1800] [--model gpt-5]
+  sleep.py [--every 1800] [--model MODEL]
 
 Each cycle it gathers the games that finished since the last sleep. From each it takes the rung, the outcome,
 how he died, the post-mortem's findings, what the fast brain kept noticing, the slow brain's diagnoses and the
@@ -189,12 +189,13 @@ def recall(rung='', situation='', limit=6):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--every', type=float, default=0, help='sleep again every N seconds (0: once)')
-    parser.add_argument('--model', default='gpt-5')
-    args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import budget  # noqa: E402
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--every', type=float, default=0, help='sleep again every N seconds (0: once)')
+    parser.add_argument('--model', default=budget.SLOW_MODEL)
+    args = parser.parse_args()
     key = api_key(required=not (budget.via_agy('sleep') or budget.via_codex('sleep')))
     while True:
         try:
