@@ -4,6 +4,7 @@
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
+import { showCompanionRecallFood } from './expedition-gear.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
@@ -261,7 +262,10 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
   const onStall = regroup && (async position => {
     log('Going back for Mushroom before trying the next spot again');
-    return await regroup(position) && await reachPlayDestination(action, uuid, next);
+    if (!await regroup(position)) return false;
+    // Hcad3d: after catching up, show Mushroom food so he follows when play moves on.
+    await showCompanionRecallFood(action);
+    return reachPlayDestination(action, uuid, next);
   });
   const close = { wait, confirmations: 2 };
   if (await reachPlayDestination(action, uuid, next)) {

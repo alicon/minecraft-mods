@@ -9,8 +9,9 @@ function world({ follows = true, leavesStay = false } = {}) {
   const action = async (name, args) => {
     if (name === 'observe') {
       const [x, y, z] = state.player;
-      return { inWorld: true, onGround: true, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
     }
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'go_to') {
       state.walks.push(args.pos);
       state.player = args.pos;
@@ -526,6 +527,49 @@ test('Noelle meets Mushroom when retrying the last spot still separates them', a
   assert.equal(visits, 2);
   assert.deepEqual(regroups, [meeting, meeting]);
   assert.deepEqual(state.player, meeting);
+});
+
+test('Hcad3d: after going back for Mushroom, show him food before retrying the next spot', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const start = [0, 72, 37];
+  const next = [12, 72, 43];
+  const scentWait = [1.41, 72, 40.54];
+  const caughtUp = [5.79, 72, 41.81];
+  const mutton = { id: 'minecraft:mutton', count: 6, slot: 3 };
+  const events = [];
+  const gaps = [14.08, 10.97, 10.97, 10.97];
+  let visits = 0;
+  let slot = 0;
+  state.player = start;
+  helpers.rand = () => 0.75;
+  helpers.regroup = async position => {
+    assert.deepEqual(position, scentWait);
+    state.player = caughtUp;
+    events.push('regrouped');
+    return true;
+  };
+  const inventory = () => ({ slots: [mutton], selectedSlot: slot, mainHand: slot === 3 ? mutton : undefined });
+  const replay = async (name, args) => {
+    if (name === 'get_inventory') return inventory();
+    if (name === 'select_slot') {
+      slot = args.slot;
+      events.push('showed mutton');
+      return inventory();
+    }
+    if (name === 'go_to' && String(args.pos) === String(next)) {
+      visits++;
+      events.push('walked to next spot');
+      if (visits === 2) assert.equal(slot, 3, 'Mushroom should see the food before the player walks away again');
+    }
+    if (name === 'get_entities' && visits === 1) {
+      return { entities: [{ uuid: UUID, pos: scentWait, distance: gaps.shift(), health: 12,
+        sitting: false, sleeping: false }] };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(replay, UUID, start, 'zigzag-run', helpers), true);
+  assert.deepEqual(events, ['walked to next spot', 'regrouped', 'showed mutton', 'walked to next spot']);
 });
 
 test('circle points loop back to where they started', async () => {
