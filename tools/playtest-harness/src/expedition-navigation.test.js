@@ -2625,6 +2625,40 @@ test('a wool scout notices repeated footing across a small island before another
   assert.equal(scoutingDetour(freshGround), null);
 });
 
+test('ESLAhj: a wool scout resumes searching when its backtrack circles the same ledge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const east = [-43, 77, -239];
+  const west = [-44, 77, -239];
+  const south = [-44, 77, -240];
+  const laps = [east, west, south, west, east, west, south, west];
+  const earlierTrail = [[-47, 80, -227], ...laps.slice(0, 7)];
+  const terrain = [east, west, south].map(([x, y, z]) => cell(x, y - 1, z, 'grass_block'));
+  const resumed = new Error('Resumed scouting after the backtrack loop');
+  let walks = 0;
+  let searches = 0;
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:white_wool', count: 2 }] };
+    if (name === 'observe') {
+      const [x, y, z] = laps[walks];
+      return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        position: { x: x + 0.5, y, z: z + 0.5 }, health: 20, food: 16, timeOfDay: 2110, threats: [] };
+    }
+    if (name === 'get_entities') {
+      if (++searches === 2) throw resumed;
+      return { entities: [] };
+    }
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.ok(++walks < laps.length, 'The scout started another lap instead of looking for fresh footing');
+    const [x, y, z] = laps[walks];
+    return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, earlierTrail),
+    error => error === resumed);
+  assert.equal(walks, 7);
+});
+
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));

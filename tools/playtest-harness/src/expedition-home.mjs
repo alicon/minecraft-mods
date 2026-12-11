@@ -1873,7 +1873,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
       }
       const anchorDistance = detour.anchor ? Math.hypot(...tile.map((value, axis) => value - detour.anchor[axis])) : Infinity;
-      if (anchorDistance > 2 && Math.hypot(x - detour.origin[0], z - detour.origin[2]) < 9 && detour.steps++ < 28) {
+      // ESLAhj: a backtrack that circles the same footing should return to open scouting.
+      // Keep its visits so the next route favors new ground.
+      detour.walked.push(tile);
+      if (scoutingDetour(detour.walked)
+          && (!detour.anchor || scoutApproachStalled(detour.walked.slice(-8), detour.anchor, player.position))) {
+        visited.push(...detour.walked);
+        await reportScouting?.('The backtrack keeps returning to the same ground. Looking for a different approach.');
+      } else if (anchorDistance > 2 && Math.hypot(x - detour.origin[0], z - detour.origin[2]) < 9
+          && detour.steps++ < 28) {
         const goingUp = detour.anchor?.[1] > y + 1;
         if (detour.anchor) {
           if (anchorDistance < detour.best - 0.75) {
@@ -1886,7 +1894,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           }
         }
         // Ignore visits from the outbound trail, but count revisits while heading back.
-        detour.walked.push(tile);
         const moved = await stepOut(action, player, detour.anchor ? detour.walked : visited, detour.anchor,
           goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
           { leaveCanopy });
