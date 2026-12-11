@@ -324,7 +324,7 @@ export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
   }
 }
 
-async function aimAtEntity(action, entityId) {
+export async function aimAtEntity(action, entityId) {
   if (!await action('look', { entityId })) return null;
   await setTimeout(110);
   return action('observe');
