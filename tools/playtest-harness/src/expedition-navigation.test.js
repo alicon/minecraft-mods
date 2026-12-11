@@ -1694,6 +1694,37 @@ test('a mixed-wool scout keeps walking toward an observed flower when the next s
   assert.ok(collected);
 });
 
+test('the wool scout takes the other surveyed exit after repeating a ledge switchback (FbeqUB)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const north = [174, 63, 68];
+  const junction = [174, 63, 69];
+  const exit = [174, 62, 70];
+  const sheep = { id: 1115, type: 'minecraft:sheep', pos: [183.49, 69, 63.72], distance: 12.31 };
+  const cells = [north, junction, exit].map(([x, y, z]) => cell(x, y - 1, z));
+  let tile = north;
+  let position = [174.5, 63, 68.62];
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: tile === exit ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 15,
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities': return { entities: [sheep] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        tile = [junction, north, junction, exit][walks++];
+        assert.deepEqual(args.pos, tile);
+        position = [tile[0] + 0.5, tile[1], tile[2] + 0.5];
+        return { arrived: true, position, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+  assert.equal(walks, 4);
+});
+
 test('a successful two-tile sheep loop retraces dry ground and defers the stationary sheep', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const floor = Array.from({ length: 41 }, (_, i) => cell(i - 20, 63, 0, 'grass_block'));
