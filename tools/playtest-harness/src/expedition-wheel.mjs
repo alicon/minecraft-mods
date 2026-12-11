@@ -11,6 +11,7 @@ const MAX_WHEEL_MS = 45_000;
 const controllerWheel = new AsyncLocalStorage();
 
 export const withControllerWheel = (reason, work) => controllerWheel.run(reason, work);
+export const controllerWheelReason = () => controllerWheel.getStore();
 
 /** Let the live watcher open its own session on this run's loopback bridge. */
 export async function shareBridge(report, port, token) {
@@ -56,7 +57,7 @@ export function watcherWheel(report, { now = Date.now, wait = sleep, log = row =
     if (!asked) return false;
     const id = asked.id ?? asked.at;
     if (id === declinedRequest) return false;
-    const reason = controllerWheel.getStore();
+    const reason = controllerWheelReason();
     if (reason) {
       // Heartbeats carry the same plan. Require a fresh request after the player changes position.
       declinedRequest = id;
