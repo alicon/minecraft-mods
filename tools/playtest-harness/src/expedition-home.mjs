@@ -1665,13 +1665,16 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
 
-export function scoutApproachStalled(recent, target, { x, z }) {
-  const [targetX, , targetZ] = target;
+export function scoutApproachStalled(recent, target, { x, y, z }) {
+  if (recent.length !== 8) return false;
+  const [targetX, targetY, targetZ] = target;
+  const [startX, , startZ] = recent[0];
   const range = (px, pz) => Math.hypot(targetX - px, targetZ - pz);
-  // Short steps around a bank still count when they close on the target.
-  return recent.length === 8
+  // i564jx: reaching a new height toward higher timber counts even on a sideways detour.
+  const climbedTowardTarget = recent.slice(0, -1).every(([, height]) => Math.min(y, targetY) - height >= 1);
+  return !climbedTowardTarget
     && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)
-    && range(recent[0][0] + 0.5, recent[0][2] + 0.5) - range(x, z) < 1;
+    && range(startX + 0.5, startZ + 0.5) - range(x, z) < 1;
 }
 
 export function timberScoutingRecovery(trail, target, walksWithoutTimber) {

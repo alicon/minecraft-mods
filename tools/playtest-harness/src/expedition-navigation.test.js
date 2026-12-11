@@ -183,10 +183,21 @@ test('a timber scout keeps a visible trunk while its short bank steps get closer
   const trunk = [79, 64, -83];
   const bank = [[38, 63, -80], [38, 63, -81], [39, 63, -81], [39, 63, -82],
     [40, 63, -83], [41, 63, -83], [41, 63, -84], [41, 63, -85]];
-  const end = { x: 41.502, z: -84.426 };
+  const end = { x: 41.502, y: 63, z: -84.426 };
   assert.equal(scoutApproachStalled(bank, trunk, end), false);
   assert.equal(scoutApproachStalled(Array(8).fill(bank.at(-1)), trunk, end), true);
   assert.equal(scoutApproachStalled(bank.slice(1), trunk, end), false);
+});
+
+test('a timber scout counts climbing toward an uphill trunk as progress (i564jx)', async () => {
+  const { scoutApproachStalled } = await import('./expedition-home.mjs');
+  const trunk = [-42, 111, -2];
+  const shelf = [[0, 102, 0], [1, 102, 0], [1, 100, 2], [-2, 97, 2],
+    [1, 100, 2], [1, 101, 1], [0, 101, 1], [0, 103, -1]];
+  const end = { x: 0.499581927342575, y: 103, z: -0.35412834008352106 };
+  assert.equal(scoutApproachStalled(shelf, trunk, end), false);
+  assert.equal(scoutApproachStalled(Array(8).fill(shelf.at(-1)), trunk, end), true);
+  assert.equal(scoutApproachStalled(shelf, [-42, 102, -2], end), true);
 });
 
 test('a firing route approaches its target without stepping back into a known breath cloud', async () => {
