@@ -10128,6 +10128,17 @@ test('a skeleton hit during a short retreat forces a new observation before scou
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
 });
 
+test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', async () => {
+  const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
+  const skeleton = { id: 3092, type: 'minecraft:skeleton', distance: 9.2, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, health: 14, food: 16, threats: [skeleton] };
+
+  assert.equal(canPauseForHealingMeal(player), false, 'Keep retreating with an archer in range');
+  assert.equal(canPauseForHealingMeal({ ...player, threats: [{ ...skeleton, lineOfSight: false }] }), true);
+  assert.equal(canPauseForHealingMeal({ ...player, threats: [{ ...skeleton, distance: 16.1 }] }), true);
+  assert.equal(canPauseForHealingMeal({ ...player, threats: [{ type: 'minecraft:zombie', distance: 6 }] }), false);
+});
+
 test('6nmOeJ: a wounded scout takes cover when a visible archer pins the retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const { dryStepKey } = await import('./expedition-navigation.mjs');

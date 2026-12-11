@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, canPauseForHealingMeal, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -485,9 +485,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar 
   }
   // Hurt and peckish: health only comes back on a full-ish stomach, so a player eats (Vx6p8P sat at 10.5 HP
   // and 15 food for 12 minutes waiting for daylight). Calm moments only, at most every 20 s of game time.
-  if (name === 'observe' && !gasping && !eating && result?.inWorld && !result.dead && !result.screen
-      && result.health < 16 && result.food < 18 && result.onGround && !result.inWater
-      && !result.threats?.some(threat => threat.distance <= 6)
+  if (name === 'observe' && !gasping && !eating && canPauseForHealingMeal(result)
       && !(result.gameTime < lastHealingMeal + 400)) {
     eating = true;
     try {
