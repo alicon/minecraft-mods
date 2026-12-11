@@ -5817,7 +5817,7 @@ export async function earnStoneKit(playerAction, craft, { table, bed },
     if (work === 'camp') break;
     if (!surfaceOnly && (stairs.length || work === 'quarry')) {
       const descent = stairs.length < 14
-        ? await descendQuarry(action, player, bed, stairs, protectedGround)
+        ? await descendQuarry(action, player, bed, stairs, protectedGround, { wantedBlocks: ore })
         : 'unavailable';
       if (Array.isArray(descent)) {
         progressing = true;
