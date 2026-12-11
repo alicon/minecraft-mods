@@ -30,6 +30,35 @@ def make_fixture(path, *, valid=True):
 
 
 class RunnerTest(unittest.TestCase):
+    def setUp(self):
+        desktop = patch("runner.console_locked", return_value=False)
+        self.desktop_locked = desktop.start()
+        self.addCleanup(desktop.stop)
+
+    def test_launch_waits_for_unlock_and_retries_once_on_the_open_desktop(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            rotation = home / "rotation.json"
+            runner.write_json(rotation, {
+                "retry_guard": {"witness": runner.CLIENT_LAUNCH, "attempts": 2, "probe_at": 1e12},
+                "result": {"run": "old", "reason": "launch timed out", "scenario": "test"},
+            })
+            self.desktop_locked.side_effect = [True, False]
+            with patch("runner.executable", return_value="true true") as executable, \
+                    patch("runner.stage_world"), patch.object(runner.Session, "exercise", return_value={}) as exercise:
+                runner.tick(home)
+                self.assertEqual(runner.read_json(home / "status.json")["waiting_for"], "Mac desktop unlock")
+                executable.assert_not_called()
+                exercise.assert_not_called()
+                runner.tick(home)
+            exercise.assert_called_once()
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+            self.assertFalse(runner.read_json(rotation).get("desktop_locked"))
+
     def test_adoption_uses_the_active_keyboard_binding(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

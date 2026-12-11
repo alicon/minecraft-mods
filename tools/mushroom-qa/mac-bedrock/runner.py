@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import selectors
 import sqlite3
@@ -65,6 +66,16 @@ def executable(*args, timeout=8):
     if process.returncode:
         raise Blocked((process.stderr.strip() or "The game window did not respond.")[:240])
     return process.stdout.strip()
+
+
+def console_locked():
+    try:
+        content = subprocess.check_output(["/usr/sbin/ioreg", "-a", "-n", "Root", "-d", "1"], timeout=3)
+        root = plistlib.loads(content)
+        locked = root.get("IOConsoleLocked") if isinstance(root, dict) else None
+        return locked if isinstance(locked, bool) else None
+    except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return None
 
 
 def client_pid():
@@ -556,11 +567,23 @@ def tick(home):
     if (home / "paused").exists():
         session.publish("paused", "The Mac Bedrock runner is paused.")
         return
+    rotation = home / "rotation.json"
+    previous = read_json(rotation)
+    locked = console_locked()
+    if locked:
+        if not previous.get("desktop_locked"):
+            previous["desktop_locked"] = True
+            write_json(rotation, previous)
+        session.publish("blocked", "The Mac desktop is locked.", waiting_for="Mac desktop unlock")
+        return
+    if locked is False and previous.pop("desktop_locked", False):
+        guard = previous.get("retry_guard") or {}
+        if guard.get("witness") == CLIENT_LAUNCH:
+            previous.update(failures=0, retry_at=0, retry_guard={}, failed_checkpoints={})
+        write_json(rotation, previous)
     if executable(session.bin, "permissions").split()[-1:] != ["true"]:
         session.publish("blocked", "Enable Screen & System Audio Recording for the Mushroom Mac QA helper.")
         return
-    rotation = home / "rotation.json"
-    previous = read_json(rotation)
     now = time.time()
     guard = previous.get("retry_guard") or {}
     if guard.get("attempts", 0) >= RETRY_LIMIT:
