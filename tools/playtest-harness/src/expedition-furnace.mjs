@@ -63,7 +63,13 @@ export function campCookingFuel(slots) {
   }
 }
 
+export function safeCampCooking(player) {
+  return player?.inWorld && player.onGround && !player.dead && !player.inWater && !player.onFire
+    && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 10);
+}
+
 export async function cookExpeditionMutton(action, pos) {
+  if (pos && !safeCampCooking(await action('observe'))) return;
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
   if (menu.slots.some(stack => stack.section !== 'player')) return;
@@ -77,6 +83,7 @@ export async function cookExpeditionMutton(action, pos) {
   });
   if (!batch) return;
   for (let poll = 0; poll < 36; poll++) {
+    if (pos && !safeCampCooking(await action('observe'))) return;
     const current = await action('get_container');
     if (current?.containerId !== batch.containerId) return;
     if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton'
