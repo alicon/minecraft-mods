@@ -4667,8 +4667,25 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   const rejectedSteps = new Set();
   let returnedFromWater = false;
   let followingDryDetour = false;
+  let clearedDetourHeadroom = false;
   const followDryDetour = player => stepOut(action, player, visited, pos, undefined, rejectedSteps,
     undefined, undefined, 35, { exactTargets: [pos] });
+  const clearDetourHeadroom = async player => {
+    const here = feet(player);
+    const [x, y, z] = here;
+    if (pos[1] !== y + 1 || !player.onGround || player.inWater || player.onFire || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 6)) return false;
+    const volume = await action('get_blocks', { center: here, size: [17, 9, 17], format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+    const headroom = [x, y + 2, z];
+    const block = volume.cells.find(cell => cell.x === x && cell.y === y + 2 && cell.z === z);
+    if (!/^minecraft:(?:dirt|stone|andesite|diorite|granite|deepslate)$/.test(block?.b ?? '')) return false;
+    if (volume.cells.some(cell => Math.abs(cell.x - x) <= 1 && Math.abs(cell.y - headroom[1]) <= 1
+        && Math.abs(cell.z - z) <= 1 && /:(?:water|lava|powder_snow|gravel|.*sand|fire|soul_fire)$/.test(cell.b))) return false;
+    const cleared = volume.cells.filter(cell => cell !== block);
+    if (!dryWaypoint(cleared, here, visited, pos, undefined, rejectedSteps, undefined, [pos], { survey: volume })) return false;
+    return Boolean((await breakVisible(action, headroom, undefined, { expectedBlock: block.b }))?.broken);
+  };
   for (let attempt = 0; attempt < 8; attempt++) {
     let before = await action('observe');
     if (!before?.inWorld || before.dead || before.health < 8) return false;
@@ -4703,6 +4720,11 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     if (followingDryDetour) {
       if (String(feet(before)) === String(pos)) return true;
       if (await followDryDetour(before)) continue;
+      // 6CjlRV: a low ceiling can hide a supported first stair from the route.
+      if (!clearedDetourHeadroom && await clearDetourHeadroom(before)) {
+        clearedDetourHeadroom = true;
+        continue;
+      }
       followingDryDetour = false;
     }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
@@ -4762,11 +4784,12 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     visited.push(here);
     // The direct approach can treat a sound stair's support as a wall.
     // Stay with a known dry route so the next direct attempt cannot undo its first step.
-    if (choice === 'walk_around' && result?.reason?.includes(' (feet)') && await followDryDetour(player)) {
+    const blockedStairFace = choice === 'walk_around' && (result?.reason ?? '').includes(' (feet)');
+    if (blockedStairFace && await followDryDetour(player)) {
       followingDryDetour = true;
       continue;
     }
-    await stepOut(action, player, visited, pos, false, rejectedSteps);
+    followingDryDetour = await stepOut(action, player, visited, pos, false, rejectedSteps) && blockedStairFace;
   }
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
