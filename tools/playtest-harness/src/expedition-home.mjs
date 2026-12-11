@@ -1868,7 +1868,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       ? `Saw a sheep about ${Math.round(sheep.distance)} blocks away. Following dry ground toward it.` : next);
     visited.push(tile);
     let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
-    if (target) terrain = target === flower || Math.abs(target.pos[1] - here.position.y) > 8 ? 'elevation' : undefined;
+    if (target) {
+      const heightGap = Math.abs(target.pos[1] - here.position.y);
+      terrain = undefined;
+      if (target === flower) terrain = 'elevation';
+      // D8Xfyh: keep the wider survey, but prioritize elevation only when the climb is a substantial part of the approach.
+      else if (heightGap > 8) {
+        terrain = heightGap * 3 >= target.distance ? 'elevation' : 'surface';
+      }
+    }
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);

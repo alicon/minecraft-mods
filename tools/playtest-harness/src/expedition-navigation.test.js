@@ -1850,6 +1850,35 @@ test('the wool scout takes the other surveyed exit after repeating a ledge switc
   assert.equal(walks, 4);
 });
 
+test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ice = [257, 63, 175];
+  const cells = [
+    ...Array.from({ length: 6 }, (_, i) => cell(247 - i, 66 + i, 176)),
+    ...Array.from({ length: 12 }, (_, i) => cell(247 + i, Math.max(62, 65 - i), 175,
+      i >= 5 ? 'ice' : 'grass_block')),
+    cell(258, 62, 174, 'ice'),
+  ];
+  let position = { x: 247.5, y: 66, z: 175.2 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: position.y === ice[1] ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 17, position };
+      case 'get_entities':
+        return { entities: [{ id: 1768, type: 'minecraft:sheep', pos: [301, 75, 146], distance: 61.65 }] };
+      case 'get_blocks': return { cells, origin: [236, 59, 164], size: [23, 15, 23] };
+      case 'go_to':
+        assert.deepEqual(args.pos, ice);
+        position = { x: 257.5, y: 63, z: 175.5 };
+        return { arrived: true, position: [position.x, position.y, position.z], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+});
+
 test('a successful two-tile sheep loop retraces dry ground and defers the stationary sheep', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const floor = Array.from({ length: 41 }, (_, i) => cell(i - 20, 63, 0, 'grass_block'));
