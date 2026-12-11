@@ -491,6 +491,34 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
   }
 }
 
+export function powderSnowExit(cells, start) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const snow = pos => blocks.get(String(pos)) === 'minecraft:powder_snow';
+  const open = pos => gap(blocks.get(String(pos)));
+  const queue = [{ feet: start, steps: [] }];
+  const seen = new Set([String(start)]);
+  for (const { feet: [x, y, z], steps } of queue) {
+    if (steps.length && [y, y + 1].every(height => open([x, height, z]))) return steps;
+    if (steps.length >= 5) continue;
+    for (const [dx, dz] of CARDINAL) {
+      const tx = x + dx;
+      const tz = z + dz;
+      for (const height of [y, y + 1, y - 1, y - 2, y - 3]) {
+        const landing = [tx, height, tz];
+        if (seen.has(String(landing)) || !hasDrySupport(blocks.get(String([tx, height - 1, tz])))) continue;
+        // Leave a clear body column throughout a drop. A jump also needs headroom above this stance.
+        const column = [];
+        if (height > y) column.push([x, y + 2, z]);
+        for (let clearY = Math.max(y, height) + 1; clearY >= height; clearY--) column.push([tx, clearY, tz]);
+        if (!column.every(pos => open(pos) || snow(pos))) continue;
+        seen.add(String(landing));
+        queue.push({ feet: landing, steps: [...steps, { landing, clear: column.filter(snow) }] });
+      }
+    }
+  }
+  return [];
+}
+
 export function hasOpenTerrace(cells, [x, y, z]) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);

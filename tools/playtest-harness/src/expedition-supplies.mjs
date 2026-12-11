@@ -1,7 +1,7 @@
 import { recordBrainKnobs } from './brain-knobs.mjs';
 import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
-import { clearPowderSnow, digOutIfBuried } from './expedition-dig-out.mjs';
+import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3273,7 +3273,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
     if (step === maxScoutSteps) break;
-    if (await clearPowderSnow(action, positionAtStart)) {
+    if (await escapePowderSnow(action, positionAtStart)) {
       positionAtStart = await action('observe');
       continue;
     }
