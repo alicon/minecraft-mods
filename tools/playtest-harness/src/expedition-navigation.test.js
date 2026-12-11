@@ -6014,6 +6014,33 @@ test('18BaSe: use the exposed side of the camp bed from the lower ground', async
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
 });
 
+test('field camp can sleep from dry footing already in native reach after provisioning', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-29, 72, 56];
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 19, dimension: 'minecraft:overworld',
+        position: { x: -29.46, y: 70, z: 55.5 },
+        timeOfDay: slept ? 20 : 12_542,
+      };
+      case 'get_entities': return { entities: slept ? [{ name: 'Mushroom', uuid: 'original' }] : [] };
+      case 'get_inventory': return { slots: [
+        { id: 'minecraft:mutton', count: 2 },
+        ...(slept ? [{ id: 'mushroom_yorkie:field_guide', count: 1 }] : []),
+      ] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(`The bed is already in native reach, so no extra approach is needed: ${name}`);
+    }
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'original');
+});
+
 test('pTfRiv: adoption walks back to the field bed before trying to sleep', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [123, 74, 172];
