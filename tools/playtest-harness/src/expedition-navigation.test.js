@@ -5838,6 +5838,33 @@ test('regrouping revisits the dry descent when the dog climbs onto a reachable l
   assert.ok(found.distance < 2.5);
 });
 
+test('l8SjeI: regroup walks into shelter release range after the pond retreat', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [13.68, 87, 16.65], health: 12, sitting: false, sleeping: false };
+  const bank = Array.from({ length: 8 }, (_, x) => Array.from({ length: 12 }, (_, z) =>
+    cell(x + 9, 86, z + 11, 'grass_block'))).flat();
+  let owner = [10.4423, 87, 19.5615];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1673,
+        dimension: 'minecraft:overworld', position: { x: owner[0], y: owner[1], z: owner[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((v, i) => v - owner[i])) }] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks': return { cells: bank, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        owner = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true, position: owner };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const nearby = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { confirmWalkable: true });
+  assert.ok(nearby.distance > 4 && nearby.distance < 4.5, `Ordinary regroup stopped at ${nearby.distance}`);
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [],
+    { confirmWalkable: true, reachRetreatedDog: true });
+  assert.ok(reunited.distance <= 1.8, `Stopped ${reunited.distance.toFixed(2)} blocks from sheltered Mushroom`);
+});
+
 test('paired travel regroups with the dog on the bank even when the swimmer is already close', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, distance: 2.6, pos: [476.02, 62.84, 64.49],
