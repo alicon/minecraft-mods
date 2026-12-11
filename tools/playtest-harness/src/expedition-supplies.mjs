@@ -2129,7 +2129,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
     } else if (stage !== 'adoption') {
       await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
-      await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true });
+      await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true, timberSite: checkpoint.timberSite });
     }
     checkpoint.phase = 'adoption';
     if (saveProgress) await writeCheckpoint(checkpoint);
@@ -2198,7 +2198,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       checkpoint.camp.table = await placeCampWorkbench(action, checkpoint.camp);
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
-    await earnStoneKit(action, craft, checkpoint.camp, policy);
+    await earnStoneKit(action, craft, checkpoint.camp, { ...policy, timberSite: checkpoint.timberSite });
     await tryHouse(true);
     checkpoint.phase = 'iron';
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
