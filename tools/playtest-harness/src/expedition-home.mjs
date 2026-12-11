@@ -1378,7 +1378,7 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw } = {}) {
+export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw, acceptBank } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   let bank;
@@ -1394,7 +1394,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
     // A boat can support the player without giving them a route back over land.
     const overWater = standing && await standingOverWater(action, center);
     const fromShore = standing && !overWater && String(center) === shelf;
-    if (standing && !fromShore && !overWater) return true;
+    if (standing && !fromShore && !overWater) return !acceptBank || acceptBank(center);
     if (fromShore || overWater || player.inWater) {
       if (pulses === pulseLimit) return false;
       pulses++;
@@ -1402,9 +1402,9 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
-        { fromShore, requireContinuation: leaveShelf, toward, bank });
+        { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if ((fromShore || overWater) && !route?.waypoint) return false;
-      if (player.inWater && bank && !route?.waypoint && cells) {
+      if (player.inWater && bank && !route?.waypoint && cells && !acceptBank) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
       }
       if (player.inWater && !leaveShelf && player.air >= 270 && route && !route.waypoint
@@ -1421,7 +1421,8 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
             widerCells = await surveyOpenWater(action, center);
             chartOrigin = center;
           }
-          const chart = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank });
+          const chart = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank, acceptBank });
+          if (acceptBank && !chart?.waypoint) return false;
           route = chart?.waypoint || crossing ? chart ?? route : waterExitWaypoint(widerCells, center, center[1] + 6) ?? route;
         }
       }
@@ -1481,6 +1482,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let shelterSteps = 0;
   let stalls = 0;
   let walksWithoutTarget = 0;
+  let recoveredFromWater = false;
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   const leaveCanopy = async player => {
@@ -1505,8 +1507,23 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     if (player.inWater) {
-      await reportScouting?.('In water. Swim up for air and find a dry bank before scouting again.');
-      assert.ok(await swimToDryGround(action, player), 'Could not swim to a verified dry bank while looking for sheep');
+      const nearScoutedGround = ([x, , z], range) => visited.some(([tx, , tz]) => Math.hypot(x - tx, z - tz) < range);
+      // A safe retreat can put the scout back on the same exhausted shore.
+      // On the next immersion nearby, look for an unsearched bank before going back again.
+      const seekNewBank = recoveredFromWater && player.health >= 12 && player.food > 6
+        && nearScoutedGround(feet(player), 16);
+      let reachedNewBank = false;
+      if (seekNewBank) {
+        await reportScouting?.('Already searched this shore. Looking for a dry landing on new ground.');
+        reachedNewBank = await swimToDryGround(action, player, false, undefined,
+          { acceptBank: landing => !nearScoutedGround(landing, 8) });
+      }
+      if (!reachedNewBank) {
+        await reportScouting?.('In water. Swim up for air and find a dry bank before scouting again.');
+        const current = seekNewBank ? await action('observe') : player;
+        assert.ok(await swimToDryGround(action, current), 'Could not swim to a verified dry bank while looking for sheep');
+      }
+      recoveredFromWater = !reachedNewBank;
       stalls = 0;
       detour = undefined;
       scoutingTrail.length = 0;
