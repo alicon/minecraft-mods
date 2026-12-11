@@ -1,3 +1,4 @@
+import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
@@ -173,8 +174,7 @@ export async function runStripMining(action, fixture, announce, capture) {
     'Bring back diamonds and redstone from the branches');
   if (!starterPick) {
     await announce('Objective', 'Use the mined diamonds to make a pickaxe for obsidian');
-    const table = await action('interact_block', { pos: workbench });
-    assert.equal(table?.screenOpened, 'CraftingScreen', 'Could not reach the camp workbench');
+    assert.ok(await openWorkbench(action, workbench), 'Could not reach the camp workbench');
     try {
       assert.ok((await action('craft', { item: 'minecraft:diamond_pickaxe', count: 1 }))?.success,
         'Could not craft a diamond pickaxe from the mined diamonds');

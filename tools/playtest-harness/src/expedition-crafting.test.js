@@ -3,6 +3,37 @@ const test = require('node:test');
 
 const blocked = { error: 'an item is on the cursor; put it down with click_slot first' };
 
+test('d0QAE8 waits for the workbench menu after the block click succeeds', async () => {
+  const { openNearbyExpeditionTable } = await import('./expedition-home.mjs');
+  const pos = [66, 65, 128];
+  const block = 'minecraft:crafting_table';
+  const actions = [];
+  const menus = [{ type: 'inventory', open: false }, { type: 'minecraft:crafting', open: true }];
+  const action = async (name, args) => {
+    actions.push(name);
+    switch (name) {
+      case 'observe': return { position: { x: 67, y: 66, z: 129 }, crosshair: { pos, block } };
+      case 'get_blocks': return { cells: [{ x: 66, y: 65, z: 128, b: block }] };
+      case 'look': return { success: true };
+      case 'interact_block':
+        assert.deepEqual(args, { pos });
+        return { success: true, result: 'Success', clicked: pos, face: 'up', blockAtPos: block };
+      case 'get_container': return menus.shift();
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  assert.deepEqual(await openNearbyExpeditionTable(action), pos);
+  assert.deepEqual(actions.slice(-3), ['interact_block', 'get_container', 'get_container']);
+});
+
+test('a different open menu cannot confirm the crafting table', async () => {
+  const { openWorkbench } = await import('./expedition-crafting.mjs');
+  const action = async name => name === 'interact_block'
+    ? { success: true, blockAtPos: 'minecraft:crafting_table' }
+    : { type: 'minecraft:generic_9x3', open: true };
+  assert.equal(await openWorkbench(action, [66, 65, 128]), false);
+});
+
 test('fOjE0w completes the bed after the workbench menu changes', async () => {
   const { recoverBlockedCraft } = await import('./expedition-crafting.mjs');
   const recipe = { item: 'minecraft:white_bed', count: 1 };
