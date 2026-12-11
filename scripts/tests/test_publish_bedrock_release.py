@@ -117,6 +117,17 @@ class PublishBedrockReleaseTests(unittest.TestCase):
             self.assertTrue(result["dry_run"])
             self.assertIn(meta["addon_sha256"], result["notes"])
 
+    def test_publish_bedrock_workflow_uses_pinned_bds_and_publisher_script(self):
+        import sys
+        sys.path.insert(0, str(SCRIPTS))
+        from bedrock_smoke import PINNED_BDS_ARCHIVE, PINNED_BDS_SHA256
+
+        workflow = (REPO / ".github/workflows/publish-bedrock.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/publish-bedrock-release.py", workflow)
+        self.assertIn(PINNED_BDS_ARCHIVE, workflow)
+        self.assertIn(PINNED_BDS_SHA256, workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
