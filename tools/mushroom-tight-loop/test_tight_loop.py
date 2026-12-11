@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timezone
 import json
 import subprocess
 import tempfile
@@ -92,6 +93,48 @@ class RestartTest(unittest.TestCase):
                 with patch.object(loop, 'review', return_value=FAILED_LINE):
                     loop.scan()
                 self.assertEqual([item['id'] for item in tl.Loop().queue], ['sample'])
+
+
+    def test_collected_linux_report_waits_for_the_exact_score_and_is_seen_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            creative = root / 'creative'
+            revision = 'a' * 40
+            run = creative / revision / 'noelle-stay-wander/seed-88/20261211T0032Z-standing-linux'
+            report = run / 'reports/expedition-survival.linux'
+            report.mkdir(parents=True)
+            score = run / 'scored.json'
+            finished = datetime.now(timezone.utc).isoformat()
+            receipt = {'host': 'linux', 'report': 'reports/expedition-survival.linux',
+                       'revision': revision, 'finished_at': finished, 'outcome': 'fail-bot'}
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'QA', root), \
+                    patch.object(tl, 'RUNS', root / 'runs'), patch.object(tl, 'CREATIVE', creative):
+                loop = tl.Loop()
+                ledger = tl.STATE / 'ledger.jsonl'
+                with patch.object(tl.Loop, 'review', return_value=FAILED_LINE) as review:
+                    (report / 'status').write_text('failed')
+                    loop.scan()
+                    self.assertFalse(ledger.exists())
+                    score.write_text(json.dumps(dict(receipt, report='reports/another')))
+                    loop.scan()
+                    self.assertFalse(ledger.exists())
+                    self.assertEqual(review.call_count, 0)
+                    score.write_text(json.dumps(receipt))
+                    loop.scan()
+                    tl.Loop().scan()
+                    review.assert_called_once_with(report)
+
+                event = json.loads(ledger.read_text())
+                self.assertEqual((event['trial'], event['outcome'], event['completed_at']),
+                                 (str(report), 'fail-bot', finished))
+                self.assertEqual(tl.Loop().queue[0]['rung'], 'noelle-stay-wander')
+                self.assertTrue(tl.public_trial(creative, report))
+                marker = run / '.mushroom-private-benchmark'
+                marker.touch()
+                self.assertFalse(tl.public_trial(creative, report))
+                marker.unlink()
+                unexpected = run.with_name('20261211T0032Z-replay-linux') / 'reports' / report.name
+                self.assertFalse(tl.public_trial(creative, unexpected))
 
 
 class StrategyTest(unittest.TestCase):

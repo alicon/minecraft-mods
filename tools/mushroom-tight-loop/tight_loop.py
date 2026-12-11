@@ -185,6 +185,28 @@ def trial_outcome(trial, status):
         return None
 
 
+def collected_result(trial):
+    run = trial.parent.parent
+    score = run / 'scored.json'
+    if score.is_symlink():
+        return None
+    try:
+        receipt = json.loads(score.read_text())
+        if (receipt['host'] != 'linux' or receipt['report'] != str(trial.relative_to(run))
+                or receipt['revision'] != run.parents[2].name):
+            return None
+        outcome = receipt['outcome']
+        if outcome not in ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout'):
+            return None
+        status = 'finished' if outcome == 'pass' else 'failed'
+        completed = datetime.fromisoformat(receipt['finished_at'])
+        if completed.utcoffset() is not None:
+            return status, outcome, completed
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 @lru_cache(maxsize=4096)
 def git_ancestor(repo, base, revision):
     result = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', base, revision],
@@ -461,7 +483,11 @@ class Loop:
     def scan(self):
         now = time.time()
         self.scan_measurements(now)
-        for trial in [*RUNS.glob('*/*/*/*/expedition-survival.*'), *CREATIVE.glob('*/*/*/*/expedition-survival.*')]:
+        trials = (trial for root in (RUNS, CREATIVE)
+                  for pattern in ('*/*/*/*/expedition-survival.*',
+                                  '*/*/*/*-standing-linux/reports/expedition-survival.*')
+                  for trial in root.glob(pattern))
+        for trial in trials:
             key = str(trial)
             if key in self.seen:
                 continue
@@ -471,21 +497,26 @@ class Loop:
             if claim_id(key) in self.jobs:
                 self.mark(trial)
                 continue
-            try:
-                status_file = trial / 'status'
-                status = status_file.read_text().strip()
-                completed_at = datetime.fromtimestamp(status_file.stat().st_mtime, timezone.utc).isoformat()
-                age = now - trial.stat().st_mtime
-            except OSError:
-                continue
-            if status not in DONE:
-                continue
-            if age > 86400:
+            if trial.parent.name == 'reports':
+                settlement = collected_result(trial)
+                if settlement is None:
+                    continue
+                status, outcome, completed = settlement
+            else:
+                try:
+                    status_file = trial / 'status'
+                    status = status_file.read_text().strip()
+                    completed = datetime.fromtimestamp(status_file.stat().st_mtime, timezone.utc)
+                except OSError:
+                    continue
+                if status not in DONE:
+                    continue
+                outcome = trial_outcome(trial, status)
+            if now - completed.timestamp() > 86400:
                 self.log(event='expired', trial=key, reason='discovered after 24 hours')
             else:
                 line = self.review(trial)
                 review = parse_review(line)
-                outcome = trial_outcome(trial, status)
                 why = None if outcome == 'fail-harness' else worth_a_look(status, review)
                 revision, rung, ident = trial_parts(trial)
                 if (not why and outcome != 'fail-harness' and int(claim_id(key), 16) % 16 == 0
@@ -493,10 +524,11 @@ class Loop:
                     why = 'sampled pass'
                 if why:
                     self.put(dict(claim=claim_id(key), state='pending', trial=key, id=ident, rung=rung,
-                                  revision=revision, why=why, review_line=line, sheet=review['sheet'], queued=now))
+                                  revision=revision, why=why, review_line=line, sheet=review['sheet'],
+                                  queued=completed.timestamp() if trial.parent.name == 'reports' else now))
                 self.log(event='trial', trial=key, id=ident, rung=rung, revision=revision, status=status,
                          outcome=outcome, why=why, reason=why or ('launcher failure' if outcome == 'fail-harness' else 'quick pass'),
-                         review=line, completed_at=completed_at)
+                         review=line, completed_at=completed.isoformat())
             self.mark(trial)
 
     def scan_measurements(self, now):

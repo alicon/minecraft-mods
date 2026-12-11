@@ -60,3 +60,23 @@ class TrialWakeTest(unittest.TestCase):
                 self.assertEqual(run.call_args_list[2].args[0][-1], str(second.resolve()))
                 wake.tick()
                 self.assertEqual(run.call_count, 4)
+
+
+    def test_collected_linux_findings_wake_without_queuing_clean_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            linux = root / 'bench/creative/rev/noelle-stay-wander/seed-1/stamp-standing-linux/reports'
+            failed = linux / 'expedition-survival.failed'
+            passed = linux / 'expedition-survival.passed'
+            failed.mkdir(parents=True)
+            passed.mkdir()
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            finished = datetime.now(timezone.utc).isoformat()
+            rows = [{'event': 'trial', 'completed_at': finished, 'trial': str(report), 'why': why}
+                    for report, why in ((passed, None), (failed, 'failed'))]
+            ledger.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            with patch.object(wake, 'QA', root):
+                reports, offset = wake.standing_trials(0, 0, 8)
+                self.assertEqual(reports, [failed.resolve()])
+                self.assertEqual(offset, ledger.stat().st_size)

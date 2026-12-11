@@ -67,7 +67,13 @@ def standing_trials(offset, since, limit):
                 report = Path(row['trial']).resolve()
             except (ValueError, TypeError, KeyError):
                 continue
-            if (completed >= since and report.parent.name.endswith(('-standing-mac', '-standing-linux'))
+            parent = report.parent
+            if parent.name == 'reports':
+                # The judgment ledger records every Linux settlement. Wake on reviewable findings.
+                if not parent.parent.name.endswith('-standing-linux') or not row.get('why'):
+                    continue
+                parent = parent.parent
+            if (completed >= since and parent.name.endswith(('-standing-mac', '-standing-linux'))
                     and report.name.startswith('expedition-survival.') and report.is_dir()
                     and any(report.is_relative_to(root) for root in roots)):
                 reports.append(report)
