@@ -15,7 +15,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
@@ -2814,9 +2814,10 @@ async function observeAfterLanding(action) {
 
 async function cookAtCamp(action, craft) {
   const player = await observeAfterLanding(action);
+  // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
+  if (!safeCampCooking(player)) return;
   const supplies = await action('get_inventory');
-  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.health < 14
-      || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
+  if (count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
   const fuel = campCookingFuel(supplies.slots);
   const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
   const makePlanks = (fuel?.meals ?? 0) < 2 && log;
@@ -2833,13 +2834,16 @@ async function cookAtCamp(action, craft) {
     return;
   }
   try {
-    if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
+    if (safeCampCooking(await action('observe'))
+        && (await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
       await cookExpeditionMutton(action, furnace);
     }
   } finally {
     await action('stop', { closeScreen: true });
-    await hold(action, STONE_PICKAXE);
-    assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
+    if (safeCampCooking(await action('observe'))) {
+      await hold(action, STONE_PICKAXE);
+      assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
+    }
   }
 }
 

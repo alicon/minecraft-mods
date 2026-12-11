@@ -238,3 +238,28 @@ test('the idle work menu respects the dog, the clock, and the main task deadline
   assert.equal(await doIdleWork(action, { ...pose, gameTime: 195 }, context), undefined);
   assert.deepEqual(work, []);
 });
+
+test('camp cooking gives up the furnace menu when a zombie approaches', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  let loaded = false;
+  let polls = 0;
+  await cookExpeditionMutton(async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 19,
+          threats: loaded ? [{ type: 'minecraft:zombie', distance: 2.7 }] : [] };
+      case 'get_container':
+        polls++;
+        return { type: 'minecraft:furnace', containerId: 1, slots: loaded
+          ? [{ id: 'minecraft:cooked_mutton', section: 'result', count: 2 }]
+          : [{ id: 'minecraft:mutton', section: 'player', slot: 5, count: 4 },
+            { id: 'minecraft:oak_planks', section: 'player', slot: 29, count: 4 }] };
+      case 'click_slot':
+        loaded ||= args.slot === 1;
+        return {};
+      default: assert.fail('The unsafe batch should return control before ' + name);
+    }
+  }, [44, 68, 77]);
+  assert.ok(loaded);
+  assert.equal(polls, 1, 'Stop waiting before polling the furnace again');
+});
