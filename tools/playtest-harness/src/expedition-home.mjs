@@ -908,8 +908,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
     : undefined;
   const canopyPattern = leaveCanopy ? /_(?:leaves|log)$/ : /_leaves$/;
   const dropCanopy = leaveCanopy ?? defaultDropCanopy;
-  if (dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
-      && cell.y === y - 1 && canopyPattern.test(cell.b)) && await dropCanopy(player)) return true;
+  const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
+    && cell.y === y - 1 && canopyPattern.test(cell.b));
+  if (onCanopy && await dropCanopy(player)) return true;
   const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !isBedtime(player)
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
@@ -958,6 +959,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (pos) routeFooting = ground;
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
+  if (!pos && leaveCanopy && onCanopy && !exactTargets && !volume.stats?.unloadedChunks) {
+    pos = dryWaypoint(volume.cells, center, visited, destination, undefined, rejectedSteps, avoid, undefined, {
+      ...footing, acceptEndpoint: tile => canopyLanding(volume.cells, tile, player.health)?.[1] < y,
+    });
+  }
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
