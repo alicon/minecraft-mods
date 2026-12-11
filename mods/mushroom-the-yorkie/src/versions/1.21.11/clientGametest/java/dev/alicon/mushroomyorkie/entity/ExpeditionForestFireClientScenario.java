@@ -113,8 +113,8 @@ final class ExpeditionForestFireClientScenario {
 		var spawn = owner.blockPosition();
 		int height = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn.getX(), spawn.getZ());
 		var center = new BlockPos(spawn.getX(), Math.max(64, height), spawn.getZ());
-		// The lava basin's west rim gives the owner a dry view of the floor inside it.
-		var lookout = pattern == Pattern.CREEP ? center.offset(2, 1, -2) : center.north(2);
+		// The basin's south rim keeps both ignition supports visible from the same dry position.
+		var lookout = pattern == Pattern.CREEP ? center.offset(3, 1, -1) : center.north(2);
 		var assembly = center.offset(-6, 0, -2);
 		var rescue = center.offset(-1, 0, -1);
 		for (var pos : BlockPos.betweenClosed(center.offset(-14, -1, -14), center.offset(14, 6, 14))) {
