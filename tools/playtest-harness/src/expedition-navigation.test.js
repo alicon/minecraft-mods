@@ -2898,6 +2898,54 @@ test('eKkBje: a dugout exit aims below the block center at a supported snow laye
   assert.deepEqual(walks, [[14, 77, 195], [15, 78, 195], snow]);
 });
 
+test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugout exit', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const terrain = new Map([['-119,64,-32', cell(-119, 64, -32, 'birch_log')]]);
+  for (let x = -124; x <= -116; x++) {
+    for (let z = -36; z <= -28; z++) {
+      for (let y = 60; y <= 63; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
+    }
+  }
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 37,
+    position: { x: -119.5, y: 64, z: -31.5 } };
+  const walks = [];
+  let aim;
+  let capped = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'get_inventory': return { mainHand: { id: 'minecraft:birch_planks' },
+        slots: [{ id: 'minecraft:birch_planks', count: 5, slot: 8 }] };
+      case 'select_slot': return { mainHand: { id: 'minecraft:birch_planks' } };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        const block = terrain.get(String(aim));
+        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block':
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!capped) player.position.y = args.pos[1];
+        return { broken: true };
+      case 'place_block':
+        capped = true;
+        terrain.set(String(args.pos), cell(...args.pos, 'birch_planks'));
+        return { blockAtPos: 'minecraft:birch_planks' };
+      case 'go_to':
+        walks.push(args.pos);
+        if (walks.length === 1) {
+          assert.deepEqual(args.pos, [-120, 62, -31]);
+          player.position = { x: -119.46, y: 62, z: -30.65 };
+          return { arrived: false, reason: 'backed away from a creeper' };
+        }
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.deepEqual(walks, [[-120, 62, -31], [-120, 63, -30], [-120, 64, -29]]);
+});
+
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 5_850, health: 16,
