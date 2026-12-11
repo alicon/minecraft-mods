@@ -430,7 +430,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
-  const removable = block => block === 'minecraft:dirt_path'
+  const removable = block => block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || quarryBlock(block, false) && (!allowHandRock || !block.endsWith('_ore'));
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];

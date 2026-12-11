@@ -294,6 +294,49 @@ test('the wool scout cuts a surveyed exit when it keeps circling on an isolated 
   assert.deepEqual(cuts, [[1, 65, 0], [1, 66, 0], [2, 66, 0], [2, 67, 0]]);
 });
 
+test('the wool scout cuts a snow-covered step back to dry ground on 09EZBf', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const start = [91, 81, 142];
+  const stair = [91, 82, 141];
+  const snow = [91, 83, 141];
+  const exit = [[92, 81, 141], [93, 81, 141], [94, 82, 141], [95, 82, 141], [96, 83, 141], [97, 83, 141]];
+  let blocks = [cell(91, 80, 142), cell(...start, 'snow'), cell(91, 81, 141, 'dirt'),
+    cell(...stair), cell(...snow, 'snow'), ...exit.map(([x, y, z]) => cell(x, y - 1, z))];
+  let position = start;
+  let aimedAt;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: String(position) === String(exit.at(-1))
+        ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': {
+        const hit = blocks.find(({ x, y, z }) => String([x, y, z]) === String(aimedAt));
+        return { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
+          gameTime: 9354, timeOfDay: 9354,
+          position: { x: position[0] + 0.35, y: position[1], z: position[2] + 0.82 },
+          crosshair: hit ? { pos: aimedAt, block: hit.b } : { type: 'miss' } };
+      }
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: blocks, stats: { unloadedChunks: 0 } };
+      case 'look': aimedAt = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, stair);
+        cuts.push(args.pos);
+        // Removing the support also removes the snow above it.
+        blocks = blocks.filter(({ x, y, z }) => ![stair, snow].some(pos => String([x, y, z]) === String(pos)));
+        return { broken: true };
+      case 'go_to':
+        assert.equal(cuts.length, 1);
+        assert.ok([stair, ...exit].some(pos => String(pos) === String(args.pos)));
+        position = args.pos;
+        return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+  assert.deepEqual(cuts, [stair]);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];
