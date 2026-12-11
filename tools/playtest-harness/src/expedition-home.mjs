@@ -441,9 +441,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       visited.push(start);
       let volume;
       let exactTargets;
-      if (routeAroundDrop) {
+      if (routeAroundDrop || (livestock && movement?.reason?.startsWith('blocked by '))) {
         volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
         if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+        // X2rVd5: a blocked pursuit beside lava needs surveyed footing for the rest of the chase.
+        routeAroundDrop ||= volume.cells.some(cell => cell.b === 'minecraft:lava');
+      }
+      if (routeAroundDrop) {
         const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
           && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
