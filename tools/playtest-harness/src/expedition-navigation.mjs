@@ -114,7 +114,10 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
   if (surface === undefined) return null;
   while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
-  if (surface + 2 > ceiling || !gap(at(x, surface + 1, z))) return null;
+  const departure = at(x, surface + 1, z);
+  // A lily pad can be the starting perch above surveyed water (yM1T6w).
+  const floatingPerch = departure === 'minecraft:lily_pad' && gap(at(x, surface + 2, z));
+  if (surface + 2 > ceiling || (!gap(departure) && !floatingPerch)) return null;
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];

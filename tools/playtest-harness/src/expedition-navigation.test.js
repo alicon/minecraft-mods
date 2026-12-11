@@ -479,6 +479,31 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T6w)', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const origin = [-35, 63, 43];
+  const pad = cell(...origin, 'lily_pad');
+  const terrain = [
+    pad, cell(-35, 62, 43, 'water'), cell(-34, 62, 43, 'water'),
+    cell(-33, 62, 43, 'grass_block'), cell(-32, 62, 43, 'grass_block'),
+  ];
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: -34.84, y: 63.09375, z: 43.5 } };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? terrain.filter(({ x, y, z }) => String([x, y, z]) === String(args.center)) : terrain };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return { ...player, position: { x: -32.5, y: 63, z: 43.5 } };
+    assert.fail(name);
+  };
+  assert.equal(await swimToDryGround(action, player, true), true);
+  assert.deepEqual(moves, [{ yaw: -90, forward: true, jump: false, ticks: 14 }]);
+  assert.equal(waterExitWaypoint([...terrain, cell(-35, 64, 43, 'stone')], origin, 69), null);
+  assert.deepEqual(waterExitWaypoint(terrain.slice(0, 3), origin, 69), { surface: 62, waypoint: null });
+});
+
 test('a submerged wool scout rises for air before aiming and returning to dry ground', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const start = { inWorld: true, health: 10, onGround: false, air: 214, inWater: true,
