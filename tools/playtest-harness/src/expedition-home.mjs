@@ -1853,9 +1853,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
               && !attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) {
             attemptedShoreDepartures.push(tile);
             const searched = [...visited, ...scoutingTrail];
+            // a8eUa3: a new, walkable bank can advance the chase even on a narrow river.
             if (await leaveSearchedShore(action, here, ([x, y, z]) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
-                <= flock.distance - LIVESTOCK_REAPPROACH_GAIN)
+                < flock.distance)
               && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
               await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
               detour = undefined;
