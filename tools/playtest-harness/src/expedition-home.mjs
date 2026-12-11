@@ -22,6 +22,7 @@ import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalk
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
+const STARTER_LOG_REACH = 4.1;
 const WOOL = /^minecraft:(.+)_wool$/;
 const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
@@ -1324,7 +1325,7 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
 
   // Stay on load-bearing ground near a lava drop, even if the straight walk is short.
   const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
-    && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= 4.1))
+    && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= STARTER_LOG_REACH))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
   return await stepOut(action, player, visited, logs[1], 'surface', rejectedSteps, undefined, undefined, 90,
@@ -1365,11 +1366,17 @@ export async function harvestAimedStarterLog(action, player, visited, rejectedSt
       || hit.pos[1] < Math.floor(player.position.y)) return;
   const [x, y, z] = hit.pos;
   const logs = [hit.pos];
-  if (y > Math.floor(player.position.y)) {
-    // Finish accessible wood in the same trunk before the pickup changes our footing or aim.
-    const lower = [x, y - 1, z];
-    const survey = await action('get_blocks', { center: lower, size: [1, 1, 1], format: 'json' });
-    if (!survey?.stats?.unloadedChunks && survey?.cells?.[0]?.b === hit.block) logs.push(lower);
+  const { x: px, y: py, z: pz } = player.position;
+  // f0pQAw: Check both directions along the trunk before pickup changes the player's aim.
+  const survey = await action('get_blocks', { center: hit.pos, size: [1, 3, 1], format: 'json' });
+  if (survey?.cells && !survey.stats?.unloadedChunks) {
+    for (const height of [y - 1, y + 1]) {
+      if (height < Math.floor(py)
+          || Math.hypot(x + 0.5 - px, height + 0.5 - (py + 1.62), z + 0.5 - pz) > STARTER_LOG_REACH) continue;
+      if (survey.cells.some(cell => cell.x === x && cell.y === height && cell.z === z && cell.b === hit.block)) {
+        logs.push([x, height, z]);
+      }
+    }
   }
   return chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops);
 }

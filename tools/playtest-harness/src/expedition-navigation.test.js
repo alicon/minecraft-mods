@@ -7284,7 +7284,7 @@ test('a starter scout harvests the exposed log from its current footing (2nz1Ni)
   const action = async (name, args) => {
     actions.push(name);
     if (name === 'get_blocks') {
-      assert.deepEqual(args.center, [-82, 74, 419]);
+      assert.deepEqual(args.center, log);
       return { cells: [] };
     }
     assert.equal(name, 'break_block');
@@ -7316,7 +7316,7 @@ test('an aimed starter harvest keeps the next log at foot height in the same tru
   const action = async (name, { pos, center } = {}) => {
     if (name === 'observe') return { ...player, threats };
     if (name === 'get_blocks') {
-      assert.deepEqual(center, next);
+      assert.deepEqual(center, aimed);
       return { cells: [cell(...next, 'oak_log')] };
     }
     assert.equal(name, 'break_block');
@@ -7333,6 +7333,31 @@ test('an aimed starter harvest keeps the next log at foot height in the same tru
   threats = [{ distance: 8 }];
   assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => { collected++; }), false);
   assert.equal(collected, 2);
+});
+
+test('an aimed starter harvest cuts the oak log overhead before pickup (f0pQAw)', async () => {
+  const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
+  const aimed = [-13, 65, 15];
+  const below = [-13, 64, 15];
+  const above = [-13, 66, 15];
+  const column = [below, aimed, above].map(pos => cell(...pos, 'oak_log'));
+  const player = {
+    inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: -10.475693199106683, y: 64, z: 13.475822966662857 },
+    crosshair: { type: 'block', pos: aimed, block: 'minecraft:oak_log', face: 'north' },
+  };
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: column.filter(({ y }) => Math.abs(y - args.center[1]) <= Math.floor(args.size[1] / 2)) };
+    }
+    assert.equal(name, 'break_block');
+    actions.push(args.pos);
+    return { broken: true };
+  };
+
+  assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => actions.push('collect')), true);
+  assert.deepEqual(actions, [aimed, below, above, 'collect']);
 });
 
 test('a timed out starter break keeps the active swing until the log is gone', async () => {
