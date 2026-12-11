@@ -2238,6 +2238,43 @@ test('a wool scout looks for overnight cover in late daylight while hostiles are
   }
 });
 
+test('a wool scout that is gaining ground uses the remaining daylight before digging in (i91CMd)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 2166, type: 'minecraft:sheep', distance: 22.02, pos: [-184.54, 112, -321.55] };
+  const approach = [cell(-165, 109, -331), cell(-166, 109, -331)];
+  // The open ledge bends south around the spruce trunk after the first step.
+  const ledge = Array.from({ length: 4 }, (_, i) => cell(-166, 109, -330 + i));
+  const nextWalk = new Error('Continued toward the sheep');
+  const surveyedShelter = new Error('Surveyed the ground for shelter');
+  for (const timeOfDay of [10_501, 11_500]) {
+    const player = { inWorld: true, onGround: true, health: 20, food: 16, dimension: 'minecraft:overworld',
+      timeOfDay: 10_491, gameTime: 10_491, threats: [], position: { x: -164.509, y: 110, z: -330.453 } };
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:spruce_planks', count: 5, slot: 8 }] };
+      if (name === 'observe') return { ...player };
+      if (name === 'get_entities') return { entities: [sheep] };
+      if (name === 'get_blocks') {
+        if (args.size[0] === 9) throw surveyedShelter;
+        return { cells: player.timeOfDay < 10_500 ? approach : [...approach, ...ledge] };
+      }
+      if (name === 'go_to') {
+        if (player.timeOfDay >= 10_500) {
+          assert.deepEqual(args.pos, [-166, 110, -327]);
+          throw nextWalk;
+        }
+        assert.deepEqual(args.pos, [-166, 110, -331]);
+        const position = [-165.33, 110, -330.50];
+        Object.assign(player, { timeOfDay, gameTime: timeOfDay,
+          position: { x: position[0], y: position[1], z: position[2] } });
+        return { arrived: true, position, player: { onGround: true } };
+      }
+      assert.fail(name);
+    };
+    const expected = timeOfDay === 10_501 ? nextWalk : surveyedShelter;
+    await assert.rejects(gatherWool(action, async () => false), error => error === expected);
+  }
+});
+
 test('a wool scout steps onto suitable ground before digging at dusk', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
