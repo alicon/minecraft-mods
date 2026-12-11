@@ -7,6 +7,8 @@ const AREA = "mushroom_smoke";
 const MIN = { x: 0, y: 195, z: 0 };
 const MAX = { x: 15, y: 205, z: 15 };
 const CENTER = { x: 8.5, y: 201, z: 8.5 };
+const PLATFORM_MIN = { x: 3, y: 200, z: 3 };
+const PLATFORM_MAX = { x: 12, y: 200, z: 12 };
 const FURNITURE = ["dog_bowl", "dog_food_bowl", "dog_water_bowl", "dog_bed", "doghouse"];
 const NAMESPACE = "mushroom_yorkie:";
 const FOOD = { x: 5, y: 201, z: 8 };
@@ -105,8 +107,6 @@ async function testDomesticCare(puppy, dimension) {
   const house = { x: 7, y: 201, z: 8 };
   const bed = { x: 6, y: 201, z: 9 };
   const entrance = { ...house, z: house.z + 1 };
-  // Some seeds leave a snow layer at the entrance. Start with a clear path.
-  dimension.setBlockType(entrance, "minecraft:air");
   dimension.setBlockPermutation(house, BlockPermutation.resolve(NAMESPACE + "doghouse", {
     "minecraft:cardinal_direction": "south",
   }));
@@ -192,15 +192,23 @@ world.afterEvents.worldLoad.subscribe(async () => {
         console.warn("MUSHROOM_TEST_CARE_PERSISTED");
         return;
       }
+      // Snow can collect above the platform between server starts.
+      const headroom = new BlockVolume({ ...PLATFORM_MIN, y: PLATFORM_MIN.y + 1 }, { ...PLATFORM_MAX, y: MAX.y });
+      dimension.fillBlocks(headroom, "minecraft:air");
       await testHarness(pups[0]);
       testFurniture(dimension);
       await testFetchEquipment(dimension);
+      const obstructions = dimension.getBlocks(headroom, { excludeTypes: ["minecraft:air"] });
+      const obstructionCount = obstructions.getCapacity();
+      if (obstructionCount > 0) {
+        throw new Error("Smoke platform has " + obstructionCount + " unexpected blocks before domestic care");
+      }
       await testDomesticCare(pups[0], dimension);
       console.warn("MUSHROOM_TEST_REOPENED");
       return;
     }
 
-    const platform = new BlockVolume({ x: 3, y: 200, z: 3 }, { x: 12, y: 200, z: 12 });
+    const platform = new BlockVolume(PLATFORM_MIN, PLATFORM_MAX);
     dimension.fillBlocks(platform, "minecraft:stone");
     const puppy = dimension.spawnEntity(YORKIE, CENTER, { spawnEvent: "minecraft:entity_spawned" });
     await system.waitTicks(2);
