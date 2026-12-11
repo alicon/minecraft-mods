@@ -1,7 +1,7 @@
 import { recordBrainKnobs } from './brain-knobs.mjs';
 import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
-import { digOutIfBuried } from './expedition-dig-out.mjs';
+import { clearPowderSnow, digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
@@ -3273,6 +3273,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
     if (step === maxScoutSteps) break;
+    if (await clearPowderSnow(action, positionAtStart)) {
+      positionAtStart = await action('observe');
+      continue;
+    }
     // The walker can reach the horizontal target before stepping down lands.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
       && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
