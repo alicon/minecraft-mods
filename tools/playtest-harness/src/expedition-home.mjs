@@ -2030,10 +2030,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const heightGap = Math.abs(target.pos[1] - here.position.y);
       terrain = undefined;
       if (target === flower) terrain = 'elevation';
-      // D8Xfyh: keep the wider survey, but prioritize elevation only when the climb is a substantial part of the approach.
-      else if (heightGap > 8) {
-        terrain = heightGap * 3 >= target.distance ? 'elevation' : 'surface';
-      }
+      // yi7Yhq: favor the climb when it dominates the approach and the short survey cannot see the target's headroom.
+      else if (heightGap * 3 >= target.distance && (heightGap > 8 || target.pos[1] >= tile[1] + 4)) terrain = 'elevation';
+      // D8Xfyh: keep the wider survey for distant targets without steering uphill.
+      else if (heightGap > 8) terrain = 'surface';
     }
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
