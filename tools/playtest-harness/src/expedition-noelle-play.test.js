@@ -185,6 +185,10 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
     if (name === 'go_to' && state.sitting && String(args.pos) === String(home) && Math.floor(state.player[1]) === 63) {
       return { arrived: false, position: state.player, reason: 'drop of more than 3 blocks ahead, stopped' };
     }
+    if (name === 'go_to' && !state.sitting && !dry.has(String(args.pos))) {
+      state.player = [12.57, 45.95, 7.27];
+      return { arrived: true, position: state.player };
+    }
     if (name === 'get_entities' && Math.hypot(...state.dog.map((axis, i) => axis - state.player[i])) > args.radius) {
       return { entities: [] };
     }
@@ -200,7 +204,8 @@ test('yFyz3P: stay-wander walks back to the seat along the dry route it took out
   const outward = [home, ...excursion.slice(0, excursion.length / 2)];
   assert.ok(Math.hypot(outward.at(-1)[0], outward.at(-1)[2]) >= 40);
   assert.deepEqual(excursion.slice(excursion.length / 2), outward.slice(0, -1).reverse());
-  assert.ok(excursion.every(step => dry.has(String(step))));
+  assert.ok(state.walks.every(step => dry.has(String(step))));
+  assert.ok(state.walks.length > excursion.length);
   assert.equal(state.sitting, false);
 });
 

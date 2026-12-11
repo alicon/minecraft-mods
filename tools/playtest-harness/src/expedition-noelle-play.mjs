@@ -18,6 +18,7 @@ const NEAR_POND_EDGE = 18;
 const FAR_POND_EDGE = 25;
 const NEARBY_CREEPER_RANGE = 10;
 const PLAY_SURVEY_RADIUS = [8, 4, 8];
+const NEXT_PLAY_DISTANCE = 12;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -47,6 +48,14 @@ async function walk(action, pos, stopDistance = 1) {
 const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
   && player.onGround && !player.inWater && !player.onFire;
 
+async function walkPlayTrail(action, route, wait) {
+  for (const pos of route) {
+    const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
+    if (!moved?.arrived || !await settleOnDryStep(action, pos, wait)) return false;
+  }
+  return true;
+}
+
 async function wanderAndReturn(action, wait) {
   const player = await action('observe');
   if (!onDryPlayGround(player)) throw new Error('Noelle needs dry footing before wandering away');
@@ -63,17 +72,15 @@ async function wanderAndReturn(action, wait) {
     });
   }
   if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
-  const stepOnTrail = async pos => {
-    const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
-    return moved?.arrived && await settleOnDryStep(action, pos, wait);
-  };
-  for (const pos of route) {
-    if (!await stepOnTrail(pos)) throw new Error('Noelle could not reach the next step on the way out');
+  if (!await walkPlayTrail(action, route, wait)) {
+    throw new Error('Noelle could not reach the next step on the way out');
   }
   await wait(3000);
-  for (const pos of [start, ...route.slice(0, -1)].reverse()) {
-    if (!await stepOnTrail(pos)) throw new Error('Noelle could not walk back to the stay spot');
+  if (!await walkPlayTrail(action, [start, ...route.slice(0, -1)].reverse(), wait)) {
+    throw new Error('Noelle could not walk back to the stay spot');
   }
+  const next = route.findIndex(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= NEXT_PLAY_DISTANCE);
+  return route.slice(0, next + 1);
 }
 
 async function visiblePlayCreepers(action, player) {
@@ -169,6 +176,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
+  let playTrail;
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;
     let accepted = 0;
@@ -203,7 +211,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     }
     const parked = await findMushroom(action, uuid, 12);
     if (!parked?.sitting) throw new Error('Mushroom did not take the stay cue');
-    await wanderAndReturn(action, wait);
+    playTrail = await wanderAndReturn(action, wait);
     const back = await findMushroom(action, uuid, 12);
     if (!back) throw new Error('Noelle could not see Mushroom after returning to the stay spot');
     if (Math.hypot(...back.pos.map((v, i) => v - parked.pos[i])) > 2) {
@@ -297,8 +305,8 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Petted Mushroom twenty times');
   }
   // Then run off to the next thing; Mushroom should come along.
-  const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
-  const onStall = regroup && (async position => {
+  const next = [home[0] + NEXT_PLAY_DISTANCE, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
+  const onStall = !playTrail && regroup && (async position => {
     log('Going back for Mushroom before trying the next spot again');
     if (!await regroup(position)) return false;
     // Hcad3d: after catching up, show Mushroom food so he follows when play moves on.
@@ -306,7 +314,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     return reachPlayDestination(action, uuid, next);
   });
   const close = { wait, confirmations: 2 };
-  if (await reachPlayDestination(action, uuid, next)) {
+  const reachedNext = playTrail ? await walkPlayTrail(action, playTrail, wait)
+    : await reachPlayDestination(action, uuid, next);
+  if (reachedNext) {
     if (await cameAlong(action, uuid, { ...close, onStall })) return true;
     const dog = regroup && await findMushroom(action, uuid);
     if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
