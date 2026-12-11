@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -20,11 +21,15 @@ import main_qualification as main
 import release
 
 ISSUE = '#1203'
+RETAIL_ISSUE = '#1204'
 TARGET = 'background-bedrock'
+MAC_TARGET = 'mac-bedrock'
+SWITCH_TARGET = 'switch-bedrock'
 SMOKE_CASE = 'owner-walk'
 SMOKE_SECONDS = 45
 SMOKE_SEED = 119
 RUNNER_FILES = ('gameplay.py', 'rejoin.py', 'runner.py')
+MAC_RUNNER_FILES = ('runner.py', 'ocr.py', 'retail_scenarios.py', 'companion-trail.js')
 GAMEPLAY_TOOLS = ('tools/mushroom-bench', 'tools/mushroom-pool')
 REJOIN_FILES = (
     'scripts/bedrock_smoke.py',
@@ -50,6 +55,18 @@ BACKGROUND_BEDROCK_PATHS = (
     'tools/bedrock/',
     'tools/mushroom-qa/background-bedrock/',
     'tools/playtest-harness/bedrock/',
+)
+MAC_BEDROCK_PATHS = (
+    'mods/mushroom-the-yorkie/bedrock/',
+    'scripts/build-bedrock-addon.py',
+    'tools/mushroom-qa/mac-bedrock/',
+    'tools/mushroom-qa/bedrock_source.py',
+)
+SWITCH_BEDROCK_PATHS = (
+    'mods/mushroom-the-yorkie/bedrock/',
+    'scripts/build-bedrock-addon.py',
+    'tools/playtest-harness/switch/',
+    'tools/mushroom-qa/bedrock_source.py',
 )
 REJOIN_PATHS = (
     'scripts/bedrock_smoke.py',
@@ -376,6 +393,283 @@ def qualify_and_promote(home, *, revision=None, force=False):
         return None
 
 
+def refresh_mcworld_addon(source_mcworld, addon_path, destination, *, probe_script=None):
+    """Replace the bundled Mushroom behavior/resource packs inside a .mcworld while preserving LevelDB."""
+    packs = {}
+    with ZipFile(addon_path) as addon_zip:
+        for entry in addon_zip.namelist():
+            if not entry.endswith('.mcpack'):
+                continue
+            raw = addon_zip.read(entry)
+            with ZipFile(BytesIO(raw)) as pack_zip:
+                manifest = json.loads(pack_zip.read('manifest.json').decode('utf-8'))
+                types = {module.get('type') for module in manifest.get('modules', [])}
+                kind = 'behavior' if 'data' in types else 'resource' if 'resources' in types else None
+                if not kind:
+                    continue
+                files = {
+                    name: pack_zip.read(name)
+                    for name in pack_zip.namelist()
+                    if not name.endswith('/')
+                }
+                packs[kind] = {
+                    'uuid': manifest['header']['uuid'],
+                    'version': manifest['header']['version'],
+                    'files': files,
+                }
+    if set(packs) != {'behavior', 'resource'}:
+        raise ValueError('The .mcaddon must contain both behavior and resource packs')
+
+    prefixes = ('behavior_packs/mushroom_the_yorkie/', 'resource_packs/mushroom_the_yorkie/')
+    probe_entry = 'behavior_packs/bedrock_smoke_test/scripts/probe.js'
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, suffix='.mcworld', delete=False) as pending:
+        staged = Path(pending.name)
+    try:
+        with ZipFile(source_mcworld) as original, ZipFile(staged, 'w', ZIP_DEFLATED) as updated:
+            for info in original.infolist():
+                name = info.filename
+                if name.startswith(prefixes):
+                    continue
+                content = original.read(name)
+                if name == 'world_behavior_packs.json':
+                    links = json.loads(content.decode('utf-8'))
+                    for link in links:
+                        if link.get('pack_id') == packs['behavior']['uuid']:
+                            link['version'] = packs['behavior']['version']
+                    content = (json.dumps(links, indent=2) + '\n').encode('utf-8')
+                elif name == 'world_resource_packs.json':
+                    links = json.loads(content.decode('utf-8'))
+                    for link in links:
+                        if link.get('pack_id') == packs['resource']['uuid']:
+                            link['version'] = packs['resource']['version']
+                    content = (json.dumps(links, indent=2) + '\n').encode('utf-8')
+                elif name == probe_entry and probe_script is not None:
+                    content = probe_script
+                updated.writestr(name, content)
+            for name, content in sorted(packs['behavior']['files'].items()):
+                updated.writestr(f'behavior_packs/mushroom_the_yorkie/{name}', content)
+            for name, content in sorted(packs['resource']['files'].items()):
+                updated.writestr(f'resource_packs/mushroom_the_yorkie/{name}', content)
+        staged.replace(destination)
+    finally:
+        staged.unlink(missing_ok=True)
+    return release.sha(destination)
+
+
+def build_addon_from_revision(revision, scratch):
+    source = scratch / 'addon-src'
+    source.mkdir(parents=True, exist_ok=True)
+    extract_git_paths(revision, ('mods/mushroom-the-yorkie', 'scripts/build-bedrock-addon.py'), source)
+    out = scratch / 'addon-out'
+    addon_path = Path(subprocess.check_output(
+        [sys.executable, str(source / 'scripts/build-bedrock-addon.py'), 'mushroom-the-yorkie', '--output', str(out)],
+        cwd=source, text=True, timeout=60,
+    ).strip())
+    return addon_path, release.sha(addon_path)
+
+
+def current_mac_pin(home):
+    production = release.load(production_path(home, MAC_TARGET), {})
+    revision = production.get('revision', '')
+    if main.REVISION.fullmatch(revision):
+        return revision
+    manifest = release.load(home / 'mac-bedrock/bench-source.json', {})
+    revision = manifest.get('revision', '')
+    return revision if main.REVISION.fullmatch(revision) else ''
+
+
+def promote_mac_bedrock(home, revision, files, checks, *, force=False):
+    lane = home / 'mac-bedrock'
+    config_path = lane / 'config.json'
+    if not config_path.is_file() or operator_paused(lane):
+        return None
+    base = current_mac_pin(home)
+    has_production = production_path(home, MAC_TARGET).is_file()
+    if base and revision == base and has_production and not force:
+        return None
+    if base and not main.advancing(base, revision) and not (revision == base and not has_production):
+        return None
+    if not force and has_production and not matches_paths(files, MAC_BEDROCK_PATHS):
+        return None
+
+    release.require_main_ancestry(revision)
+    addon_changed = force or not has_production or matches_paths(files, ('mods/mushroom-the-yorkie/bedrock/',))
+    trail_changed = force or not has_production or matches_paths(
+        files, ('mods/mushroom-the-yorkie/bedrock/', 'tools/mushroom-qa/mac-bedrock/companion-trail.js'),
+    )
+    window_changed = matches_paths(files, ('tools/mushroom-qa/mac-bedrock/Window.swift',))
+
+    with (lane / 'runner.lock').open('a') as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        config = release.load(config_path, {})
+        installed_hashes = {}
+        for name in MAC_RUNNER_FILES:
+            blob = release.git('show', f'{revision}:tools/mushroom-qa/mac-bedrock/{name}', timeout=15)
+            release.atomic(lane / name, blob)
+            installed_hashes[name] = hashlib.sha256(blob).hexdigest()
+        helper = release.git('show', f'{revision}:tools/mushroom-qa/bedrock_source.py', timeout=15)
+        release.atomic(lane / 'bedrock_source.py', helper)
+        installed_hashes['bedrock_source.py'] = hashlib.sha256(helper).hexdigest()
+        release.save(lane / 'bench-source.json', {'revision': revision, 'files': installed_hashes})
+
+        refreshed = {}
+        addon_sha = None
+        if addon_changed or trail_changed:
+            with tempfile.TemporaryDirectory(prefix='mac-bedrock-addon-') as scratch:
+                addon_path, addon_sha = build_addon_from_revision(revision, Path(scratch))
+                base_fixture = Path(config['fixture']) if config.get('fixture') else None
+                if base_fixture and base_fixture.is_file() and addon_changed:
+                    digest = refresh_mcworld_addon(base_fixture, addon_path, base_fixture)
+                    config['fixture_sha256'] = digest
+                    refreshed['fixture'] = digest
+                trail_bytes = (lane / 'companion-trail.js').read_bytes() if (lane / 'companion-trail.js').is_file() else None
+                for key, entry in (config.get('scenario_fixtures') or {}).items():
+                    path = Path(entry['fixture'])
+                    if not path.is_file():
+                        continue
+                    probe = trail_bytes if key == 'mac-bedrock:companion-trail' and trail_changed else None
+                    digest = refresh_mcworld_addon(path, addon_path, path, probe_script=probe)
+                    entry['sha256'] = digest
+                    refreshed[key] = digest
+
+        if window_changed and (lane / 'Mushroom Mac QA.app').exists():
+            with tempfile.TemporaryDirectory(prefix='mac-bedrock-app-') as scratch:
+                swift = Path(scratch) / 'Window.swift'
+                swift.write_bytes(release.git('show', f'{revision}:tools/mushroom-qa/mac-bedrock/Window.swift', timeout=15))
+                sys.path.insert(0, str(release.REPO / 'tools/mushroom-qa/mac-bedrock'))
+                import install as mac_install
+                mac_install.install_app(swift, lane)
+
+        release.save(config_path, config)
+
+    prod_path = production_path(home, MAC_TARGET)
+    receipt = {
+        'revision': revision,
+        'at': release.timestamp(),
+        'candidate': f'{MAC_TARGET}-{revision}',
+        'previous_pin': base or None,
+        'addon_sha256': addon_sha,
+        'fixtures': refreshed,
+        'bench_source': installed_hashes,
+        'checks': checks,
+    }
+    release.save(prod_path, receipt)
+    print(f'{MAC_TARGET}-{revision} live', flush=True)
+    return receipt
+
+
+def current_switch_pin(home):
+    production = release.load(production_path(home, SWITCH_TARGET), {})
+    revision = production.get('revision', '')
+    if main.REVISION.fullmatch(revision):
+        return revision
+    manifest = release.load(home / 'switch-supervisor/source/bench-source.json', {})
+    revision = manifest.get('revision', '')
+    return revision if main.REVISION.fullmatch(revision) else ''
+
+
+def promote_switch_bedrock(home, revision, files, checks, *, force=False):
+    lane = home / 'switch-supervisor'
+    source_dir = lane / 'source'
+    config_path = lane / 'config.json'
+    if not source_dir.is_dir() or not config_path.is_file():
+        return None
+    base = current_switch_pin(home)
+    has_production = production_path(home, SWITCH_TARGET).is_file()
+    if base and revision == base and has_production and not force:
+        return None
+    if base and not main.advancing(base, revision) and not (revision == base and not has_production):
+        return None
+    if not force and has_production and not matches_paths(files, SWITCH_BEDROCK_PATHS):
+        return None
+
+    release.require_main_ancestry(revision)
+    sys.path.insert(0, str(release.REPO / 'tools/mushroom-qa'))
+    import bedrock_source
+
+    tree_switch = release.git('ls-tree', '--name-only', revision, 'tools/playtest-harness/switch/', text=True, timeout=15).splitlines()
+    switch_files = sorted(
+        Path(entry).name for entry in tree_switch
+        if (entry.endswith('.py') and not Path(entry).name.startswith('test_')) or Path(entry).name == 'retail_windows.ps1'
+    )
+    installed_hashes = {}
+    for name in switch_files:
+        blob = release.git('show', f'{revision}:tools/playtest-harness/switch/{name}', timeout=15)
+        release.atomic(source_dir / name, blob)
+        installed_hashes[name] = hashlib.sha256(blob).hexdigest()
+    for name in sorted(bedrock_source.SWITCH_BENCH_HELPERS):
+        blob = release.git('show', f'{revision}:tools/mushroom-bench/{name}', timeout=15)
+        release.atomic(source_dir / name, blob)
+        installed_hashes[name] = hashlib.sha256(blob).hexdigest()
+    helper = release.git('show', f'{revision}:{bedrock_source.HELPER}', timeout=15)
+    release.atomic(source_dir / 'bedrock_source.py', helper)
+    installed_hashes['bedrock_source.py'] = hashlib.sha256(helper).hexdigest()
+    bedrock_source.write_manifest(source_dir, revision, installed_hashes)
+
+    addon_sha = None
+    addon_changed = force or not has_production or matches_paths(files, ('mods/mushroom-the-yorkie/bedrock/',))
+    if addon_changed:
+        with tempfile.TemporaryDirectory(prefix='switch-bedrock-addon-') as scratch:
+            addon_path, addon_sha = build_addon_from_revision(revision, Path(scratch))
+            addons_dir = lane / 'addons'
+            addons_dir.mkdir(parents=True, exist_ok=True)
+            release.atomic(addons_dir / f'mushroom-{addon_sha}.mcaddon', addon_path.read_bytes())
+        config = release.load(config_path, {})
+        for scenario in config.get('scenarios', []):
+            lan = scenario.get('lan')
+            if isinstance(lan, dict) and 'addon_sha256' in lan:
+                lan['addon_sha256'] = addon_sha
+        release.save(config_path, config)
+
+    prod_path = production_path(home, SWITCH_TARGET)
+    receipt = {
+        'revision': revision,
+        'at': release.timestamp(),
+        'candidate': f'{SWITCH_TARGET}-{revision}',
+        'previous_pin': base or None,
+        'addon_sha256': addon_sha,
+        'paused_preserved': (lane / 'paused').exists(),
+        'bench_source': installed_hashes,
+        'checks': checks,
+    }
+    release.save(prod_path, receipt)
+    print(f'{SWITCH_TARGET}-{revision} live', flush=True)
+    return receipt
+
+
+def qualify_retail_lanes(home, *, revision=None, force=False):
+    if main.application_paused(home):
+        return {}
+    queue = home / 'releases'
+    queue.mkdir(parents=True, exist_ok=True)
+    pins = {pin for pin in (current_mac_pin(home), current_switch_pin(home)) if pin} or {'0' * 40}
+    selected = main.qualified_source(home, queue, pins, revision, checks=main.BEDROCK_CHECKS)
+    if not selected:
+        return {}
+    candidate_rev, _, checks = selected
+    results = {}
+    mac_base = current_mac_pin(home)
+    mac_files = changed_files(mac_base, candidate_rev) if mac_base else None
+    try:
+        mac_receipt = promote_mac_bedrock(home, candidate_rev, mac_files, checks, force=force)
+        if mac_receipt:
+            results[MAC_TARGET] = mac_receipt
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(f'{MAC_TARGET}-{candidate_rev}: promotion failed ({error})', file=sys.stderr, flush=True)
+
+    switch_base = current_switch_pin(home)
+    switch_files = changed_files(switch_base, candidate_rev) if switch_base else None
+    try:
+        switch_receipt = promote_switch_bedrock(home, candidate_rev, switch_files, checks, force=force)
+        if switch_receipt:
+            results[SWITCH_TARGET] = switch_receipt
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(f'{SWITCH_TARGET}-{candidate_rev}: promotion failed ({error})', file=sys.stderr, flush=True)
+    return results
+
+
 def main_cli(argv=None):
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -383,11 +677,28 @@ def main_cli(argv=None):
     parser.add_argument('--mode', choices=('promote',), default='promote')
     parser.add_argument('--revision', help='Explicit origin/main commit SHA to qualify and promote')
     parser.add_argument('--force', action='store_true', help='Qualify even if no Bedrock paths changed')
+    parser.add_argument('--target', choices=('all', TARGET, MAC_TARGET, SWITCH_TARGET), default='all')
     args = parser.parse_args(argv)
     queue = args.qa_home / 'releases'
     queue.mkdir(parents=True, exist_ok=True)
     with release.lock(queue / 'bedrock-promote.lock'):
-        qualify_and_promote(args.qa_home, revision=args.revision, force=args.force)
+        if args.target in ('all', TARGET):
+            qualify_and_promote(args.qa_home, revision=args.revision, force=args.force)
+        if args.target in ('all', MAC_TARGET, SWITCH_TARGET):
+            if args.target == 'all':
+                qualify_retail_lanes(args.qa_home, revision=args.revision, force=args.force)
+            else:
+                selected = main.qualified_source(
+                    args.qa_home, queue, {'0' * 40}, args.revision or main.main_tip(), checks=main.BEDROCK_CHECKS,
+                )
+                if selected:
+                    rev, _, checks = selected
+                    if args.target == MAC_TARGET:
+                        base = current_mac_pin(args.qa_home)
+                        promote_mac_bedrock(args.qa_home, rev, changed_files(base, rev) if base else None, checks, force=args.force)
+                    else:
+                        base = current_switch_pin(args.qa_home)
+                        promote_switch_bedrock(args.qa_home, rev, changed_files(base, rev) if base else None, checks, force=args.force)
 
 
 if __name__ == '__main__':

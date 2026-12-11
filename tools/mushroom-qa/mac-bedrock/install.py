@@ -134,6 +134,7 @@ def install():
     parser.add_argument("--build-label", required=True, help="Build version displayed in Blockintosh")
     parser.add_argument("--zig", default=shutil.which("zig"), help="Zig compiler for the Windows keyboard helper")
     parser.add_argument("--inventory-key", choices=("c", "e"), default="c", help="Inventory binding for the QA keyboard layout")
+    parser.add_argument("--replace-fixture", action="store_true", help="Atomically replace an existing registered fixture.mcworld")
     args = parser.parse_args()
     qa = Path.home() / "Library/Application Support/MushroomQA"
     profiles = qa.parent / "BedrockOnMacOS/profiles"
@@ -146,10 +147,16 @@ def install():
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     fixture = home / "fixture.mcworld"
     digest = hashlib.sha256(args.fixture.read_bytes()).hexdigest()
-    if fixture.exists() and hashlib.sha256(fixture.read_bytes()).hexdigest() != digest:
-        parser.error("a different fixture is already registered")
-    shutil.copyfile(args.fixture, fixture)
-    stage_world(fixture, worlds / FOLDER)
+    if fixture.exists() and hashlib.sha256(fixture.read_bytes()).hexdigest() != digest and not args.replace_fixture:
+        parser.error("a different fixture is already registered (pass --replace-fixture to update)")
+    staged_fixture = home / ".fixture.mcworld.next"
+    shutil.copyfile(args.fixture, staged_fixture)
+    os.replace(staged_fixture, fixture)
+    if (worlds / FOLDER).exists() and args.replace_fixture:
+        from runner import reset_world
+        reset_world(fixture, worlds / FOLDER)
+    else:
+        stage_world(fixture, worlds / FOLDER)
 
     game = args.game.resolve(strict=True)
     manifest = ElementTree.parse(game / "appxmanifest.xml")
