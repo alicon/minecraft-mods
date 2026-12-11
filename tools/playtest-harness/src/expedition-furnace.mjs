@@ -7,6 +7,7 @@ const INGOT = 'minecraft:iron_ingot';
 const RAW_IRON = 'minecraft:raw_iron';
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
+const FURNACE_COOK_TICKS = 200;
 
 export function planksForIron(ore) {
   return Math.ceil(ore * 2 / 3);
@@ -24,7 +25,7 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
   let pose = await action('observe');
   if (!safeIdleWork(pose && { ...pose, screen: undefined }) || canContinue && !await canContinue()) return menu;
   const anchor = [pose.position.x, pose.position.y, pose.position.z];
-  const due = pose.gameTime + 200 * amount;
+  const due = pose.gameTime + FURNACE_COOK_TICKS * amount;
   await action('stop', { closeScreen: true });
   pose = await scheduledIdleWait(action, { ...pose, screen: undefined }, {
     // bsDoXD: do waiting chores within one block of the stance that opened the furnace.
@@ -46,28 +47,46 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
     stack.section !== 'player' && (stack.id === input || stack.id === output)) ? reopened : null;
 }
 
+// XZoSL4: cook as many complete portions as the fuel on hand can finish.
+export function campCookingFuel(slots) {
+  const fuels = [
+    { accepts: id => id.endsWith('_planks') && !/^minecraft:(crimson|warped)_planks$/.test(id), ticks: 300 },
+    { accepts: id => id === 'minecraft:stick', ticks: 100 },
+    { accepts: id => id === COAL || id === CHARCOAL, ticks: 1600 },
+  ];
+  for (const meals of [2, 1]) {
+    for (const { accepts, ticks } of fuels) {
+      const items = Math.ceil(meals * FURNACE_COOK_TICKS / ticks);
+      const stack = slots.find(item => item.count >= items && accepts(item.id));
+      if (stack) return { stack, items, meals };
+    }
+  }
+}
+
 export async function cookExpeditionMutton(action, pos) {
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
-  const meat = menu.slots.find(stack => stack.section === 'player' && stack.id === 'minecraft:mutton' && stack.count >= 3);
-  const fuel = menu.slots.find(stack => stack.section === 'player' && stack.id.endsWith('_planks') && stack.count >= 2);
-  if (!meat || !fuel || menu.slots.some(stack => stack.section !== 'player')) return;
-  await putInSlot(action, meat, 0, 2);
-  await putInSlot(action, fuel, 1, 2);
+  if (menu.slots.some(stack => stack.section !== 'player')) return;
+  const meat = menu.slots.find(stack => stack.id === 'minecraft:mutton' && stack.count >= 3);
+  const fuel = campCookingFuel(menu.slots);
+  if (!meat || !fuel) return;
+  await putInSlot(action, meat, 0, fuel.meals);
+  await putInSlot(action, fuel.stack, 1, fuel.items);
   const batch = await scheduleFurnace(action, menu, pos, {
-    input: meat.id, output: 'minecraft:cooked_mutton', amount: 2, activity: 'cooking',
+    input: meat.id, output: 'minecraft:cooked_mutton', amount: fuel.meals, activity: 'cooking',
   });
   if (!batch) return;
   for (let poll = 0; poll < 36; poll++) {
     const current = await action('get_container');
     if (current?.containerId !== batch.containerId) return;
-    if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton' && stack.count >= 2)) break;
+    if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton'
+        && stack.count >= fuel.meals)) break;
     action.reportStationary?.('cooking');
     await setTimeout(650);
   }
   await action('transfer_items', { to: 'player', item: 'minecraft:cooked_mutton' });
   await action('transfer_items', { to: 'player', item: meat.id });
-  await action('transfer_items', { to: 'player', item: fuel.id });
+  await action('transfer_items', { to: 'player', item: fuel.stack.id });
 }
 
 export async function cookExpeditionFood(action, meat, count, pos) {

@@ -12,7 +12,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { campCookingFuel, cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
@@ -2414,11 +2414,13 @@ async function cookAtCamp(action, craft) {
   }
   const supplies = await action('get_inventory');
   if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14
-      || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)
-      || !supplies.slots.some(stack => stack.id.endsWith('_log') || (stack.id.endsWith('_planks') && stack.count >= 2))) return;
-  if (!supplies.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 2)) {
-    const log = supplies.slots.find(stack => stack.id.endsWith('_log')).id;
-    await craft(log.replace(/_log$/, '_planks'), 4);
+      || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
+  const fuel = campCookingFuel(supplies.slots);
+  const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
+  if ((fuel?.meals ?? 0) < 2 && log) {
+    await craft(log.id.replace(/_log$/, '_planks'), 4);
+  } else if (!fuel) {
+    return;
   }
   const furnace = await placeBeside(action, FURNACE);
   try {

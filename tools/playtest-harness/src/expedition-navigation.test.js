@@ -3596,9 +3596,8 @@ test('YajkRT: land at camp before checking for daylight supplies', async () => {
     { id: 'minecraft:furnace', count: 1 },
     { id: 'minecraft:stick', count: 3 },
   ];
+  const checkedTimber = new Error('Surveyed for timber after landing');
   let observations = 0;
-  let checkingForMushroom = false;
-  let checkedTimber = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': {
@@ -3609,19 +3608,15 @@ test('YajkRT: land at camp before checking for daylight supplies', async () => {
       case 'scan_blocks':
         assert.ok(observations >= 3, 'Wait for the player to land before provisioning');
         assert.ok(args.blocks.includes('acacia_log'));
-        checkedTimber = true;
-        return { matches: [] };
-      case 'get_inventory': return { slots: checkingForMushroom
-        ? [...stock, { id: 'mushroom_yorkie:field_guide', count: 1 }] : stock };
-      case 'get_entities': return { entities: checkingForMushroom
-        ? [{ name: 'Mushroom', uuid: 'adopted' }] : [] };
-      case 'look': checkingForMushroom = true; return {};
+        throw checkedTimber;
+      case 'get_inventory': return { slots: stock };
+      case 'get_entities': return { entities: [] };
       default: assert.fail(name);
     }
   };
 
-  assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No fuel collected in this fixture')), 'adopted');
-  assert.ok(checkedTimber, 'The landing must not skip the daylight timber check');
+  await assert.rejects(adoptAtNight(action, { bed }, () => assert.fail('The timber survey comes first')),
+    error => error === checkedTimber);
 });
 
 test('ecogcP: let the last camp pickup land before starting dinner', async () => {
@@ -3656,6 +3651,35 @@ test('ecogcP: let the last camp pickup land before starting dinner', async () =>
     throw startedCooking;
   };
   await assert.rejects(adoptAtNight(action, { bed }, craft), error => error === startedCooking);
+});
+
+test('XZoSL4: start dinner with carried sticks when there are no logs near the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [158, 64, 126];
+  const position = { x: 157.29922124967737, y: 64, z: 126.0823471157248 };
+  const slots = [
+    { id: 'minecraft:mutton', count: 6, slot: 3 },
+    { id: 'minecraft:stick', count: 3, slot: 7 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 8 },
+    { id: 'minecraft:furnace', count: 1, slot: 35 },
+  ];
+  const startedCooking = new Error('Selected furnace for dinner');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 16, threats: [],
+        timeOfDay: 6906, gameTime: 6906, position };
+      case 'get_inventory': return { slots, selectedSlot: 6 };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_container': return { slots: [{ section: 'player', invSlot: 35, slot: 35 }] };
+      case 'click_slot':
+        assert.deepEqual(args, { slot: 35, action: 'swap', hotbar: 6 });
+        throw startedCooking;
+      default: assert.fail(`Skipped dinner and tried ${name}`);
+    }
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, () => assert.fail('No planks to craft')),
+    error => error === startedCooking);
 });
 
 test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {

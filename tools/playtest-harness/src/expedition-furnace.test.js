@@ -145,6 +145,29 @@ test('a daylight batch uses its native deadline outside the menu and collects fr
   assert.ok(taken);
 });
 
+test('XZoSL4: two of three sticks cook one of six mutton', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  const inputs = [];
+  const collected = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_container': return { type: 'minecraft:furnace', containerId: 1, slots: inputs.length
+        ? [{ id: 'minecraft:cooked_mutton', section: 'result', count: 1 }]
+        : [{ id: 'minecraft:mutton', section: 'player', slot: 3, count: 6 },
+          { id: 'minecraft:stick', section: 'player', slot: 7, count: 3 }] };
+      case 'click_slot':
+        if (args.action === 'right') inputs.push(args.slot);
+        return {};
+      case 'transfer_items': collected.push(args.item); return { moved: 1 };
+      default: assert.fail(name);
+    }
+  };
+  action.reportStationary = () => assert.fail('The one-portion batch was already ready');
+  await cookExpeditionMutton(action);
+  assert.deepEqual(inputs, [0, 1, 1]);
+  assert.ok(collected.includes('minecraft:cooked_mutton'));
+});
+
 test('camp cooking stays close enough to reopen the furnace under low branches', async () => {
   const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
