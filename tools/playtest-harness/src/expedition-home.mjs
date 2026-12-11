@@ -883,11 +883,55 @@ export async function cutCobweb(action, pos) {
   return Boolean(result?.broken);
 }
 
+async function salvageNearbyPlanks(action, player, here, volume, visited, rejectedSteps) {
+  if (volume.stats?.unloadedChunks || !safeCompanionWait(player)) return false;
+  const planks = volume.cells.filter(({ b }) => b.endsWith('_planks'));
+  if (!planks.length) return false;
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const clear = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
+  const stances = [];
+  for (const { x, y, z, b } of planks) {
+    if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
+    const pos = [x, y, z];
+    for (let floor = y - 1; floor >= y - 3; floor--) {
+      const support = at(x, floor, z);
+      if (clear(support)) continue;
+      if (!hasDrySupport(support)) break;
+      const height = floor + 1;
+      for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const sx = x + dx, sz = z + dz;
+        const stance = [sx, height, sz];
+        const attempt = `salvage-plank:${stance}>${pos}`;
+        if (rejectedSteps.has(attempt) || !hasDrySupport(at(sx, floor, sz))
+            || !clear(at(sx, height, sz)) || !clear(at(sx, height + 1, sz))) continue;
+        if (String(stance) !== String(here)) {
+          stances.push(stance);
+          continue;
+        }
+        if (!(await breakVisible(action, pos, { at: pos }, { expectedBlock: b }))?.broken) {
+          rejectedSteps.add(attempt);
+          return true; // Reobserve before choosing another approach.
+        }
+        const loose = await action('get_entities', { type: 'item', radius: 6 });
+        const drop = loose?.entities?.find(item => item.item?.id === b && item.pos
+          && Math.hypot(item.pos[0] - x - 0.5, item.pos[2] - z - 0.5) <= 1.5
+          && item.pos[1] >= height && item.pos[1] <= y + 1);
+        if (drop) await collectDroppedLog(action, drop);
+        return true;
+      }
+      break;
+    }
+  }
+  return stances.length > 0 && stepOut(action, player, visited, undefined, 'surface', rejectedSteps,
+    undefined, undefined, 90, { volume, exactTargets: stances });
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal,
+    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -907,6 +951,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
+  if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps)) return true;
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
     : undefined;

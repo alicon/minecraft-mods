@@ -3454,6 +3454,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
           { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
+            // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
+            salvagePlanks: !target,
             rejectedClimbs: sustainedSearch && !companion ? rejectedClimbs : undefined });
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),

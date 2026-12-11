@@ -5,6 +5,61 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a treeless starter scout walks to and collects exposed planks on dry footing (9Hp4Mk)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-258, 68, 160];
+  const stance = [-263, 68, 150];
+  const plank = [-264, 68, 150];
+  const id = 'minecraft:dark_oak_planks';
+  const floor = [
+    cell(-258, 67, 160, 'red_sand'), cell(-259, 67, 160, 'red_sand'),
+    ...[160, 159, 158, 157].map(z => cell(-260, 66, z, 'orange_terracotta')),
+    ...[157, 156, 155, 154, 153, 152, 151, 150, 149].map(z => cell(-261, 66, z, 'orange_terracotta')),
+    cell(-262, 66, 149, 'orange_terracotta'), cell(-263, 67, 149, 'red_terracotta'),
+    cell(-263, 67, 150, 'red_terracotta'), cell(-264, 67, 150, 'red_terracotta'),
+  ];
+  const moves = [];
+  let at = start;
+  let aiming = false;
+  let broken = false;
+  const player = () => ({
+    inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+    crosshair: aiming && String(at) === String(stance)
+      ? { type: 'block', pos: plank, block: id } : { type: 'miss' },
+  });
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: [...floor, cell(...plank, 'dark_oak_planks')], stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'observe') return player();
+    if (name === 'look') { aiming = true; return; }
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, plank);
+      assert.deepEqual(at, stance);
+      broken = true;
+      return { broken: true };
+    }
+    if (name === 'get_entities') {
+      assert.ok(broken);
+      return { entities: [{ id: 'plank-drop', item: { id }, pos: [-263.5, 68, 150.5] }] };
+    }
+    assert.equal(name, 'go_to');
+    moves.push(args.entityId ?? args.pos);
+    if (args.pos) at = args.pos;
+    return { arrived: true, position: [at[0] + 0.5, at[1], at[2] + 0.5] };
+  };
+  const scout = () => stepOut(action, player(), [start], undefined, 'timber', undefined, undefined, undefined, 90,
+    { salvagePlanks: true, avoidOverheadCover: true });
+  assert.ok(await scout());
+  assert.deepEqual(moves, [[-260, 67, 160]]);
+  for (let walk = 0; String(at) !== String(stance) && walk < 6; walk++) assert.ok(await scout());
+  assert.deepEqual(at, stance);
+  assert.ok(await scout());
+  assert.equal(moves.at(-1), 'plank-drop');
+});
+
 test('a downhill timber scout takes the open bank out of a ravine (vkKJV5)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [-290, -289, -288, -287, -286];
