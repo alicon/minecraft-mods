@@ -19,9 +19,11 @@ from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_cont
 
 LABEL = 'com.alicon.mushroom-qa-supervisor'
 JAVA_RELEASE_MODES = {'ship': 'promote', 'release_compare': 'compare'}
+BEDROCK_RELEASE_MODES = {'bedrock_ship': 'promote'}
 PHASES = {
     'coordinator': 'supervisor.py',
     **dict.fromkeys(JAVA_RELEASE_MODES, 'java_autopilot.py'),
+    **dict.fromkeys(BEDROCK_RELEASE_MODES, 'bedrock_autopilot.py'),
     'agent': 'incident_worker.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
@@ -39,7 +41,7 @@ PHASES = {
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
-                   'ship': 45, 'release_compare': 60}
+                   'ship': 45, 'release_compare': 60, 'bedrock_ship': 60}
 
 
 def boot_session():
@@ -97,6 +99,11 @@ class Application:
             command = [sys.executable, '-uB', str(script), *arguments]
             with (self.home / 'release-autopilot' / f'{mode}.log').open('ab') as log:
                 return self.spawn(command, **options, stdout=log, stderr=subprocess.STDOUT)
+        bedrock_mode = BEDROCK_RELEASE_MODES.get(phase)
+        if bedrock_mode:
+            command = [sys.executable, '-uB', str(script), *arguments]
+            with (self.home / 'release-autopilot' / f'bedrock-{bedrock_mode}.log').open('ab') as log:
+                return self.spawn(command, **options, stdout=log, stderr=subprocess.STDOUT)
         if phase == 'watcher_lessons':
             options['env'] = {**os.environ, 'MUSHROOM_QA_HOME': str(self.home)}
             limit = read_json(self.meta / 'config.json').get('watcher_lessons_daily_usd')
@@ -131,6 +138,9 @@ class Application:
                     if phase in JAVA_RELEASE_MODES:
                         script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
                         arguments.extend(['--mode', JAVA_RELEASE_MODES[phase]])
+                    if phase in BEDROCK_RELEASE_MODES:
+                        script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
+                        arguments.extend(['--mode', BEDROCK_RELEASE_MODES[phase]])
                     if phase == 'watcher_lessons':
                         script = self.home / 'release-autopilot/source/tools/mushroom-watcher' / module
                         arguments = []

@@ -42,7 +42,8 @@ env -u MUSHROOM_BEDROCK_SERVER_PREFIX timeout --kill-after=15s 270s \
 """
 
 
-def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=None):
+def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=None,
+              archive_path=None, work_type="exploration", gate_priority=False):
     if not re.fullmatch(r"[a-f0-9]{64}", bundle):
         raise ValueError("The Bedrock runner needs a pinned bundle digest.")
     source = Path(settings["source_root"])
@@ -56,18 +57,21 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
     pool = home.parent / "dads-beast"
     worker = rejoin.linux_worker(home)
     server = worker.root / rejoin.CASE / rejoin.ARCHIVE
-    archive = home / f"bundle-{bundle}.zip"
+    archive = Path(archive_path) if archive_path is not None else home / f"bundle-{bundle}.zip"
     args = ["--play-seed", seed, "--play-seconds", seconds]
     if case != "mixed":
         args.extend(("--play-case", case))
     command = shlex.join(map(str, ["bash", "-c", RUN, "bedrock-gameplay", bundle, server,
                                    rejoin.ARCHIVE_SHA256, *args]))
-    with request_work(pool, "linux", "exploration"):
+    admit_kwargs = {"defer_to_gate": not gate_priority}
+    if gate_priority:
+        admit_kwargs.update(work_type=work_type, gate_priority=True)
+    with request_work(pool, "linux", work_type):
         deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
         while True:
             try:
                 (_, lock), = admit_workers(pool, 1, min(15, max(0, deadline - time.monotonic())),
-                                           "linux", defer_to_gate=True)
+                                           "linux", **admit_kwargs)
             except TimeoutError as error:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
