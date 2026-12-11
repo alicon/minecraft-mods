@@ -799,15 +799,17 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   }
   // Prefer a surveyed dry change of height before placing support underfoot.
   const heights = alignedStair ? [y + Math.sign(destination[1] - y)] : [y - 1, y + 1];
-  // A fallback step without a surveyed exit should still get closer to the known room.
-  // Walking up the slab behind us just makes the next recovery walk straight back (pybZVI).
+  // A legal switchback can step away from the room. If it returns us to the same
+  // footing, try another recovery instead of climbing the same slab again (pybZVI).
+  const heightStep = pos => `stair-detour:fallback:${center}>${pos}`;
   const landings = sides.flatMap(([sx, , sz]) => heights.map(height => [sx, height, sz]))
-    .filter(pos => !masonry || !destination || distance(pos) < distance(center));
+    .filter(pos => !masonry || !rejected.has(heightStep(pos)));
   const step = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejected,
     undefined, landings, { searchSteps: 2 });
-  if (step) {
+  if (step && (!masonry || !rejected.has(heightStep(step)))) {
     const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 30 });
     if (moved?.arrived && !terrainBlocked(moved) && await settleOnDryStep(action, step, setTimeout, false, 8, footing)) {
+      if (masonry) rejected.add(heightStep(step));
       resetWalkProgress(rejected);
       return true;
     }

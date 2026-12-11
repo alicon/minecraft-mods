@@ -690,7 +690,7 @@ test('#525: a wall with a doorway off to the side is walked around, not dug thro
   assert.ok(walks.at(-1)[0] >= 2, String(walks.at(-1)));
 });
 
-test('pybZVI: stronghold fallback avoids the slab behind a failed forward step', async () => {
+test('pybZVI: stronghold fallback tries the same slab only once on unchanged terrain', async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const { dryStepKey } = await import('./expedition-navigation.mjs');
   const from = [823, 0, 1305];
@@ -710,7 +710,8 @@ test('pybZVI: stronghold fallback avoids the slab behind a failed forward step',
       }
     }
   }
-  let position = { x: 823.57, y: 0, z: 1305.43 };
+  const start = { x: 823.57, y: 0, z: 1305.43 };
+  let position = start;
   const moved = [];
   const action = async (name, args) => {
     if (name === 'observe') return { position, inWorld: true, onGround: true, health: 20 };
@@ -724,6 +725,12 @@ test('pybZVI: stronghold fallback avoids the slab behind a failed forward step',
     return {};
   };
 
-  await recoverWalkRoute(action, [[823, -1, 1297]], [], rejected, 'stronghold');
-  assert.ok(!moved.some(pos => String(pos) === String(slab)));
+  const recover = () => recoverWalkRoute(action, [[823, -1, 1297]], [], rejected, 'stronghold');
+  assert.equal(await recover(), true);
+  position = start;
+  assert.equal(await recover(), false);
+  assert.deepEqual(moved.filter(pos => String(pos) === String(slab)), [slab]);
+  const { resetWalkProgress } = await import('./walk-progress.mjs');
+  resetWalkProgress(rejected, { terrainChanged: true });
+  assert.equal(await recover(), true);
 });
