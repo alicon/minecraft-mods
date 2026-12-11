@@ -3624,6 +3624,40 @@ test('YajkRT: land at camp before checking for daylight supplies', async () => {
   assert.ok(checkedTimber, 'The landing must not skip the daylight timber check');
 });
 
+test('ecogcP: let the last camp pickup land before starting dinner', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [120, 80, 152];
+  const slots = [
+    { id: 'minecraft:spruce_log', count: 3, slot: 2 },
+    { id: 'minecraft:mutton', count: 3, slot: 3 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 8 },
+    { id: 'minecraft:furnace', count: 1, slot: 35 },
+  ];
+  const startedCooking = new Error('Started preparing furnace fuel');
+  let scans = 0;
+  let landingSamples = 0;
+  const action = async name => {
+    switch (name) {
+      case 'observe': {
+        const airborne = scans === 2 && ++landingSamples === 1;
+        return { inWorld: true, onGround: !airborne, health: 20, food: 17, threats: [],
+          timeOfDay: airborne ? 7065 : 7067,
+          position: airborne ? { x: 114.418, y: 79.432, z: 147.3 } : { x: 114.367, y: 79, z: 147.3 } };
+      }
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': scans++; return { matches: [] };
+      default: assert.fail(`Skipped dinner and tried ${name}`);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.equal(landingSamples, 2);
+    assert.deepEqual([item, amount], ['minecraft:spruce_planks', 4]);
+    throw startedCooking;
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, craft), error => error === startedCooking);
+});
+
 test('ZbX4Jp: put the recovered bed down before waiting for night', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [125, 80, 120] };
