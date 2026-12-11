@@ -12,6 +12,14 @@ function world({ follows = true, leavesStay = false } = {}) {
       return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
     }
     if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') {
+      const [cx, y, cz] = args.center;
+      const cells = [];
+      for (let x = cx - 22; x <= cx + 25; x++) {
+        for (let z = cz - 3; z <= cz + 3; z++) cells.push({ x, y: y - 1, z, b: 'minecraft:grass_block' });
+      }
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
     if (name === 'go_to') {
       state.walks.push(args.pos);
       state.player = args.pos;
@@ -150,6 +158,82 @@ test('stay-wander walks 40 blocks out and fails when Mushroom leaves his stay sp
   assert.ok(ok.state.walks.some(([x]) => x >= 40));
   const bad = world({ leavesStay: true });
   await assert.rejects(playLikeNoelle(bad.action, UUID, [0, 64, 0], 'stay-wander', bad.helpers), /left his stay spot/);
+});
+
+test('yFyz3P: stay-wander walks back to the seat along the dry route it took out', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 44, 0];
+  const seat = [0.50, 44, -0.12];
+  const dry = new Set(Array.from({ length: 8 }, (_, z) => `0,44,${-z}`));
+  for (let z = -2; z >= -6; z--) dry.add(`-1,44,${z}`);
+  for (let x = 1; x <= 10; x++) {
+    const y = x >= 4 && x <= 8 ? 46 : x === 3 || x === 9 ? 45 : 44;
+    dry.add(`${x},${y},-7`);
+  }
+  for (let x = 10; x <= 40; x++) dry.add(`${x},44,-8`);
+  const cells = [...dry].map(tile => {
+    const [x, y, z] = tile.split(',').map(Number);
+    return { x, y: y - 1, z, b: 'minecraft:grass_block' };
+  });
+  cells.push(...[[13, 44, 7], [27, 44, -7], [40, 44, 7], [0, 47, -3]].map(([x, y, z]) => (
+    { x, y, z, b: 'minecraft:water' }
+  )));
+  state.player = home;
+  state.dog = seat;
+  let descended = false;
+  let aboveLanding = false;
+  const play = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'observe' && aboveLanding) {
+      return { inWorld: true, onGround: true, health: 20, position: { x: 9.3, y: 46, z: -6.5 } };
+    }
+    if (name === 'move' && aboveLanding) {
+      aboveLanding = false;
+      descended = true;
+      return;
+    }
+    if (name === 'go_to' && args.pos[0] === 0 && state.player[0] === 0
+        && Math.min(args.pos[2], state.player[2]) <= -3 && Math.max(args.pos[2], state.player[2]) >= -3) {
+      return { arrived: false, reason: 'interrupted: swimming up for air' };
+    }
+    if (name === 'go_to' && state.sitting && !dry.has(String(args.pos))) {
+      state.player = args.pos[0] === 13 ? [14.19, 63.07, 6.82] : [10.79, 63, 5.46];
+      return { arrived: false, position: state.player, reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    if (name === 'go_to' && state.sitting && String(args.pos) === String(home) && Math.floor(state.player[1]) === 63) {
+      return { arrived: false, position: state.player, reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    if (name === 'go_to' && !state.sitting && !dry.has(String(args.pos))) {
+      state.player = [12.57, 45.95, 7.27];
+      return { arrived: true, position: state.player };
+    }
+    if (name === 'get_entities' && Math.hypot(...state.dog.map((axis, i) => axis - state.player[i])) > args.radius) {
+      return { entities: [] };
+    }
+    const result = await action(name, args);
+    if (name === 'go_to' && !state.sitting && String(args.pos) === '9,45,-7') {
+      aboveLanding = true;
+      return { arrived: false, position: [9.3, 46, -6.5], reason: 'landed at y 46 on top of 9,45,-7 instead of in it' };
+    }
+    return result;
+  };
+  const pet = helpers.pet;
+  let excursion;
+  helpers.pet = async options => {
+    excursion = [...state.walks];
+    return pet(options);
+  };
+  await playLikeNoelle(play, UUID, home, 'stay-wander', helpers);
+  const outward = [home, ...excursion.slice(0, excursion.length / 2)];
+  assert.ok(Math.hypot(outward.at(-1)[0], outward.at(-1)[2]) >= 40);
+  assert.deepEqual(excursion.slice(excursion.length / 2), outward.slice(0, -1).reverse());
+  assert.ok(outward.some(([x, , z], i) => i > 0
+    && Math.hypot(x - outward[i - 1][0], z - outward[i - 1][2]) > 1));
+  assert.ok(state.walks.every(step => dry.has(String(step))));
+  assert.ok(state.walks.length > excursion.length);
+  assert.equal(descended, true);
+  assert.equal(state.sitting, false);
 });
 
 test('0igC8q: closing the gap after a missed stay cue lets Noelle retry it once', async () => {

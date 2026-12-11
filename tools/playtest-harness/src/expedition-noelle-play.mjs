@@ -5,7 +5,8 @@
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { showCompanionRecallFood } from './expedition-gear.mjs';
-import { dryWaypoint } from './expedition-navigation.mjs';
+import { settleOnDryStep } from './expedition-home.mjs';
+import { dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -17,19 +18,11 @@ const NEAR_POND_EDGE = 18;
 const FAR_POND_EDGE = 25;
 const NEARBY_CREEPER_RANGE = 10;
 const PLAY_SURVEY_RADIUS = [8, 4, 8];
+const NEXT_PLAY_DISTANCE = 12;
+const PLAY_TRAIL_SEGMENT = 8;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
-}
-
-// Walk like a kid: a few short legs in different directions, a beat of standing around between them.
-export function wanderLegs([x, y, z], distance, legs = 3) {
-  const out = [];
-  for (let leg = 1; leg <= legs; leg++) {
-    const side = leg % 2 ? 1 : -1;
-    out.push([x + Math.round(distance * leg / legs), y, z + side * Math.round(distance / 6)]);
-  }
-  return out;
 }
 
 const offset = ([x, y, z], [dx, dy, dz]) => [x + dx, y + dy, z + dz];
@@ -55,6 +48,72 @@ async function walk(action, pos, stopDistance = 1) {
 
 const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
   && player.onGround && !player.inWater && !player.onFire;
+
+async function walkPlayTrail(action, route, wait) {
+  for (const pos of route) {
+    const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
+    // kzX6On: settle into a planned step down when the walker stops over its edge.
+    const atLanding = moved?.arrived || moved?.reason?.startsWith('landed at y ');
+    if (!atLanding || !await settleOnDryStep(action, pos, wait)) return false;
+  }
+  return true;
+}
+
+function trailStops(start, route) {
+  return [start, ...route].filter((pos, index, trail) => {
+    const previous = trail[index - 1];
+    const next = trail[index + 1];
+    return !previous || !next || index % PLAY_TRAIL_SEGMENT === 0
+      || previous[1] !== pos[1] || next[1] !== pos[1]
+      || pos.some((axis, i) => axis - previous[i] !== next[i] - axis);
+  });
+}
+
+function includeFallingWater(cells, bottom) {
+  const occupied = new Set(cells.map(({ x, y, z }) => `${x},${y},${z}`));
+  const falling = [];
+  // CFKqBz: open space below a waterfall can fill while Noelle walks toward it.
+  for (const { x, y, z, b } of cells) {
+    if (!isWaterColumnBlock(b)) continue;
+    for (let below = y - 1; below >= bottom; below--) {
+      const key = `${x},${below},${z}`;
+      if (occupied.has(key)) break;
+      occupied.add(key);
+      falling.push({ x, y: below, z, b: 'minecraft:water' });
+    }
+  }
+  return [...cells, ...falling];
+}
+
+async function wanderAndReturn(action, wait) {
+  const player = await action('observe');
+  if (!onDryPlayGround(player)) throw new Error('Noelle needs dry footing before wandering away');
+  const start = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+  const range = 40;
+  const verticalRadius = 6;
+  const survey = await action('get_blocks', {
+    center: offset(start, [range / 2, 0, 0]), size: [63, 2 * verticalRadius + 1, 63], format: 'json',
+  });
+  let route;
+  // yFyz3P: when leaving Mushroom behind, take a dry route you can walk back.
+  if (survey?.cells && survey.stats?.unloadedChunks === 0) {
+    const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
+    dryWaypoint(terrain, start, [], offset(start, [range, 0, 0]), 'grass', undefined, undefined, undefined, {
+      survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
+    });
+  }
+  if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
+  const stops = trailStops(start, route);
+  if (!await walkPlayTrail(action, stops.slice(1), wait)) {
+    throw new Error('Noelle could not reach the next step on the way out');
+  }
+  await wait(3000);
+  if (!await walkPlayTrail(action, stops.slice(0, -1).reverse(), wait)) {
+    throw new Error('Noelle could not walk back to the stay spot');
+  }
+  const next = route.findIndex(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= NEXT_PLAY_DISTANCE);
+  return trailStops(start, route.slice(0, next + 1)).slice(1);
+}
 
 async function visiblePlayCreepers(action, player) {
   const type = 'minecraft:creeper';
@@ -149,6 +208,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
+  let playTrail;
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;
     let accepted = 0;
@@ -182,12 +242,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       }
     }
     const parked = await findMushroom(action, uuid, 12);
-    for (const pos of wanderLegs(home, 40)) await walk(action, pos);
-    await wait(3000);
-    for (const pos of wanderLegs(home, 40).reverse().slice(1)) await walk(action, pos);
-    await walk(action, home);
+    if (!parked?.sitting) throw new Error('Mushroom did not take the stay cue');
+    playTrail = await wanderAndReturn(action, wait);
     const back = await findMushroom(action, uuid, 12);
-    if (!back || !parked || Math.hypot(...back.pos.map((v, i) => v - parked.pos[i])) > 2) {
+    if (!back) throw new Error('Noelle could not see Mushroom after returning to the stay spot');
+    if (Math.hypot(...back.pos.map((v, i) => v - parked.pos[i])) > 2) {
       throw new Error('Mushroom left his stay spot while Noelle was away');
     }
     log('Wandered 40 blocks away and back while Mushroom stayed');
@@ -278,8 +337,8 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Petted Mushroom twenty times');
   }
   // Then run off to the next thing; Mushroom should come along.
-  const next = [home[0] + 12, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
-  const onStall = regroup && (async position => {
+  const next = [home[0] + NEXT_PLAY_DISTANCE, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
+  const onStall = !playTrail && regroup && (async position => {
     log('Going back for Mushroom before trying the next spot again');
     if (!await regroup(position)) return false;
     // Hcad3d: after catching up, show Mushroom food so he follows when play moves on.
@@ -287,7 +346,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     return reachPlayDestination(action, uuid, next);
   });
   const close = { wait, confirmations: 2 };
-  if (await reachPlayDestination(action, uuid, next)) {
+  const reachedNext = playTrail ? await walkPlayTrail(action, playTrail, wait)
+    : await reachPlayDestination(action, uuid, next);
+  if (reachedNext) {
     if (await cameAlong(action, uuid, { ...close, onStall })) return true;
     const dog = regroup && await findMushroom(action, uuid);
     if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
