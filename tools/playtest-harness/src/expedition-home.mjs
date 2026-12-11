@@ -3711,6 +3711,26 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
       && (await action('break_block', { pos: hit.pos, maxTicks: 30 }))?.broken) {
     hit = await aimAtBlock(action, aim);
   }
+  if (hit?.type === 'entity' && String(aim.at) === String(pos)) {
+    const player = await action('observe');
+    if (!player?.inWorld || !player.onGround || player.dead) return null;
+    const [x, y, z] = pos;
+    const dx = x + 0.5 - player.position.x;
+    const dz = z + 0.5 - player.position.z;
+    const sideX = Math.abs(dz) > Math.abs(dx) ? 0.4 : 0;
+    const sideZ = sideX ? 0 : 0.4;
+    // uXIBSa: keep the current footing and look around a mob before swinging.
+    const edges = [[0, -0.4, 0], [sideX, 0, sideZ], [-sideX, 0, -sideZ], [0, 0.4, 0]];
+    for (const [offsetX, offsetY, offsetZ] of edges) {
+      const toX = dx + offsetX;
+      const toZ = dz + offsetZ;
+      hit = await aimAtBlock(action, {
+        yaw: Math.atan2(-toX, toZ) * 180 / Math.PI,
+        pitch: -Math.atan2(y + 0.5 + offsetY - player.position.y - 1.62, Math.hypot(toX, toZ)) * 180 / Math.PI,
+      });
+      if (String(hit?.pos) === String(pos)) break;
+    }
+  }
   if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   if (await selectBreakingTool(action, hit.block, requirePickaxe)) {
     return action('break_block', { pos, maxTicks: hit.block === 'minecraft:obsidian' ? 240 : 115 });
