@@ -746,6 +746,7 @@ async function walk(pos, stopDistance, { allowAlternate = false } = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const outcome = await action('go_to', { pos, stopDistance, maxTicks: 125 });
     if (outcome?.arrived) return true;
+    if (outcome?.bridgeTimeout) throw new Error(outcome.reason);
     const obstruction = outcome?.reason?.match(/blocked by minecraft:[\w]+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (!obstruction) {
       if (allowAlternate && /drop of more than|stuck|timed out|blocked by|took damage/.test(outcome?.reason ?? '')) return false;

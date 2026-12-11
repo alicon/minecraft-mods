@@ -66,3 +66,14 @@ test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', 
   assert.equal(calls.filter(([name]) => name === 'can_reach').length, 1);
   assert.equal(bridgeActionObservation('can_reach', { isError: true }, { error: 'rate limit exceeded' }), null);
 });
+
+test('a walk without a terminal native reply retains the bridge timeout', async () => {
+  const { bridgeActionObservation } = await import('./expedition-target-reach.mjs');
+  const error = 'action still running after 11250 ms (is the game paused or frozen?)';
+  assert.deepEqual(bridgeActionObservation('go_to', { isError: true }, { error }), {
+    arrived: false, bridgeTimeout: true, reason: `Native bridge movement unavailable: ${error}`,
+  });
+  const blocked = { arrived: false, reason: 'no route' };
+  assert.equal(bridgeActionObservation('go_to', { isError: false }, blocked), blocked);
+  assert.equal(bridgeActionObservation('break_block', { isError: true }, { error }), null);
+});
