@@ -10412,6 +10412,29 @@ test('a timber scout leaves the low shore for an unexplored rise', async () => {
   assert.deepEqual(route('timber', [start, ...rise.map(({ x, y, z }) => [x, y + 1, z])]), [10, 63, 0]);
 });
 
+test('a timber scout walks under the overhang to reach open ground (V1hZtx)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-8, 64, 15];
+  const landing = [-4, 60, 15];
+  const cells = [
+    cell(-8, 63, 15, 'dirt'), cell(-7, 62, 15, 'dirt'), cell(-6, 61, 15, 'dirt'),
+    cell(-5, 60, 15, 'dirt'), cell(-4, 59, 15, 'dirt'),
+    cell(-8, 68, 15, 'orange_terracotta'), cell(-7, 68, 15, 'orange_terracotta'),
+    cell(-6, 68, 15, 'orange_terracotta'), cell(-9, 65, 15, 'orange_terracotta'),
+  ];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -7.581, y: 64, z: 15.5 } };
+  const moves = [];
+  const action = async (name, args) => {
+    assert.equal(name, 'go_to');
+    moves.push(args.pos);
+    return { arrived: true, position: [-3.5, 60, 15.5] };
+  };
+  assert.equal(await stepOut(action, player, [start], undefined, 'timber', new Set(), undefined, undefined, 90,
+    { volume: { cells }, avoidOverheadCover: true, allowTwoBlockDrop: true }), true);
+  assert.deepEqual(moves, [landing]);
+});
+
 test('a resource scout holds its bearing across new ground and turns after a loop', async () => {
   const { createScoutingBearing } = await import('./expedition-navigation.mjs');
   const scout = createScoutingBearing();

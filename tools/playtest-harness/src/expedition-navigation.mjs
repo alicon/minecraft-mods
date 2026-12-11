@@ -704,6 +704,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
+  // V1hZtx: a scout already under cover can follow dry steps beneath it to an open endpoint.
+  const leavingCover = avoidOverheadCover && !destination && !targets && hasOverheadCover(...start);
   const openExplore = Boolean(explorationState && !destination && !targets);
   const diversifyTargets = Boolean(targets && (strongholdFrontier && visited.length
     || explorationState && (explorationState.failedZones?.length || explorationState.attempt > 0)));
@@ -741,7 +743,6 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))
             || (preferredGround === 'uphill' && ty < y)
-            || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
               && /_(?:leaves|log)$/.test(support))
             || (hazards.length && !safeHazardStep(pos, step))
@@ -749,6 +750,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))
             || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
+        const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
+        if (covered && !leavingCover) continue;
         const route = [...path, step];
         if (escapeHazards && clearOfHazards(step)) {
           best = route;
@@ -789,7 +792,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           }
           continue;
         }
-        if (escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
+        if (covered || escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         if (acceptEndpoint && !acceptEndpoint(step)) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass'
