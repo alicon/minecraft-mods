@@ -872,8 +872,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const widePasture = preferPasture && openGrass(tx, ty, tz)
           && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
           && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
-        // jbBs4E: fade the pasture bonus near the surveyed trail so the search can leave a familiar clearing.
-        const pastureBonus = widePasture ? 24 * Math.min(1, fresh / 4) : 0;
+        // 8lFNgu: fade the pasture bonus over the full scouting range to avoid circling a familiar clearing.
+        const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
