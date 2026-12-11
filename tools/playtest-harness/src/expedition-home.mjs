@@ -14,7 +14,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { campCookingFuel, cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
@@ -70,6 +70,8 @@ const LIVESTOCK_REAPPROACH_GAIN = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
+const FIELD_CAMP_WORK_END = 11_500;
+const CAMP_FURNACE_HANDLING_TICKS = 200;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',
@@ -2664,14 +2666,16 @@ async function cookAtCamp(action, craft) {
     player = await action('observe');
   }
   const supplies = await action('get_inventory');
-  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14
+  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.health < 14
       || count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
   const fuel = campCookingFuel(supplies.slots);
   const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
-  if ((fuel?.meals ?? 0) < 2 && log) {
+  const makePlanks = (fuel?.meals ?? 0) < 2 && log;
+  const meals = makePlanks ? 2 : (fuel?.meals ?? 0);
+  // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
+  if (!meals || !(player.timeOfDay + meals * FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS <= FIELD_CAMP_WORK_END)) return;
+  if (makePlanks) {
     await craft(log.id.replace(/_log$/, '_planks'), 4);
-  } else if (!fuel) {
-    return;
   }
   const furnace = await placeBeside(action, FURNACE);
   try {
@@ -3885,7 +3889,6 @@ export async function adoptAtNight(action, camp, craft,
   const triedBedDrops = new Set();
   // 2oVF9Y: a displaced field bed is still usable after a safe pickup and replacement.
   const onMissingBed = player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
-  const campWorkEnds = 11_500;
   let nextDaylightBedCheck = 0;
   let attemptsRemaining = 180;
   let lastDaylight;
@@ -3926,7 +3929,7 @@ export async function adoptAtNight(action, camp, craft,
     // KuS17p: keep the advancing dusk wait and its first bed use together. A stalled clock
     // or lost footing leaves the watcher free to help, and native combat still runs.
     const dusk = withinBedReach && player.onGround && !player.inWater && !player.onFire
-      && player.dimension === 'minecraft:overworld' && player.timeOfDay >= campWorkEnds
+      && player.dimension === 'minecraft:overworld' && player.timeOfDay >= FIELD_CAMP_WORK_END
       && (bedtime || player.timeOfDay < EARLIEST_NATIVE_BEDTIME) ? player.timeOfDay : undefined;
     finishingBed = dusk > lastDusk;
     lastDusk = bedtime ? undefined : dusk;
@@ -3988,7 +3991,7 @@ export async function adoptAtNight(action, camp, craft,
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
       leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door) || !prepareStoneKit,
-      due: player.gameTime + Math.max(0, campWorkEnds - player.timeOfDay), tried: idleJobs,
+      due: player.gameTime + Math.max(0, FIELD_CAMP_WORK_END - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.

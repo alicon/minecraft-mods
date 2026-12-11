@@ -7,7 +7,7 @@ const INGOT = 'minecraft:iron_ingot';
 const RAW_IRON = 'minecraft:raw_iron';
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
-const FURNACE_COOK_TICKS = 200;
+export const FURNACE_COOK_TICKS = 200;
 
 export function planksForIron(ore) {
   return Math.ceil(ore * 2 / 3);
