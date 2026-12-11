@@ -2,6 +2,7 @@ import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } 
 import { createIncidentQueue } from "./incident-queue.js";
 import { createLiveViews } from "./live-views.js";
 import { createDojo } from "./dojo.js";
+import { createArchitecture } from "./architecture.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -11,6 +12,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
+  architecture:["Architecture observatory",""],
   jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], dojo:["Skill dojo",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
@@ -18,8 +20,8 @@ const views = {
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
-const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
-let stats, swimlanes, incidentQueue, liveViews, dojoView;
+const state = {view:"overview",archRoute:"",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
+let stats, swimlanes, incidentQueue, liveViews, dojoView, architectureView;
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -64,7 +66,7 @@ async function api(path, data) {
   return value;
 }
 function navigate(view, filters = {}) {
-  Object.assign(state,{view,job:"",q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
+  Object.assign(state,{view,archRoute:"",job:"",q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
   search.value = state.q;
   history.pushState(null,"","#"+view);
   render();
@@ -665,6 +667,10 @@ async function render() {
   dojoView=null;
   incidentQueue?.dispose();
   incidentQueue=null;
+  if (state.view !== "architecture" || state.q) {
+    architectureView?.dispose();
+    architectureView=null;
+  }
   for (const a of tabs.querySelectorAll("[data-view]")) {
     if (a.dataset.view===state.view && !state.q) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
@@ -674,6 +680,15 @@ async function render() {
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
+    if (state.view==="architecture"&&!state.q) {
+      if (!architectureView) {
+        architectureView=createArchitecture({el,api,openRecord,navigate,initialRoute:state.archRoute});
+        content.replaceChildren(architectureView.element);
+      } else {
+        architectureView.setRoute(state.archRoute);
+      }
+      return;
+    }
     if (state.view==="jobs"&&!state.q) {
       const snapshot=await api("qa/jobs"+(state.job?"?"+new URLSearchParams({id:state.job}):""));
       if (request!==state.request) return;
@@ -1005,8 +1020,10 @@ function restoreHash() {
   const hash=location.hash.slice(1);
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
+  const isArch = hash === "architecture" || hash.startsWith("architecture/");
+  const archRoute = isArch ? hash.slice("architecture".length).replace(/^\//, "") : "";
   const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
-  Object.assign(state,{view:job?"jobs":hash.startsWith("dojo-")?"dojo":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  Object.assign(state,{view:isArch?"architecture":job?"jobs":hash.startsWith("dojo-")?"dojo":views[hash]?hash:"timeline",archRoute,job,q:"",platform:"",kind:views[isArch?"architecture":hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }
