@@ -589,6 +589,39 @@ const pondStalls = [
     meeting: [71, 71, 171], bankVisits: 2 },
 ];
 
+test('UPEBNu: Noelle recalls Mushroom from the dry bank before walking back', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-32, 87, 0];
+  const farBank = [-4, 87, 0];
+  const stalled = [-9.61, 87, -8.56];
+  const food = { id: 'minecraft:mutton', count: 6, slot: 3 };
+  const inventory = () => ({ slots: [food], selectedSlot: slot, mainHand: slot === food.slot ? food : undefined });
+  let slot = 0;
+  let recalled = false;
+  helpers.regroup = async () => assert.fail('Mushroom can be recalled before leaving the bank');
+  helpers.wait = async () => {
+    if (String(state.player) === String(farBank)) {
+      if (slot !== food.slot) return;
+      state.dog = [-6, 87, 0];
+      recalled = true;
+    }
+  };
+  const play = async (name, args) => {
+    if (name === 'get_inventory') return inventory();
+    if (name === 'select_slot') {
+      slot = args.slot;
+      return inventory();
+    }
+    const result = await action(name, args);
+    if (name === 'go_to' && String(args.pos) === String(farBank) && !recalled) state.dog = stalled;
+    if (name === 'get_entities') result.entities[0].health = 12;
+    return result;
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'pond-swim', helpers), true);
+  assert.equal(recalled, true);
+});
+
 for (const stall of pondStalls) test(`${stall.trial}: Noelle leads stalled Mushroom away with food`, async () => {
   const { scentStop, gaps, meeting, bankVisits } = stall;
   const { playLikeNoelle } = await load();
@@ -604,7 +637,7 @@ for (const stall of pondStalls) test(`${stall.trial}: Noelle leads stalled Mushr
   const inventory = () => ({ slots: [food], selectedSlot: slot, mainHand: slot === food.slot ? food : undefined });
   helpers.regroup = async position => {
     meetings.push(position);
-    assert.equal(samples, gaps.length);
+    assert.ok(samples >= gaps.length);
     state.player = meeting;
     return true;
   };

@@ -297,18 +297,27 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     }
     log('Fed and petted Mushroom three times in a row');
   } else if (profile === 'pond-swim') {
-    const waitOnBank = (waypoint, atBank) => cameAlong(action, uuid, {
-      wait, seconds: 30, atDestination: ([x]) => atBank(x),
-      // h8toUP and G0xlOQ: go back for a stalled dog and show food so he follows away from the scent.
-      onStall: regroup && (async position => {
-        log('Going back for Mushroom before leaving the bank');
-        if (!await regroup(position)) return false;
-        await showCompanionRecallFood(action);
-        const player = await action('observe');
-        if (onDryPlayGround(player) && atBank(player.position.x)) return true;
-        return await walk(action, waypoint, wait);
-      }),
-    });
+    const waitOnBank = (waypoint, atBank) => {
+      const arrival = { wait, atDestination: ([x]) => atBank(x) };
+      return cameAlong(action, uuid, {
+        ...arrival, seconds: 30,
+        onStall: regroup && (async () => {
+          // Try calling Mushroom from the bank before walking away to find him.
+          if (await showCompanionRecallFood(action)) {
+            log('Showing Mushroom recall food from the bank');
+            if (await cameAlong(action, uuid, { ...arrival, seconds: 4 })) return true;
+          }
+          const dog = await findMushroom(action, uuid);
+          if (!dog?.pos || dog.health <= 0 || dog.sitting || dog.sleeping) return false;
+          log('Going back for Mushroom before leaving the bank');
+          if (!await regroup(dog.pos)) return false;
+          await showCompanionRecallFood(action);
+          const player = await action('observe');
+          if (onDryPlayGround(player) && atBank(player.position.x)) return true;
+          return walk(action, waypoint, wait);
+        }),
+      });
+    };
     const farBank = offset(home, [28, 0, 0]);
     const pondCenter = offset(home, POND);
     // Wait for Mushroom on the destination bank, whether he swims or takes the dry path around.
