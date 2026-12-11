@@ -5423,10 +5423,10 @@ for (const tablePacked of [false, true]) {
     : 'a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
     const { prepareShelteredCamp } = await import('./expedition-home.mjs');
     const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: tablePacked ? undefined : [4, 64, 1] };
-    const hay = [6, 64, 0];
+    const hay = [tablePacked ? 16 : 6, 64, 0];
     const sheep = { id: 20, type: 'minecraft:sheep', pos: [1.5, 64, 1.5], distance: 2 };
-    const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [6.5, 64, 0.5], distance: 2 };
-    const floor = Array.from({ length: 9 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
+    const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [hay[0] + 0.5, 64, 0.5], distance: 2 };
+    const floor = Array.from({ length: tablePacked ? 19 : 9 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
       .map(z => cell(x, 63, z, 'sandstone'))).flat();
     let at = [0, 64, 0];
     let open = false;

@@ -2722,7 +2722,7 @@ export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table },
   return 'camp';
 }
 
-async function reachQuarryWorkbench(action, bed, table) {
+async function reachQuarryWorkbench(action, bed, table, maxCampDistance = 12) {
   const [x, y, z] = table;
   const rejected = new Set();
   for (let walk = 0; walk <= 3; walk++) {
@@ -2730,7 +2730,7 @@ async function reachQuarryWorkbench(action, bed, table) {
     if (!player?.onGround || player.dead || player.inWater || player.health < 14
         || player.threats?.some(threat => threat.distance <= 8)) return false;
     const here = feet(player);
-    if (Math.hypot(...here.map((axis, index) => axis - bed[index])) > 12) return false;
+    if (Math.hypot(...here.map((axis, index) => axis - bed[index])) > maxCampDistance) return false;
     if (Math.hypot(player.position.x - x - 0.5, player.position.y - y, player.position.z - z - 0.5) <= 2.5) return true;
     if (walk === 3) return false;
     const volume = await action('get_blocks', { center: here, size: [23, 11, 23], format: 'json' });
@@ -3868,7 +3868,8 @@ async function forageBesideShelter(action, craft, camp) {
       // 1TUnTT: a packed workbench is enough to collect hay before setting it down.
       camp.table ??= await placeCampWorkbench(action, camp, false);
       if (camp.table) {
-        if (await reachQuarryWorkbench(action, entrance, camp.table)
+        // bgkhcr: the table goes where we gathered the hay, within the shelter's foraging radius.
+        if (await reachQuarryWorkbench(action, entrance, camp.table, stayNear.distance)
             && await openWorkbench(action, camp.table)) {
           try {
             await craft('minecraft:wheat', 9);
