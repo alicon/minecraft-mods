@@ -4574,13 +4574,20 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   }
 }
 
-async function openCampTable(action, table, visited) {
+async function openCampTable(action, table, visited, { allowMissing = false } = {}) {
   const rejectedSteps = new Set();
   for (let attempt = 0; attempt < 24; attempt++) {
     const player = await action('observe');
     if (Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
-      player.position.z - table[2] - 0.5) < 3.6
-      && (await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') return;
+      player.position.z - table[2] - 0.5) < 3.6) {
+      if ((await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') return true;
+      if (allowMissing) {
+        const view = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
+        if (view?.cells && !view.stats?.unloadedChunks && !view.cells.some(cell => cell.b === 'minecraft:crafting_table')) {
+          return false;
+        }
+      }
+    }
     visited.push(feet(player));
     await stepOut(action, player, visited, table, false, rejectedSteps);
   }
@@ -5930,9 +5937,10 @@ export function usablePortalPickaxe(inventory) {
     && durability(stack) >= 40);
 }
 
-export async function earnStoneKit(playerAction, craft, { table, bed },
-    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
-      forIron = false, reportScouting } = {}) {
+export async function earnStoneKit(playerAction, craft, camp,
+    { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
+      forIron = false, reportScouting, timberSite } = {}) {
+  const { table, bed } = camp;
   // yAcm0E: Keep working after a confirmed pickup or quarry step. Let the watcher help once the route stops advancing.
   let progressing = false;
   const action = Object.assign((...args) => progressing
@@ -6060,7 +6068,17 @@ export async function earnStoneKit(playerAction, craft, { table, bed },
       }
     }
   }
-  if (!nearbyTable) await openCampTable(action, fieldTable ?? table, visited);
+  // NxVtJy: Replace a workbench confirmed missing before walking back toward it again.
+  if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true })) {
+    if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
+      await ensurePlanks(action, craft, 4, timberSite);
+      await craft('minecraft:crafting_table', 1);
+    }
+    const replacement = await placeCampWorkbench(action, camp);
+    if (!fieldTable) camp.table = replacement;
+    fieldTable = replacement;
+    await openCampTable(action, replacement, visited);
+  }
   if (makePickaxe) await craft(STONE_PICKAXE, 1);
   if (!furnace) await craft(FURNACE, 1);
   await action('stop', { closeScreen: true });

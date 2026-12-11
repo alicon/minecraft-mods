@@ -11820,6 +11820,81 @@ test('crafts the earned stone kit on supported ground when the camp table is far
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('rebuilds the stone workbench when the quarry blast leaves its old tile empty', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const tableId = 'minecraft:crafting_table';
+  const oldTable = [-64, 83, 224];
+  const newTable = [-65, 81, 225];
+  const bed = [-63, 83, 225];
+  const camp = { table: oldTable, bed };
+  const player = { inWorld: true, onGround: true, health: 17.936855,
+    position: { x: -65.7, y: 82, z: 226.11 } };
+  // Supply one reachable log in the replay to exercise the replacement recipe.
+  const log = [-65, 83, 228];
+  const slots = [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 1 },
+    { id: 'minecraft:oak_planks', count: 2 }];
+  const crafts = [];
+  let placed = false;
+  let firstClick = true;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: log } };
+      case 'get_inventory': return { slots };
+      case 'get_blocks':
+        if (String(args.center) === String(oldTable)) return { cells: [], stats: { unloadedChunks: 0 } };
+        if (placed && args.size[0] === 1) return { cells: [cell(...newTable, 'crafting_table')] };
+        return { cells: [cell(-66, 81, 226), cell(-65, 80, 225)] };
+      case 'scan_blocks': return { matches: [{ name: 'minecraft:oak_log', positions: [log] }] };
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, log);
+        slots.push({ id: 'minecraft:oak_log', count: 1 });
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return { mainHand: { id: tableId } };
+      case 'place_block':
+        assert.deepEqual(args.pos, newTable);
+        placed = true;
+        return { placed: true, blockAtPos: tableId };
+      case 'interact_block':
+        if (firstClick) {
+          firstClick = false;
+          assert.deepEqual(args.pos, oldTable);
+          return { error: 'there is no block at -64, 83, 224' };
+        }
+        assert.ok(placed);
+        assert.deepEqual(args.pos, newTable);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        open = false;
+        return {};
+      case 'go_to':
+        assert.notDeepEqual(args.pos, oldTable);
+        assert.ok([log, bed].some(pos => String(pos) === String(args.pos)), 'walk only to timber or bed');
+        return { arrived: true };
+      default: assert.fail(`Unexpected ${name} while replacing the missing workbench`);
+    }
+  };
+  await earnStoneKit(action, async (item, count) => {
+    crafts.push(item);
+    if (item === 'minecraft:stick') {
+      slots[1].count += count;
+      slots[2].count -= 2;
+    } else if (item === 'minecraft:oak_planks') {
+      slots.pop();
+      slots[2].count += count;
+    } else if (item === tableId) {
+      assert.equal(slots[2].count, 4);
+      slots[2].count -= 4;
+      slots.push({ id: tableId, count: 1, slot: 2 });
+    } else assert.ok(open);
+  }, camp, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stick', 'minecraft:oak_planks', tableId, 'minecraft:stone_pickaxe', 'minecraft:furnace']);
+  assert.deepEqual(camp.table, newTable);
+});
+
 test('a restored quarry reclaims its nearby placed furnace before rebuilding tools', async () => {
   const { recoverNearbyQuarryFurnace } = await import('./expedition-home.mjs');
   const furnace = [11, 76, 163];
