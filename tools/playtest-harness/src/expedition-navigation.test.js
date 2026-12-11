@@ -13067,19 +13067,22 @@ test('adoption replaces a consumed workbench at a newly surveyed position (2fhCC
         if (args.size[0] === 3) return { cells: placedBed };
         return { cells: placedTable ? [cell(...placedTable, 'crafting_table')] : [] };
       case 'place_block':
-        stock.set(held, 0);
-        if (held === bed) {
-          const [x, y, z] = args.pos;
-          placedBed = [cell(x, y, z, 'white_bed'), cell(x, y, z + 1, 'white_bed')];
-        } else {
-          placements.push(args.pos);
-          if (placements.length === 2) placedTable = args.pos;
-        }
+        assert.equal(held, table);
+        stock.set(table, 0);
+        placements.push(args.pos);
+        if (placements.length === 2) placedTable = args.pos;
         return { placed: true, blockAtPos: held };
       case 'go_to':
         assert.deepEqual(args.pos, [placedBed[0].x, placedBed[0].y, placedBed[0].z]);
         return { arrived: true };
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.equal(held, bed);
+          const [x, y, z] = args.pos;
+          placedBed = [cell(x, y + 1, z, 'white_bed'), cell(x, y + 1, z + 1, 'white_bed')];
+          stock.set(bed, 0);
+          return { success: true };
+        }
         assert.deepEqual(args.pos, placedTable);
         return { screenOpened: 'CraftingScreen' };
       default: assert.fail(name);
