@@ -3555,6 +3555,38 @@ test('a stocked camp stays beside the bed instead of starting another timber tri
   assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No more crafting needed')), 'original');
 });
 
+test('iuftYb: a field camp with Mushroom’s meal stays on the adoption objective', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-58, 72, -109];
+  const position = { x: -57.4674, y: 73, z: -109.7698 };
+  const slots = [
+    { id: 'minecraft:mutton', count: 4 },
+    { id: 'minecraft:wooden_pickaxe', count: 1 },
+    { id: 'minecraft:stick', count: 1 },
+    { id: 'minecraft:spruce_planks', count: 2 },
+  ];
+  let waiting = false;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', position,
+        onGround: true, health: 20, food: 19, timeOfDay: waiting ? 12555 : 9345 };
+      case 'get_inventory': return { slots: slept ? [...slots, { id: 'mushroom_yorkie:field_guide', count: 1 }] : slots };
+      case 'get_entities': return { entities: slept ? [{ name: 'Mushroom', uuid: 'original' }] : [] };
+      case 'look': waiting = true; return {};
+      case 'interact_block': {
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      }
+      case 'scan_blocks': return assert.fail('A stocked adoption camp searched for timber');
+      default: assert.fail(name);
+    }
+  };
+
+  assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No kit needed'), { prepareStoneKit: false }), 'original');
+});
+
 test('YajkRT: land at camp before checking for daylight supplies', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-60, 95, 101];
