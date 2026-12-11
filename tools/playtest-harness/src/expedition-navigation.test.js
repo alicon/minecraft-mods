@@ -35,6 +35,21 @@ test('a downhill timber scout does not favor returning to the ravine floor (vkKJ
   assert.deepEqual(next, [-292, 127, 109]);
 });
 
+test('a timber scout walks out on supported red sand (JqtKrY)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [cell(0, 64, 0, 'dead_bush')];
+  for (let z = 0; z <= 6; z++) {
+    cells.push(cell(0, 62, z, 'terracotta'), cell(0, 63, z, 'red_sand'));
+    for (let y = 63; y <= 67; y++) {
+      cells.push(cell(-1, y, z, 'terracotta'), cell(1, y, z, 'terracotta'));
+    }
+  }
+
+  const waypoint = dryWaypoint(cells, [0, 64, 0], [], undefined, 'surface',
+    undefined, undefined, undefined, { avoidOverheadCover: true });
+  assert.deepEqual(waypoint, [0, 64, 6]);
+});
+
 test('a desert scout leaves clearance at the cactus beside its turn', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [90, 73, -30];
