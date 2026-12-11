@@ -201,17 +201,33 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     }
     log('Fed and petted Mushroom three times in a row');
   } else if (profile === 'pond-swim') {
+    const waitOnBank = (waypoint, atBank) => cameAlong(action, uuid, {
+      wait, seconds: 30, atDestination: ([x]) => atBank(x),
+      // h8toUP and G0xlOQ: go back for a stalled dog and show food so he follows away from the scent.
+      onStall: regroup && (async position => {
+        log('Going back for Mushroom before leaving the bank');
+        if (!await regroup(position)) return false;
+        await showCompanionRecallFood(action);
+        const player = await action('observe');
+        if (onDryPlayGround(player) && atBank(player.position.x)) return true;
+        return await walk(action, waypoint);
+      }),
+    });
+    const farBank = offset(home, [28, 0, 0]);
+    const pondCenter = offset(home, POND);
     // Wait for Mushroom on the destination bank, whether he swims or takes the dry path around.
-    for (const leg of [[16, 0, 0], POND, [28, 0, 0]]) {
-      if (!await walk(action, offset(home, leg))) throw new Error('Noelle could not reach the far bank');
+    for (const waypoint of [offset(home, [16, 0, 0]), pondCenter, farBank]) {
+      if (!await walk(action, waypoint)) throw new Error('Noelle could not reach the far bank');
     }
-    if (!await cameAlong(action, uuid, {
-      wait, seconds: 30, atDestination: ([x]) => x >= home[0] + FAR_POND_EDGE,
-    })) throw new Error('Mushroom did not make it across the pond');
-    if (!await walk(action, home)) throw new Error('Noelle could not return to the home bank');
-    if (!await cameAlong(action, uuid, {
-      wait, seconds: 30, atDestination: ([x]) => x < home[0] + NEAR_POND_EDGE,
-    })) throw new Error('Mushroom did not follow Noelle back across the pond');
+    if (!await waitOnBank(farBank, x => x >= home[0] + FAR_POND_EDGE)) {
+      throw new Error('Mushroom did not make it across the pond');
+    }
+    if (!await walk(action, pondCenter) || !await walk(action, home)) {
+      throw new Error('Noelle could not return to the home bank');
+    }
+    if (!await waitOnBank(home, x => x < home[0] + NEAR_POND_EDGE)) {
+      throw new Error('Mushroom did not follow Noelle back across the pond');
+    }
     log('Swam across the pond and back with Mushroom');
   } else if (profile === 'zigzag-run') {
     // Hide and seek: sprint away in sharp zigzags, then stop and see if he finds her.
