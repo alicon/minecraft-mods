@@ -4816,6 +4816,30 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('starter trunk harvests the exposed logs that block the lower target (gIUQyu)', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const bottom = [49, 67, 33];
+  const middle = [49, 68, 33];
+  const top = [49, 69, 33];
+  const remaining = new Set([bottom, middle, top]);
+  const broken = [];
+  const action = async (name, { pos, center } = {}) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 49.69999998807907, y: 69, z: 32.49310560083529 } };
+    if (name === 'get_blocks') return { cells: [cell(...center, 'spruce_log')] };
+    assert.equal(name, 'break_block');
+    const target = [bottom, middle, top].find(log => String(log) === String(pos));
+    assert.ok(remaining.has(target), 'each log should be cut only once');
+    const blocker = [top, middle].find(log => log[1] > target[1] && remaining.has(log));
+    if (blocker) return { status: 'blocked', blockedAt: blocker };
+    remaining.delete(target);
+    broken.push(target);
+    return { broken: true };
+  };
+  assert.equal(await chopStarterTrunk(action, [bottom, middle, top], [], new Set()), true);
+  assert.deepEqual(broken, [top, middle, bottom]);
+});
+
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const entrance = [1, 65, 0];
