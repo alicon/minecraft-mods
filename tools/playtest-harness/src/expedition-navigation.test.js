@@ -3990,6 +3990,39 @@ test('a mining pickup retries a timed-out approach only when the drop is still c
   }
 });
 
+test('a mining pickup stays on the rim of a two-block cut but takes a one-block step', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59 };
+  const start = { x: 114.5407, y: 70, z: 54.5001 };
+  for (const [dropY, reachable] of [[68.13, false], [69.13, true]]) {
+    const stone = [114, Math.floor(dropY), 53];
+    const drop = { id: 1221, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [114.53, dropY, 53.61] };
+    let position = start;
+    let mined = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+          crosshair: { pos: stone, block: 'minecraft:stone' } };
+        case 'get_blocks': return { cells: [cell(114, 69, 54), cell(114, stone[1] - 1, 53, 'stone'),
+          ...(mined ? [] : [cell(...stone, 'stone')])] };
+        case 'get_inventory': return { mainHand: pick, slots: position === start ? [pick] : [pick, drop.item] };
+        case 'look': return {};
+        case 'break_block': assert.deepEqual(args.pos, stone); mined = true; return { broken: true };
+        case 'get_entities': return { entities: [drop] };
+        case 'go_to':
+          assert.equal(args.entityId, drop.id);
+          position = { x: 114.64, y: stone[1], z: 53.3 };
+          return { arrived: true, position: [114.6, 70, 53.67] };
+        default: assert.fail(name);
+      }
+    };
+    const pickedUp = await mineVisible(action, [104, 70, 54], new Set(),
+      new Set(['minecraft:stone']), new Set(['minecraft:cobblestone']));
+    assert.equal(pickedUp, reachable, `Pickup from y=${dropY}`);
+    assert.equal(position.y, reachable ? 69 : 70);
+  }
+});
+
 test('pickup steps down from a ledge only when the drop still has safe footing', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [113, 73, 129];

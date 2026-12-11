@@ -3779,6 +3779,9 @@ async function moveAwayFromFire(action, hazards) {
 }
 
 async function collectMineDrop(action, item, bed, protectedGround) {
+  const approachStart = await action('observe');
+  // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
+  if (!approachStart?.position || !item.pos || Math.floor(item.pos[1]) < feet(approachStart)[1] - 1) return;
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const approach = () => action('go_to', walk).catch(error => {
     const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
