@@ -7,6 +7,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
 import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
@@ -6337,7 +6338,12 @@ export function usablePortalPickaxe(inventory) {
     && durability(stack) >= 40);
 }
 
-export async function earnStoneKit(playerAction, craft, camp,
+export function earnStoneKit(action, craft, camp, policy) {
+  // uAwmim: Keep quarry work on the materials we came for. A structure lead can wait.
+  return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
+}
+
+async function quarryStoneKit(playerAction, craft, camp,
     { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting, timberSite } = {}) {
   const { table, bed } = camp;
@@ -6506,7 +6512,11 @@ export async function repeatedQuarryEntrance(action, here, attempts) {
   return false;
 }
 
-export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
+export function earnIronKit(action, craft, camp, policy) {
+  return withScentTargets([], () => quarryIronKit(action, craft, camp, policy));
+}
+
+async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
   const stairs = [];
   const protectedGround = new Set();
   const knownQuarrySteps = new Set();
