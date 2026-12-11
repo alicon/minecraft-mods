@@ -5354,6 +5354,38 @@ test('a blocked wool hunt takes a surveyed rise toward a sheep one block higher'
   assert.ok(walked);
 });
 
+test('a wool hunt leaves a flock across a drop when surveyed footing cannot reach it', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 7, type: 'minecraft:sheep', pos: [-37.12, 73, -66.28] };
+  const position = { x: -39.6486598629942, y: 72, z: -61.4913184342596 };
+  const floor = [
+    ...Array.from({ length: 6 }, (_, step) => cell(-40 - step, 71, -62)),
+    cell(-38, 72, -68), cell(-37, 72, -68), cell(-38, 72, -67),
+    cell(-37, 72, -67), cell(-36, 72, -67),
+  ];
+  const walks = [];
+  let surveyed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks':
+        assert.deepEqual(args.center, [-40, 72, -62]);
+        surveyed = true;
+        return { cells: floor };
+      case 'go_to':
+        walks.push(args);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, sheep, item => item === 'minecraft:white_wool'), false);
+  assert.ok(surveyed);
+  assert.deepEqual(walks, [{ entityId: sheep.id, stopDistance: 1.65, maxTicks: 40 }]);
+});
+
 test('a hunt routes around an obstruction before giving up a wounded cow', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const cow = { id: 10, type: 'minecraft:cow', pos: [3, 64, 0] };

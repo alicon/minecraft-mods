@@ -360,6 +360,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   }
   const visited = [];
   const rejectedSteps = new Set();
+  const approachRange = 1.65;
+  let routeAroundDrop = false;
   let blockedApproaches = 0;
   let plantClearances = 0;
   for (let hit = 0; hit < 12;) {
@@ -373,8 +375,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent. Approach on
     // surveyed footing, then check its new position before chasing again.
-    const movement = lowerGround ? null
-      : await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: paired ? 22 : 40 });
+    const movement = lowerGround || routeAroundDrop ? null
+      : await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 });
+    // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
+    routeAroundDrop ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     // The movement tolerance is tighter than the native attack reach.
     const aimed = await aimAtEntity(action, animal.id);
     if (canContinue && !await canContinue()) return false;
@@ -392,12 +396,25 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       }
       if (++blockedApproaches > 3 || !present.pos) return false;
       if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
-      visited.push(feet(player));
+      const start = feet(player);
+      visited.push(start);
+      let volume;
+      let exactTargets;
+      if (routeAroundDrop) {
+        volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
+        if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+        const [x, y, z] = present.pos;
+        exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
+          && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
+          .map(cell => [cell.x, cell.y + 1, cell.z])
+          .filter(pos => String(pos) !== String(start));
+      }
       // 7MnKUE: a blocked chase needs a route to the animal's elevation, including when it is uphill.
       const higherGround = livestock && present.pos[1] >= player.position.y + 1;
       let detourBlockage;
       if (!await stepOut(action, player, visited, present.pos, lowerGround || higherGround ? 'elevation' : 'surface', rejectedSteps,
-        undefined, undefined, paired || lowerGround ? 22 : undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
+        undefined, undefined, paired || lowerGround ? 22 : undefined,
+        { volume, exactTargets, onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;
           if (landing?.inWorld && !landing.dead && landing.health >= 8
