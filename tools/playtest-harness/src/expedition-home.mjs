@@ -2311,14 +2311,17 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   for (const { pos, clear } of spots) {
     for (const cover of clear) await action('break_block', { pos: cover, maxTicks: 25 });
     if (bed) {
-      // Bed orientation uses the player's rotation on the server.
-      await action('look', { at: [pos[0], pos[1] - 1, pos[2]] });
+      // j3mi6r: keep the placement on the surveyed floor even after a reach retry.
+      const support = [pos[0], pos[1] - 1, pos[2]];
+      await action('look', { at: support });
       await setTimeout(175);
+      await action('interact_block', { pos: support, face: 'up' });
+    } else {
+      const result = await action('place_block', { pos });
+      if (!gravel && (!result?.placed || result.blockAtPos !== item)) continue;
+      if (!table && !gravel) return pos;
     }
-    const result = await action('place_block', { pos });
     // CWJxLX: check for both bed halves before retrying, even if the click reported failure.
-    if (!bed && !gravel && (!result?.placed || result.blockAtPos !== item)) continue;
-    if (!bed && !table && !gravel) return pos;
     // The server can remove a predicted placement or start a falling block on the next tick.
     await setTimeout(300);
     const placed = await action('get_blocks', { center: pos, size: bed ? [3, 1, 3] : [1, 1, 1], format: 'json' });

@@ -228,13 +228,18 @@ test('the camp uses a bed in the backpack before scouting for wool', async () =>
       case 'place_block': {
         const [stack] = slots.splice(slots.findIndex(entry => entry.slot === selectedSlot), 1);
         blocks.push({ x: args.pos[0], y: args.pos[1], z: args.pos[2], b: stack.id });
-        if (stack.id === bedItem) {
-          assert.deepEqual(args.pos, campBed);
-          blocks.push(cell(-3, 71, -12, 'red_bed'));
-        }
         return { placed: true, blockAtPos: stack.id };
       }
-      case 'interact_block': return { screenOpened: 'CraftingScreen' };
+      case 'interact_block':
+        if (args.face === 'up') {
+          const [x, y, z] = args.pos;
+          assert.deepEqual([x, y + 1, z], campBed);
+          slots.splice(slots.findIndex(entry => entry.slot === selectedSlot), 1);
+          blocks.push(cell(...campBed, 'red_bed'));
+          blocks.push(cell(-3, 71, -12, 'red_bed'));
+          return { success: true };
+        }
+        return { screenOpened: 'CraftingScreen' };
       case 'go_to':
         assert.deepEqual(args.pos, campBed);
         return { arrived: true };
@@ -268,15 +273,50 @@ test('a camp uses the complete bed after the placement reply reports failure', a
       case 'get_blocks': return { cells: placed
         ? [cell(...foot, 'white_bed'), cell(...head, 'white_bed')] : terrain };
       case 'look': return {};
-      case 'place_block':
+      case 'interact_block':
         assert.equal(placed, false, 'Check the existing bed before trying another spot');
-        assert.deepEqual(args.pos, foot);
+        assert.deepEqual(args, { pos: [-53, 99, 39], face: 'up' });
         placed = true;
-        return { placed: false, result: 'Fail', clicked: [-53, 100, 40], face: 'north', blockAtPos: 'minecraft:air' };
+        return { success: false, result: 'Fail' };
       default: assert.fail(`Unexpected ${name}`);
     }
   };
   assert.deepEqual(await placeBeside(action, item), foot);
+});
+
+test('j3mi6r: click the supported bed footprint instead of the adjacent trunk', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const item = 'minecraft:black_bed';
+  const stack = { id: item, slot: 2, count: 1 };
+  const foot = [14, 71, -141];
+  const head = [13, 71, -141];
+  const support = [14, 70, -141];
+  const terrain = [cell(...support, 'grass_block'), cell(13, 70, -141, 'grass_block'),
+    cell(14, 71, -140, 'spruce_log'), cell(15, 71, -142, 'crafting_table')];
+  const player = { position: { x: 16.577, y: 70, z: -142.506 }, onGround: true };
+  let used = false;
+  let bedBlocks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: used ? [] : [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'observe': return player;
+      case 'look': return {};
+      case 'get_blocks': return { cells: [...terrain, ...bedBlocks] };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        used = true;
+        return { placed: true, clicked: [14, 71, -140], face: 'north', blockAtPos: item };
+      case 'interact_block':
+        assert.deepEqual(args, { pos: support, face: 'up' });
+        used = true;
+        bedBlocks = [cell(...foot, 'black_bed'), cell(...head, 'black_bed')];
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, item), foot);
+  assert.ok(used);
 });
 
 test('a missed observation after crafting the furnace does not lose the new camp', async () => {
@@ -309,10 +349,16 @@ test('a missed observation after crafting the furnace does not lose the new camp
         const [x, y, z] = args.pos;
         placed[selected] = args.pos;
         blocks.push({ x, y, z, b: selected });
-        if (selected === bedItem) blocks.push({ x: x + 1, y, z, b: selected });
         return { placed: true, blockAtPos: selected };
       }
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.equal(selected, bedItem);
+          const [x, y, z] = args.pos;
+          placed[bedItem] = [x, y + 1, z];
+          blocks.push(cell(x, y + 1, z, 'white_bed'), cell(x + 1, y + 1, z, 'white_bed'));
+          return { success: true };
+        }
         assert.deepEqual(args.pos, placed[table]);
         return { screenOpened: 'CraftingScreen' };
       case 'go_to':
@@ -349,15 +395,15 @@ test('a field camp stops chopping once it can pack the next stone kit', async ()
       case 'scan_blocks': return { matches: [{ positions: [table] }] };
       case 'get_blocks': return { cells: blocks };
       case 'go_to': return { arrived: true };
-      case 'interact_block': return { screenOpened: 'CraftingScreen' };
+      case 'interact_block': {
+        if (args.face !== 'up') return { screenOpened: 'CraftingScreen' };
+        const [x, y, z] = args.pos;
+        blocks.push(cell(x, y + 1, z, 'white_bed'), cell(x + 1, y + 1, z, 'white_bed'));
+        return { success: true };
+      }
       case 'select_slot': return { mainHand: { id: bedItem } };
       case 'look':
       case 'stop': return {};
-      case 'place_block': {
-        const [x, y, z] = args.pos;
-        blocks.push(cell(x, y, z, 'white_bed'), cell(x + 1, y, z, 'white_bed'));
-        return { placed: true, blockAtPos: bedItem };
-      }
       case 'break_block': assert.fail(`Chopped ${args.pos} with enough wood for the next kit`);
       default: assert.fail(`Unexpected ${name}`);
     }
@@ -405,10 +451,16 @@ test('the new camp looks away from the bed to eat before continuing camp work', 
         const [x, y, z] = args.pos;
         placed.set(selected.id, args.pos);
         blocks.push({ x, y, z, b: selected.id });
-        if (selected.id === bedItem) blocks.push({ x: x + 1, y, z, b: bedItem });
         return { placed: true, blockAtPos: selected.id };
       }
       case 'interact_block':
+        if (args.face === 'up') {
+          assert.equal(selected.id, bedItem);
+          const [x, y, z] = args.pos;
+          placed.set(bedItem, [x, y + 1, z]);
+          blocks.push(cell(x, y + 1, z, 'white_bed'), cell(x + 1, y + 1, z, 'white_bed'));
+          return { success: true };
+        }
         assert.deepEqual(args.pos, placed.get(table));
         return { screenOpened: 'CraftingScreen' };
       case 'use_item':
