@@ -390,7 +390,8 @@ test('circle run records only waypoints reached on its planned laps', async () =
     if (name === 'go_to') {
       walks++;
       if (walks === 3) return { arrived: false };
-      if (walks === 5) return { arrived: false, reason: 'interrupted: regrouped with Mushroom' };
+      if (walks === 5) return { arrived: false, reason: 'interrupted: regrouped with Mushroom',
+        position: state.player };
     }
     return action(name, args);
   };
@@ -400,6 +401,42 @@ test('circle run records only waypoints reached on its planned laps', async () =
   assert.equal(walks, circlePoints(home).length + 2);
   assert.deepEqual(state.walks[3], circlePoints(home)[4]);
   assert.deepEqual(events, Array.from({ length: circlePoints(home).length - 1 }, (_, i) => ['circle-run', i + 1]));
+});
+
+test('UEvWpT: after regrouping below the laps, Noelle leaves by the surveyed play route', async () => {
+  const { circlePoints, playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [64, 71, 48];
+  state.player = home;
+  const laps = circlePoints(home);
+  const reunion = [92, 67, 71];
+  const dog = [91.78, 67, 71.87];
+  const corridor = Array.from({ length: 8 }, (_, i) => [91, 67, 71 - i]);
+  const cells = [reunion, ...corridor].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  cells.push(...[66, 67, 68].map(z => ({ x: 91, y: 69, z, b: 'minecraft:spruce_leaves' })));
+  const scored = [];
+  let attempts = 0;
+  const play = async (name, args) => {
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, reunion);
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') {
+      const attempt = attempts++;
+      if (attempt < 4) assert.deepEqual(args.pos, laps[attempt]);
+      if (attempt === 3) {
+        state.player = reunion;
+        state.dog = dog;
+        return { arrived: false, reason: 'interrupted: regrouped with Mushroom', position: [92.26, 67, 71.38] };
+      }
+      if (attempt > 3) assert.deepEqual(args.pos, corridor[attempt - 4], 'Follow the dry corridor out of the spruce');
+    }
+    return action(name, args);
+  };
+  play.reportObjectiveProgress = (...event) => scored.push(event);
+  assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
+  assert.deepEqual(state.player, corridor.at(-1));
+  assert.deepEqual(scored, [1, 2, 3].map(count => ['circle-run', count]));
 });
 
 test('FPTQqh: the next play spot opens the gap from a visible creeper', async () => {

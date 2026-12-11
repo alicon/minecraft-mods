@@ -15,6 +15,7 @@ export const POND = [21, 0, 0];
 const NEAR_POND_EDGE = 18;
 const FAR_POND_EDGE = 25;
 const NEARBY_CREEPER_RANGE = 10;
+const PLAY_SURVEY_RADIUS = [8, 4, 8];
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -43,7 +44,9 @@ export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
 async function walk(action, pos, stopDistance = 1) {
   const waypoint = { pos, stopDistance, maxTicks: 400 };
   let result = await action('go_to', waypoint);
-  if (result?.reason === 'interrupted: regrouped with Mushroom') {
+  // UEvWpT: after regrouping on another level, survey from the new footing before resuming play.
+  if (result?.reason === 'interrupted: regrouped with Mushroom'
+      && Math.floor(result.position?.[1]) === pos[1]) {
     result = await action('go_to', waypoint);
   }
   return result?.arrived === true;
@@ -70,16 +73,20 @@ async function reachPlayDestination(action, uuid, destination, { exact = false }
   let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   if (!creepers && destination[1] === Math.floor(player.position.y)) {
     const arrived = await walk(action, destination);
-    if (arrived || exact) return arrived;
+    if (arrived) return true;
     player = await action('observe');
     if (!onDryPlayGround(player)) return false;
-    creepers = await visiblePlayCreepers(action, player);
+    if (exact && destination[1] === Math.floor(player.position.y)) return false;
+    creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   }
-  const dog = await findMushroom(action, uuid, 12);
-  if (!dog) return false;
   const { x, y, z } = player.position;
   const start = [x, y, z].map(Math.floor);
-  const survey = await action('get_blocks', { center: start, size: [17, 9, 17], format: 'json' });
+  if (exact && destination.some((axis, i) => Math.abs(axis - start[i]) > PLAY_SURVEY_RADIUS[i])) return false;
+  const dog = await findMushroom(action, uuid, 12);
+  if (!dog) return false;
+  const survey = await action('get_blocks', {
+    center: start, size: PLAY_SURVEY_RADIUS.map(radius => 2 * radius + 1), format: 'json',
+  });
   if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
   let route = [];
   // FPTQqh: choose dry ground away from a close creeper when the next play spot is flexible.
@@ -218,7 +225,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     const waypoints = circlePoints(home);
     let waypointsReached = 0;
     for (const pos of waypoints) {
-      if (await walk(action, pos)) {
+      if (await reachPlayDestination(action, uuid, pos, { exact: true })) {
         waypointsReached++;
         action.reportObjectiveProgress?.(profile, waypointsReached);
       }
