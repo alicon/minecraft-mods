@@ -22,6 +22,7 @@ RETRY_DELAY = 300
 MAIN_REFRESH_SECONDS = 45
 MAIN_WINDOW = 8
 CHECKS = {'build (1.21.11, build)': 'build', 'harness': 'harness'}
+BEDROCK_CHECKS = {'harness': 'harness', 'bedrock-smoke': 'bedrock-smoke'}
 SMOKE_PATHS = {
     'expedition-eye-route.mjs': 'locate-stronghold',
     'expedition-home.mjs': 'reach-portal-room',
@@ -60,7 +61,7 @@ def advancing(base, revision):
     return result.returncode == 0
 
 
-def qualified_source(home, queue, pins, revision=None):
+def qualified_source(home, queue, pins, revision=None, *, checks=CHECKS):
     tip = revision or main_tip()
     if not any(advancing(base, tip) for base in pins):
         return None
@@ -81,21 +82,21 @@ def qualified_source(home, queue, pins, revision=None):
         if run['headSha'] != sha:
             raise ValueError('The release checks belong to a different commit')
         jobs = {job['name']: job for job in run['jobs']}
-        conclusions = [jobs.get(name, {}).get('conclusion') for name in CHECKS]
+        conclusions = [jobs.get(name, {}).get('conclusion') for name in checks]
         if all(result == 'success' for result in conclusions):
             directory = queue / 'main-qualification' / sha
             # Reruns must not overwrite evidence already registered for the other host.
             attempt = directory / f"ci-{latest[sha]}-{run['attempt']}"
-            return sha, directory, record_source_checks(sha, attempt, jobs)
+            return sha, directory, record_source_checks(sha, attempt, jobs, checks=checks)
         if sha == tip and (run['status'] == 'completed' or any(
                 result and result != 'success' for result in conclusions)):
             break  # Only a pending tip permits fallback.
     return None
 
 
-def record_source_checks(revision, directory, jobs):
+def record_source_checks(revision, directory, jobs, *, checks=CHECKS):
     records = {}
-    for name, kind in CHECKS.items():
+    for name, kind in checks.items():
         job = jobs[name]
         path = directory / f'{kind}.log'
         marker = f'PASS {name}'

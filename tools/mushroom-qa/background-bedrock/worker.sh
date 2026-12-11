@@ -12,9 +12,9 @@ esac
 [[ "$seed" =~ ^[0-9]{1,9}$ && "$bundle_hash" =~ ^[a-f0-9]{64}$ ]]
 exec 9>"$root/worker.lock"
 flock -n 9
-server="$HOME/.cache/mushroomqa/bedrock-server-1.26.66.1.zip"
+server="$HOME/.cache/mushroomqa/bedrock-server-1.26.70.3.zip"
 bundle="$root/bundle-$bundle_hash.zip"
-printf '%s  %s\n' e87bcd95bec5cc34b065ca956825c6abb7a0c356ae79408302845069cecaa6bf "$server" | sha256sum --check --status
+printf '%s  %s\n' 495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb "$server" | sha256sum --check --status
 printf '%s  %s\n' "$bundle_hash" "$bundle" | sha256sum --check --status
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT

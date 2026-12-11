@@ -214,5 +214,28 @@ class SwitchExpeditionCheckpointTests(unittest.TestCase):
             self.assertIn('const SWITCH_TARGET_MILESTONE = "filled-bucket";', probe_js)
 
 
+class BedrockCiAlignmentTests(unittest.TestCase):
+    def test_background_runners_share_the_pinned_bds_archive(self):
+        from bedrock_smoke import PINNED_BDS_ARCHIVE, PINNED_BDS_SHA256, CI_MUSHROOM_SMOKE_FLAGS
+
+        repo = Path(__file__).resolve().parents[2]
+        rejoin = (repo / "tools/mushroom-qa/background-bedrock/rejoin.py").read_text(encoding="utf-8")
+        worker = (repo / "tools/mushroom-qa/background-bedrock/worker.sh").read_text(encoding="utf-8")
+        for text in (rejoin, worker):
+            self.assertIn(PINNED_BDS_ARCHIVE, text)
+            self.assertIn(PINNED_BDS_SHA256, text)
+        for flag in (
+            "--verify-expedition-travel",
+            "--verify-expedition-vest",
+            "--verify-expedition-camp",
+            "--verify-expedition-trail",
+            "--verify-expedition-dragon",
+            "--verify-expedition-victory",
+            "--verify-boat",
+            "--verify-woodland",
+        ):
+            self.assertIn(flag, CI_MUSHROOM_SMOKE_FLAGS)
+
+
 if __name__ == "__main__":
     unittest.main()
