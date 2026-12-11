@@ -98,8 +98,11 @@ const WOOL_DYES = {
   light_gray: ['minecraft:oxeye_daisy', 'minecraft:azure_bluet', 'minecraft:white_tulip'],
 };
 
+const EARLIEST_NATIVE_BEDTIME = 12_542;
+
 export function isBedtime(player) {
-  return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
+  return player?.dimension === 'minecraft:overworld'
+    && player.timeOfDay >= EARLIEST_NATIVE_BEDTIME && player.timeOfDay < 23_460;
 }
 
 export async function lookAlongWalk(action, player) {
@@ -3369,6 +3372,7 @@ export async function adoptAtNight(action, camp, craft,
   const bedApproach = [];
   const rejectedBedSteps = new Set();
   let attemptsRemaining = 180;
+  let lastDaylight;
   let wakeBy;
   // s9LukS: Once sleep starts, give it its own bounded wait through waking.
   const sleepTimeoutMs = 90_000;
@@ -3396,12 +3400,18 @@ export async function adoptAtNight(action, camp, craft,
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
-    attemptsRemaining--;
     const bedtime = isBedtime(player);
     const safeWait = !bedtime && safeCompanionWait(player);
-    if (!player.screen && (bedtime || safeWait)) {
-      const { x, y, z } = player.position;
-      const nearBed = Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= 3;
+    const canUseBed = !player.screen && (bedtime || safeWait);
+    const { x, y, z } = player.position ?? {};
+    const nearBed = canUseBed && Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= 3;
+    // A slow native server still needs to reach night. Count stalled waits and
+    // failed attempts, while safe daylight at the bed is visibly advancing.
+    const daylight = safeWait && nearBed && player.dimension === 'minecraft:overworld'
+      && player.timeOfDay < EARLIEST_NATIVE_BEDTIME ? player.timeOfDay : undefined;
+    if (daylight === undefined || daylight <= (lastDaylight ?? -1)) attemptsRemaining--;
+    lastDaylight = daylight;
+    if (canUseBed) {
       // Return to the placed bed while the route is still dry and light (xnuGEQ).
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
