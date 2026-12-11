@@ -300,6 +300,11 @@ function feet(player) {
   return [player.position.x, player.position.y, player.position.z].map(Math.floor);
 }
 
+// qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
+function isBelowFootprint({ x, y, z }, blockX, blockY, blockZ) {
+  return blockY < Math.floor(y) && Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
+}
+
 export function durableExpeditionSword(inventory) {
   return SWORDS.slice(0, -1).find(id => inventory.slots.some(stack =>
     stack.id === id && durability(stack) >= EXPEDITION_SWORD_DURABILITY));
@@ -1403,10 +1408,9 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
       if (!player?.inWorld || !player.onGround || player.dead || player.health < 8) break;
-      const { x, y, z } = player.position;
+      const { y } = player.position;
       const belowFeet = blocker[1] < Math.floor(y);
-      // A full support block can overlap the player's 0.6-block-wide footprint.
-      if (belowFeet && Math.abs(blocker[0] + 0.5 - x) < 0.8 && Math.abs(blocker[2] + 0.5 - z) < 0.8) break;
+      if (isBelowFootprint(player.position, ...blocker)) break;
       const survey = await harvest('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
       const block = survey?.cells?.[0]?.b;
       if (survey?.stats?.unloadedChunks) break;
@@ -4403,7 +4407,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, hit, pro
   const [x, y, z] = hit.pos;
   const [px, py, pz] = feet(player);
   if (x !== stone[0] || z !== stone[2] || y <= stone[1] || y > stone[1] + 2 || y < py - 1
-      || (x === px && z === pz) || protectedGround.has(String(hit.pos))
+      || (x === px && z === pz) || isBelowFootprint(player.position, x, y, z) || protectedGround.has(String(hit.pos))
       || (y <= bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)) return false;
   if (volume.cells.some(cell => Math.abs(cell.y - y) <= 2 && Math.max(Math.abs(cell.x - x), Math.abs(cell.z - z)) <= 1
       && /^minecraft:(?:water|lava|powder_snow|sand|red_sand|gravel)$/.test(cell.b))) return false;
@@ -4429,7 +4433,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || hazard.b === 'minecraft:water' && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
             + Math.abs(hazard.z - z) <= 1)
-        || (x === px && z === pz && y < py)
+        || isBelowFootprint(player.position, x, y, z)
         || (y < bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)
         || fire.some(pool => Math.abs(pool.y - y) <= 1
           && Math.max(Math.abs(pool.x - x), Math.abs(pool.z - z)) <= 1)) return [];
