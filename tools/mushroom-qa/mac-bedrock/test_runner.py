@@ -358,6 +358,35 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(runner.title_play_button([heading, realms]))
         self.assertEqual(runner.title_play_button([play]), play)
 
+    def test_reopen_waits_for_gameplay_when_the_database_handle_briefly_disappears(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            menu = [{"text": "Worlds (5)", "x": .18, "y": .176},
+                    {"text": runner.TITLE, "x": .10, "y": .677, "selected": True}]
+            fixture = {session.world}
+            with patch.object(session, "attached", side_effect=[set(), fixture, fixture, set(), fixture]), \
+                    patch.object(session, "frame", side_effect=[menu, menu, [], [{"text": "TEST REOPEN VERIFIED"}]]), \
+                    patch.object(session, "ui") as keyboard, patch("runner.time.sleep"):
+                session.enter(expect_position=False)
+                marker = retail_scenarios.expect_phase(session, "reopened", "TEST REOPEN VERIFIED",
+                                                       allow_loading=True)
+                self.assertEqual(marker, "TEST REOPEN VERIFIED")
+            keyboard.assert_called_once_with("key", "enter")
+
+    def test_fixture_loading_never_uses_another_world_or_weakens_gameplay_checks(self):
+        home = Path("/example")
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        with patch.object(session, "attached", side_effect=[{home / "personal"}, set()]), \
+                patch.object(session, "frame") as frame:
+            with self.assertRaisesRegex(runner.Blocked, "no longer the open world"):
+                session.read_fixture(allow_loading=True)
+            with self.assertRaisesRegex(runner.Blocked, "no longer the open world"):
+                session.read_fixture()
+        frame.assert_not_called()
+
     def test_native_capture_and_ocr_are_independently_bounded(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)

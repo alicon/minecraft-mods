@@ -394,8 +394,12 @@ class Session:
     def in_fixture(self):
         return self.attached() == {self.world}
 
-    def read_fixture(self, proof=None):
-        if not self.in_fixture():
+    def read_fixture(self, proof=None, *, allow_loading=False):
+        worlds = self.attached()
+        # The database can detach while the client is still loading the save.
+        if allow_loading and not worlds:
+            return []
+        if worlds != {self.world}:
             raise Blocked("The disposable QA save is no longer the open world.")
         return self.frame(proof)
 
@@ -539,7 +543,8 @@ class Session:
         if not expect_position:
             return None
         self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
-        return self.waits_for(lambda: position(self.read_fixture()), "No coordinate HUD in the disposable world.", seconds=110)
+        return self.waits_for(lambda: position(self.read_fixture(allow_loading=True)),
+                              "No coordinate HUD in the disposable world.", seconds=110)
 
     def save(self):
         if not self.in_fixture():
