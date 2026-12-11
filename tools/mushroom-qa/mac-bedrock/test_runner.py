@@ -276,6 +276,24 @@ class RunnerTest(unittest.TestCase):
                                                 timeout=15)
                 ocr.return_value.request.assert_called_once_with(json.dumps(str(home / "latest.jpg")), timeout=20)
 
+    def test_frame_retries_a_failed_native_capture_before_reading_text(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.out = home
+            error = runner.Blocked("Failed to start stream due to audio/video capture failure")
+            with patch.object(session, "ui", side_effect=[error, None]) as capture, \
+                    patch.object(session, "read_text", return_value=[]) as ocr, patch("runner.time.sleep"):
+                self.assertEqual(session.frame("trail"), [])
+                self.assertEqual(capture.call_count, 2)
+                ocr.assert_called_once_with(home / "trail.jpg")
+            with patch.object(session, "ui", side_effect=error) as capture, \
+                    patch.object(session, "read_text") as ocr, patch("runner.time.sleep"):
+                with self.assertRaisesRegex(runner.Blocked, "Failed to start stream"):
+                    session.frame("trail")
+                self.assertEqual(capture.call_count, 2)
+                ocr.assert_not_called()
+
     def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
