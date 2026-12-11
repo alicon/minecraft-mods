@@ -65,6 +65,7 @@ export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
+const LIVESTOCK_HUNT_RANGE = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
@@ -1559,6 +1560,10 @@ export async function cutScoutingFoothold(action, player, detour) {
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
   if (!step || detour.landing && String(step.landing) !== String(detour.landing)) return false;
+  const [x, y, z] = step.landing;
+  if (detour.maxAnchorDistance !== undefined && Math.hypot(
+    x + 0.5 - detour.anchor[0], y - detour.anchor[1], z + 0.5 - detour.anchor[2],
+  ) > detour.maxAnchorDistance) return false;
   detour.rejectedClimbs.add(String(step.landing));
   if (detour.protectedDog) {
     const [x, y, z] = detour.protectedDog.map(Math.floor);
@@ -1989,7 +1994,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
     const sheep = nearby.entities.find(entity => canPursue(entity, 8));
-    if (sheep) sheepSighting = sheep.distance > 6 ? { pos: sheep.pos, expires: round + 6 } : undefined;
+    if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE ? { pos: sheep.pos, expires: round + 6 } : undefined;
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
@@ -2007,7 +2012,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
-    if (target?.distance <= 6) {
+    if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
       triedAnimals.set(target.id, round);
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       const earned = await hunt(action, target, earns);
@@ -2063,7 +2068,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const tile = feet(here);
     if (here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
-      if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
+      if (!target || (target.distance > LIVESTOCK_HUNT_RANGE && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
         // SMI6pb: keep following short steps that still close on the target.
         if (detour && target && !scoutApproachStalled(scoutingTrail.slice(-8), target.pos, here.position)) {
@@ -2071,6 +2076,17 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
         if (detour) {
           pursuit = undefined;
+          // LST70E: when an uphill chase loops just out of range, cut a supported step into range before retracing.
+          if (target?.pos[1] > tile[1] + 1 && target.distance <= LIVESTOCK_HUNT_RANGE + 2
+              && await cutScoutingFoothold(action, here, {
+                anchor: target.pos, rejectedClimbs, maxAnchorDistance: LIVESTOCK_HUNT_RANGE,
+              })) {
+            detour = undefined;
+            scoutingTrail.length = 0;
+            stalls = 0;
+            await reportScouting?.('Cut a supported step to reach the animal above the ledge.');
+            continue;
+          }
           const flock = target === sheep ? sheep : undefined;
           // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
           if (flock || !target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round)) {
@@ -2092,7 +2108,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // A flock can leave the next scan while the player crosses a ridge. Its
     // last position can guide dry walking, but only a fresh entity can be hunted.
     const lastSeen = !target && sheepSighting?.expires >= round
-      && Math.hypot(...tile.map((axis, index) => axis - sheepSighting.pos[index])) > 6 ? sheepSighting.pos : undefined;
+      && Math.hypot(...tile.map((axis, index) => axis - sheepSighting.pos[index])) > LIVESTOCK_HUNT_RANGE
+      ? sheepSighting.pos : undefined;
     const next = lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
       : dyeSource === target ? 'Looking for dye to make the wool match.'
