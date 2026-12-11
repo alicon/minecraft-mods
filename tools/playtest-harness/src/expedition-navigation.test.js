@@ -6195,6 +6195,36 @@ test('the player walks around the camp bed to pack an out-of-reach furnace', asy
   assert.equal(await recoverPlacedFurnace(action, furnace), true);
 });
 
+test('a loose furnace is picked up after clearing the leaf that blocks headroom (vEnBZF)', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = 'minecraft:furnace';
+  const leaf = [6, 66, 23];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 5.7, y: 65, z: 23.32 } };
+  let cleared = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: collected ? [{ id: furnace, count: 1 }] : [] };
+      case 'get_entities': return { entities: [{ id: 1556, item: { id: furnace }, pos: [6.1, 65, 23.3] }] };
+      case 'observe': return player;
+      case 'go_to':
+        assert.equal(args.entityId, 1556);
+        if (cleared) {
+          collected = true;
+          return { arrived: true };
+        }
+        return { arrived: false, position: [5.7, 65, 23.32],
+          reason: 'blocked by minecraft:oak_leaves at 6,66,23 (head); break it or go around' };
+      case 'break_block':
+        assert.deepEqual(args.pos, leaf);
+        cleared = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [4, 64, 23], 0), true);
+});
+
 test('a dropped furnace on a shelf is collected by taking the dry route around an obstructed climb', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = { id: 3419, item: { id: 'minecraft:furnace', count: 1 }, pos: [2.2, 65, 0.35] };

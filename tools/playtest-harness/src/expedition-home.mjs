@@ -3823,6 +3823,7 @@ export async function recoverNearbyQuarryFurnace(action) {
 export async function collectCampFurnace(action, furnace, before) {
   const visited = [];
   const rejected = new Set();
+  const triedLeaves = new Set();
   await setTimeout(350);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (count(await action('get_inventory'), FURNACE) > before) return true;
@@ -3835,6 +3836,7 @@ export async function collectCampFurnace(action, furnace, before) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
+        if (await clearPickupLeaves(action, pickup, triedLeaves)) continue;
         const here = feet(player);
         visited.push(here);
         const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
