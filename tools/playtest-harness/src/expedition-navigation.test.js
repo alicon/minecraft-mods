@@ -10139,6 +10139,17 @@ test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', a
   assert.equal(canPauseForHealingMeal({ ...player, threats: [{ type: 'minecraft:zombie', distance: 6 }] }), false);
 });
 
+test('Ird359: a wounded scout keeps retreating from an Overworld Enderman before eating', async () => {
+  const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
+  const enderman = { id: 3893, type: 'minecraft:enderman', distance: 6.6, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, health: 6, food: 17, dimension: 'minecraft:overworld',
+    threats: [enderman] };
+
+  assert.equal(canPauseForHealingMeal(player), false);
+  assert.equal(canPauseForHealingMeal({ ...player, threats: [{ ...enderman, distance: 16.1 }] }), true);
+  assert.equal(canPauseForHealingMeal({ ...player, dimension: 'minecraft:the_end' }), true);
+});
+
 test('6nmOeJ: a wounded scout takes cover when a visible archer pins the retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const { dryStepKey } = await import('./expedition-navigation.mjs');
