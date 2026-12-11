@@ -971,6 +971,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
+    requireStoneFace,
   } = {}) {
   const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -1006,7 +1007,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     ? [player.position.x, player.position.z] : undefined;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
   const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
-    explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume };
+    explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume, requireStoneFace };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
@@ -1056,6 +1057,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (pos) routeFooting = ground;
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  if (!pos && requireStoneFace) return false;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
   if (!pos && leaveCanopy && onCanopy && !exactTargets && !volume.stats?.unloadedChunks) {
     pos = dryWaypoint(volume.cells, center, visited, destination, undefined, rejectedSteps, avoid, undefined, {
@@ -4144,7 +4146,7 @@ export async function adoptAtNight(action, camp, craft,
     if (attemptsRemaining === 0) break;
     // t4Khsp: step out of an archer's firing lane before waiting at a field bed.
     if (!door && !bedtime && player.threats?.some(threat =>
-      ARCHER.test(threat.type) && threat.distance <= ARCHER_WARNING_DISTANCE && threat.lineOfSight === true)
+      ARCHER.test(threat.type) && threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.lineOfSight === true)
       && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps)) {
       attemptsRemaining--;
       continue;
@@ -6452,6 +6454,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     ? withControllerWheel('continuing a productive quarry route', () => playerAction(...args))
     : playerAction(...args), playerAction);
   const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
+  const campRange = beforeNight ? 9 : 40;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
@@ -6511,6 +6514,16 @@ async function quarryStoneKit(playerAction, craft, camp,
     const work = chooseWork && !stairs.length && missedStone >= 4
       ? await chooseWork(player, { beforeNight, missedStone, cobblestone: count(inventory, COBBLESTONE), needed }, normalWork)
       : normalWork;
+    if (work === 'quarry' && !stairs.length) {
+      const scout = await action('observe');
+      const here = feet(scout);
+      if (scout.onGround && Math.hypot(here[0] - table[0], here[2] - table[2]) <= campRange
+          && await stepOut(action, scout, visited, undefined, 'stone', rejectedSteps, undefined, undefined, 90,
+            { stayNear: shelterRange, requireStoneFace: true })) {
+        visited.push(here);
+        continue;
+      }
+    }
     // zGdSX1: End the surface search when the next useful step is to dig and digging is unavailable.
     if (work === 'camp' || (surfaceOnly && work === 'quarry')) break;
     if (stairs.length || work === 'quarry') {
@@ -6538,7 +6551,7 @@ async function quarryStoneKit(playerAction, craft, camp,
         && await escapeScoutingLedge(action, scout, rejectedClimbs, { bed, table, protectedGround })) continue;
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
-    const returnToCamp = distance > (beforeNight ? 9 : 40);
+    const returnToCamp = distance > campRange;
     const moved = await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps,
       undefined, undefined, 90, { stayNear: shelterRange });
     if (shelterRange && !moved) break;

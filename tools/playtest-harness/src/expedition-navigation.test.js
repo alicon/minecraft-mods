@@ -14338,6 +14338,30 @@ test('an exhausted highland scout prefers a supported descent to open plateau gr
   cells.push({ x: 0, y: 93, z: 1, b: 'minecraft:stone' });
   assert.deepEqual(dryWaypoint(cells, [0, 99, 0], [], undefined, 'downhill'), [-6, 93, 0]);
 });
+test('stone scouting follows a dry approach to a rock face below the ridge (ofBqWW)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [313, 74, -27];
+  const stance = [313, 71, -28];
+  const walked = [[319, 77, -24], [319, 79, -34], [319, 76, -25], [319, 77, -27], start];
+  const ledges = [
+    start, [314, 74, -27], [315, 74, -27], [315, 74, -26],
+    [315, 73, -25], [315, 72, -24], [314, 71, -24],
+    ...[-24, -25, -26, -27].map(z => [313, 71, z]),
+    [313, 75, -28], ...Array.from({ length: 9 }, (_, i) => [312 - i, 75, -28]),
+  ];
+  const face = cell(314, 71, -28, 'stone');
+  const floor = [...ledges.map(([x, y, z]) => cell(x, y - 1, z)), cell(313, 70, -28, 'stone')];
+  const terrain = [...floor, face];
+  let route;
+  assert.deepEqual(dryWaypoint(terrain, start, walked, undefined, 'stone', undefined, undefined, undefined,
+    { plannedRoute: steps => { route = steps; } }), [315, 74, -27]);
+  assert.deepEqual(route.at(-1), stance);
+  const continueToFace = cells => dryWaypoint(cells, [313, 71, -24], walked, undefined, 'stone',
+    undefined, undefined, undefined, { requireStoneFace: true });
+  assert.deepEqual(continueToFace(terrain), stance);
+  assert.equal(continueToFace(floor), null);
+});
+
 test('starter stone scouting cuts a dry exit from a two-tile camp ledge', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const bed = [487, 70, 30];
