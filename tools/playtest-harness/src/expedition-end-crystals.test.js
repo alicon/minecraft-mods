@@ -241,6 +241,57 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('clearing crystals swims out of unsupported runoff before stopping to eat', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  // The player in 4EGbnb drifted south from this spot into the void.
+  const player = { inWorld: true, dimension: 'minecraft:the_end', inWater: true, onGround: false,
+    position: { x: 16.30, y: 41.61, z: 22.00 }, health: 14.6, food: 20, gameTime: 9000 };
+  const cells = [
+    { x: 14, y: 41, z: 22, b: 'minecraft:end_stone' },
+    { x: 15, y: 41, z: 22, b: 'minecraft:end_stone' },
+    { x: 16, y: 41, z: 22, b: 'minecraft:water' },
+    { x: 16, y: 40, z: 22, b: 'minecraft:water' },
+    { x: 16, y: 39, z: 22, b: 'minecraft:end_stone' },
+    { x: 16, y: 40, z: 23, b: 'minecraft:water' },
+  ];
+  const bankReached = new Error('Started swimming toward the bank');
+  const interrupts = [];
+  let moved = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return moved ? {
+      ...player, inWater: false, position: { x: 16.30, y: 42.28, z: 22.84 },
+    } : player;
+    if (name === 'set_reflexes') {
+      if (args && 'interruptOnDamage' in args) interrupts.push(args.interruptOnDamage);
+      return { interruptOnDamage: interrupts.at(-1) ?? true };
+    }
+    if (name === 'get_entities') return { entities: {
+      'mushroom_yorkie:mushroom_yorkie': [{ uuid: 'original', health: 12 }],
+      'minecraft:end_crystal': [{ uuid: 'crystal', pos: [33, 105, 24] }],
+      'minecraft:area_effect_cloud': [{ pos: [17.53, 42.31, 19.66], distance: 2.94, radius: 3.49 }],
+    }[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells };
+    assert.fail(`Expected an emergency swim before ${name}`);
+  };
+  action.evade = async (name, args) => {
+    if (name === 'move') {
+      assert.equal(args.forward, true);
+      assert.ok(args.yaw > 45 && args.yaw < 135, 'Swim west to the dry bank instead of south with the current');
+      assert.deepEqual(interrupts, [false]);
+      if (!moved) {
+        assert.equal(args.jump, true);
+        moved = true;
+        return { completed: true };
+      }
+      assert.equal(args.jump, undefined, 'Keep steering after clearing the lip without starting another jump');
+      throw bankReached;
+    }
+    return action(name, args);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, 'original', () => {}), error => error === bankReached);
+  assert.deepEqual(interrupts, [false, true]);
+});
+
 test('a fighter stranded on the dry lip of a pool can escape dragon breath through water', async () => {
   const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, inWater: false, onGround: true, dimension: 'minecraft:the_end',

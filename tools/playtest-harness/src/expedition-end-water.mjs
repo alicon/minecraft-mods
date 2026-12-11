@@ -1,7 +1,72 @@
 import { hold } from './expedition-home.mjs';
+import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
 
 const BUCKET = 'minecraft:bucket';
 const WATER_BUCKET = 'minecraft:water_bucket';
+
+export async function swimToEndBank(action, player, { allows, runoffOnly = false }) {
+  if (!player.inWater || (runoffOnly && player.onGround)) return false;
+  const { x, y, z } = player.position;
+  const center = [Math.floor(x), Math.floor(y), Math.floor(z)];
+  const volume = await action('get_blocks', { center, size: [13, 7, 13], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  if (runoffOnly && volume.cells.some(cell => cell.x === center[0] && cell.y === center[1] - 1
+      && cell.z === center[2] && hasDrySupport(cell.b))) return false;
+  const route = waterExitWaypoint(volume.cells, center, center[1] + 3);
+  if (!route?.waypoint) return false;
+  const [bankX, bankZ] = route.waypoint;
+  const target = [bankX, route.surface + 1, bankZ];
+  if (!allows(target)) return false;
+  const yaw = Math.atan2(x - bankX - 0.5, bankZ + 0.5 - z) * 180 / Math.PI;
+  const move = { yaw, forward: true, jump: true, ticks: runoffOnly ? 8 : 14 };
+  if (!runoffOnly) return Boolean((await action('move', move))?.completed);
+  // A breath damage tick must not cancel the short swim and leave us in the current.
+  const evade = action.evade ?? action;
+  const restoreInterrupt = (await evade('set_reflexes'))?.interruptOnDamage;
+  if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: false });
+  try {
+    if (!(await evade('move', move))?.completed) return false;
+    if (volume.cells.some(cell => cell.x === bankX && cell.y === route.surface
+        && cell.z === bankZ && hasDrySupport(cell.b))) {
+      // The jump can clear the bank vertically before the player crosses its edge.
+      // Keep steering toward that same verified bank while between water and ground.
+      const swimmer = await evade('observe');
+      if (swimmer?.inWorld && !swimmer.dead && !swimmer.onGround && !swimmer.inWater
+          && swimmer.position.y >= target[1]) {
+        const dx = bankX + 0.5 - swimmer.position.x;
+        const dz = bankZ + 0.5 - swimmer.position.z;
+        const range = Math.hypot(dx, dz);
+        if (range > 0.15 && range <= 2) {
+          await evade('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true,
+            ticks: Math.min(8, Math.ceil(range / 0.2)) });
+        }
+      }
+    }
+    return true;
+  } finally {
+    if (restoreInterrupt) await evade('set_reflexes', { interruptOnDamage: true });
+  }
+}
+
+export function swimOutOfEndRunoff(action, player, hazards) {
+  const { x, y, z } = player.position;
+  const from = [x, y, z];
+  return swimToEndBank(action, player, {
+    runoffOnly: true,
+    allows: ([bankX, bankY, bankZ]) => {
+      const delta = [bankX + 0.5 - x, bankY - y, bankZ + 0.5 - z];
+      const steps = Math.max(1, Math.ceil(Math.hypot(...delta) * 2));
+      return hazards.every(hazard => {
+        const allowed = Math.min(0, hazardClearance(hazard, from));
+        for (let step = 1; step <= steps; step++) {
+          const position = from.map((coordinate, axis) => coordinate + delta[axis] * step / steps);
+          if (hazardClearance(hazard, position) < allowed) return false;
+        }
+        return true;
+      });
+    },
+  });
+}
 
 export async function keepLandingBucketOnHotbar(action, stock) {
   const buckets = stock.slots.filter(stack => stack.id === WATER_BUCKET);

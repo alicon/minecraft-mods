@@ -5,6 +5,7 @@ import { eatExpeditionMeal, hold, stepOut, visible } from './expedition-home.mjs
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
+import { swimOutOfEndRunoff } from './expedition-end-water.mjs';
 import { hasDrySupport, hazardClearance, isWaterColumnBlock, saferHazardStep } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
@@ -358,6 +359,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (player.onGround) groundY = player.position.y;
     const here = feet(player);
     const clouds = (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 24, max: 12 }))?.entities ?? [];
+    const camp = campShelter && endCampHazard(campShelter, player.position.y);
+    if (player.inWater && await swimOutOfEndRunoff(action, player, camp ? [...clouds, camp] : clouds)) continue;
     let danger = await dragonBreathThreat(action, clouds, player.position);
     if (!danger && (player.health < 16 || player.threats?.some(threat => threat.type === DRAGON && threat.distance < 15))) {
       const dragons = await action('get_entities', { type: DRAGON, radius: 24, max: 4 });
@@ -369,7 +372,6 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    const camp = campShelter && endCampHazard(campShelter, player.position.y);
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player, { camp, clouds });
     if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, clouds)) continue;
     if (sheltered) usedRefuge = true;
