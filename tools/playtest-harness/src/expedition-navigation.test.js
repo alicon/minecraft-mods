@@ -945,6 +945,34 @@ test('canopy drops are measured to the top of the landing block and reject hazar
   assert.equal(canopyLanding([support, floor, cell(160, 75, 161, 'water')], start, 20), null);
 });
 
+test('a wool scout clears snow before cutting the support over a surveyed landing', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const snow = [63, 91, 106];
+  const support = [63, 90, 106];
+  const cells = [cell(...snow, 'snow'), cell(...support, 'spruce_leaves'), cell(63, 88, 106, 'spruce_leaves')];
+  let player = {
+    inWorld: true, onGround: true, health: 20,
+    position: { x: 63.548, y: 91, z: 106.501 },
+  };
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    if (args.pos.join(',') === snow.join(',')) return { broken: true };
+    assert.deepEqual(args.pos, support);
+    if (cuts.length === 1) return { status: 'blocked', blockedAt: snow };
+    player = { ...player, position: { ...player.position, y: 89 } };
+    return { broken: true };
+  };
+
+  const landed = await descendExpeditionCanopy(action, player, { maxDrop: 3 });
+
+  assert.deepEqual(cuts, [snow, support]);
+  assert.equal(landed?.position.y, 89);
+});
+
 test('a stranded full-health starter can drop from the spawn canopy to a verified forest floor', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [0, 80, 21];
