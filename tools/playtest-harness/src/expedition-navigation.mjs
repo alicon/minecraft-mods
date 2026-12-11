@@ -652,11 +652,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       minimumHazardClearance = 0 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
-  // ybCGpa: Leave a clear column beside visible fire so the route has room if it spreads.
+  // ybCGpa, Z9Fg4t: Leave a clear column beside fire and lava in case they spread.
   // Cactus needs the same clearance for the player's width and movement drift.
   const hazardMargins = new Set();
   for (const { x, y, z, b } of cells) {
-    if (!/^minecraft:(?:cactus|fire|soul_fire)$/.test(b)) continue;
+    if (!/^minecraft:(?:cactus|fire|soul_fire|lava)$/.test(b)) continue;
     for (const [dx, dz] of CARDINAL) {
       hazardMargins.add(`${x + dx},${y},${z + dz}`);
       hazardMargins.add(`${x + dx},${y - 1},${z + dz}`);

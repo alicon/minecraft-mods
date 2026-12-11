@@ -143,6 +143,25 @@ test('a wool scout leaves clearance beside surveyed fire (ybCGpa)', async () => 
   }
 });
 
+test('a wool scout keeps the hillside lava flow clear of its descent (Z9Fg4t)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 91, -15];
+  const target = [6, 91, -15];
+  const terrain = [cell(2, 91, -16, 'lava'), cell(3, 92, -16, 'lava')];
+  for (let x = 0; x <= 6; x++) {
+    for (let z = -15; z <= -12; z++) terrain.push(cell(x, 90, z));
+  }
+
+  let route;
+  const next = dryWaypoint(terrain, start, [], target, 'surface', new Set(), undefined, [target],
+    { plannedRoute: path => { route = path; } });
+
+  assert.ok(next);
+  assert.deepEqual(route.at(-1), target);
+  assert.ok(route.every(([x, , z]) => z !== -15 || (x !== 2 && x !== 3)),
+    'Leave a dry column beside the flow at both feet and head height');
+});
+
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
   const { scoutApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];
