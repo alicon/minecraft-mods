@@ -6939,6 +6939,60 @@ test('the player steps around the crafting table blocking the camp furnace', asy
   assert.ok(packed);
 });
 
+test('the player walks around a solid sightline obstruction to pack a reachable furnace', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-220, 73, 134];
+  const stem = [-219, 73, 134];
+  const side = [-220, 73, 135];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 8, maxDamage: 131 };
+  const cells = [
+    ...[-220, -219, -218].flatMap(x => [135, 136].map(z => cell(x, 72, z, 'grass_block'))),
+    cell(-217, 72, 136, 'grass_block'),
+    cell(-220, 73, 136, 'white_bed'),
+    cell(...stem, 'mushroom_stem'),
+    cell(...furnace, 'furnace'),
+  ];
+  let position = [-217.3956, 73, 136.4732];
+  let hasSight = false;
+  let furnaceBroken = false;
+  let packed = false;
+
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': {
+        const [x, y, z] = position;
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+          crosshair: hasSight ? { pos: furnace, block: 'minecraft:furnace' }
+            : { pos: stem, block: 'minecraft:mushroom_stem' } };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory':
+        return { slots: packed ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe], mainHand: pickaxe };
+      case 'go_to':
+        if (furnaceBroken) {
+          assert.deepEqual(args.pos, furnace);
+          packed = true;
+        } else {
+          assert.ok(cells.some(tile => tile.x === args.pos[0] && tile.y === args.pos[1] - 1
+            && tile.z === args.pos[2] && tile.b === 'minecraft:grass_block'));
+          hasSight = String(args.pos) === String(side);
+        }
+        position = args.pos;
+        return { arrived: true, position };
+      case 'break_block':
+        assert.ok(hasSight);
+        assert.deepEqual(args.pos, furnace);
+        furnaceBroken = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.ok(packed);
+});
+
 test('the player walks around the camp bed to pack an out-of-reach furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [0, 1, 0];
