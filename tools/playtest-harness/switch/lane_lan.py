@@ -9,6 +9,7 @@ import socket
 import subprocess
 import time
 
+import lane_recovery
 from lane_addon import MARKER as ADDON_MARKER, pack_bytes
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
@@ -362,6 +363,9 @@ def join_companion_world(runner, check_pause, log=None):
         else:
             runner.record("disposable-lan-returned-to-worlds", joined)
         check_pause()
+        if error_code == "guardian":
+            # Back can return to Worlds without refreshing the rejected Microsoft session.
+            lane_recovery.native_relaunch(runner, joined)
     if nethernet_before_entry == 2:
         raise StalledLanJoin("NetherNet reported a disconnect on both joins before the disposable server saw the player.")
     if nethernet_disconnects == 2:

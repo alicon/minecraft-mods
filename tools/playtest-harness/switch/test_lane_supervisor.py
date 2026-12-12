@@ -703,26 +703,40 @@ class SwitchSupervisor(unittest.TestCase):
         runner.record.assert_called_once_with("return-from-guardian", GUARDIAN)
         focus.assert_called_once_with(runner.current, error_code="guardian")
 
+    @patch("lane_recovery.native_relaunch")
     @patch("lane_lan.select_causeway")
-    def test_lan_join_retries_the_guardian_disconnect_once(self, select):
+    def test_lan_join_refreshes_sign_in_before_retrying_guardian_once(self, select, relaunch):
         runner = Mock()
         runner.worlds_screen.return_value = False
         hud = "Position: 15, 105, 268\nInventory"
         runner.wait.side_effect = [GUARDIAN, hud]
+        relaunch.side_effect = lambda *_: self.assertEqual(select.call_count, 1)
         self.assertEqual(join_companion_world(runner, Mock()), hud)
+        relaunch.assert_called_once_with(runner, GUARDIAN)
         self.assertTrue(runner.wait.call_args_list[0].args[0](GUARDIAN))
         self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
         runner.record.assert_called_once_with("disposable-lan-guardian-disconnect", GUARDIAN)
         runner.control.press.assert_not_called()
 
+    @patch("lane_recovery.native_relaunch", side_effect=RigBlocked("Sign-in incomplete"))
     @patch("lane_lan.select_causeway")
-    def test_lan_join_reports_persistent_microsoft_authentication_failure(self, select):
+    def test_lan_join_stops_if_guardian_recovery_cannot_verify_sign_in(self, select, _relaunch):
+        runner = Mock()
+        runner.wait.return_value = GUARDIAN
+        with self.assertRaisesRegex(RigBlocked, "Sign-in incomplete"):
+            join_companion_world(runner, Mock())
+        select.assert_called_once()
+
+    @patch("lane_recovery.native_relaunch")
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reports_persistent_microsoft_authentication_failure(self, select, relaunch):
         runner = Mock()
         runner.worlds_screen.return_value = False
         runner.wait.return_value = GUARDIAN
         with self.assertRaisesRegex(Blocked, "Microsoft Guardian authentication failed"):
             join_companion_world(runner, Mock())
         self.assertEqual(select.call_count, 2)
+        relaunch.assert_called_once_with(runner, GUARDIAN)
 
     @patch("lane_lan.select_causeway")
     def test_lan_join_recognizes_kelp_and_retries_before_gameplay(self, select):

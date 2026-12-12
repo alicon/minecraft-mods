@@ -29,6 +29,9 @@ The supervisor creates a fresh copy and opens it with native Windows input. The 
 If the client returns to Worlds before entering the disposable LAN world, the
 runner tries the verified listing once more. A fresh server disconnect and a
 confirmed Worlds screen can trigger that retry before the full join timeout.
+If Guardian requests Microsoft authentication on the first join, the runner
+reopens Minecraft on the same profile and waits for sign-in before that retry.
+A second Guardian response ends the join as blocked.
 If a verified server accepts the Switch but Minecraft stays on Loading, the
 runner saves the first logs, stops the disposable server and retries once on a
 fresh copy with the original test seed after a clean shutdown.
