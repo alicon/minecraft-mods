@@ -343,9 +343,9 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (player.gameTime - started >= CRYSTAL_WINDOW_TICKS) break;
     const attacker = endermanThatHit(player, lastHealth);
     if (attacker !== undefined) endermanAttacker = attacker;
-    // Water interrupts attacks, so a pause in damage alone cannot tell us the pursuer left.
+    // 0ckNal: water interrupts hits, but a pursuer behind solid cover shouldn't prolong the wait.
     if (attacker !== undefined || endermanAttacker !== undefined && player.threats?.some(threat =>
-      threat.id === endermanAttacker && threat.type === ENDERMAN && threat.distance < 8)) {
+      threat.id === endermanAttacker && threat.type === ENDERMAN && threat.distance < 8 && threat.lineOfSight !== false)) {
       refugeUntil = player.gameTime + 180;
     }
     lastHealth = player.health;

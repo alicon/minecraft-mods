@@ -805,6 +805,37 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
   await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}), error => error === reclaimed);
 });
 
+test('a pursuer behind the pillar cannot renew the water refuge (0ckNal)', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const views = [
+    [316, undefined, undefined, ['took 1.9 damage from minecraft:enderman #61, health 13.7/20']],
+    [411, 3, true],
+    [584, 3.9, false],
+    [592, 2.9, false],
+  ];
+  const reclaim = new Error('Checking for a bucket after the last visible pursuit');
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_entities') return { entities: ({
+      'mushroom_yorkie:mushroom_yorkie': [{ uuid: 'original', health: 12, pos: [60.5, 61, 8.5] }],
+      'minecraft:end_crystal': [{ uuid: 'spike', pos: [42.5, 101, 0.5] }],
+    })[args.type] ?? [] };
+    if (name === 'observe') {
+      assert.ok(views.length, 'Still waiting after 180 ticks without a visible pursuer');
+      const [gameTime, distance, lineOfSight, events] = views.shift();
+      return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true,
+        health: 20, food: 20, gameTime, position: { x: 44.3, y: 63, z: 4.3 }, events,
+        threats: distance ? [{ id: 61, type: 'minecraft:enderman', distance, lineOfSight }] : [] };
+    }
+    if (name === 'get_inventory') {
+      assert.equal(views.length, 0, 'Stay sheltered through the quiet period');
+      throw reclaim;
+    }
+    assert.fail(`Unexpected action: ${name}`);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, 'original', () => {}), error => error === reclaim);
+});
+
 test('an empty bucket sends an Enderman victim toward shallow water clear of the dog camp', async () => {
   const { endCampHazard, enterEndermanRefuge } = await import('./expedition-end-crystals.mjs');
   const player = { position: { x: 22.95, y: 61, z: -4.84 }, onGround: true, inWater: false };
