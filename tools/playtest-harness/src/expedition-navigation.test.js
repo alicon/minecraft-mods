@@ -5,6 +5,31 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('UZLpFJ: a surrounded scout can leave through the gap between pillagers', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  // The two walks from the outpost at [4,87,13]. All first steps lose some clearance.
+  const cells = [
+    ...[86, 86, 86, 86, 86, 86, 85, 85, 84, 84, 84, 83, 83, 83, 82, 82].map((y, i) => cell(i - 1, y, 13)),
+    cell(14, 82, 12), cell(14, 83, 11),
+  ];
+  const entities = [[8.49, 86, 8.49], [6.26, 85, 19.75], [4.5, 87, 6.35],
+    [-2.55, 87, 14.5], [14.5, 84.28, 18.68]].map((pos, id) =>
+    ({ id, pos, type: 'minecraft:pillager', hostile: true, lineOfSight: true }));
+  const player = { position: { x: 4.98, y: 87, z: 13.89 }, health: 16.17, onGround: true, inWorld: true,
+    dimension: 'minecraft:overworld', timeOfDay: 500, threats: entities };
+  let step;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities };
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  };
+  assert.ok(await stepOut(action, player, [[4, 87, 13]], [-1, 86, 10], 'surface', new Set(),
+    undefined, undefined, 90, { avoidVisibleMobs: true, checkDropExit: true, volume: { cells } }));
+  assert.deepEqual(step, [14, 83, 13], 'take the open slope east before turning north into more space');
+});
+
 test('O0VC9i: a wool scout crosses the clear meadow instead of stopping at its first turn', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const trail = [[-23, 94, -105], [-33, 94, -105], [-34, 94, -105]];
