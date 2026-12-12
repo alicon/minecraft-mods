@@ -1631,17 +1631,14 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
   return undefined;
 }
 
-export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
+export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, { nearby = false, canCross } = {}) {
   const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
-  // cDF6XT: scout the full local tree scan for a dry detour before trying a direct walk at close range.
-  const volume = await action('get_blocks', walk
+  // cDF6XT, hDpIHZ: even a nearby tree may be across a drop. Route to chopping ground.
+  const volume = await action('get_blocks', nearby
     ? { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' }
     : { center: [x, y, z], size: [33, 17, 33], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
-  if (walk && !volume.cells.some(cell => cell.b === 'minecraft:lava')) {
-    return await walk(approach) ? 'direct' : 'unreachable';
-  }
 
   // Look for solid footing from which the player can chop all the requested logs.
   const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
@@ -1649,8 +1646,17 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return 'unreachable';
   if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
-  return await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
-    { volume, exactTargets: targets, avoidVisibleMobs: true }) ? 'routed' : 'unreachable';
+  if (await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
+    { volume, exactTargets: targets, avoidVisibleMobs: true })) return 'routed';
+  if (canCross && volume.cells.some(({ b }) => isWaterColumnBlock(b))) {
+    const current = await action('observe');
+    if (canCross(current) && String(feet(current)) === String([x, y, z])) {
+      const choppingGround = new Set(targets.map(String));
+      const inReach = tile => choppingGround.has(String(tile));
+      if (await leaveSearchedShore(action, current, inReach, approach, volume)) return 'routed';
+    }
+  }
+  return 'unreachable';
 }
 
 async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.includes(block.replace(/^minecraft:/, ''))) {
@@ -2256,21 +2262,25 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   }
 }
 
-export async function leaveSearchedShore(action, player, acceptBank, toward) {
+export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
   const start = feet(player);
-  const terrain = await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
+  const terrain = survey ?? await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const water = new Set(terrain.cells.filter(({ b }) => isWaterColumnBlock(b))
     .map(({ x, y, z }) => String([x, y, z])));
   const facesWater = ([x, y, z]) => [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
     .some(([nx, nz]) => water.has(String([nx, y - 1, nz])));
+  // When the landing is already surveyed, only approach a shore connected to it.
+  const departure = tile => facesWater(tile) && (!survey || waterExitWaypoint(terrain.cells, tile,
+    tile[1] + 6, { fromShore: true, toward, acceptBank })?.waypoint);
   let approach = [];
-  if (!facesWater(start)) {
+  if (!departure(start)) {
     // MEvXM6: start a crossing from a shore in the direction of the known destination.
     const step = dryWaypoint(terrain.cells, start, [], toward, 'surface', undefined, undefined, undefined, {
-      survey: terrain, acceptEndpoint: facesWater, plannedRoute: route => { approach = route; },
+      survey: terrain, acceptEndpoint: departure, plannedRoute: route => { approach = route; },
     });
     if (!step) {
+      if (survey) return false;
       // Tm1415: if no shore walk reaches water level, step down only when the water leads to a walkable bank.
       if (!player.onGround || player.inWater || player.air < 270 || player.health < 12) return false;
       const entry = shoreDropEntry(terrain.cells, start, acceptBank);

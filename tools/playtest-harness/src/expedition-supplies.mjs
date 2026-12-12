@@ -3438,7 +3438,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     if (trunk?.distance <= 6 && !ascent) {
       if (!await retreat()) {
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
-          pos => walk(pos, 2.8, alternate));
+          { nearby: true, canCross: canCrossBank });
         if (approach !== 'routed') {
           interruptedLog = undefined;
           if (approach !== 'unreachable') {
@@ -3647,11 +3647,15 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
 
+  function canCrossBank(player) {
+    return !companion && player?.inWorld && player.onGround && !player.inWater && !player.onFire && !player.dead
+      && player.health >= 12 && player.food > 6 && player.air >= 270
+      && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
+  }
+
   async function crossToFreshBank(player, target) {
     const distanceToTree = (x, z) => Math.hypot(target[0] - x, target[2] - z);
-    return !companion && player.health >= 12 && player.food > 6 && player.air >= 270
-      && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12)
-      && leaveSearchedShore(action, player, ([bx, , bz]) =>
+    return canCrossBank(player) && leaveSearchedShore(action, player, ([bx, , bz]) =>
         (!target || distanceToTree(bx, bz) < distanceToTree(player.position.x, player.position.z))
         && visited.every(([x, , z]) => Math.hypot(bx - x, bz - z) >= 8), target);
   }
