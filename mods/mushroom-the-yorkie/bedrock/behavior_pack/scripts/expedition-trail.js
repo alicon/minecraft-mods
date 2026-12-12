@@ -117,14 +117,20 @@ function updateTrail(dog) {
     // Brief sideways leash motion may settle before it would reach the edge.
     approachingEdge = Math.abs(edge - position) <= Math.max(0.5, speed * TICKS_PER_CHECK + 0.1);
   }
-  const checking = sameHandler && !former.route
-    ? former : direction && {
-      ...direction,
-      step: { x: Math.floor(x) + direction.dx, y: Math.floor(y), z: Math.floor(z) + direction.dz },
-      approachingEdge,
-      handler: handler.id,
-      at: handler.location,
-    };
+  // A lead can slide Mushroom away from the step he stopped for.
+  // Ignore small tugs. Once he moves a block, check the same edge at his
+  // new footing, even if the original warning started before the brink.
+  const warning = sameHandler && !former.route ? former : undefined;
+  const moved = warning && distanceSquared(dog.location, warning.from) >= 1;
+  const heading = warning ?? direction;
+  const checking = warning && !moved ? warning : direction && {
+    dx: heading.dx, dz: heading.dz,
+    from: dog.location,
+    step: { x: Math.floor(x) + heading.dx, y: Math.floor(y), z: Math.floor(z) + heading.dz },
+    approachingEdge: moved || approachingEdge,
+    handler: handler.id,
+    at: handler.location,
+  };
   const closeToHandler = direction && distanceSquared(dog.location, handler.location) < 2 ** 2;
   const shouldCheck = direction && checking && (!closeToHandler || checking.approachingEdge);
   const handlerOnDryGround = shouldCheck && checking.approachingEdge

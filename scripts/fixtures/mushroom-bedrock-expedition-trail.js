@@ -53,6 +53,26 @@ async function verifyNarrowCrossing(dimension, dog, handler, leashed) {
   if (leashed && lead.leashHolder?.id !== handler.id) throw new Error("Widening the bridge changed the lead holder");
 }
 
+// A taut lead can slide the dog onto a different path while the guest
+// stands still. Keep the original gap open so the old warning stays unsafe.
+async function verifyChangedFooting(dimension, dog, guest) {
+  guest.teleport(trailAt(5.5, 8.5));
+  dog.teleport(START);
+  dimension.fillBlocks(new BlockVolume(trailAt(6, 7, 230), trailAt(9, 9, 230)), "minecraft:air");
+  stone(dimension, 6, 8, 9, 8);
+  await system.waitTicks(3);
+  guest.teleport(OTHER_SIDE);
+  await waitFor(() => dog.getProperty(HOME) === "trail",
+    () => "The guest lead did not stop at the second narrow path: " + describe(dog));
+  stone(dimension, 6, 10, 9, 12);
+  dog.teleport(trailAt(5.5, 11.5));
+  await waitFor(() => dog.getProperty(HOME) === "idle",
+    () => "Mushroom kept warning about a different path: " + describe(dog), 12);
+  if (dog.location.y < START.y || dog.getComponent("minecraft:leashable")?.leashHolder?.id !== guest.id) {
+    throw new Error("Moving onto the safe trail changed the guest lead or dropped Mushroom: " + describe(dog));
+  }
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
@@ -74,6 +94,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     dog.triggerEvent("mushroom_yorkie:equip_harness");
     await system.waitTicks(3);
     await verifyNarrowCrossing(dimension, dog, guest, true);
+    await verifyChangedFooting(dimension, dog, guest);
     if (dog.id !== id || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
       || dog.getComponent("minecraft:health")?.currentValue <= 0) {
       throw new Error("The original living dog or owner record changed on the trail");
