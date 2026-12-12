@@ -685,6 +685,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     reason = 'stopped'
     try:
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
+        refused_batches = 0
         blocked_nudges = 0
         blocked_origin = None
         first = frame()
@@ -784,7 +785,8 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             raise RuntimeError(refusal)
                         if 'break_block' in throws:
                             if steps is not None:
-                                raise RuntimeError('Refused: call break_block on its own so footing can be checked before each cut.')
+                                refusal = 'Refused: call break_block on its own so footing can be checked before each cut.'
+                                raise RuntimeError(refusal)
                             if refused := break_footing_refusal(bridge, args):
                                 raise RuntimeError(refused)
                         if 'go_to' in throws:
@@ -802,6 +804,15 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                                 done, reason = True, boundary
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
+                    # XvK866: seven refused batches left the player staring at a trunk.
+                    # Give Rules the wheel after three refusals without a successful batch.
+                    if steps is not None and not done:
+                        if ok:
+                            refused_batches = 0
+                        elif refusal:
+                            refused_batches += 1
+                            if refused_batches >= 3:
+                                done, reason = True, 'repeated batches refused'
                     landing = where(result) if name == 'move' and ok else None
                     felt = efference(args, here, landing)
                     if landing and here:
