@@ -1045,6 +1045,7 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const clear = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
+  const { x: px, y: py, z: pz } = player.position;
   const stances = [];
   for (const { x, y, z, b } of planks) {
     if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
@@ -1054,18 +1055,25 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
       if (clear(support)) continue;
       if (!hasDrySupport(support)) break;
       const height = floor + 1;
-      for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-        const sx = x + dx, sz = z + dz;
-        const stance = [sx, height, sz];
+      const adjacent = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dz]) => [x + dx, height, z + dz]);
+      // aPgH8j: Take planks within reach from dry footing before walking down beside them.
+      if (!isBelowFootprint(player.position, ...pos)
+          && Math.hypot(x + 0.5 - px, y + 0.5 - (py + 1.62), z + 0.5 - pz) <= STARTER_LOG_REACH) {
+        adjacent.unshift(here);
+      }
+      for (const stance of adjacent) {
+        const [sx, sy, sz] = stance;
         const attempt = `salvage-plank:${stance}>${pos}`;
-        if (rejectedSteps.has(attempt) || !hasDrySupport(at(sx, floor, sz))
-            || !clear(at(sx, height, sz)) || !clear(at(sx, height + 1, sz))) continue;
+        if (rejectedSteps.has(attempt) || !hasDrySupport(at(sx, sy - 1, sz))
+            || !clear(at(sx, sy, sz)) || !clear(at(sx, sy + 1, sz))) continue;
         if (String(stance) !== String(here)) {
           stances.push(stance);
           continue;
         }
-        if (!(await breakVisible(action, pos, { at: pos }, { expectedBlock: b }))?.broken) {
+        const result = await breakVisible(action, pos, { at: pos }, { expectedBlock: b });
+        if (!result?.broken) {
           rejectedSteps.add(attempt);
+          if (!result) continue;
           return true; // Reobserve before choosing another approach.
         }
         const loose = await action('get_entities', { type: 'item', radius: 6 });

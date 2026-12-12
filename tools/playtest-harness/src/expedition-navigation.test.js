@@ -60,6 +60,47 @@ test('a treeless starter scout walks to and collects exposed planks on dry footi
   assert.equal(moves.at(-1), 'plank-drop');
 });
 
+test('a starter scout takes a reachable plank before stepping down beside it (aPgH8j)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const plank = [-59, 75, -71];
+  const id = 'minecraft:dark_oak_planks';
+  const player = {
+    inWorld: true, onGround: true, health: 20,
+    position: { x: -55.49836173684933, y: 75, z: -70.41995597803272 },
+    threats: [{ type: 'minecraft:zombie', distance: 12.2, lineOfSight: false }],
+  };
+  const volume = { cells: [
+    cell(-56, 74, -71, 'brown_terracotta'),
+    cell(-57, 74, -71, 'brown_terracotta'),
+    cell(-58, 73, -71, 'brown_terracotta'),
+    cell(-59, 73, -71, 'brown_terracotta'),
+    cell(...plank, 'dark_oak_planks'),
+  ], stats: { unloadedChunks: 0 } };
+  const actions = [];
+  let crosshair = { type: 'miss' };
+  let broken = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair };
+    if (name === 'look' && args.at) crosshair = { type: 'block', pos: args.at, block: id };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'break_block') {
+      actions.push(args.pos);
+      broken = true;
+      return { broken: true };
+    }
+    if (name === 'get_entities') {
+      return { entities: broken ? [{ id: 'plank-drop', item: { id }, pos: [-58.5, 74, -70.5] }] : [] };
+    }
+    if (name === 'go_to') {
+      actions.push(args.entityId ?? args.pos);
+      return { arrived: true, position: [-57.5, 74, -70.5] };
+    }
+  };
+  assert.ok(await stepOut(action, player, [], undefined, 'surface',
+    undefined, undefined, undefined, 90, { volume, salvagePlanks: true }));
+  assert.deepEqual(actions, [plank, 'plank-drop']);
+});
+
 test('a downhill timber scout takes the open bank out of a ravine (vkKJV5)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [-290, -289, -288, -287, -286];
