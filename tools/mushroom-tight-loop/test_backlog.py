@@ -35,6 +35,23 @@ class Inventory(unittest.TestCase):
         stream = iter(responses)
         return b.refresh(self.home, self.out, self.home, lambda *args: next(stream), self.now, force=True)
 
+    def test_unlabelled_failure_reports_rank_distinct_runs_without_storing_comment_text(self):
+        root = 'https://github.com/alicon/minecraft-mods/actions/runs/'
+        body = f'[Baseline failure archive]({root}101/artifacts/3) and [candidate failure archive]({root}102)'
+        comments = [f'[Job]({root}102/job/1) reproduced the failure.',
+                    f'[Smoke]({root}103/job/2) failed after 80 ticks. Private detail.',
+                    f'[Retry]({root}103/attempts/2) reproduced this.',
+                    f'[Clean run]({root}104) passed. [External](https://github.com/test/a/actions/runs/105) failed.',
+                    f'[Candidate]({root}106) did not fail. [CI]({root}107) was not reproduced.']
+        rows = [issue(1, title='Bedrock smoke'), issue(9, title='Bedrock smoke', body=body,
+                comments=dict(nodes=[dict(url='public', body=c) for c in comments]))]
+        report = self.refresh(page(rows), page([], name='pullRequests'))
+        top, other = report['items']
+        self.assertEqual((9, 3), (top['number'], top['sightings']))
+        self.assertGreater(top['priority'], other['priority'])
+        self.assertEqual('triage', top['state'])
+        self.assertNotIn('Private detail', json.dumps(report))
+
     def test_complete_paginated_inventory_pr_ownership_and_receipts(self):
         claims = self.home / 'tight-loop/claims'
         claims.mkdir(parents=True)

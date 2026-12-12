@@ -28,7 +28,7 @@ PAGE = '''query($cursor:String) {
 }'''
 FIELDS = {
     'issues': '''assignees(first:10){nodes{login}} labels(first:50){nodes{name}}
-                 comments(last:1){nodes{url}}
+                 comments(last:5){nodes{url body}}
                  timelineItems(last:1,itemTypes:[REOPENED_EVENT]){nodes{... on ReopenedEvent {createdAt}}}''',
     'pullRequests': '''headRefName headRefOid closingIssuesReferences(first:50){
                        nodes{number repository{nameWithOwner}}}''',
@@ -306,6 +306,19 @@ ACTIONS = {
 }
 
 
+# Public reports affect ordering only. Do not count a green retry, job and artifact as separate failures.
+RUN_REPORT = re.compile(
+    r'\[([^\]\n]{1,160})\]\(https://github\.com/' + re.escape(PROJECT) +
+    r'/actions/runs/([0-9]+)(?:/[^)\s]*)?\)(\s*(?:failed|reproduced)\b)?', re.I)
+
+
+def sightings_in(body, comments):
+    runs = {m[2] for text in [body, *(c.get('body') or '' for c in comments)]
+            for m in RUN_REPORT.finditer(text)
+            if m[3] or re.search(r'\bfailure (archive|log|report)\b', m[1], re.I)}
+    return body.count('<!-- mushroom-evidence:') + len(runs)
+
+
 def describe(issue, local, prs, previous, now):
     number = issue['number']
     title, body = issue['title'], issue.get('body') or ''
@@ -348,7 +361,7 @@ def describe(issue, local, prs, previous, now):
     dependencies = sorted(set(map(int, re.findall(r'(?i)\b(?:blocked by|depends on|requires)\s+#(\d+)', body))))
     created = datetime.fromisoformat(issue['createdAt'].replace('Z', '+00:00')).timestamp()
     age = max(0, int((now - created) / 86400))
-    sightings = body.count('<!-- mushroom-evidence:')
+    sightings = sightings_in(body, issue['comments']['nodes'])
     priority = 20 * (kind == 'companion') + 10 * bool(re.search('(?i)death|lost|damage|drown|dragon|stuck', title))
     priority += min(sightings, 10) + min(age, 60)
     # A poll or an unrelated GitHub edit must not postpone an overdue review.
