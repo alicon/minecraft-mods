@@ -797,7 +797,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
-      if (covered) await lightPassage(action, { anyDimension: true, smelt: false });
+      if (covered) await action.lightAtWaypoint?.();
       // Clear the head first. If even that block is occluded, try a different stance.
       const strategy = ty > fy ? 'stair-up' : ty < fy ? 'stair-down' : 'tunnel';
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
