@@ -712,6 +712,30 @@ test('FdxCUb uses the door already under the crosshair before walking down the s
   assert.equal(await leaveShelter(action, { door, entrance }), true);
 });
 
+test('SpUjt9: step over the sill from a lower path before toggling an open door', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [121, 85, 33];
+  const inside = [121, 85, 34];
+  const player = { onGround: true, position: { x: 121.41, y: 84.9375, z: 32.7 },
+    crosshair: { pos: [121, 86, 33], face: 'east' } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:spruce_planks at 121,84,33 (feet); break it or go around' };
+      case 'observe': return player;
+      case 'move':
+        assert.ok(args.back && !args.jump);
+        player.position = { x: 121.5, y: 85, z: 34.2 };
+        return {};
+      case 'interact_block':
+        assert.ok(player.position.z >= 34, 'only close the door from inside');
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await enterShelter(action, { door, inside }, { requireClosed: true }), true);
+});
+
 test('a low village doorway retries the door when the header masks a blocked exit', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   const door = [-1056, 68, -538];
