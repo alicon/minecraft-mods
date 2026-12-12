@@ -10,10 +10,29 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
+func walkInput(tick uint64) *packet.PlayerAuthInput {
+	input := &packet.PlayerAuthInput{
+		Tick:             tick,
+		InputData:        protocol.NewInputFlags(packet.InputFlagCount),
+		InputMode:        packet.InputModeMouse,
+		PlayMode:         packet.PlayModeNormal,
+		InteractionModel: packet.InteractionModelCrosshair,
+	}
+	input.CameraOrientation[2] = 1
+	return input
+}
+
+func moveForward(input *packet.PlayerAuthInput) {
+	input.InputData.Set(packet.InputFlagUp)
+	input.MoveVector[1] = 1
+	input.AnalogueMoveVector[1] = 1
+	input.RawMoveVector[1] = 1
+	input.Delta[2] = 0.18
+}
+
 // walkForward sends normal Bedrock player inputs with a predicted position on flat ground.
 // The disposable server checks the actual avatar location independently.
 func walkForward(ctx context.Context, conn *minecraft.Conn, walkTicks uint64) error {
-	const stride = 0.18
 	position := conn.GameData().PlayerPosition
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -23,21 +42,10 @@ func walkForward(ctx context.Context, conn *minecraft.Conn, walkTicks uint64) er
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		input := &packet.PlayerAuthInput{
-			Tick:             tick,
-			InputData:        protocol.NewInputFlags(packet.InputFlagCount),
-			InputMode:        packet.InputModeMouse,
-			PlayMode:         packet.PlayModeNormal,
-			InteractionModel: packet.InteractionModelCrosshair,
-		}
-		input.CameraOrientation[2] = 1
+		input := walkInput(tick)
 		if tick > 5 && tick <= walkTicks+5 {
-			input.InputData.Set(packet.InputFlagUp)
-			input.MoveVector[1] = 1
-			input.AnalogueMoveVector[1] = 1
-			input.RawMoveVector[1] = 1
-			input.Delta[2] = stride
-			position[2] += stride
+			moveForward(input)
+			position[2] += input.Delta[2]
 		}
 		input.Position = position
 		if err := conn.WritePacket(input); err != nil {

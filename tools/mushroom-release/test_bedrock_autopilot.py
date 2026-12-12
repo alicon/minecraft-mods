@@ -9,9 +9,9 @@ import release
 
 
 class BedrockAutopilotTests(unittest.TestCase):
-    def test_automatic_rejoin_archive_has_both_fixtures_and_tracks_changes(self):
+    def test_automatic_rejoin_archive_has_all_fixtures_and_tracks_changes(self):
         from fnmatch import fnmatch
-        for name in ('guest', 'owner-portal'):
+        for name in ('guest', 'owner-portal', 'carry'):
             path = f'scripts/fixtures/mushroom-bedrock-{name}-rejoin.js'
             self.assertTrue(autopilot.matches_paths([path], autopilot.REJOIN_PATHS))
             self.assertTrue(any(fnmatch(path, pattern) for pattern in autopilot.REJOIN_FILES))

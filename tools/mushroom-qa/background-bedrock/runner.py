@@ -282,7 +282,7 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
     # Claim the slot before contacting the worker. A crash leaves a bounded retry.
     rotation["rejoin_next_at"] = now + rejoin.RETRY
     write_json(rotation_path, rotation)
-    publish("running", "Checking two visits and a separate avatar walk on disposable Bedrock servers.", **details)
+    publish("running", "Checking movement and rejoining on disposable Bedrock servers.", **details)
     joined = walked = portal = paired = False
     try:
         joined = rejoin.run(home, revision, directory)
@@ -297,8 +297,8 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
                 if portal:
                     paired = rejoin.run(home, revision, directory, companion_bundle=companion_bundle, paired=True)
                     reason = ("Owner and guest both walked before and after restart with the original dog. "
-                              "The single-owner portal rejoin also passed." if paired
-                              else "Portal passed. The paired guest walk lacked verified restart evidence.")
+                              "Mushroom also returned safely after a portal trip and after his owner disconnected while carrying him." if paired
+                              else "Portal passed. The guest walk or carry check lacked verified restart evidence.")
         else:
             reason = "The rejoin smoke lacked complete client and server evidence."
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -309,7 +309,7 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
         write_json(rotation_path, rotation)
     if companion_bundle is not None:
         details.update(portal_rejoin_passed=portal, portal_addon_sha256=companion_bundle[1],
-                       paired_rejoin_passed=paired, route="loopback NetherNet", input="forward",
+                       paired_rejoin_passed=paired, route="loopback NetherNet", input="walk, select, crouch, use",
                        clients="two independent headless clients", retail=False)
     result = publish("passed" if passed else "blocked", reason,
                      next_at=datetime.fromtimestamp(rotation["rejoin_next_at"], timezone.utc).isoformat(),
