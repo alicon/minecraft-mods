@@ -6108,6 +6108,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
   let triedLight = false;
   const clearanceTicks = 400;
   let exitDeadline;
+  let previousThreats = [];
   let bestClearance;
   let lastTick = -Infinity;
   let lastAdvanceAt = performance.now();
@@ -6123,7 +6124,11 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     const daylight = sawNight && hidden.timeOfDay < 12_000;
     const threats = daylight ? (hidden.threats ?? []).filter(threat =>
       threat.distance <= 16 && !isDistantDaylightSpider(hidden, threat)) : [];
-    let nearby = threats.filter(isImmediateShelterThreat);
+    // FymM0x: a mob gaining ground can reach the opening while we mine the lid.
+    const approaching = threat => threat.id != null && previousThreats.some(previous =>
+      previous.id === threat.id && previous.distance >= threat.distance + 1);
+    let nearby = threats.filter(threat => isImmediateShelterThreat(threat) || approaching(threat));
+    previousThreats = hidden.threats ?? [];
     // 2oTkK3: before lifting the lid, check the same clearance on every stair as on the floor.
     if (threats.length && !nearby.length) {
       const { entities } = await action('get_entities', { radius: 16, max: 96 });

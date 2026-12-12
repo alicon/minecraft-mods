@@ -5879,6 +5879,19 @@ test('o8oEDS reports a closed world separately from a player hurt in a sealed du
     /dugout did not keep the player safe/);
 });
 
+test('FymM0x: keep the lid on while a hidden mob is closing on the dugout at dawn', async () => {
+  const distances = new Map([[23_912, 15.1], [23_962, 13], [24_012, 9.6], [24_062, 4.9], [24_112, 8.3]]);
+  await verifyDugoutOpening([...distances.keys()], tick => [
+    { id: 4478, type: 'minecraft:creeper', distance: distances.get(tick), lineOfSight: false },
+  ]);
+});
+
+test('a distant mob appearing at dawn does not inherit another mob’s approach', async () => {
+  await verifyDugoutOpening([23_962, 24_012], tick => [
+    { id: tick, type: 'minecraft:zombie', distance: tick < 24_000 ? 13 : 9.6, lineOfSight: false },
+  ]);
+});
+
 test('2oTkK3: wait for a hidden creeper to clear the exit stairs even when the shaft is safe', async () => {
   const creeper = { id: 984, type: 'minecraft:creeper', distance: 7.9, lineOfSight: false };
   const offset = Math.sqrt(creeper.distance ** 2 - 3 ** 2);
