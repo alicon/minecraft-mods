@@ -1134,7 +1134,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
-  const height = checkDropExit && longDryRoute ? 19
+  const height = checkDropExit && maxDrop === 3 ? 19
     : ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
@@ -2717,8 +2717,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
     // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
     // fkqggT: the route to an animal beyond the survey can dip below its elevation.
-    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && (liveTarget.pos[1] < tile[1] - 1
-      || Math.max(Math.abs(liveTarget.pos[0] - tile[0]), Math.abs(liveTarget.pos[2] - tile[2])) > 11));
+    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
+    const checkedDescent = downhillPursuit || Boolean(liveTarget && here.health >= 8
+      && Math.max(Math.abs(liveTarget.pos[0] - tile[0]), Math.abs(liveTarget.pos[2] - tile[2])) > 11);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
@@ -2729,7 +2730,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         leaveCanopy, avoidReversal, rejectedClimbs, avoidVisibleMobs: true,
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
-        maxDrop: downhillPursuit ? 3 : undefined, checkDropExit: downhillPursuit, longDryRoute: downhillPursuit,
+        maxDrop: checkedDescent ? 3 : undefined, checkDropExit: checkedDescent,
+        longDryRoute: downhillPursuit,
         onDryArrival: position => { landing = position; },
       });
     const gainedGround = liveTarget && trackPursuit(liveTarget, here.position, landing);
