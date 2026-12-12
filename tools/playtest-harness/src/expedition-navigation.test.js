@@ -2379,6 +2379,30 @@ test('a grass scout takes a short dry turn after returning to a shoreline tile',
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('wvOG8e: keep moving away when the bears leave the wool scout’s scan', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const bear = { id: 22, type: 'minecraft:polar_bear', distance: 17.92, pos: [630.63, 63, -405.65] };
+  const cells = [cell(645, 62, -415, 'ice'), cell(646, 62, -415, 'ice'), cell(646, 62, -414, 'ice')];
+  for (let z = -415; z >= -422; z--) cells.push(cell(647, 62, z, 'ice'));
+  for (let x = 636; x <= 646; x++) cells.push(cell(x, 62, -413, 'ice'));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 19, threats: [],
+      position: walks.length ? { x: 647.63, y: 63, z: -414.4 } : { x: 645.69, y: 63, z: -414.5 } };
+    if (name === 'get_entities') return { entities: !walks.length && args.type !== 'sheep' ? [bear] : [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes' || name === 'look' || name === 'scan_blocks') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The ice is walkable')), 'white');
+  assert.deepEqual(walks, [[647, 63, -415], [647, 63, -422]]);
+});
+
 test('a wool scout keeps clear of a threat on the first walk after retreating (7jQkWy)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const creeper = { id: 2240, type: 'minecraft:creeper', pos: [-248.25, 72, 413.17],

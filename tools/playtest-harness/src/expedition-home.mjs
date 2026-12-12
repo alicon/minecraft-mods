@@ -2088,6 +2088,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let walksWithoutTarget = 0;
   let recoveredFromWater = false;
   let escapedThreat;
+  // wvOG8e: keep the next scouting walk clear of any threat we fled, even if it leaves scan range.
+  const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   const leaveCanopy = async player => {
@@ -2167,7 +2169,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     if (await retreatFromNearbyMob(action, player, visited, rejectedSteps,
-      undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } })) {
+      undefined, undefined, undefined, rememberEscape)) {
       pursuit = undefined;
       continue;
     }
@@ -2308,7 +2310,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // WR9z4m: give dangerous wildlife room before scouting, regardless of hunger.
     const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
     if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
-      POLAR_BEAR_CLEARANCE)) {
+      POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
       continue;
