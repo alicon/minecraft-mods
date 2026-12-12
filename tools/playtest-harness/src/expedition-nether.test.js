@@ -1215,13 +1215,17 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     let recoveredFromOvershoot = false;
     let crossedHome = false;
     let settledAtHome = false;
+    let reunionChecks = 0;
     const arrivalScans = new Map();
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
           gameTime += 400;
           return { inWorld: true, onGround: true, health: 20, dimension, gameTime, position };
-        case 'get_entities': return { entities: [{ uuid: 'mushroom', health: 12 }] };
+        case 'get_entities': {
+          const distance = settledAtHome && ++reunionChecks === 1 ? 9.83 : 2;
+          return { entities: [{ uuid: 'mushroom', health: 12, distance }] };
+        }
         case 'move':
           assert.ok(args.sneak && args.forward);
           recoveredFromOvershoot = true;
@@ -1265,6 +1269,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
     assert.equal(arrivalScans.get(NETHER), 2);
     if (!interrupted) assert.equal(arrivalScans.get(OVERWORLD), 2);
+    if (!interrupted) assert.equal(reunionChecks, 2, 'Wait for the original dog within six blocks after the crossing');
     assert.equal(settledAtHome, !interrupted, 'Leave the portal before the caller crafts with the earned rod');
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }

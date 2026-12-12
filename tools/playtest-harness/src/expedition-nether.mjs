@@ -1152,7 +1152,7 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
       // Leave the portal before the caller crafts with the supplies.
       const arrival = await waitForPortalLanding(action, OVERWORLD, 'Could not find a dry home landing for the Nether supplies');
       await walkToPortalLanding(action, arrival.landing);
-      await withCompanion(action, OVERWORLD, uuid);
+      await withCompanion(action, OVERWORLD, uuid, { maxDistance: 6 });
     }
   });
   await action('set_reflexes', { autoDefend, chargeRanged });
