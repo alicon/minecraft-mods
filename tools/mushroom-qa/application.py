@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from supervisor import QA_HOME, SWITCH_JOB, job_target, read_json, write_json
+from supervisor import JAVA_JOB, QA_HOME, SWITCH_JOB, job_target, read_json, write_json
 from mission import MISSION, expire
 from approvals import execute_approved_budgets
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
@@ -20,6 +20,10 @@ from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_cont
 LABEL = 'com.alicon.mushroom-qa-supervisor'
 JAVA_RELEASE_MODES = {'ship': 'promote', 'release_compare': 'compare'}
 BEDROCK_RELEASE_MODES = {'bedrock_ship': 'promote'}
+EXPERIMENT_JOBS = {
+    'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),
+    'java_experiment': (JAVA_JOB, 'dads-beast/pool_supervisor.py', 'dads-beast/pool-config.json'),
+}
 PHASES = {
     'coordinator': 'supervisor.py',
     **dict.fromkeys(JAVA_RELEASE_MODES, 'java_autopilot.py'),
@@ -27,7 +31,7 @@ PHASES = {
     'agent': 'incident_worker.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
-    'switch_experiment': 'lane_supervisor.py',
+    **{phase: script for phase, (_, script, _) in EXPERIMENT_JOBS.items()},
     'switch_comparison': 'lane_trial.py',
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
@@ -42,7 +46,8 @@ PHASES = {
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
-                   'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12}
+                   'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
+                   'java_experiment': 90}
 
 
 def boot_session():
@@ -95,10 +100,11 @@ class Application:
 
     def start_phase(self, phase, script, arguments):
         options = {'cwd': self.meta, 'stdin': subprocess.DEVNULL}
-        if phase == 'switch_experiment':
-            # Launchd gives only the controller its measured Interactive scheduling.
-            # A plain kickstart leaves an in-flight native game alone.
-            return self.spawn(['/bin/launchctl', 'kickstart', job_target(SWITCH_JOB)], **options)
+        if phase in EXPERIMENT_JOBS:
+            # Keep launchd's interactive controller scheduling and the pool's
+            # independent native processes. Never interrupt a running job.
+            label, _, _ = EXPERIMENT_JOBS[phase]
+            return self.spawn(['/bin/launchctl', 'kickstart', job_target(label)], **options)
         mode = JAVA_RELEASE_MODES.get(phase)
         if mode:
             command = [sys.executable, '-uB', str(script), *arguments]
@@ -140,10 +146,10 @@ class Application:
                         continue
                     script = self.meta / module
                     arguments = ['--qa-home', str(self.home)]
-                    if phase == 'switch_experiment':
-                        lane = self.home / 'switch-supervisor'
-                        script = lane / 'source' / module
-                        if not (lane / 'config.json').is_file():
+                    if phase in EXPERIMENT_JOBS:
+                        _, _, config = EXPERIMENT_JOBS[phase]
+                        script = self.home / module
+                        if not (self.home / config).is_file():
                             continue
                     if phase in JAVA_RELEASE_MODES:
                         script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
