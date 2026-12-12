@@ -13428,7 +13428,10 @@ test('an uncertain feeding response does not spend another meal after the origin
   assert.equal(meals, 2);
 });
 
-test('a feeding verifies one meal before handing the wheel to the watcher (lUCyo8)', async t => {
+test('a feeding verifies one meal before handing the wheel to the watcher (lUCyo8)', t => feedingHandoff(t, false));
+test('a close aim miss keeps the same driver through the feeding retry (z8kHnD)', t => feedingHandoff(t, true));
+
+async function feedingHandoff(t, missFirst) {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');
   const { join } = require('node:path');
@@ -13437,8 +13440,13 @@ test('a feeding verifies one meal before handing the wheel to the watcher (lUCyo
   const report = await mkdtemp(join(tmpdir(), 'feeding-wheel-'));
   t.after(() => rm(report, { recursive: true, force: true }));
   const request = join(report, requestName);
-  const at = '2026-12-11T12:08:07.608Z';
-  const dog = { id: 1913, uuid: 'original', health: 12, distance: 1.52, pos: [-26.5, 64.56, -3.5] };
+  const at = missFirst ? '2026-12-12T10:26:53.858Z' : '2026-12-11T12:08:07.608Z';
+  const dog = missFirst
+    ? { id: 2035, uuid: 'original', health: 12, distance: 2.33, pos: [-17.22, 72.38, 6.78] }
+    : { id: 1913, uuid: 'original', health: 12, distance: 1.52, pos: [-26.5, 64.56, -3.5] };
+  const position = missFirst ? { x: -19.5, y: 72, z: 6.5 } : { x: -25.5, y: 64, z: -4.5 };
+  const ask = () => writeFile(request, JSON.stringify({ id: 'stale-bed-plan', at }));
+  let missed = false;
   const mutton = { id: 'minecraft:mutton', count: 7, slot: 1 };
   const rows = [];
   const yieldWheel = watcherWheel(report, {
@@ -13450,25 +13458,28 @@ test('a feeding verifies one meal before handing the wheel to the watcher (lUCyo
   const action = async (name, args) => {
     await yieldWheel();
     switch (name) {
-      case 'observe': return { onGround: true, health: 20, position: { x: -25.5, y: 64, z: -4.5 },
-        crosshair: { id: dog.id } };
-      case 'get_entities': return { entities: [dog] };
+      case 'observe':
+        if (missed && !rows.length) await ask();
+        return { onGround: true, health: 20, position, crosshair: missed
+          ? { type: 'block', pos: [-17, 71, 7], block: 'minecraft:grass_block' } : { id: dog.id } };
+      case 'get_entities': return { entities: [missed ? { ...dog, distance: 0.95, pos: [-19.53, 72, 7.45] } : dog] };
       case 'get_inventory': return { mainHand: mutton, slots: [mutton] };
-      case 'look': return {};
+      case 'look': missed = missFirst && !missed; return {};
       case 'interact_entity':
         assert.equal(args.entityId, dog.id);
         mutton.count--;
-        await writeFile(request, JSON.stringify({ id: 'stale-bed-plan', at }));
+        if (!missFirst) await ask();
         return { success: true };
       default: assert.fail(name);
     }
   };
-  assert.equal(await feedAdoptedDog(action, dog.uuid, [-27, 64, -4], 1), true);
+  const bed = missFirst ? [-19, 72, 5] : [-27, 64, -4];
+  assert.equal(await feedAdoptedDog(action, dog.uuid, bed, missFirst ? 2 : 1), true);
   assert.equal(mutton.count, 6);
   assert.deepEqual(rows.map(row => row.state), ['declined']);
   await writeFile(request, JSON.stringify({ id: 'fresh-plan', at }));
   assert.equal(await yieldWheel(), true);
-});
+}
 
 test('a missing inventory sample after a successful feeding retries the read before offering more food', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
