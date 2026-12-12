@@ -98,7 +98,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
         console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_OBSERVED " + JSON.stringify({
           clouds: clouds.map(cloud => [cloud.id, cloud.location]), fireballs, impacts,
         }));
-        const cloud = clouds[0].location;
+        const centers = clouds.map(cloud => cloud.location);
+        const cloud = centers[0];
         const y = Math.floor(cloud.y);
         const x = Math.floor(cloud.x);
         const z = Math.floor(cloud.z);
@@ -114,13 +115,25 @@ world.afterEvents.worldLoad.subscribe(async () => {
         console.warn("MUSHROOM_NATIVE_DRAGON_DOG_START " + JSON.stringify({
           originalId, ownerId: owner.id, cloud, ...living("at breath entry"),
         }));
-        for (let elapsed = 0; elapsed < 140; elapsed += 2) {
+        // #1640: the original dog died two damage intervals after the old
+        // success line. Require two full seconds clear of every observed cloud.
+        let safeSince;
+        let lastHealth;
+        let retreating = false;
+        for (let elapsed = 0; elapsed < 180; elapsed += 2) {
           await system.waitTicks(2);
           const { position: location, health } = living("during retreat");
-          if (dog.getProperty("mushroom_yorkie:home_goal") === "camp"
-            && Math.hypot(location.x - cloud.x, location.z - cloud.z) > 4.05) {
+          retreating ||= dog.getProperty("mushroom_yorkie:home_goal") === "camp";
+          const clearance = Math.min(...centers.map(center => Math.hypot(location.x - center.x, location.z - center.z)));
+          if (!retreating || clearance <= 6 || health < lastHealth) {
+            safeSince = undefined;
+          } else {
+            safeSince ??= elapsed;
+          }
+          lastHealth = health;
+          if (safeSince !== undefined && elapsed - safeSince >= 40) {
             console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT " + JSON.stringify({
-              originalId, at: location, from: cloud, health,
+              originalId, at: location, from: cloud, health, clearance, clearTicks: elapsed - safeSince,
             }));
             return;
           }
@@ -132,6 +145,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
     }
     throw new Error(`No vanilla End cloud observed. Dragon fireballs: ${fireballs}, impacts: ${impacts}`);
   } catch (error) {
+    // Let the server deliver hurt and death events from the same tick first.
+    await system.waitTicks(1);
     console.warn("MUSHROOM_TEST_FAIL " + String(error) + "\n" + (error.stack ?? ""));
   }
 });

@@ -27,14 +27,16 @@ async function exercise(loss) {
     isValid: true,
     get location() {
       assert.ok(this.isValid, "read the location of a lost dog");
-      return ticks >= retreatTick ? { x: 13.5, y: 63, z: 0 } : this.position;
+      if (ticks < retreatTick) return this.position;
+      return { x: loss === "edge" ? 14.45 : 15.5, y: 63, z: 0 };
     },
     teleport(location) {
       this.position = location;
       retreatTick = ticks + 2;
     },
     getComponent(type) {
-      return type === "minecraft:tameable" ? { tame: () => true } : { currentValue: 14 };
+      const currentValue = loss === "late-damage" && ticks >= retreatTick + 20 ? 11 : 14;
+      return type === "minecraft:tameable" ? { tame: () => true } : { currentValue };
     },
     getProperty() { return "camp"; },
   };
@@ -50,7 +52,9 @@ async function exercise(loss) {
       if (type === "minecraft:ender_dragon") return [{ location: { x: 0, y: 69, z: 0 } }];
       // Replay the native cloud at the close perch position. The observer at
       // the old staging point gets no breath, just as in the failed trial.
-      return ticks >= 10 && owner.location.x < 10 ? [stale, breath] : [stale];
+      if (ticks < 10 || owner.location.x >= 10) return [stale];
+      if (loss === "overlap") return [breath, { id: "nearby", location: { x: 10, y: 63, z: 0 } }];
+      return [stale, breath];
     },
   };
   const world = {
@@ -103,7 +107,7 @@ async function exercise(loss) {
     return [line.slice(0, space), line.slice(space + 1)];
   }));
   assert.equal(count, 1);
-  return { reports, breath, dog };
+  return { reports, breath, dog, elapsed: ticks - retreatTick };
 }
 
 test("the retreat probe accepts a fresh perched breath cloud without a fireball", async () => {
@@ -136,4 +140,21 @@ test("a death during escape keeps the last living observation and damage cause",
   assert.equal(evidence.damage.amount, 3);
   assert.deepEqual(evidence.death, { cause: "magic", by: "minecraft:ender_dragon" });
   assert.equal(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT, undefined);
+});
+
+test("a dog parked at the fatal 5.95-block edge never earns a pass", async () => {
+  for (const kind of ["edge", "overlap"]) {
+    const { reports } = await exercise(kind);
+    assert.equal(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT, undefined);
+    assert.match(reports.MUSHROOM_TEST_FAIL, /did not produce a living retreat/);
+  }
+});
+
+test("a late breath hit restarts the full survival window", async () => {
+  const { reports, elapsed } = await exercise("late-damage");
+  const result = JSON.parse(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT);
+  assert.ok(elapsed >= 60);
+  assert.equal(result.health, 11);
+  assert.equal(result.clearTicks, 40);
+  assert.equal(result.clearance, 7);
 });
