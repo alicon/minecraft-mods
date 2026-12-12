@@ -363,6 +363,29 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
+test('a scout can cut the pit wall beside supported sand, never under it (ksZ1it)', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const wall = [cell(0, 63, 0, 'stone')];
+  for (const z of [0, 1]) {
+    for (let y = 63; y <= 67; y++) wall.push(cell(1, y, z, 'stone'));
+    for (let x = 2; x <= 8; x++) {
+      wall.push(cell(x, 62, z, 'sandstone'));
+      for (let y = 63; y <= 65; y++) wall.push(cell(x, y, z, 'sand'));
+    }
+  }
+  const exit = cells => scoutingStairExit(cells, start, new Set(), undefined,
+    { onlyIfTrapped: true, allowHandRock: true });
+  const stairs = exit(wall);
+  assert.deepEqual(stairs?.map(step => step.landing), [[1, 65, 0], [1, 66, 1]]);
+  assert.ok(stairs.every(step => step.clear.every(([x]) => x === 1)));
+  assert.equal(exit(wall.filter(({ x, y }) => x !== 2 || y !== 62)), undefined);
+  assert.equal(exit([...wall, cell(1, 68, 0, 'sand')]), undefined);
+  for (const hazard of ['water', 'lava', 'powder_snow']) {
+    assert.equal(exit([...wall, cell(1, 65, -1, hazard)]), undefined);
+  }
+});
+
 for (const searchedSpur of [false, true]) test(searchedSpur
   ? 'a timber scout cuts an exit when the only walk leads to searched ground'
   : 'a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {

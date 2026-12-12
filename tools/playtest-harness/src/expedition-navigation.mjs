@@ -470,12 +470,21 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || quarryBlock(block, false) && (!allowHandRock || !block.endsWith('_ore'));
+  // ksZ1it: sand beside a cut stays put when we can see the base of the entire column.
+  const exposed = (cx, cz, heights) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
+    const block = at(cx + dx, height, cz + dz);
+    if (!QUARRY_HAZARD.test(block)) return false;
+    const falling = /^minecraft:(?:sand|red_sand|gravel)$/;
+    if ((!dx && !dz) || !falling.test(block)) return true;
+    let base = height - 1;
+    while (falling.test(at(cx + dx, base, cz + dz))) base--;
+    return !hasDrySupport(at(cx + dx, base, cz + dz));
+  }));
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
   if (ceiling.length && (!allowCeiling || !removable(overhead)
       || protectedGround?.has(String(ceiling[0]))
-      || [[0, 0], ...CARDINAL].some(([dx, dz]) => [y + 2, y + 3]
-        .some(height => QUARRY_HAZARD.test(at(x + dx, height, z + dz) ?? ''))))) return null;
+      || exposed(x, z, [y + 2, y + 3]))) return null;
   const candidates = [];
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
@@ -485,9 +494,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
-    const exposed = [[0, 0], ...CARDINAL].some(([sx, sz]) =>
-      [y, y + 1, y + 2, y + 3].some(height => QUARRY_HAZARD.test(at(tx + sx, height, tz + sz) ?? '')));
-    if (exposed) continue;
+    if (exposed(tx, tz, [y, y + 1, y + 2, y + 3])) continue;
     candidates.push({ landing, clear: [...ceiling, ...clear.map(height => [tx, height, tz])] });
   }
   return candidates.sort((a, b) => distance(a.landing, toward) - distance(b.landing, toward)
