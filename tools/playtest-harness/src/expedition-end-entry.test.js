@@ -159,6 +159,45 @@ test('portal-room search uses the saved Eye fix while the frame is out of view',
   assert.deepEqual(go, []);
 });
 
+test('a player on fresh bridge footing extends it across the gap before stepping back', async t => {
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = [...frame, dryFloor[0], cell(0, 63, 9, 'stone_bricks')];
+  const stack = { slot: 1, id: 'minecraft:stone_bricks', count: 5 };
+  const walks = [];
+  const reached = new Error('reached the far bank');
+  let position = { x: 0.5, y: 64, z: 9.5 };
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, inWorld: true, onGround: true, health: 20,
+      dimension: 'minecraft:overworld', gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks' && args.size[0] === 39 && stack.count === 5) clock += 21_000;
+    if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
+      [x, y, z].every((n, i) => Math.abs(n - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    if (name === 'get_inventory') return { slots: stack.count ? [stack] : [] };
+    if (name === 'select_slot') return { mainHand: stack };
+    if (name === 'place_block') {
+      assert.deepEqual(args.pos, [0, 63, Math.floor(position.z) - 1]);
+      cells.push(cell(...args.pos, 'stone_bricks'));
+      stack.count--;
+      return { placed: true, blockAtPos: stack.id };
+    }
+    if (name === 'go_to') {
+      assert.ok(cells.some(c => c.x === 0 && c.y === 63 && c.z === args.pos[2]), String(args.pos));
+      assert.ok(args.pos[2] < Math.floor(position.z), 'backtracked to ' + args.pos + ' with ' + stack.count + ' blocks');
+      walks.push(args.pos[2]);
+      if (args.pos[2] === 3) throw reached;
+      position = { x: 0.5, y: 64, z: args.pos[2] + 0.5 };
+      return { arrived: true, position: [position.x, 64, position.z] };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), reached);
+  assert.deepEqual(walks, [8, 7, 6, 5, 4, 3]);
+  assert.equal(stack.count, 0);
+});
+
 test('portal-room search backs off when the progress window expires and recovery cannot move', async t => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const finished = new Error('captured the next room survey after failed recovery');

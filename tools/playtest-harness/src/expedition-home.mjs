@@ -582,6 +582,11 @@ export function recordStrongholdDrop(rejected, from, result) {
 }
 
 const PLACED_FOOTING = new WeakMap();
+
+export function onPlacedFooting(rejected, [x, y, z]) {
+  return PLACED_FOOTING.get(rejected)?.has(String([x, y - 1, z])) ?? false;
+}
+
 const placedFootingFor = rejected => {
   let set = PLACED_FOOTING.get(rejected);
   if (!set) {
