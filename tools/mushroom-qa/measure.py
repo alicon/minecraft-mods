@@ -328,6 +328,10 @@ def startup(home, previous, pins):
                 and epoch(row.get('at')) >= epoch(started)):
             completed.append(name)
     evidence = dict(session=tag, boot_changed=changed, first_start=first, app_start=started, completed=completed)
+    menu = aggregate(home, home / 'menu-bar/qa-running.json')
+    if (menu.get('app_started_at') == started and menu.get('enabled') is True
+            and menu.get('available') is True and menu.get('status_label') == 'Running'):
+        evidence['menu_confirmed'] = True
     revision = pins['mac'].get('revision')
     if matches(SHA, revision) and pins['linux'].get('revision') == revision:
         for host in ('mac', 'linux'):

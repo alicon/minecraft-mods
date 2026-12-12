@@ -5,7 +5,36 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from menu import WEB_JOBS, WebServices
+from menu import QA_JOB, WEB_JOBS, WebServices, qa_loop
+
+
+class QALoopMenuTest(unittest.TestCase):
+    def test_running_snapshot_links_to_this_app_start_without_writing_a_ui_receipt(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / 'meta-supervisor/application.py'
+            executable.parent.mkdir()
+            executable.touch()
+            (root / (QA_JOB + '.plist')).write_bytes(plistlib.dumps(
+                dict(Label=QA_JOB, ProgramArguments=[str(executable)])))
+            started = '2026-12-12T12:00:00Z'
+            report = dict(state='running', started_at=started, observed_at=started)
+            with patch('menu.inspect_job', return_value=True), patch('menu.read_json', return_value=report), \
+                    patch('menu.time.time', return_value=1797076805):
+                snapshot = qa_loop(root, root)
+                self.assertEqual(snapshot['status_label'], 'Running')
+                self.assertEqual(snapshot.get('app_started_at'), started)
+                self.assertFalse((root / 'menu-bar/qa-running.json').exists())
+                (root / 'meta-supervisor/application-paused').touch()
+                report.update(state='paused', workers={'ship': 422})
+                paused = qa_loop(root, root)
+                self.assertIsNone(paused.get('app_started_at'))
+                self.assertEqual(paused['status_label'], 'Finishing current QA work')
+                (root / 'meta-supervisor/application-paused').unlink()
+                self.assertIsNone(qa_loop(root, root).get('app_started_at'))
+                report['state'] = 'running'
+                report['observed_at'] = '2026-12-12T11:00:00Z'
+                self.assertIsNone(qa_loop(root, root).get('app_started_at'))
 
 
 class MenuServicesTest(unittest.TestCase):

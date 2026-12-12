@@ -24,7 +24,8 @@ struct WebState: Decodable, Sendable {
     let available: Bool
 }
 
-struct QALoopState: Decodable, Sendable {
+struct QALoopState: Codable, Sendable {
+    let appStartedAt: String?
     let available: Bool
     let enabled: Bool
     let statusLabel: String
@@ -77,6 +78,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     private var timer: Timer?
     private var settingsWindow: NSWindow?
     private var loggedStatus: String?
+    private var confirmedStart: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["showMenuBarIcon": true])
@@ -254,10 +256,25 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         menu.addItem(.separator())
         row("Refresh Status", command: "snapshot", enabled: !working)
         row("Settings…", command: "settings")
+        if let qa, problem == nil, item.isVisible, CommandLine.arguments.contains("--background"),
+           qa.enabled, qa.available, qa.statusLabel == "Running",
+           let start = qa.appStartedAt, start != confirmedStart {
+            // One receipt per app session, only after the background menu displayed the running loop.
+            let file = Self.qaHome.appendingPathComponent("menu-bar/qa-running.json")
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            do {
+                try encoder.encode(qa).write(to: file, options: .atomic)
+                confirmedStart = start
+            } catch {
+                NSLog("Could not record the QA menu start: %@", error.localizedDescription)
+            }
+        }
     }
 
-    static let muteFlag = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("MushroomQA/mute-games")
+    static let qaHome = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("MushroomQA")
+    static let muteFlag = qaHome.appendingPathComponent("mute-games")
     // The chief-of-staff keeper (launchd) keeps an iTerm Claude session open unless this file exists.
     static let chiefOff = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/chief-of-staff-off")

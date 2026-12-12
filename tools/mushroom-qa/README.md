@@ -177,7 +177,10 @@ The first observation establishes a baseline. A later boot changes the session
 digest. Restarting the app on that same boot preserves the first start.
 Completed tasks have a successful exit in the current app session. Shared main
 requires matching live Java pins with main qualifications on both hosts after
-that first start. Check the menu and launchd separately before signing off on a reboot.
+that first start. The background menu writes a receipt after it displays the
+running QA loop. The digest marks `menu_confirmed` only for that exact app start.
+The receipt records the display at startup. Check launchd
+and the boot change before signing off on a reboot.
 
 After posting a pre-score declaration, the gate controller atomically writes its
 public aggregate location and roster commitments to
