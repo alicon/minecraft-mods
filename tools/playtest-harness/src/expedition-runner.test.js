@@ -853,7 +853,32 @@ test('a stalled starter scout retraces the climbable shelf before scouting farth
   assert.deepEqual(next, [-171, 93, 130]);
 });
 
-async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage = 'adoption', replayedLandings = [] }) {
+test('the starter scout approaches the same spruce from closer footing after a detour (ZRd084)', { timeout: 25_000 }, async t => {
+  const trail = [[124, 69, 69], [125, 69, 69], [125, 69, 68], [125, 69, 67],
+    [125, 69, 65], [126, 69, 65], [126, 69, 64], [126, 69, 65],
+    [126, 68, 55], [127, 68, 55], [129, 69, 55], [129, 71, 45], [139, 73, 45],
+    [149, 73, 45], [159, 72, 45], [169, 71, 45], [169, 70, 55], [169, 70, 56],
+    [159, 72, 56], [159, 70, 66], [152, 71, 66]];
+  const spruce = Array.from({ length: 7 }, (_, i) => [142, 67 + i, 74]);
+  // Dry forks in the 23:36:10 terrain survey. Only the west fork approaches the spruce.
+  const ground = [[152, 71, 66], [152, 70, 67], [152, 70, 68], [152, 70, 69],
+    [152, 69, 70], [152, 69, 71], [152, 69, 72], [152, 69, 73], [152, 68, 74],
+    [152, 68, 75], [152, 68, 76], [152, 67, 77], [151, 69, 71], [150, 68, 71],
+    [149, 68, 71], [148, 67, 71], [147, 67, 71], [146, 67, 71], [145, 67, 71]];
+  const southShoulder = ground.filter(([x, , z]) => x === 152 && z >= 70 && z <= 76)
+    .map(([, y, z]) => [153, y, z]);
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 124.5, y: 69, z: 73.5 }, yaw: 0, food: 20, stage: 'stone', replayedLandings: trail,
+    timber: [{ name: 'minecraft:spruce_log', positions: spruce }],
+    cells: [...ground, ...southShoulder].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' })),
+    expectedDecision: /Cannot close distance to that distant tree/,
+  });
+  assert.deepEqual(next, [152, 69, 71]);
+});
+
+async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
+  timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
+  expectedDecision }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -882,8 +907,9 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage
     }
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
-      const inRange = oak?.every((value, axis) => Math.abs(value - center[axis]) <= args.radius);
-      result = { matches: inRange ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [] };
+      result = { matches: timber.map(({ name, positions }) => ({ name, positions: positions.filter(pos =>
+        pos.every((value, axis) => Math.abs(value - center[axis]) <= args.radius)) }))
+        .filter(({ positions }) => positions.length) };
     }
     const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
     if (name === 'go_to' && landings.length) {
@@ -917,6 +943,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak, stage
       MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Recorded the first timber scouting step/.test(error.stderr));
+  if (expectedDecision) assert.match(await readFile(join(report, 'playtest.log'), 'utf8'), expectedDecision);
   return firstStep;
 }
 
