@@ -27,7 +27,7 @@ import {
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
-  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
+  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob, retreatFromScoutingBears,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -3338,8 +3338,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const rejectedTrunks = new Map();
   // iTdkfL: keep the first scouting walk clear of the mob we just fled, even when a tree comes into view.
   let escapedThreat;
+  const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   const retreat = () => retreatFromNearbyMob(action, positionAtStart, visited, rejected,
-    undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } });
+    undefined, undefined, undefined, rememberEscape);
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
   const trunkColumn = ([x, , z]) => `${x},${z}`;
@@ -3393,6 +3394,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         escapedThreat = undefined;
         await narrate('Decision', 'Daylight is back. Look for a tree on safe ground.');
       }
+      positionAtStart = await action('observe');
+      continue;
+    }
+    if (await retreatFromScoutingBears(action, positionAtStart, visited, rejected, rememberEscape)) {
       positionAtStart = await action('observe');
       continue;
     }

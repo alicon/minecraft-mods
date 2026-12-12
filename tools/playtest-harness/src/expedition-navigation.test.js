@@ -19106,3 +19106,27 @@ test('a missed landing preserves the approach already walked down the ledge (5vG
     { volume, exactTargets: [landing] }), false);
   assert.equal(rejected.size, 0);
 });
+
+test('Q8gL5K: a timber scout backs away from bears even with an empty threat list', async () => {
+  const { retreatFromScoutingBears } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 14, food: 20,
+    position: { x: 10.7, y: 67, z: 0.5 }, threats: [] };
+  const bears = [[10.72, 67, -1.48], [11.62, 67, -2.89]].map((pos, id) => ({
+    id, type: 'minecraft:polar_bear', pos, distance: Math.hypot(pos[0] - 10.7, pos[2] - 0.5),
+  }));
+  const snowfield = Array.from({ length: 16 }, (_, i) => cell(10, 66, i - 4, 'grass_block'));
+  let destination;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: bears };
+      case 'get_blocks': return { cells: snowfield };
+      case 'set_reflexes': return { interruptOnDamage: true };
+      case 'go_to':
+        destination = args.pos;
+        return { arrived: true, position: destination };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromScoutingBears(action, player, [], new Set()), true);
+  assert.ok(destination[2] > player.position.z);
+});
