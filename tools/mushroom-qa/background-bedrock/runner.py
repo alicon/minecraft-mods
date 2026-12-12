@@ -29,7 +29,7 @@ MIXED_PLAY_SECONDS = 150
 MIXED_TITLE = "Mixed Survival and Creative companion expedition circuit"
 PLAY_TITLES = {**dict(CASES), "creative-feed": "Creative feeding", "sleep-flight": "Sleep and dawn flight"}
 MIXED_CASES = set(PLAY_TITLES)
-PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|RESULT|PASS) (.+)$", re.M)
+PLAY_RECORD = re.compile(r"(?:^|\] )MUSHROOM_PLAY_(BUILD|ACTION|RESULT|PASS) (.+)$", re.M)
 FEED_RESULT = "health {healthBefore:g} to {healthAfter:g}, treats {treatsBefore:g} to {treatsAfter:g}"
 FEED_CASES = {"survival-feed", "creative-feed"}
 WALK_RESULT = ("dog advanced {dogAdvance:.1f} blocks on {walkerRole} lead, ownership retained, lead recovered, "
@@ -40,7 +40,7 @@ PLAY_SUMMARIES = {
     "owner-walk": WALK_RESULT,
     "guest-walk": WALK_RESULT,
     "fetch": "tagged toy left hand, {returned:g} original returned with no loose copy",
-    "sleep-flight": "slept across {sleepSamples:g} samples, flew at dawn and landed",
+    "sleep-flight": "used a controlled clock, slept across {sleepSamples:g} samples, flew at dawn and landed",
 }
 
 
@@ -66,12 +66,11 @@ def verified_observation(case, evidence):
     if case in FEED_CASES:
         before, after, maximum = (number(key) for key in ("healthBefore", "healthAfter", "maxHealth"))
         remaining = 1 if case == "survival-feed" else 2
-        if "interactionAccepted" in evidence and evidence.get("interactionAccepted") is not True:
+        if (evidence.get("interactionAccepted") is not True
+                or evidence.get("startedFullHealth") is not (before == maximum)
+                or type(evidence.get("startTick")) is not int or type(evidence.get("endTick")) is not int
+                or evidence["endTick"] <= evidence["startTick"]):
             return False
-        if "startTick" in evidence or "endTick" in evidence:
-            if not (type(evidence.get("startTick")) is int and type(evidence.get("endTick")) is int
-                    and evidence["endTick"] > evidence["startTick"]):
-                return False
         return (0 < before <= maximum and after == min(before + 3, maximum)
                 and number("treatsBefore") == 2 and number("treatsAfter") == remaining
                 and evidence.get("orderedSit") is False)
@@ -127,15 +126,34 @@ def verified_play(log, case, seed):
     goals = MIXED_CASES if case == MIXED else {case}
     summaries = {}
     last_tick = -1
-    for round_number, (kind, record) in enumerate(records[1:-1], 1):
+    # Count distinct setup/result pairs. A monotonically numbered series of observations
+    # alone cannot prove the fixture reset the pair and accepted a fresh interaction.
+    events = records[1:-1]
+    if len(events) % 2:
+        return None
+    for round_number, (action, result) in enumerate(zip(events[::2], events[1::2]), 1):
+        action_kind, setup = action
+        kind, record = result
         name, tick, observation = record.get("case"), record.get("tick"), record.get("observation")
-        if (kind != "RESULT" or record.get("round") != round_number or type(tick) is not int
-                or tick <= last_tick or not isinstance(name, str) or name not in goals
+        begin = setup.get("tick")
+        if (action_kind != "ACTION" or setup.get("phase") != "setup" or kind != "RESULT"
+                or type(setup.get("round")) is not int or type(record.get("round")) is not int
+                or setup["round"] != round_number or record["round"] != round_number
+                or type(begin) is not int or type(tick) is not int or not 0 <= begin < tick or begin < last_tick
+                or not isinstance(name, str) or name not in goals or name != setup.get("case")
                 or not verified_observation(name, observation)):
             return None
         last_tick = tick
         summary = summaries.setdefault(name, {"rounds": 0})
         summary["rounds"] += 1
+        if name in FEED_CASES:
+            start = observation["startTick"]
+            if (not begin < start < tick or observation["endTick"] != tick
+                    or type(setup.get("variant")) is not bool
+                    or setup["variant"] == observation["startedFullHealth"]):
+                return None
+            summary["setup_ticks"] = summary.get("setup_ticks", 0) + start - begin
+            summary["interaction_ticks"] = summary.get("interaction_ticks", 0) + tick - start
         previous = summary.get("sample", {}).get("observation")
         healed = name in FEED_CASES and observation["healthAfter"] > observation["healthBefore"]
         if name in FEED_CASES:
@@ -143,7 +161,7 @@ def verified_play(log, case, seed):
         if previous is None or "bystander" in observation or healed:
             summary["sample"] = {"round": round_number, "tick": tick, "observation": observation}
     counts = {name: summary["rounds"] for name, summary in summaries.items()}
-    rounds = len(records) - 2
+    rounds = len(events) // 2
     if goals != counts.keys() or finished.get("counts") != counts or finished.get("rounds") != rounds:
         return None
     if any(summaries[name]["healed_rounds"] == 0 for name in FEED_CASES & goals):
@@ -167,7 +185,9 @@ def play_reason(proof):
             full_health_rounds = rounds - healed_rounds
             full_health = (f"The dog started at full health in {full_health_rounds} of {rounds} rounds. "
                            if full_health_rounds else "")
-            summaries.append(f"{PLAY_TITLES[name]} verified {rounds} feeding actions. "
+            summaries.append(f"{PLAY_TITLES[name]} verified {rounds} feeding actions by simulated players. "
+                             f"Matched each reset to an accepted action across {details['setup_ticks']} setup ticks "
+                             f"and {details['interaction_ticks']} interaction ticks total. "
                              f"Health increased in {healed_rounds} of {rounds} rounds and {inventory}. "
                              f"{full_health}Round {sample['round']} showed {outcome}")
             continue
