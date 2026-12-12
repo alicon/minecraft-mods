@@ -1,3 +1,5 @@
+from concurrent.futures import FIRST_COMPLETED, wait
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -125,6 +127,43 @@ class MainQualificationTest(unittest.TestCase):
                 [('mac', first), ('linux', first), ('linux', next_revision)])
             self.assertEqual(release.load(queue / 'production-linux-java.json')['revision'], next_revision)
             self.assertEqual(release.load(queue / 'production-mac-java.json')['revision'], first)
+
+    def test_stopping_app_finishes_both_inflight_hosts_without_refilling_the_fast_one(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            status = home / 'meta-supervisor/application-status.json'
+            finish_mac = Event()
+            observed = []
+
+            def qualify(home, register, host, revision, directory, checks):
+                if host == 'mac':
+                    self.assertTrue(finish_mac.wait(3))
+                observed.append((host, revision))
+
+            def wait_for_hosts(active, timeout):
+                if not status.exists():
+                    done = wait(active, timeout=2, return_when=FIRST_COMPLETED)
+                    release.save(status, {'state': 'draining', 'pid': os.getppid(), 'workers': {'ship': os.getpid()}})
+                    return done
+                finish_mac.set()
+                return wait(active, timeout=2)
+
+            with (patch.object(main, 'wait', side_effect=wait_for_hosts),
+                  patch.object(main, 'qualify_lane', side_effect=qualify),
+                  patch.object(main, 'qualified_source', return_value=('a' * 40, home, {})) as select):
+                main.qualify_main(home, None)
+            select.assert_called_once()
+            self.assertCountEqual(observed, [('linux', 'a' * 40), ('mac', 'a' * 40)])
+
+    def test_an_old_drain_status_does_not_suspend_a_new_or_manual_release(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            status = home / 'meta-supervisor/application-status.json'
+            for parent, worker in ((0, os.getpid()), (os.getppid(), 0)):
+                release.save(status, {'state': 'draining', 'pid': parent, 'workers': {'ship': worker}})
+                with patch.object(main, 'qualified_source', return_value=None) as select:
+                    main.qualify_main(home, None)
+                select.assert_called_once()
 
     def test_requires_build_and_harness_for_the_exact_main_commit(self):
         revision = 'a' * 40

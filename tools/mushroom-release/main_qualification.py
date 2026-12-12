@@ -37,6 +37,13 @@ def application_paused(home):
     return (home / 'meta-supervisor/application-paused').exists()
 
 
+def ship_draining(home):
+    """Only the stopping application can retire its own active ship phase."""
+    status = release.load(home / 'meta-supervisor/application-status.json', {})
+    return (status.get('state') == 'draining' and status.get('pid') == os.getppid()
+            and status.get('workers', {}).get('ship') == os.getpid())
+
+
 def main_tip():
     release.git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main',
                 stdin=subprocess.DEVNULL, timeout=30)
@@ -212,8 +219,11 @@ def qualify_main(home, register, *, revision=None):
         while True:
             idle = [lane for lane in lanes if lane not in active]
             pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in idle}
-            selected = qualified_source(home, queue, pins, revision) if idle and not application_paused(home) else None
-            if selected:
+            # During an app update let both active canaries finish. Continually
+            # refilling the faster host can keep the old process alive forever.
+            start = idle and not application_paused(home) and not ship_draining(home)
+            selected = qualified_source(home, queue, pins, revision) if start else None
+            if selected and not ship_draining(home):
                 candidate, directory, checks = selected
                 for lane in idle:
                     if (lane, candidate) not in attempted:
