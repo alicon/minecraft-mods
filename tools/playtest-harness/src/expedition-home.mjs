@@ -1143,10 +1143,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
     && cell.y === y - 1 && canopyPattern.test(cell.b));
   if (onCanopy && await dropCanopy(player)) return true;
-  const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
+  // hIKsI8: walk the checked level line beyond a one-block scouting turn.
+  const smoothWalk = destination ? preferredGround === 'surface' && !avoidOverheadCover : preferredGround === 'timber';
+  const smoothFrom = smoothWalk && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !isBedtime(player)
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
-    && !chooseRoute && !avoidOverheadCover && !preferInland
+    && !chooseRoute && !preferInland
     ? [player.position.x, player.position.z] : undefined;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
   const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
