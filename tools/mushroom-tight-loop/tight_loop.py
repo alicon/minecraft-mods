@@ -758,7 +758,7 @@ class Loop:
         if config.get('mode') not in ('pilot', 'active'):
             return {}, {}
         snapshot = read_strategy_config(directory / 'snapshot.json')
-        if not 0 <= now - snapshot.get('observed_at', 0) <= 2 * backlog.INTERVAL:
+        if snapshot.get('unavailable') or not 0 <= now - snapshot.get('observed_at', 0) <= 2 * backlog.INTERVAL:
             return {}, {}
         if read_strategy_config(directory / 'status.json').get('failures'):
             return {}, {}

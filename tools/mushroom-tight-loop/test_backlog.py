@@ -246,3 +246,17 @@ class Pilot(unittest.TestCase):
         newer = dict(state='triage')
         b.apply_plan(newer, plan, self.qa, pins, row, self.now)
         self.assertIn(updated, newer['replay_build'])
+
+
+class MissingCheckoutTest(unittest.TestCase):
+    def test_keep_inventory_when_ownership_is_uncertain(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            failure = subprocess.CalledProcessError(128, ['git','worktree','list'], stderr='Operation not permitted: secret')
+            with patch.object(b, 'workspace', side_effect=failure):
+                stream = iter([page([issue(9)]), page([], name='pullRequests')])
+                result = b.refresh(home, home/'inventory', home, lambda *args: next(stream))
+            self.assertEqual(1, result['issues'])
+            self.assertEqual('operation not permitted', result['unavailable']['workers']['category'])
+            self.assertNotIn('secret', json.dumps(result))
