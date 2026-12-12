@@ -108,7 +108,7 @@ export function hasDrySupport(id) {
 }
 
 export function hasStrongholdSupport(id) {
-  return hasDrySupport(id) || PARTIAL_SUPPORT.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
+  return hasDrySupport(id) || id === 'minecraft:spawner' || PARTIAL_SUPPORT.test(id ?? '') || INFESTED_STONE_BRICKS.test(id ?? '');
 }
 
 export function isWaterColumnBlock(id) {
