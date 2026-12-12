@@ -5410,7 +5410,16 @@ test('a visible hazard moving away does not buy another dawn wait', async () => 
     tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
 });
 
-async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
+test('o8oEDS reports a closed world separately from a player hurt in a sealed dugout', async () => {
+  await assert.rejects(waitForSafeDugoutExit([40_154, 40_155], () => 7, false, { inWorld: false }),
+    { message: 'The world closed while waiting in the dugout' });
+  await assert.rejects(waitForSafeDugoutExit([40_154, 40_155], () => 7, false, { health: 18 }),
+    /dugout did not keep the player safe/);
+  await assert.rejects(waitForSafeDugoutExit([40_154, 40_155], () => 7, false, { inWorld: false, dead: true }),
+    /dugout did not keep the player safe/);
+});
+
+async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false, finalObservation) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5434,6 +5443,7 @@ async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
       case 'look': aim = args.at; return {};
       case 'observe': {
         const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
+        if (sealed && gameTime === ticks.at(-1) && finalObservation) return { ...player, ...finalObservation };
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
           threats: sealed && gameTime >= 24_000 && gameTime < ticks.at(-1)
