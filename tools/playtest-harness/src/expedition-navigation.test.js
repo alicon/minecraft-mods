@@ -7215,6 +7215,25 @@ test('TmBlIL: keep walking above a hidden creeper only while the ground covers i
   assert.equal(await retreatFromCloseCreeper(action, player), true);
 });
 
+test('Z1XQPI: keep following sheep over a creeper buried in badlands terrain', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const player = { position: { x: 219.5, y: 105, z: -78.608 }, onGround: true, health: 20,
+    threats: [{ id: 1989, type: 'minecraft:creeper', distance: 15.3, lineOfSight: false }] };
+  const creeper = { id: 1989, hostile: true, pos: [217.7, 99, -64.7] };
+  const cover = [cell(218, 101, -68, 'orange_terracotta'), cell(218, 102, -70, 'terracotta'),
+    cell(218, 103, -73, 'terracotta'), cell(218, 104, -75, 'coarse_dirt')];
+  const ground = Array.from({ length: 9 }, (_, i) => cell(219, 104, -79 - i, 'coarse_dirt'));
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [creeper] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 17 ? ground : cover };
+    if (name === 'go_to') return { arrived: true, position: args.pos };
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false);
+  cover.splice(1, 2);
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+});
+
 test('solid rock above or below keeps a separated creeper from trapping a scout in retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const cases = [

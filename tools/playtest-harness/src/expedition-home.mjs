@@ -1941,7 +1941,8 @@ async function separatedByRock(action, player, candidate, { lineOfSight, hissing
   const { x, y, z } = player.position;
   const [tx, ty, tz] = candidate.pos;
   if (!player.onGround || lineOfSight === true || hissing) return false;
-  const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|cobblestone)$/;
+  // Z1XQPI: count solid layers of coarse dirt and terracotta just like stone above a hidden creeper.
+  const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|coarse_dirt|grass_block|cobblestone|(?:[a-z_]+_)?terracotta)$/;
   if (Math.abs(y - ty) < 6) {
     if (lineOfSight !== false) return false;
     // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
