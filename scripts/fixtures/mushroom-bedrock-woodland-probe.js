@@ -110,19 +110,26 @@ world.afterEvents.worldLoad.subscribe(async () => {
     fill(at(32, 36, 230), at(95, 52, 230), "minecraft:grass_block");
     world.setTimeOfDay(1000);
     await checkSquirrelTree(dimension);
-    const owner = spawnSimulatedPlayer({ dimension, ...at(39.5) }, "WoodlandOwner", GameMode.Survival);
-    const pup = dimension.spawnEntity(NS + "mushroom_yorkie", at(43.5), { spawnEvent: "minecraft:entity_spawned" });
+    const owner = spawnSimulatedPlayer({ dimension, ...at(49.5) }, "WoodlandOwner", GameMode.Survival);
+    const pup = dimension.spawnEntity(NS + "mushroom_yorkie", at(45.5), { spawnEvent: "minecraft:entity_spawned" });
     await system.waitTicks(6);
     expect(pup.getComponent("minecraft:tameable").tame(owner), "Could not tame Mushroom");
     await system.waitTicks(4);
-    const squirrel = dimension.spawnEntity(NS + "squirrel", at(47.5));
+    const squirrel = dimension.spawnEntity(NS + "squirrel", at(41.5));
     const squirrelHealth = squirrel.getComponent("minecraft:health").currentValue;
     await waitFor(() => pup.getProperty(CHASE),
       () => "Mushroom never started the visible chase " + JSON.stringify({ pup: pup.location, squirrel: squirrel.location }));
-    const dogStart = pup.location.x;
-    const squirrelStart = squirrel.location.x;
-    await waitFor(() => pup.location.x > dogStart + 0.4 && squirrel.location.x > squirrelStart + 0.4,
-      () => "Dog and squirrel failed to move along the chase " + JSON.stringify({ pup: pup.location, squirrel: squirrel.location }));
+    // The squirrel can turn. Measure the chase along its path, even when it runs west.
+    const dogStart = pup.location;
+    const squirrelStart = squirrel.location;
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+    await waitFor(() => {
+      const away = distance(dogStart, squirrel.location);
+      return pup.getProperty(CHASE) && away > distance(dogStart, squirrelStart) + 0.4
+        && distance(pup.location, squirrel.location) < away - 0.4;
+    }, () => "Dog and squirrel failed to move along the chase " + JSON.stringify({
+      dogStart, squirrelStart, pup: pup.location, squirrel: squirrel.location, chasing: pup.getProperty(CHASE),
+    }));
     expect(squirrel.getComponent("minecraft:health").currentValue === squirrelHealth, "Play chase hurt the squirrel");
     owner.teleport(at(71.5));
     await waitFor(() => !pup.getProperty(CHASE), "A distant owner did not end the chase", 24);
