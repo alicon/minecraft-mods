@@ -95,7 +95,9 @@ const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
 const MELON_SLICE = 'minecraft:melon_slice';
 const HAY_BALE = 'minecraft:hay_block';
-const SHELTER_PROVISION_RADIUS = 16;
+// vs4zYS: follow surveyed food up to 24 blocks from the door, but scout blindly only within 16.
+const SHELTER_SCOUT_RADIUS = 16;
+const SHELTER_PROVISION_RADIUS = 24;
 const nearShelter = (pos, entrance) =>
   Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
@@ -2610,7 +2612,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
       const result = await action('place_block', { pos });
-      if (!gravel && (!result?.placed || result.blockAtPos !== item)) continue;
+      const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
+      if (!gravel && (!result?.placed || (result.blockAtPos !== item && !wallTorch))) continue;
       if (!table && !gravel) return pos;
     }
     // CWJxLX: check for both bed halves before retrying, even if the click reported failure.
@@ -4060,11 +4063,11 @@ async function forageBesideShelter(action, craft, camp) {
   const visited = [];
   const rejected = new Set();
   const attempts = forageAttempts();
-  const stayNear = { pos: entrance, distance: SHELTER_PROVISION_RADIUS };
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
     && nearShelter(feet(player), entrance);
   let mayPlaceWorkbench = true;
-  for (let step = 0; step < 8; step++) {
+  // Scale the trip budget with its range so the last pickup still leaves time to craft.
+  for (let step = 0; step < SHELTER_PROVISION_RADIUS / 2; step++) {
     const stock = await action('get_inventory');
     if (dogMealCount(stock) >= 2) return;
     const player = await observeAfterLanding(action);
@@ -4075,7 +4078,7 @@ async function forageBesideShelter(action, craft, camp) {
       camp.table ??= await placeCampWorkbench(action, camp, false);
       if (camp.table) {
         // bgkhcr: the table goes where we gathered the hay, within the shelter's foraging radius.
-        if (await reachQuarryWorkbench(action, entrance, camp.table, stayNear.distance)
+        if (await reachQuarryWorkbench(action, entrance, camp.table, SHELTER_PROVISION_RADIUS)
             && await openWorkbench(action, camp.table)) {
           try {
             await craft('minecraft:wheat', 9);
@@ -4096,6 +4099,7 @@ async function forageBesideShelter(action, craft, camp) {
     const scout = await observeAfterLanding(action);
     if (!canForage(scout)) return;
     visited.push(feet(scout));
+    const stayNear = { pos: entrance, distance: found?.pos ? SHELTER_PROVISION_RADIUS : SHELTER_SCOUT_RADIUS };
     if (!await stepOut(action, scout, visited, found?.pos, found?.pos ? 'surface' : 'grass', rejected, undefined, undefined,
       22, { stayNear })) return;
   }

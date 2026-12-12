@@ -11,7 +11,8 @@ import tempfile
 import time
 
 from application import LABEL
-from supervisor import JAVA_JOB, NOELLE_JOB, QA_HOME, RETAIL_JOB, SERVER_JOB, SWITCH_JOB, inspect_job, write_json
+from supervisor import (JAVA_JOB, NOELLE_JOB, QA_HOME, RETAIL_JOB, SERVER_JOB, SWITCH_JOB, WATCHER_JOB,
+                        WATCHER_SCRIPT, inspect_job, write_json)
 from incident_candidates import stage_sources
 
 LEGACY_JOBS = {
@@ -124,7 +125,31 @@ def fold_noelle_timer(agents, home):
                                                                            str(lane / 'noelle_lane.py')]})
 
 
-def fold_experiment_timer(agents, home, label, lease, backup, required):
+def fold_watcher_timer(agents, home):
+    """Move discovery to the same deployed source as watcher lessons, preserving the launch budget."""
+    plist = agents / f'{WATCHER_JOB}.plist'
+    if not plist.is_file():
+        return
+    current = plistlib.loads(plist.read_bytes())
+    script = home.parent / WATCHER_SCRIPT
+    replacement = {'WorkingDirectory': str(script.parent),
+                   'ProgramArguments': ['/usr/bin/python3', '-u', str(script), '--until-idle']}
+    if current.get('ProgramArguments') == replacement['ProgramArguments']:
+        required = replacement
+    else:
+        old = Path(current.get('WorkingDirectory', ''))
+        if (not old.is_relative_to(home.parent / 'releases')
+                or not old.relative_to(home.parent / 'releases').match('watcher-*/source/tools/mushroom-watcher')
+                or '..' in old.parts):
+            raise RuntimeError(f'Unexpected launch settings for {WATCHER_JOB}.')
+        required = {'WorkingDirectory': str(old), 'ProgramArguments': ['/usr/bin/python3', '-u', str(old / 'watch_all.py')]}
+    if not script.is_file() or '--until-idle' not in script.read_text():
+        raise RuntimeError('Deploy the app-aware watcher before retiring the old launch job.')
+    fold_experiment_timer(agents, home, WATCHER_JOB, 'brain/watch-all.lock', 'standalone-watch-all.plist',
+                          required, replacement=replacement)
+
+
+def fold_experiment_timer(agents, home, label, lease, backup, required, *, replacement=None):
     """Keep the native job available on demand. Only the app owns its schedule."""
     plist = agents / f'{label}.plist'
     if not plist.is_file():
@@ -134,12 +159,15 @@ def fold_experiment_timer(agents, home, label, lease, backup, required):
     if config.get('Label') != label or any(config.get(k) != v for k, v in required.items()):
         raise RuntimeError(f'Unexpected launch settings for {label}.')
     domain = f'gui/{os.getuid()}'
-    if not any(key in config for key in ('StartInterval', 'RunAtLoad', 'KeepAlive')):
+    if not any(key in config for key in ('StartInterval', 'RunAtLoad', 'KeepAlive')) and not (
+            replacement and any(config.get(k) != v for k, v in replacement.items())):
         if inspect_job(label) is None:
             bootstrap_job(domain, plist)
         return
     for key in ('StartInterval', 'RunAtLoad', 'KeepAlive'):
         config.pop(key, None)
+    if replacement:
+        config.update(replacement)
     with (home.parent / lease).open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -203,6 +231,7 @@ def main():
     fold_server_timer(agents, home)
     fold_retail_timer(agents, home)
     fold_noelle_timer(agents, home)
+    fold_watcher_timer(agents, home)
     print(home)
 
 

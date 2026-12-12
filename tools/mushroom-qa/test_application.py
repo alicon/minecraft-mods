@@ -277,6 +277,58 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
+    def test_watcher_migration_preserves_budget_and_app_checks_while_enabled(self):
+        from install import fold_watcher_timer
+        from supervisor import WATCHER_JOB, job_target
+        agents = self.home / 'LaunchAgents'
+        meta = self.home / 'meta-supervisor'
+        old = self.home / 'releases/watcher-old/source/tools/mushroom-watcher'
+        live = self.home / 'release-autopilot/source/tools/mushroom-watcher'
+        for folder in (agents, meta, old, live, self.home / 'brain'):
+            folder.mkdir(parents=True)
+        script = live / 'watch_all.py'
+        script.write_text("parser.add_argument('--until-idle')")
+        plist = agents / (WATCHER_JOB + '.plist')
+        original = dict(Label=WATCHER_JOB, WorkingDirectory=str(old), KeepAlive=True, RunAtLoad=True,
+                        EnvironmentVariables={'MUSHROOM_WATCH_DAILY_USD': '7.50'},
+                        ProgramArguments=['/usr/bin/python3', '-u', str(old / 'watch_all.py')])
+        plist.write_bytes(plistlib.dumps(original))
+        starts = []
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                starts.append(command)
+            return Child(20 + len(starts))
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(101)
+        self.assertFalse(starts)
+        with patch('install.inspect_job', return_value=True) as active, patch('install.subprocess.run') as ctl:
+            with self.assertRaisesRegex(RuntimeError, 'still running'):
+                fold_watcher_timer(agents, meta)
+            ctl.assert_not_called()
+            active.return_value = False
+            fold_watcher_timer(agents, meta)
+            self.assertEqual(ctl.call_count, 2)
+            fold_watcher_timer(agents, meta)
+            self.assertEqual(ctl.call_count, 2)
+        self.assertEqual((meta / 'standalone-watch-all.plist').read_bytes(), plistlib.dumps(original))
+        config = plistlib.loads(plist.read_bytes())
+        self.assertFalse(set(config).intersection(('KeepAlive', 'StartInterval', 'RunAtLoad')))
+        self.assertEqual(config['EnvironmentVariables'], original['EnvironmentVariables'])
+        self.assertEqual(config['WorkingDirectory'], str(live))
+        self.assertEqual(config['ProgramArguments'], ['/usr/bin/python3', '-u', str(script), '--until-idle'])
+        app.tick(102)
+        app.tick(103)
+        self.assertEqual(starts, [['/bin/launchctl', 'kickstart', job_target(WATCHER_JOB)]])
+        app.children['watcher_experiment'].code = 0
+        app.tick(117)
+        self.assertEqual(len(starts), 2)
+        set_enabled(self.home, False)
+        app.children['watcher_experiment'].code = 0
+        app.tick(132)
+        self.assertEqual(len(starts), 2)
+
     def test_noelle_needs_the_native_reservation_and_a_pin_and_respects_pause(self):
         from supervisor import job_target
         script = self.home / 'noelle-lane/source/tools/mushroom-bench/noelle_lane.py'

@@ -12,6 +12,59 @@ import watch_all
 
 
 class WatchAllTelemetryTests(unittest.TestCase):
+    def test_scan_stops_at_report_boundary_and_keeps_all_public_roots(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(watch_all, 'LINUX', False):
+            qa = Path(tmp)
+            def ready(relative):
+                report = qa / relative
+                report.mkdir(parents=True)
+                for name in ('bridge.json', 'live-view-enabled'):
+                    (report / name).touch()
+                (report / 'status').write_text('ready')
+                return report
+            real = [
+                ready('bench/runs/rev/seg/seed/job/expedition-survival.mac'),
+                ready('bench/runs/rev/seg/seed/job/reports/expedition-survival.worker'),
+                ready('mac-java-reports/expedition-survival.launch'),
+                ready('dojo/walk/reports/expedition-survival.scout'),
+            ]
+            ready(real[0] / 'saved-world/archived-reports/expedition-survival.copy')
+            disabled = ready('mac-java-reports/expedition-survival.disabled')
+            (disabled / 'watcher-disabled').touch()
+            self.assertEqual(set(watch_all.running_reports(qa)), set(real))
+
+    def test_app_watch_returns_when_idle_and_keeps_each_report_single(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            qa = Path(tmp)
+            report, switch = qa / 'java', qa / 'switch'
+            for path in (report, switch):
+                path.mkdir()
+            def child(*args, **kwargs):
+                return mock.Mock(pid=321, poll=mock.Mock(side_effect=[None, 0]))
+            with mock.patch.object(watch_all, 'running_reports', side_effect=[[report], [report], []]), \
+                    mock.patch.object(watch_all, 'running_switch_reports', side_effect=[[switch], [switch], []]), \
+                    mock.patch.object(watch_all.subprocess, 'Popen', side_effect=child) as launch, \
+                    mock.patch.object(watch_all.time, 'sleep') as sleep, \
+                    mock.patch.object(watch_all, '_budget_phase', return_value='available'):
+                watch_all.main(['--qa-home', tmp, '--until-idle'])
+            self.assertEqual([Path(c.args[0][1]).name for c in launch.call_args_list], ['watch.py', 'switch_watch.py'])
+            self.assertEqual(sleep.call_count, 2)
+            status = json.loads((qa / 'brain/watch-all-status.json').read_text())
+            self.assertEqual(status['active_count'], 0)
+
+    def test_paused_or_busy_watcher_does_not_admit_any_clients(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(watch_all, 'running_reports') as reports:
+            qa = Path(tmp)
+            (qa / 'brain').mkdir()
+            with (qa / 'brain/watch-all.lock').open('a') as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                watch_all.main(['--qa-home', tmp, '--until-idle'])
+            (qa / 'meta-supervisor').mkdir()
+            (qa / 'meta-supervisor/application-paused').touch()
+            watch_all.main(['--qa-home', tmp, '--until-idle'])
+            reports.assert_not_called()
+
     def test_publish_status_writes_heartbeat_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             qa = Path(tmp)

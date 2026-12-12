@@ -30,7 +30,10 @@ SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
 SERVER_JOB = 'com.alicon.mushroom-background-bedrock'
 RETAIL_JOB = 'com.alicon.mushroom-mac-bedrock'
 NOELLE_JOB = 'com.alicon.mushroom-noelle-lane'
+WATCHER_JOB = 'com.alicon.mushroom-watch-all'
+WATCHER_SCRIPT = 'release-autopilot/source/tools/mushroom-watcher/watch_all.py'
 EXPERIMENT_JOBS = {
+    'watcher_experiment': (WATCHER_JOB, WATCHER_SCRIPT, 'meta-supervisor/standalone-watch-all.plist'),
     'noelle_experiment': (NOELLE_JOB, 'noelle-lane/source/tools/mushroom-bench/noelle_lane.py',
                           'releases/production-mac-java.json'),
     'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),

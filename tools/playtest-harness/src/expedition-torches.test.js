@@ -89,3 +89,41 @@ test('lightPassage skips crafting batches when torches are below reserve but no 
   await lightPassage(action, { anyDimension: true, reserve: 16, smelt: false });
   assert.deepEqual(crafts, []);
 });
+
+test('a cave air cell above masonry is open for placement, a wall torch or liquid is not', async () => {
+  const { nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
+  const cells = ['cave_air', 'wall_torch', 'water', 'lava', 'torch'].flatMap((id, i) => [
+    { x: 2, y: 39, z: i - 2, b: 'minecraft:stone_bricks' },
+    { x: 2, y: 40, z: i - 2, b: 'minecraft:' + id },
+  ]);
+  assert.deepEqual(nearbyBuildingSpots(cells, { x: 0.5, y: 40, z: 0.5 }, false), [[2, 40, -2]]);
+});
+
+test('a verified wall torch lights the route without spending another torch (UqTTWU)', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  const stack = { slot: 0, id: 'minecraft:torch', count: 8 };
+  const cells = [2, 3].map(x => ({ x, y: 30, z: 0, b: 'minecraft:stone' }));
+  const placements = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+          position: { x: 0.5, y: 31, z: 0.5 }, threats: [] };
+      case 'get_blocks':
+        return { cells, stats: { unloadedChunks: 0 } };
+      case 'get_inventory':
+      case 'select_slot':
+        return { selectedSlot: 0, mainHand: stack, slots: [stack] };
+      case 'place_block': {
+        placements.push(args.pos);
+        const [x, y, z] = args.pos;
+        cells.push({ x, y, z, b: 'minecraft:wall_torch' });
+        return { placed: true, blockAtPos: 'minecraft:wall_torch' };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const lit = await lightPassage(action);
+  assert.deepEqual(placements, [[2, 31, 0]]);
+  assert.deepEqual(lit, placements[0]);
+});
