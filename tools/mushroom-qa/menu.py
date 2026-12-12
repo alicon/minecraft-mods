@@ -55,13 +55,17 @@ def qa_loop(home, agents, action="snapshot"):
     report = read_json(home / 'meta-supervisor/application-status.json')
     observed = epoch(report.get('observed_at'))
     enabled = not paused.exists()
-    running = inspect_job(QA_JOB) is True and observed and time.time() - observed < 60
+    live = inspect_job(QA_JOB) is True and 0 <= time.time() - observed < 60
+    running = live and report.get('state') == 'running'
     label = 'Running' if running else 'Starting'
     if not enabled:
         workers = report.get('workers', {})
-        draining = running and any(worker for phase, worker in workers.items() if phase != 'coordinator')
+        draining = live and any(worker for phase, worker in workers.items() if phase != 'coordinator')
         label = 'Finishing current QA work' if draining else 'Paused'
-    return {'available': True, 'enabled': enabled, 'status_label': label}
+    result = {'available': True, 'enabled': enabled, 'status_label': label}
+    if enabled and running and 0 < epoch(report.get('started_at')) <= observed:
+        result['app_started_at'] = report['started_at']
+    return result
 
 
 class WebServices:
