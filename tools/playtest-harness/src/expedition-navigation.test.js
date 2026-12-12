@@ -12442,6 +12442,30 @@ test('regrouping reaches Mushroom below a surveyed three-block canopy landing', 
   assert.ok(reunited.distance <= 2.5);
 });
 
+test('5Yvguq: use the solid clay as the next stair instead of trying to place a floor inside it', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const events = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: -2373.44, y: 28, z: 258.58 } };
+      case 'get_blocks': return { cells: [cell(-2374, 27, 258, 'stone'), cell(-2374, 30, 258, 'diorite'),
+        ...[27, 28, 29, 30].map(y => cell(-2374, y, 257, 'clay'))] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cobblestone', slot: 0, count: 16 }] };
+      case 'select_slot': return { mainHand: { id: 'minecraft:cobblestone' } };
+      case 'place_block': events.push(['place', args.pos]); return { error: 'cell is occupied by minecraft:clay' };
+      case 'break_block': events.push(['cut', args.pos]); return { broken: true };
+      case 'go_to': events.push(['walk', args.pos]); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: [-2360, 29, 242], distance: 21 }), 1);
+  assert.deepEqual(events, [
+    ['cut', [-2374, 29, 257]], ['cut', [-2374, 30, 257]], ['cut', [-2374, 30, 258]],
+    ['walk', [-2374, 29, 257]],
+  ]);
+});
+
 test('TQrMzh: cross the existing bridge, extend it over air, then descend onto solid stairs', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const goal = [823, -1, 1297];
