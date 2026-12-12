@@ -53,6 +53,21 @@ def controller(report, stop):
         time.sleep(0.05)
 
 
+class SkillTimingTests(unittest.TestCase):
+    def test_walk_keeps_frame_time_separate_from_submission(self):
+        with TemporaryDirectory() as directory:
+            mailbox = wheel.SkillMailbox(Path(directory))
+            requests = mailbox.root / 'requests'
+            requests.mkdir(parents=True)
+            args = {'name': 'go_to', 'args': {'x': -15, 'y': 135, 'z': -4}}
+            tool = {'function': {'name': 'start_skill', 'arguments': json.dumps(args)}}
+            with patch('wheel.time.time', return_value=1797074453.013):
+                mailbox.apply({'_skill_calls': [tool]}, 1797074452313)
+            request = json.loads((requests / mailbox.handle).read_text())
+            self.assertEqual(request['observedAt'], 1797074452313)
+            self.assertEqual(request['at'], 1797074453013)
+
+
 class WheelTests(unittest.TestCase):
     def test_the_watcher_drives_with_bridge_tools_until_it_hands_back(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBridge)

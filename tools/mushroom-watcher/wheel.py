@@ -156,7 +156,7 @@ class SkillMailbox:
     def active(self):
         return self.handle and self.status(self.handle).get('state') in ('queued', 'running')
 
-    def call(self, name, args):
+    def call(self, name, args, observed_at=None):
         if name == 'start_skill':
             if self.active():
                 return {'error': 'A skill is already active', **self.context()}
@@ -164,6 +164,7 @@ class SkillMailbox:
                 return {'error': 'Supply a skill name and arguments'}
             handle = uuid.uuid4().hex
             write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000),
+                                                         'observedAt': observed_at,
                                                          'name': args['name'], 'args': args['args']})
             self.handle = handle
             return {'handle': handle, 'name': args['name'], 'state': 'queued'}
@@ -175,7 +176,7 @@ class SkillMailbox:
                     'cancel_requested': True}
         return state
 
-    def apply(self, reply):
+    def apply(self, reply, observed_at=None):
         used = False
         for tool in reply.pop('_skill_calls', []):
             name = tool['function']['name']
@@ -184,7 +185,7 @@ class SkillMailbox:
             try:
                 args = json.loads(tool['function'].get('arguments') or '{}')
                 if isinstance(args, dict):
-                    self.last_result = self.call(name, args)
+                    self.last_result = self.call(name, args, observed_at)
             except (OSError, ValueError) as error:
                 self.last_result = {'error': str(error)[:160]}
             used = True
