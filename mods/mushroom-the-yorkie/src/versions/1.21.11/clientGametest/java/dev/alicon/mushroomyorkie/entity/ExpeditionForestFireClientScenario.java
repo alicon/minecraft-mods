@@ -152,7 +152,7 @@ final class ExpeditionForestFireClientScenario {
 			}
 			case CREEP -> {
 				ignitions.add(new Ignition(center.offset(3, 0, -2), "minecraft:lava_bucket"));
-				ignitions.add(new Ignition(center.offset(4, 0, -1), "minecraft:fire_charge"));
+				ignitions.add(new Ignition(center.east(4), "minecraft:fire_charge"));
 			}
 		}
 		for (var ignition : ignitions) buildFuel(level, ignition);
@@ -167,9 +167,13 @@ final class ExpeditionForestFireClientScenario {
 			// Connect the fire charge to the clearing with low brush. A raised canopy
 			// loses its first link when we clear the lookout and its leaves decay.
 			var brush = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-			for (int x = 1; x <= 4; x++) {
+			// A sustained ignition gives the brush time to catch even when the first leaves burn away.
+			level.setBlockAndUpdate(center.east(4).below(), Blocks.NETHERRACK.defaultBlockState());
+			for (int x = 1; x <= 3; x++) {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
 				level.setBlockAndUpdate(center.offset(x, 0, 0), brush);
+				level.setBlockAndUpdate(center.offset(x, 0, 1), brush);
+				level.setBlockAndUpdate(center.offset(x, 1, 1), brush);
 			}
 			// Keep fuel away from the observer's feet and head while leaving the fire lane intact.
 			for (var occupied : BlockPos.betweenClosed(lookout, lookout.above())) {
