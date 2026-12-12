@@ -14629,6 +14629,26 @@ test('a timber scout at the native collision edge can return to the supporting l
   assert.equal(moved, true);
 });
 
+test('a scout knocked over a drop takes the leaf already supporting their feet (RCHW1T)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 17, threats: [],
+    position: { x: 19.30000001192093, y: 72, z: 288.7127285944203 } };
+  const cells = [cell(19, 71, 288, 'vine'), cell(19, 71, 289, 'jungle_leaves'),
+    cell(19, 72, 289, 'vine'), cell(19, 72, 290, 'jungle_leaves')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'observe') return { ...player, position: { x: 19.5, y: 72, z: 289.5 } };
+    assert.equal(name, 'move');
+    moves.push(args);
+    return {};
+  };
+  assert.equal(await stepOut(action, player, [[19, 72, 288]], [35.8, 83, 319.16], 'surface',
+    new Set(), undefined, undefined, 90, { leaveCanopy: async () => false }), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && moves[0].sneak && moves[0].yaw > -16 && moves[0].yaw < -12);
+});
+
 test('a scout overhanging a village path crouches back and settles on its shallow top (PudjDJ)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20,
