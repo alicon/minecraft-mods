@@ -852,8 +852,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     ? cells.filter(cell => IRON_ORE.test(cell.b)).map(({ x, y, z }) => [x, y, z]) : [];
   const visits = new Map();
   let lowestScoutedY = start[1];
-  const crossed = [];
-  let rejoined = false;
+  // rPSzMy, w2P5cE: scouting covers the whole walk between stops, even before we cross it again.
+  const trail = [...visited];
   const visit = key => visits.set(key, (visits.get(key) ?? 0) + 1);
   for (const [i, [x, y, z]] of visited.entries()) {
     visit(`${x},${z}`);
@@ -869,14 +869,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (let n = 1; n < length; n++) {
       const tx = px + n * Math.sign(dx);
       const tz = pz + n * Math.sign(dz);
-      crossed.push(`${tx},${tz}`);
-      if (tx === start[0] && tz === start[2] && (dx ? previous[2] !== tz : previous[0] !== tx)) {
-        rejoined = true;
-      }
+      trail.push([tx, y, tz]);
     }
   }
-  // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
-  if (rejoined) crossed.forEach(visit);
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
@@ -994,8 +989,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           break search;
         }
         if (requireStoneFace) continue;
-        const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
-        const pasture = preferredGround === 'grass'
+        const fresh = Math.min(12, ...trail.map(tile => distance(tile, step)));
+        const pasture = preferredGround === 'grass' && fresh > 0
           ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => openGrass(tx + ox, ty, tz + oz)).length : 0;
         // Favor grass with room in both directions before descending. In IKqYX4 the lower route ended on a ledge.
         const widePasture = preferPasture && openGrass(tx, ty, tz)
