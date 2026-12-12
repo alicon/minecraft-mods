@@ -6463,6 +6463,22 @@ test('the covered exit checks other stairs at the same opening before digging fa
   assert.deepEqual(plan.exit.map(step => step.landing), [[-3, 64, -122], [-3, 65, -123], [-3, 66, -124]]);
 });
 
+test('a covered stair cannot stand on the passage the scout just dug', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const bank = [];
+  for (let x = -9; x <= 0; x++) for (let z = -1; z <= 1; z++) {
+    for (let y = -1; y <= 2; y++) {
+      // The roof has a thin edge. The first enclosed shaft is six steps west.
+      if (y === 2 && z === 1 && x >= -5) continue;
+      if (x === 0 && z === 0 && y >= 0) continue;
+      bank.push(cell(x, y, z, 'dirt'));
+    }
+  }
+  const plan = cells => planCoveredExit(cells, [0, 0, 0], [[4.8, 3, 0.5]]);
+  assert.deepEqual(plan(bank).exit[0].landing, [-7, 1, 0]);
+  assert.equal(plan(bank.filter(c => c.x !== -8 || c.y !== 1 || c.z !== 0)), null);
+});
+
 test('the covered exit needs a continuous roof, floor and dry walls, and clear stairs', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const terrain = [];
