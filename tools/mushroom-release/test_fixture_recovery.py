@@ -205,6 +205,27 @@ while time.monotonic() < deadline:
         self.assertEqual([call.kwargs['priority'] for call in compare.call_args_list], [False, False, True])
         self.assertEqual([call.kwargs['resume'] for call in compare.call_args_list], [True, False, False])
 
+    def test_a_single_finished_arm_gets_its_partner_before_starting_a_new_comparison(self):
+        queue = self.home / 'releases'
+        evidence = {'stages': [self.stage['id']]}
+        for revision in ('partial', 'new'):
+            candidate = {'id': revision, 'target': 'linux-java', 'status': 'live',
+                         'submitted_at': revision, 'based_on': 'base', 'revision': revision}
+            release.save(queue / revision / 'release.json', candidate)
+            release.save(queue / revision / 'qualification.json', evidence)
+            check = java_autopilot.comparison_work(self.home, candidate, evidence)
+            if revision == 'partial':
+                release.save(check / 'find-exposed-iron-seed-73-4de7590b721bc483-base.json',
+                             {'outcome': 'pass', 'revision': 'base'})
+            else:
+                release.save(check / 'plan.json', {'candidate': revision})
+        release.save(queue / 'production-linux-java.json', {'revision': 'new'})
+        with patch.object(java_autopilot, 'compare', return_value={}) as compare:
+            java_autopilot.reconcile(self.home, 'compare')
+        self.assertEqual([call.args[2]['id'] for call in compare.call_args_list], ['partial', 'new'])
+        self.assertEqual([call.kwargs['resume'] for call in compare.call_args_list], [True, False])
+        self.assertFalse((queue / 'partial/post-release.json').exists())
+
     def test_a_live_cutover_interrupts_backfill_after_its_current_pair(self):
         queue = self.home / 'releases'
         linux_pin = queue / 'production-linux-java.json'
