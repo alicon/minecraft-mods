@@ -1011,7 +1011,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const dz = first[2] - start[2];
   // EmdTmu: keep separate endpoints for elevation changes around lava, so the
   // native walker cannot shortcut a surveyed descent and climb as one segment.
-  const splitAtHeightChange = longDryRoute || surveyedLava;
+  // k1gA0n: take a checked steep descent separately so the walker can verify the landing.
+  const splitAtHeightChange = longDryRoute || surveyedLava || (maxDrop === 3 && checkDropExit
+    && best.some((step, i) => (i ? best[i - 1] : start)[1] - step[1] > 1));
   if (splitAtHeightChange && first[1] !== start[1]) return first;
   const straight = best.findIndex((step, index) =>
     step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
