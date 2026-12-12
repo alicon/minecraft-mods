@@ -1552,19 +1552,23 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
   const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
-  const volume = await action('get_blocks', { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' });
+  // cDF6XT: scout the full local tree scan for a dry detour before trying a direct walk at close range.
+  const volume = await action('get_blocks', walk
+    ? { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' }
+    : { center: [x, y, z], size: [33, 17, 33], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
-  if (!volume.cells.some(cell => cell.b === 'minecraft:lava')) {
+  if (walk && !volume.cells.some(cell => cell.b === 'minecraft:lava')) {
     return await walk(approach) ? 'direct' : 'unreachable';
   }
 
-  // Stay on load-bearing ground near a lava drop, even if the straight walk is short.
+  // Look for solid footing from which the player can chop all the requested logs.
   const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
     && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= STARTER_LOG_REACH))
     .map(({ x, y, z }) => [x, y + 1, z]);
+  if (!targets.length) return 'unreachable';
   if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
   return await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
-    { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
+    { volume, exactTargets: targets, avoidVisibleMobs: true }) ? 'routed' : 'unreachable';
 }
 
 async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.includes(block.replace(/^minecraft:/, ''))) {

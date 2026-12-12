@@ -958,6 +958,23 @@ test('the starter scout approaches the same spruce from closer footing after a d
   assert.deepEqual(next, [152, 69, 71]);
 });
 
+test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)', { timeout: 25_000 }, async t => {
+  // Footing from survey 212. The west step stays on the lip, the south step leads around the east end.
+  const ground = [[31, 81, -43], [32, 81, -43], [32, 81, -42], [33, 81, -42], [33, 81, -41],
+    [33, 82, -40], [34, 81, -40], [34, 82, -39], [35, 81, -39], [35, 82, -38], [35, 83, -37],
+    [35, 83, -36], [36, 82, -36], [37, 82, -36], [38, 82, -36], [39, 81, -36], [39, 82, -35],
+    [40, 81, -35], [41, 81, -35], [42, 81, -35], [42, 80, -36], [42, 79, -37], [41, 78, -37],
+    [41, 78, -38], [41, 77, -39], [40, 76, -39], [39, 76, -39], [39, 76, -40], [38, 75, -40],
+    [38, 76, -41], [38, 76, -42], [38, 76, -43], [38, 76, -44], [38, 77, -45], [38, 77, -46], [38, 77, -47]];
+  const oak = Array.from({ length: 7 }, (_, i) => [36, 77 + i, -50]);
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 32.502, y: 81, z: -42.379 }, yaw: -181, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:oak_log', positions: oak }],
+    cells: ground.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' })),
+  });
+  assert.deepEqual(next, [32, 81, -42]);
+});
+
 test('a failed climb at the shore still checks the crossing toward timber (xBFx7v)', { timeout: 25_000 }, async t => {
   const next = await firstStarterScoutStep(t, {
     position: { x: 11.5, y: 63, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',

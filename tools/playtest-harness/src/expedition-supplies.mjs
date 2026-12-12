@@ -784,15 +784,14 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, producti
       const [x, , z] = column[0];
       if (x === Math.floor(position.x) && z === Math.floor(position.z)) continue;
       const distance = Math.hypot(x + 0.5 - position.x, z + 0.5 - position.z);
-      const reach = column
-        .filter(([, y]) => y >= Math.floor(position.y) - 2 && y <= position.y + 3)
-        .sort((a, b) => a[1] - b[1]);
+      column.sort((a, b) => a[1] - b[1]);
+      const reach = column.filter(([, y]) => y >= Math.floor(position.y) - 2 && y <= position.y + 3);
       if (interruptedLog && distance <= 6 && reach.some(log => String(log) === String(interruptedLog))) {
         return { name, logs: [interruptedLog], distance };
       }
       // A partially harvested tree can have fewer than three logs left in reach.
       if (reach.length >= 3 || (reach.length && distance <= 6 && location === productiveColumn)) {
-        trunks.push({ name, logs: reach.slice(0, 3), distance });
+        trunks.push({ name, logs: reach.slice(0, 3), base: column.slice(0, 3), distance });
       }
     }
   }
@@ -3506,6 +3505,14 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       }
       const recent = visited.slice(-8);
+      // cDF6XT: a complete path to chopping range beats a closer ledge, even when it starts away from the oak.
+      if (trunk?.base && !ascent && !lookElsewhere && !lastRetreat
+          && !recent.slice(0, -1).some(tile => String(tile) === String(here))
+          && await approachStarterTrunk(action, positionAtStart, trunk.base, visited, rejected) === 'routed') {
+        walksWithoutTimber = 0;
+        positionAtStart = await action('observe');
+        continue;
+      }
       if (target && !ascent && scoutApproachStalled(recent, target, positionAtStart.position)) {
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
         if (await crossToFreshBank(positionAtStart, target)) {
