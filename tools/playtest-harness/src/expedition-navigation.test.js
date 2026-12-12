@@ -377,6 +377,52 @@ for (const searchedSpur of [false, true]) test(searchedSpur
   assert.ok(cuts.length > 0);
 });
 
+for (const dryLanding of [true, false]) test(dryLanding
+  ? 'a timber scout climbs out through a canopy with a checked drop (VZf46V)'
+  : 'a timber scout skips a canopy exit over water', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [0, 64, 0];
+  let position = start;
+  let aim;
+  let cells = [];
+  for (let z = 0; z <= 2; z++) {
+    cells.push(cell(0, 63, z, 'stone'));
+    for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, 'stone'));
+  }
+  for (let x = 2; x <= 7; x++) {
+    cells.push(cell(x, 66, 2, 'oak_leaves'), cell(x, 63, 2, dryLanding ? 'grass_block' : 'water'));
+  }
+  const cuts = [];
+  const state = () => ({
+    inWorld: true, onGround: true, health: 20,
+    position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+    crosshair: aim && { pos: aim, block: 'minecraft:stone' },
+  });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'observe': return state();
+      case 'get_inventory': return { slots: [] };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        cuts.push(args.pos);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
+        if (String(args.pos) === String([position[0], position[1] - 1, position[2]])) position = [position[0], 64, 2];
+        return { broken: true };
+      case 'go_to': position = args.pos; return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  const visited = [start, [0, 64, 1], start, [0, 64, 2], start];
+  assert.equal(await stepOut(action, state(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() }), true);
+  if (dryLanding) assert.deepEqual(position, [6, 64, 2]);
+  else {
+    assert.equal(position[0], 0);
+    assert.deepEqual(cuts, []);
+  }
+});
+
 test('a ravine scout cuts a way out when the walkable route stays on searched ground (K1JYcG)', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [1, 58, -84];
