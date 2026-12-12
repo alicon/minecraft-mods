@@ -1060,3 +1060,56 @@ test('a retreat on the first step still measures the outing from the stay spot',
   assert.deepEqual(state.walks[0], [0, 64, 0]);
   assert.equal(Math.min(...state.walks.map(([x]) => x)), -40);
 });
+
+test('day out keeps one dog through the chase, swim, long Stay, games and pats', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const reunions = [];
+  action.reportObjectiveProgress = (profile, count) => {
+    if (profile === 'day-out') reunions.push([count, state.player, state.sitting]);
+  };
+  const home = [0, 64, 0];
+  assert.equal(await playLikeNoelle(action, UUID, home, 'day-out', helpers), true);
+  assert.deepEqual(reunions, Array.from({ length: 6 }, (_, i) => [i + 1, home, false]));
+  assert.ok(state.walks.some(([x]) => x < -5));
+  assert.ok(state.walks.some(([x]) => x === 28));
+  assert.ok(state.walks.some(([x]) => x >= 40));
+  assert.equal(state.pets, 21);
+});
+
+test('day out stops before the swim if a different dog comes home from the chase', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  let left = false;
+  let replaced = false;
+  const swap = async (name, args) => {
+    const result = await action(name, args);
+    if (name === 'go_to') {
+      if (state.player[0] === 12) left = true;
+      if (left && state.player[0] === 0) replaced = true;
+    }
+    if (replaced && name === 'get_entities') result.entities[0].uuid = 'another-dog';
+    return result;
+  };
+  await assert.rejects(playLikeNoelle(swap, UUID, [0, 64, 0], 'day-out', helpers), /home.*sheep-chase/);
+  assert.equal(replaced, true);
+  assert.ok(state.walks.every(([x]) => x < 18));
+});
+
+test('day out cannot count a running game with no reachable circle points', async () => {
+  const { playLikeNoelle, circlePoints } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 64, 0];
+  const circle = new Set(circlePoints(home).map(String));
+  let games = 0;
+  const blocked = async (name, args) => {
+    if (games === 3 && name === 'go_to' && circle.has(String(args.pos))) return { arrived: false };
+    return action(name, args);
+  };
+  blocked.reportObjectiveProgress = (profile, count) => {
+    if (profile === 'day-out') games = count;
+  };
+  await assert.rejects(playLikeNoelle(blocked, UUID, home, 'day-out', helpers), /no circle waypoint/);
+  assert.equal(games, 3);
+  assert.equal(state.pets, 1);
+});

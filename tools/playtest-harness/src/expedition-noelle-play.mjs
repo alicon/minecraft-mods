@@ -1,5 +1,5 @@
 // #876: play with Mushroom the way an 8-year-old does, not the way a speedrunner does.
-// Each profile is short and messy on purpose: rapid commands, wandering off, overfeeding.
+// Day out links the short profiles in one world. Single games include rapid commands, wandering off, overfeeding.
 // The native scenario (ExpeditionNoellePlayClientScenario) checks the original Mushroom is alive, owned and
 // close at the end; the invariant monitors (M3 follow, M7 stay, M8 friendly fire, M9 neglect) watch throughout.
 import { setTimeout } from 'node:timers/promises';
@@ -11,7 +11,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
 export const NOELLE_PROFILES = ['command-spam', 'stay-wander', 'feed-spam', 'pond-swim', 'zigzag-run', 'circle-run',
-  'sheep-chase', 'pet-marathon'];
+  'sheep-chase', 'pet-marathon', 'day-out'];
 // Match the pond footprint in ExpeditionNoellePlayClientScenario.
 export const POND = [21, 0, 0];
 const NEAR_POND_EDGE = 18;
@@ -303,7 +303,28 @@ async function release(action, uuid, press) {
 }
 
 export function playLikeNoelle(action, uuid, start, profile, helpers) {
-  return withScentTargets([], () => playProfile(action, uuid, start, profile, helpers));
+  return withScentTargets([], () => profile === 'day-out'
+    ? dayOut(action, uuid, start, helpers)
+    : playProfile(action, uuid, start, profile, helpers));
+}
+
+// Always come back to the same patch of grass. Never reset the world or reacquire a dog by name.
+async function dayOut(action, uuid, start, helpers) {
+  const { rand = Math.random, wait = setTimeout, log = () => {} } = helpers;
+  const home = start.map(Math.floor);
+  const games = ['zigzag-run', 'circle-run'];
+  if (rand() < 0.5) games.reverse();
+  const activities = ['sheep-chase', 'pond-swim', 'stay-wander', ...games, 'pet-marathon'];
+  for (const [index, activity] of activities.entries()) {
+    await playProfile(action, uuid, start, activity, helpers);
+    if (!await reachPlayDestination(action, uuid, home, wait, { exact: true })
+        || !await cameAlong(action, uuid, { wait, near: 6, confirmations: 2 })) {
+      throw new Error(`Noelle and Mushroom did not get home together after ${activity}`);
+    }
+    action.reportObjectiveProgress?.('day-out', index + 1);
+    log(`Home together after ${activity} (${index + 1}/${activities.length})`);
+  }
+  return true;
 }
 
 async function playProfile(action, uuid, start, profile, { pet, stay, feed, regroup, wait = setTimeout, rand = Math.random,
@@ -433,6 +454,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
         action.reportObjectiveProgress?.(profile, waypointsReached);
       }
     }
+    if (waypointsReached === 0) throw new Error('Reached no circle waypoint while running around Mushroom');
     log(waypointsReached === waypoints.length ? 'Ran two laps around Mushroom'
       : `Reached ${waypointsReached} of ${waypoints.length} circle waypoints`);
   } else if (profile === 'sheep-chase') {
