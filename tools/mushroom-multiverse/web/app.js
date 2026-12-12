@@ -1,3 +1,4 @@
+import { backlogView } from "./backlog.js";
 import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
 import { createIncidentQueue } from "./incident-queue.js";
 import { createLiveViews } from "./live-views.js";
@@ -12,6 +13,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
+  backlog:["Backlog",""],
   architecture:["Architecture observatory",""],
   jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], dojo:["Skill dojo",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
@@ -687,6 +689,12 @@ async function render() {
       } else {
         architectureView.setRoute(state.archRoute);
       }
+      return;
+    }
+    if (state.view==="backlog"&&!state.q) {
+      const snapshot=await api("qa/backlog");
+      if (request!==state.request) return;
+      content.replaceChildren(backlogView(snapshot,{el,link,date,refresh:render}));
       return;
     }
     if (state.view==="jobs"&&!state.q) {

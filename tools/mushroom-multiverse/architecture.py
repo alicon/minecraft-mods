@@ -764,7 +764,17 @@ def _read_mission_summary(qa_home):
     return _query_sqlite_ro(db_path, _query, {'jobs_active': 0, 'jobs_queued': 0, 'active_guidance': 0, 'ideas': 0})
 
 
-def _read_audit_summary(db=None):
+def _audit_for(qa):
+    if Path(qa) == Path(QA_HOME):
+        return audit_connect()
+    # A disposable home must never borrow the installed database or create a new one on a read.
+    path = Path(qa) / 'multiverse/audit.sqlite3'
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return audit_connect(path)
+
+
+def _read_audit_summary(db=None, qa=QA_HOME):
     def _query(conn):
         out = {'pending_approvals': 0, 'open_reviews': 0, 'last_sync': None, 'recent_records': []}
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -788,7 +798,7 @@ def _read_audit_summary(db=None):
         except sqlite3.Error:
             return {'pending_approvals': 0, 'open_reviews': 0, 'last_sync': None, 'recent_records': []}
     try:
-        with audit_connect() as conn:
+        with _audit_for(qa) as conn:
             return _query(conn)
     except Exception:
         return {'pending_approvals': 0, 'open_reviews': 0, 'last_sync': None, 'recent_records': []}
@@ -1013,7 +1023,7 @@ def snapshot(qa_home=QA_HOME, *, db=None, now=None):
             incidents_list = incident_queue(db).get('items', [])
     else:
         with suppress(Exception):
-            with audit_connect() as conn:
+            with _audit_for(qa) as conn:
                 incidents_list = incident_queue(conn).get('items', [])
 
     active_calls = _read_active_calls(qa, ts)
@@ -1022,7 +1032,7 @@ def snapshot(qa_home=QA_HOME, *, db=None, now=None):
     tl_ledger = _tail_jsonl(qa / 'tight-loop/ledger.jsonl', limit=30)
     knowledge = _read_knowledge_summary(qa)
     mission_summary = _read_mission_summary(qa)
-    audit_summary = _read_audit_summary(db)
+    audit_summary = _read_audit_summary(db, qa)
     dojo_summary = _read_dojo_summary(qa)
     strategy_summary = _read_strategy_summary(qa)
 

@@ -1,7 +1,7 @@
 """Reconcile GitHub with existing QA receipts. Inventory collection never mutates GitHub."""
 import argparse
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -378,7 +378,10 @@ def reconcile(home, repo, call, old, now, directory):
         order.append(row['number'])
         oldest.remove(row)
         waiting.remove(row)
-    return dict(version=1, review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+    import digest
+    as_of = datetime.fromtimestamp(now, timezone.utc).astimezone()
+    play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
+    return dict(version=1, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 history=old.get('history', []) + changes)
 
