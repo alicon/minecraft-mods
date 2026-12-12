@@ -1174,6 +1174,29 @@ test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in
   assert.deepEqual(moves.map(({ yaw }) => Math.round(yaw)), [90, 90, -169, 90]);
 });
 
+test('8o7oXw: a wool scout walks through hanging vines over dry mud instead of turning back', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -20.5, y: 65.875, z: -33.5 } };
+  const terrain = [-35, -34, -33, -32, -31, -30].map(z => cell(-21, 65, z, 'mud'));
+  const back = [-21, 65, -35];
+  const route = async (floor, plant) => {
+    let goal;
+    const volume = { cells: [...floor, cell(-21, 66, -33, plant), cell(-21, 67, -33, plant)] };
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      assert.equal(name, 'go_to');
+      goal = args.pos;
+      return { arrived: true, position: goal };
+    };
+    await stepOut(action, player, [back, [-21, 65, -34]], undefined, 'grass', new Set(), undefined, undefined,
+      90, { volume, preferPasture: true, avoidReversal: back });
+    return goal;
+  };
+  assert.ok((await route(terrain, 'vine'))[2] > -34);
+  assert.ok((await route(terrain.filter(c => c.z !== -33), 'vine'))[2] < -34);
+  assert.ok((await route(terrain, 'sweet_berry_bush'))[2] < -34);
+});
+
 test('uLl6lU: a swimmer can leave the water under hanging vines', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const terrain = [

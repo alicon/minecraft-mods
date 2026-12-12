@@ -77,7 +77,7 @@ export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fer
 export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
-const WALKABLE_PLANTS = /:(?:bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
+const WALKABLE_PLANTS = /:(?:vine|bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
 const SUPPORT = /:(?:grass_block|dirt|dirt_path|mud|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|dripstone_block|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|(?:mossy_)?cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|(?:red_)?sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks|wool))$/;
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
@@ -123,11 +123,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   if (surface === undefined) return null;
   while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
   const departure = at(x, surface + 1, z);
-  // Hanging vines let the swimmer pass through the surface column (uLl6lU).
-  const swimClearance = id => gap(id) || id === 'minecraft:vine';
   // A lily pad can be the starting perch above surveyed water (yM1T6w).
   const floatingPerch = departure === 'minecraft:lily_pad' && gap(at(x, surface + 2, z));
-  if (surface + 2 > ceiling || (!swimClearance(departure) && !floatingPerch)) return null;
+  if (surface + 2 > ceiling || (!gap(departure) && !floatingPerch)) return null;
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];
@@ -169,7 +167,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && swimClearance(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {
