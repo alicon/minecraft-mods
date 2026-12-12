@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -61,13 +62,27 @@ final class ExpeditionWorldVariety {
 		}
 	}
 
+	// A biome or structure search can land beyond the loaded chunks. Read
+	// the generated column before testing its footing and headroom.
+	private static BlockPos drySurface(ServerLevel level, BlockPos column) {
+		var chunk = level.getChunk(column);
+		int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+				column.getX() & 15, column.getZ() & 15) + 1;
+		var feet = new BlockPos(column.getX(), y, column.getZ());
+		var floor = feet.below();
+		var ground = chunk.getBlockState(floor);
+		var step = chunk.getBlockState(feet);
+		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty()
+				&& (step.isAir() || step.is(Blocks.SNOW) && step.getCollisionShape(level, feet).isEmpty())
+				&& chunk.getBlockState(feet.above()).isAir() ? feet : null;
+	}
+
 	private static void nearVillage(ServerPlayer owner, ServerLevel level, BlockPos feet) {
 		var village = level.findNearestMapStructure(StructureTags.VILLAGE, feet, 24, false);
 		if (village == null) throw new IllegalStateException("No village found for the creative start");
 		for (var column : BlockPos.betweenClosed(village.offset(-12, 0, -12), village.offset(12, 0, 12))) {
-			var landing = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
-			if (level.getBlockState(landing).isAir() && level.getBlockState(landing.above()).isAir()
-					&& level.getFluidState(landing.below()).isEmpty()) {
+			var landing = drySurface(level, column);
+			if (landing != null) {
 				owner.teleportTo(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5);
 				return;
 			}
@@ -81,14 +96,12 @@ final class ExpeditionWorldVariety {
 		var peak = found.getFirst();
 		BlockPos landing = null;
 		for (var column : BlockPos.betweenClosed(peak.offset(-14, 0, -14), peak.offset(14, 0, 14))) {
-			var surface = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
-			if ((landing == null || surface.getY() < landing.getY()) && mountain(level.getBiome(surface))
-					&& level.getBlockState(surface).isAir() && level.getBlockState(surface.above()).isAir()
-					&& level.getFluidState(surface.below()).isEmpty()) {
+			var surface = drySurface(level, column);
+			if (surface != null && (landing == null || surface.getY() < landing.getY()) && mountain(level.getBiome(surface))) {
 				landing = surface;
 			}
 		}
-		if (landing == null) throw new IllegalStateException("No dry mountain slope for the creative start");
+		if (landing == null) throw new IllegalStateException("No dry mountain slope near " + peak.toShortString());
 		owner.teleportTo(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5);
 	}
 
