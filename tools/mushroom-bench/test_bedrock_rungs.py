@@ -90,6 +90,52 @@ class BedrockRungsTests(unittest.TestCase):
                 rows = con.execute('SELECT revision, segment, source, outcome FROM run').fetchall()
             self.assertEqual(rows, [(rev, rung['id'], 'linux-bedrock', 'pass')])
 
+    def test_switch_ladder_catalog_variety_and_hysteresis_parking(self):
+        rev = 'c' * 40
+        ladder = br.load_ladder(platform='switch')
+        self.assertEqual(ladder['platform'], 'switch')
+        ids = [rung['id'] for rung in ladder['rungs']]
+        for required in (
+            'switch-adopt', 'switch-feed', 'switch-stay-follow', 'switch-causeway',
+            'switch-follow-terrain', 'switch-supply-escort', 'switch-survive-night', 'switch-rejoin-same-dog',
+        ):
+            self.assertIn(required, ids)
+        v1 = br.generate_variation(ladder['rungs'][0], 12345)
+        v2 = br.generate_variation(ladder['rungs'][0], 12345)
+        self.assertEqual(v1, v2)
+        self.assertIn(v1['biome'], ladder['rungs'][0]['biomes'])
+        self.assertIn(v1['time_of_day'], ladder['rungs'][0]['times_of_day'])
+        self.assertIn(v1['weather'], ladder['rungs'][0]['weathers'])
+
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            results = home / 'bench/results' / rev
+            results.mkdir(parents=True)
+
+            def emit(idx, segment, outcome):
+                (results / f'bedrock-switch-run-{idx:03d}.json').write_text(json.dumps({
+                    'revision': rev, 'platform': 'switch', 'scope': 'bedrock',
+                    'finished_at': f'2026-12-11T00:{idx // 60:02d}:{idx % 60:02d}+00:00',
+                    'segments': {segment: {'runs': [{'outcome': outcome}]}},
+                }))
+
+            # 8/10 passes on companion-feed alias -> switch-feed parks
+            for i in range(8):
+                emit(i, 'companion-feed', 'pass')
+            for i in range(8, 10):
+                emit(i, 'companion-feed', 'fail-mushroom')
+            board = {row['id']: row for row in br.scoreboard(home, rev, ladder)}
+            self.assertTrue(board['switch-feed']['parked'])
+            # Add 2 more failures -> 6/10 passes in last 10 -> stays parked (hysteresis >= 6)
+            emit(10, 'companion-feed', 'fail-mushroom')
+            emit(11, 'companion-feed', 'fail-mushroom')
+            board = {row['id']: row for row in br.scoreboard(home, rev, ladder)}
+            self.assertTrue(board['switch-feed']['parked'])
+            # Add 1 more failure -> 5/10 passes (<6) -> unparks!
+            emit(12, 'companion-feed', 'fail-mushroom')
+            board = {row['id']: row for row in br.scoreboard(home, rev, ladder)}
+            self.assertFalse(board['switch-feed']['parked'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -122,6 +122,34 @@ def select_scenario(scenarios, state, now, *, unavailable=(), information_value=
     return local if local and local[1]["id"] not in unavailable else None
 
 
+def select_switch_rung(scenarios, state, now, *, qa_home, revision=None, unavailable=(), rng=None):
+    """Select the next Switch scenario using the shared Bedrock rung ladder and variety generator."""
+    bench_dir = Path(__file__).resolve().parents[2] / "mushroom-bench"
+    if bench_dir.is_dir() and str(bench_dir) not in sys.path:
+        sys.path.insert(0, str(bench_dir))
+    import bedrock_rungs
+
+    outcomes = state.get("outcomes", {})
+    by_id = {scenario["id"]: (idx, scenario) for idx, scenario in enumerate(scenarios)}
+    eligible_ids = [
+        scenario["id"] for scenario in scenarios
+        if scenario["id"] not in unavailable and scenario_ready(scenario, outcomes.get(scenario["id"], {}), now)
+    ]
+    if not eligible_ids:
+        return None, None
+    ladder = bedrock_rungs.load_ladder(platform="switch")
+    rev = revision or verified_source_revision() or ""
+    rung = bedrock_rungs.select_next_rung(qa_home, rev, ladder, rng=rng, allowed_scenarios=eligible_ids)
+    if rung is None:
+        return None, None
+    target_id = rung["id"] if rung["id"] in by_id else rung.get("scenario_id")
+    if target_id not in by_id:
+        return None, None
+    seed = int(hashlib.sha256(f"{rung['id']}:{int(now)}:{state.get('next', 0)}".encode()).hexdigest()[:8], 16) % 1_000_000_000
+    variation = bedrock_rungs.generate_variation(rung, seed)
+    return by_id[target_id], {"rung_id": rung["id"], "variation": variation, "rung_label": rung["label"]}
+
+
 def verified_local_case(scenarios, outcomes):
     return next(((index, scenario) for index, scenario in enumerate(scenarios)
                  if scenario.get("kind") == "local"
@@ -215,6 +243,10 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
         report["dispatch"] = dispatch
         report["scenario_id"] = scenario["id"]
         report["config_sha256"] = scenario_digest(scenario)
+        if dispatch.get("rung_id"):
+            report["rung_id"] = dispatch["rung_id"]
+        if dispatch.get("variation"):
+            report["variation"] = dispatch["variation"]
     seed_tag = directory.name.rsplit("-", 1)[-1]
     if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
         report["assignment_id"] = scenario["assignment_id"]
@@ -429,8 +461,14 @@ def tick(config, runtime):
     else:
         unavailable = (*skipped, RETAIL_PAIR) if desktop_blocker else skipped
     comparison = None if waiting_for_windows_lease else lane_trial.pending(runtime)
-    selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable,
-                               information_value=learning is not None)
+    rung_meta = None
+    if config.get("rung_ladder") and not comparison:
+        selected, rung_meta = select_switch_rung(
+            config["scenarios"], state, now, qa_home=runtime.parent, unavailable=unavailable,
+        )
+    else:
+        selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable,
+                                   information_value=learning is not None)
     local = None if waiting_for_windows_lease else verified_local_case(config["scenarios"], outcomes)
     if local and local[1]['id'] in unavailable:
         local = None
@@ -526,6 +564,8 @@ def tick(config, runtime):
             report_state("deferred", desktop_blocker)
             return
         index, scenario = cases[chosen] if chosen else selected
+        if rung_meta and chosen is None and not local_reason:
+            dispatch = {**(dispatch or {}), **rung_meta, "selection": "Switch rung ladder"}
         if config.get("mission_jobs") and local_reason:
             dispatch = {
                 **(dispatch or {}), "selection": "Safe local fallback", "reason": local_reason,
