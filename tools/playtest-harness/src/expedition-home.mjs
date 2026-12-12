@@ -96,6 +96,8 @@ const BREAD = 'minecraft:bread';
 const MELON_SLICE = 'minecraft:melon_slice';
 const HAY_BALE = 'minecraft:hay_block';
 const SHELTER_PROVISION_RADIUS = 16;
+const nearShelter = (pos, entrance) =>
+  Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
@@ -3361,7 +3363,7 @@ async function foragePlants(action, player, visited, rejectedSteps, attempted,
       pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
     }))
     .filter(({ pos, distance }) => !attempted.has(String(pos)) && (shelterEntrance
-      ? Math.hypot(...pos.map((coordinate, axis) => coordinate - shelterEntrance[axis])) <= SHELTER_PROVISION_RADIUS
+      ? nearShelter(pos, shelterEntrance)
       : distance <= (stayNearby ? 4 : 12)))
     .sort((a, b) => a.distance - b.distance);
   const plant = plants[0];
@@ -3388,9 +3390,15 @@ async function foragePlants(action, player, visited, rejectedSteps, attempted,
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
   { stayNearby, keepCompanion, shelterEntrance, hayForFood } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
-  const mealDrops = nearby?.entities.filter(entity => !attempts.drops.has(entity.id)
-    && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE));
+  const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
+  const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
+    axis - position[index])) < 8);
   const heightGap = entity => entity.pos[1] - player.position.y;
+  const inForageRange = entity => !stayNearby || Math.abs(heightGap(entity)) < 3
+    && (shelterEntrance ? nearShelter(entity.pos, shelterEntrance) : entity.distance <= 6);
+  const mealDrops = nearby?.entities.filter(entity => !attempts.drops.has(entity.id)
+    && inForageRange(entity) && (!shelterEntrance || safeAround(entity.pos))
+    && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE));
   const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
     const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
@@ -3401,14 +3409,11 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // picked up before arrival is reported, and Mushroom may have fallen behind.
     return;
   }
-  const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
-  const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
-    axis - position[index])) < 8);
-  const looseMeal = !stayNearby && player.timeOfDay < 10_500 && mealDrops?.find(entity =>
+  const looseMeal = (!stayNearby || shelterEntrance) && player.timeOfDay < 10_500 && mealDrops?.find(entity =>
     entity.distance <= 24 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
   const reachableAnimal = entities => entities?.filter(entity =>
     (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep') && heightGap(entity) >= -22 && heightGap(entity) <= 9
-    && (!stayNearby || (entity.distance <= 6 && Math.abs(heightGap(entity)) < 3))
+    && inForageRange(entity)
     && safeAround(entity.pos) && !(attempts.hunts.get(entity.id) ?? []).some(position =>
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
@@ -3429,7 +3434,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       attempts.hunts.set(animal.id, blocked);
     }
   } else {
-    if (stayNearby) return false;
+    // Ou1fIq: a meal can be inside the safe camp area but still too far for a direct approach.
+    if (stayNearby) return looseMeal || animal || false;
     // Keep steering toward a distant observation between scans. A stale sighting can
     // guide movement but cannot authorize an attack.
     const remembered = sighting?.stepsLeft > 0 && safeAround(sighting.pos) ? sighting : undefined;
@@ -4056,7 +4062,7 @@ async function forageBesideShelter(action, craft, camp) {
   const attempts = forageAttempts();
   const stayNear = { pos: entrance, distance: SHELTER_PROVISION_RADIUS };
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
-    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= stayNear.distance;
+    && nearShelter(feet(player), entrance);
   let mayPlaceWorkbench = true;
   for (let step = 0; step < 8; step++) {
     const stock = await action('get_inventory');
@@ -4082,14 +4088,15 @@ async function forageBesideShelter(action, craft, camp) {
       }
       mayPlaceWorkbench = false;
     }
-    if (await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
+    const found = await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
       { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
-        hayForFood: Boolean(camp.table || mayPlaceWorkbench && packedWorkbench) }) !== false) continue;
-    // LYu2O0: An empty scan at the door is a reason to look from fresh ground before bedtime.
+        hayForFood: Boolean(camp.table || mayPlaceWorkbench && packedWorkbench) });
+    if (found === undefined) continue;
+    // Approach visible food one short leg at a time. Scout fresh grass only after an empty scan.
     const scout = await observeAfterLanding(action);
     if (!canForage(scout)) return;
     visited.push(feet(scout));
-    if (!await stepOut(action, scout, visited, undefined, 'grass', rejected, undefined, undefined,
+    if (!await stepOut(action, scout, visited, found?.pos, found?.pos ? 'surface' : 'grass', rejected, undefined, undefined,
       22, { stayNear })) return;
   }
 }
