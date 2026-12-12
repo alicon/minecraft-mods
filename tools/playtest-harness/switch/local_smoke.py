@@ -133,10 +133,10 @@ class LocalSmoke(RigProbe):
     def worlds_screen(self, screen):
         if local_worlds(screen):
             return True
-        if not has_tabs(screen) or not contains(screen, "Play"):
+        if not has_tabs(screen) or classify_screen(screen) != "menu":
             return False
         # Scrolling can hide both the Create button and the LAN heading.
-        # The underline below the Worlds tab stays fixed while rows scroll.
+        # A banner can also cover Play. The active tab underline stays visible.
         return tab_underlined(self.current, (216, 230, 244, 256))
 
     def open_play_tabs(self, screen, check_pause):
