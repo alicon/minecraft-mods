@@ -304,7 +304,7 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker,
     else:
         try:
             with ExitStack() as pending:
-                # Let a live or half-finished pair reclaim a loaned exam seat. Release the queue before playing.
+                # Ask for the next exam seat only while waiting. Release the queue before playing.
                 if priority and mix(release.load(release.pool_config(home), {}), 'linux'):
                     pending.enter_context(queue_gate_trials(pool, 'linux', 0, Event()))
                 timeout = CURRENT_ARM_SEAT_WAIT_SECONDS if priority else 0
@@ -334,7 +334,7 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker,
     return result
 
 
-def compare(home, work, candidate, evidence, *, priority=False):
+def compare(home, work, candidate, evidence, *, priority=False, resume=False):
     work.mkdir(parents=True, exist_ok=True)
     previous, current = candidate['based_on'], candidate['revision']
     results = release.load(work / 'summary.json', {})
@@ -402,11 +402,11 @@ def compare(home, work, candidate, evidence, *, priority=False):
         arms = [('base', previous), ('candidate', current)]
         if len(pairs) % 2:
             arms.reverse()
-        # Once one side has a verified receipt, give its partner the same bounded
-        # seat wait as a live run. A fresh backfill still needs an idle slot.
+        # Resume applies only to a Linux seat. Runtime recovery and Mac fixture
+        # priority stay with live pins. Always let the second arm finish a pair.
         for index, (label, revision) in enumerate(arms):
             trial = launch_match_arm(home, work, f'{name}-{fixture}-{label}', segment, next_case,
-                                     revision, settings, worker, priority=priority or index == 1)
+                                     revision, settings, worker, priority=priority or resume or index == 1)
             if trial is None:
                 return results
             if trial['fixture_sha256'] != fixture_digest:
@@ -535,17 +535,21 @@ def reconcile(home, mode):
                for candidate, work, evidence in qualified_jobs
                if not (work / 'post-release.json').exists() and not evidence.get('forwarded_gate')]
 
-    def comparison_order(job):
-        candidate, _, _, check = job
+    def scored_pairs(check):
         try:
             progress = release.load(check / 'summary.json', {})
         except (OSError, ValueError):
             progress = {}  # Let compare record the error against this release.
-        scored = sum(stage['pairs'] for stage in progress.values())
-        return -scored, live_revisions.get(candidate['target']) != candidate['revision']
+        return sum(stage['pairs'] for stage in progress.values())
 
     # Finish cohorts with scored evidence before opening new ones. A new pin
     # can still go live while its predecessors' comparisons are running.
+    scores = {check: scored_pairs(check) for _, _, _, check in pending}
+
+    def comparison_order(job):
+        candidate, _, _, check = job
+        return -scores[check], live_revisions.get(candidate['target']) != candidate['revision']
+
     pending.sort(key=comparison_order)
     # Take one inventory for the whole pass instead of probing each evicted build over SSH.
     # A live comparison can restore its arms and must never be filtered by this snapshot.
@@ -579,7 +583,10 @@ def reconcile(home, mode):
                     publish_stage(home, mode, 'comparing', revision=candidate['revision'],
                                   target=candidate['target'], step=f"pairs:{','.join(evidence['stages'])}",
                                   started_at=started_at)
-                    compared[check] = compare(home, check, candidate, evidence, priority=priority)
+                    # Only the leading runnable scored cohort may queue for its next
+                    # first arm after a cutover. Other backfill still needs an idle seat.
+                    resume = not priority and not compared and not failed and scores[check] > 0
+                    compared[check] = compare(home, check, candidate, evidence, priority=priority, resume=resume)
             results = compared[check]
             finish_comparison(receipt, check, evidence['stages'], results)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
