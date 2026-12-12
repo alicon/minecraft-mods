@@ -249,7 +249,7 @@ def local_state(home, branches):
                                                           at=receipt.get('at'),
                                                           installed=(receipt.get('pin') or {}).get('exact_revision'))
     # QA services are installed directly, outside the Java and Bedrock pin coordinators.
-    # Validate the running process and both installed files against the deployment receipt.
+    # Validate the running process and installed files against the deployment receipt.
     state = home / 'tight-loop'
     receipt = read(state / 'backlog/installation.json')
     if receipt:
@@ -257,9 +257,21 @@ def local_state(home, branches):
                  'tools/mushroom-qa/chief-of-staff/trial_wake.py': home / 'chief-of-staff/trial_wake.py'}
         live = False
         try:
-            if type(receipt.get('pid')) is not int or not 1 < receipt['pid'] < 2**31:
+            pid = receipt.get('pid')
+            if receipt.get('phase') == 'trial_judgment':
+                # A new application PID is expected after reboot. Require a fresh successful
+                # pass from the running app as well as the original installed file hashes.
+                files['tools/mushroom-qa/application.py'] = home / 'meta-supervisor/application.py'
+                files['tools/mushroom-tight-loop/backlog.py'] = state / 'app/backlog.py'
+                status = read(home / 'meta-supervisor/application-status.json')
+                completed = status['last_exit']['trial_judgment']
+                if (status['state'] != 'running' or completed['code'] != 0
+                        or not 0 <= time.time() - datetime.fromisoformat(completed['at']).timestamp() <= 180):
+                    raise ValueError('No recent successful judgment')
+                pid = status['pid']
+            if type(pid) is not int or not 1 < pid < 2**31:
                 raise ValueError('Invalid supervisor PID')
-            os.kill(receipt['pid'], 0)
+            os.kill(pid, 0)
             live = (0 <= time.time() - (state / 'heartbeat.json').stat().st_mtime <= 180
                     and receipt.get('files') == {key: hashlib.sha256(path.read_bytes()).hexdigest()
                                                 for key, path in files.items()})
