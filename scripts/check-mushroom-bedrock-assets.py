@@ -93,6 +93,17 @@ def sleep_pose(entity, animations):
     return None
 
 
+def fetch_storage(entity):
+    # A retail client can open an inventory instead of giving a Stay cue.
+    # A simulated player can still sit the dog in that same broken pack.
+    cargo = entity["components"].get("minecraft:inventory", {})
+    if cargo.get("inventory_size") != 1 or not cargo.get("restrict_to_owner"):
+        return "fetch needs one owner-only cargo slot"
+    if cargo.get("container_type", "none") != "none":
+        return "empty-hand Use must give a Stay cue without opening the fetch slot"
+    return None
+
+
 def check_assets(path):
     with ZipFile(path) as addon:
         [data] = [name for name in addon.namelist() if name.endswith("-data.mcpack")]
@@ -108,6 +119,7 @@ def check_assets(path):
         "nose_uv": nose_uv(bones),
         "lead": lead_contact(bones),
         "sleep_look": sleep_pose(entity, animations),
+        "fetch_storage": fetch_storage(entity),
     }
 
 

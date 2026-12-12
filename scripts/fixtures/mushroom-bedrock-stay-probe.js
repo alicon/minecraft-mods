@@ -40,6 +40,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await system.waitTicks(5);
     expect(pet.getComponent("minecraft:tameable").tame(owner), "Taming failed");
     await system.waitTicks(5);
+    // Taming delivers the Field Guide. Stay and Follow use an empty hand.
+    const inventory = owner.getComponent("minecraft:inventory").container;
+    const empty = Array.from({ length: 9 }, (_, slot) => slot).find(slot => !inventory.getItem(slot));
+    expect(empty !== undefined, "Stay needs an empty hotbar slot");
+    owner.selectedSlotIndex = empty;
+    await system.waitTicks(2);
+    expect(!inventory.getItem(owner.selectedSlotIndex), "Stay requires an empty hand");
     owner.interactWithEntity(pet);
     await system.waitTicks(6);
     expect(pet.getProperty(SITTING), "Initial native sit did not register");
