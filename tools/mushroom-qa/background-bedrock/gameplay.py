@@ -15,7 +15,7 @@ CAPACITY_WAIT_SECONDS = 75
 CAPACITY_RETRY_SECONDS = 60
 
 
-class WorkerUnavailable(Exception):
+class WorkerUnavailable(RuntimeError):
     """The companion circuit could not start on the worker."""
 
     retry_seconds = RETRY_SECONDS
@@ -65,8 +65,9 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
                                    rejoin.ARCHIVE_SHA256, *args]))
     admit_kwargs = {"defer_to_gate": not gate_priority}
     if gate_priority:
-        admit_kwargs.update(work_type=work_type, gate_priority=True)
-    with request_work(pool, "linux", work_type):
+        admit_kwargs.update(work_type=work_type, gate_priority=True, release_smoke=True)
+    # A release canary has first claim on a free seat only until admitted.
+    with request_work(pool, "linux", "release" if gate_priority else work_type):
         deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
         while True:
             try:

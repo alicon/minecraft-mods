@@ -485,19 +485,24 @@ def qualify_and_promote(home, *, revision=None, force=False, change_origin='owne
         print(f'{candidate_id} live', flush=True)
         return receipt
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        attempts = (state.get('attempts', 0) if state.get('base') == base else 0) + 1
+        # A worker that could not start a smoke supplies its own retry delay. No test ran.
+        delay = getattr(error, 'retry_seconds', None)
+        attempts = state.get('attempts', 0) if state.get('base') == base else 0
+        if delay is None:
+            attempts += 1
         failed = attempts >= 2
         release.save(status_path, {
             'base': base, 'revision': candidate_rev,
             'state': 'failed' if failed else 'retrying',
             'attempts': attempts,
-            'retry_at': 0 if failed else int(time.time()) + main.RETRY_DELAY,
+            'retry_at': 0 if failed else int(time.time()) + (delay or main.RETRY_DELAY),
             'error': str(error),
             'at': release.timestamp(),
         })
         publish_stage(home, 'failed' if failed else 'retrying', revision=candidate_rev, target=TARGET,
                       step=str(error)[:120], started_at=started_at)
-        print(f'{candidate_id}: native smoke/promotion failed ({error})', file=sys.stderr, flush=True)
+        reason = 'waiting for Linux worker' if delay else 'native smoke/promotion failed'
+        print(f'{candidate_id}: {reason} ({error})', file=sys.stderr, flush=True)
         return None
 
 
