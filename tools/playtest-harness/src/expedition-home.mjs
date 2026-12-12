@@ -5865,6 +5865,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
   let coveredHealth;
   let sawNight = !waitThroughNight;
+  let triedLight = false;
   const clearanceTicks = 400;
   let exitDeadline;
   let bestClearance;
@@ -5915,6 +5916,18 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     }
     assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
     assert.ok(hidden.gameTime < exitDeadline, 'The emergency dugout exit stayed unsafe through daylight');
+    // 7SeUS0: light a sealed shelter once it's safe. A torch fits at our feet even in a one-block shaft.
+    if (!triedLight && !daylight && safeToLightShelter(hidden)) {
+      triedLight = true;
+      try {
+        if (await hold(action, 'minecraft:torch', { allowConsumed: true })) {
+          const support = [x, plan.floor[1] - 1, z];
+          await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false, retryOutOfRange: false });
+        }
+      } catch (error) {
+        await report?.(`Skipped a shelter torch: ${error.message}`);
+      }
+    }
     await tendShelter?.(hidden);
     action.reportStationary?.('shelter', hidden.gameTime);
     await wait(2_500);

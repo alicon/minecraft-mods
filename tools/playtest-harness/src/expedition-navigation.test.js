@@ -5462,7 +5462,14 @@ function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
     ? [{ type: 'minecraft:skeleton', distance: distance(tick), lineOfSight }] : []);
 }
 
-async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], finalObservation) {
+test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at dawn', async () => {
+  const zombie = { type: 'minecraft:zombie', distance: 12.8, lineOfSight: false };
+  const lights = await verifyDugoutOpening([17_486, 17_536, 17_586, 24_008],
+    tick => tick === 17_486 ? [zombie] : [], undefined, { torches: 32 });
+  assert.deepEqual(lights, [{ tick: 17_536, pos: [53, 66, 1], face: 'up' }]);
+});
+
+async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { torches = 0, ...finalObservation } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5473,7 +5480,11 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], fina
   }
   const cap = '53,69,1';
   const plank = { id: 'minecraft:oak_planks', count: 5, slot: 8 };
-  const player = { inWorld: true, onGround: true, health: 20,
+  const slots = [plank];
+  if (torches) slots.push({ id: 'minecraft:torch', count: torches, slot: 4 });
+  const lights = [];
+  let mainHand = plank;
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
     position: { x: 53.50109352789152, y: 70, z: 1.583436191560793 } };
   let aim;
   let sealed = false;
@@ -5482,15 +5493,21 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], fina
     switch (name) {
       case 'get_entities': return { entities: entitiesAt(ticks[poll]) };
       case 'get_blocks': return { cells: [...terrain.values()] };
-      case 'get_inventory': return { slots: [plank], mainHand: plank };
-      case 'select_slot': return { mainHand: plank };
+      case 'get_inventory': return { slots, mainHand };
+      case 'select_slot': mainHand = slots.find(item => item.slot === args.slot); return { mainHand };
+      case 'interact_block':
+        assert.ok(sealed);
+        assert.equal(mainHand.id, 'minecraft:torch');
+        lights.push({ tick: ticks[poll], ...args });
+        terrain.set('53,67,1', cell(53, 67, 1, 'torch'));
+        return { success: true };
       case 'look': aim = args.at; return {};
       case 'observe': {
         const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
-        if (sealed && gameTime === ticks.at(-1) && finalObservation) return { ...player, ...finalObservation };
+        if (sealed && gameTime === ticks.at(-1) && Object.keys(finalObservation).length) return { ...player, ...finalObservation };
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
-          threats: sealed && gameTime >= 24_000 ? threatsAt(gameTime) : [],
+          threats: sealed ? threatsAt(gameTime) : [],
           crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
@@ -5517,6 +5534,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], fina
     wait: async () => { assert.ok(++poll < ticks.length); },
   }), true);
   assert.equal(player.position.y, 70);
+  return lights;
 }
 
 test('a dugout stair still works after snow falls away with its support', async () => {
