@@ -18554,6 +18554,35 @@ test('De2whK clears the leaf in front of a workbench site before clicking throug
   }
 });
 
+test('EKQv7y: go back for the same dog when he cannot catch up on a safe food walk', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 14.99, pos: [273.06, 65, 158.03] };
+  const close = { ...dog, distance: 4, pos: [279, 64, 148.3] };
+  const drop = { id: 81, distance: 2, pos: [279, 64, 142.3], item: { id: 'minecraft:rabbit' } };
+  let checks = 0;
+  let stocked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: stocked ? [{ id: drop.item.id, count: 1 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: 81,
+        dimension: 'minecraft:overworld', position: { x: 279.002, y: 64, z: 144.3 }, threats: [] };
+      case 'get_entities':
+        if (!args.type) return { entities: [drop] };
+        if (args.radius === 24) checks++;
+        if (args.radius === 128) assert.equal(checks, 7, 'give him time to walk back first');
+        return { entities: [checks < 7 || args.radius === 24 ? dog : close] };
+      case 'go_to':
+        assert.equal(checks, 7);
+        assert.equal(args.entityId, drop.id);
+        stocked = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { companionUuid: dog.uuid }));
+  assert.ok(stocked);
+});
+
 test('VlIOzc: pause a safe food walk for the original dog to catch up', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', distance: 12.97, pos: [-125.73, 65, -299.06], health: 12 };

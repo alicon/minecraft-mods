@@ -3837,6 +3837,8 @@ export async function forageExpeditionMeal(action, {
     return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
       && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
+  let stalledDog;
+  let walkedBack = false;
   const keepCompanion = companionUuid && (async (owner = undefined, betweenWalks = false) => {
     owner ??= await action('observe');
     if (!owner?.inWorld || owner.dead || owner.inWater || owner.health < 8) return false;
@@ -3846,7 +3848,9 @@ export async function forageExpeditionMeal(action, {
     const dog = dogs?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
     if (!dog) return false;
     if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4) return true;
-    return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog);
+    return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog, 8, {
+      onStall: original => { stalledDog = original; },
+    });
   });
   let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
   let closestMeal = Infinity;
@@ -3886,7 +3890,14 @@ export async function forageExpeditionMeal(action, {
       }
       continue;
     }
-    if (!regroup && keepCompanion && !await keepCompanion(player, true)) return false;
+    if (!regroup && keepCompanion && !await keepCompanion(player, true)) {
+      // EKQv7y: if Mushroom is still stranded after a safe wait, meet him before resuming the search.
+      if (!stalledDog || walkedBack) return false;
+      walkedBack = true;
+      await regroupExpeditionCompanion(action, companionUuid, stalledDog.pos);
+      sighting = undefined;
+      continue;
+    }
     if (returning) {
       const here = feet(player);
       returning = Math.hypot(...here.map((coordinate, axis) => coordinate - camp[axis])) > 6;
@@ -4333,7 +4344,7 @@ export async function companionWaterAtFeet(action, position) {
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false, onStall } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const { x, y, z } = player.position;
@@ -4361,6 +4372,8 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
       action.reportStationary?.('companion');
       await action.idlePulse?.('companion', owner, { leash: 0, lookOnly: true, tried: idleJobs });
       await setTimeout(650);
+    } else if (!isBedtime(owner) && !original.sitting && !original.sleeping && !original.recentlyHurt) {
+      onStall?.(original);
     }
   }
   return false;
