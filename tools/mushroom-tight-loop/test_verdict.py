@@ -120,3 +120,33 @@ class SupervisorInstall(unittest.TestCase):
             path.write_text('ok')
             b.atomic(receipt,dict(info,pid=2**64))
             self.assertIsNone(check())
+
+class Coverage(unittest.TestCase):
+    def test_only_a_reviewed_public_miss_can_request_the_missing_detector_once(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch)
+            issue = dict(id='node', number=891, state='awaiting-replay', updated='stamp',
+                         review_at=120, owner='Mushroom QA', next_action='Repeat the portal trip')
+            plan = dict(owner='Mushroom QA', next_action='Repeat the portal trip', review_at=120)
+            b.atomic(path / 'plans.json', {'891':plan})
+            b.atomic(path / 'snapshot.json', dict(items=[issue], observed_at=100))
+            b.atomic(path / 'settings.json', dict(mode='active'))
+            packet = dict(action='coverage', number=891, reviewed=True, updated_at='stamp', public=True,
+                          exposed=False, run='OUxy4X', revision='a'*40, trigger='lava beside the landing',
+                          evidence='Lava did not reach the bank', experiment='Sample the corridor after cooldown',
+                          fault='Add a deliberate flow onto the crossing')
+            for patch in [dict(public=False), dict(exposed=True), dict(reviewed=False), dict(fault=''),
+                          dict(updated_at='old'), dict(revision='x')]:
+                with self.assertRaises(ValueError):
+                    v.coverage(path, dict(packet, **patch), now=101)
+            self.assertEqual('queued', v.coverage(path, packet, now=101))
+            current = b.read(path/'plans.json')['891']
+            self.assertIn(packet['fault'], current['next_action'])
+            self.assertEqual(101, current['review_at'])
+            self.assertEqual('Harness QA', current['owner'])
+            self.assertEqual('already queued', v.coverage(path, packet, now=106))
+            self.assertEqual(current, b.read(path/'plans.json')['891'])
+            for patch in [dict(state='assigned'), dict(state='held'), dict(prs=[33]), dict(checkouts=1)]:
+                b.atomic(path/'snapshot.json',dict(items=[dict(issue,**patch)], observed_at=100))
+                with self.assertRaises(ValueError):
+                    v.coverage(path, dict(packet,run='other'), now=110)

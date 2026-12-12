@@ -3,6 +3,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -113,6 +114,50 @@ def deliver(directory, plan, targets, packet, call, apply=False):
         return state
 
 
+def coverage(directory, packet, now=None):
+    """Turn a reviewed miss into one bounded, local detector assignment. Never mutate GitHub."""
+    now = int(time.time() if now is None else now)
+    number = packet.get('number')
+    if (type(number) is not int or number <= 0 or packet.get('action') != 'coverage'
+            or packet.get('public') is not True or packet.get('reviewed') is not True
+            or packet.get('exposed') is not False or not re.fullmatch('[a-f0-9]{40}', packet.get('revision', ''))
+            or not re.fullmatch('[a-zA-Z0-9_-]{1,96}', packet.get('run', ''))
+            or any(not isinstance(packet.get(k), str) or not 0 < len(packet[k].strip()) <= 300
+                   for k in ('evidence', 'trigger', 'experiment', 'fault'))):
+        raise ValueError('A reviewed public miss, exact build and deliberate fault are required')
+    with (directory / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        config = b.read(directory / 'settings.json')
+        snapshot = b.read(directory / 'snapshot.json')
+        row = next((r for r in snapshot.get('items', []) if r['number'] == number), None)
+        if (config.get('mode') != 'active' and not (config.get('mode') == 'pilot' and number in config.get('issues', []))
+                or (directory.parent / 'PAUSE').exists() or snapshot.get('unavailable')
+                or b.read(directory / 'status.json').get('failures')
+                or not 0 <= now - snapshot.get('observed_at', 0) <= 1200 or not row
+                or row['updated'] != packet.get('updated_at') or row.get('prs') or row.get('visual')
+                or row.get('checkouts') or row.get('blocker')
+                or row['state'] not in ('triage', 'needs-replay', 'awaiting-replay')):
+            raise ValueError('Check ownership, open work, freshness and holds before assigning coverage')
+        path = directory / 'plans.json'
+        plans = b.read(path)
+        plan = plans[str(number)]
+        if plan.get('node', row['id']) != row['id']:
+            raise ValueError('Wrong issue identity')
+        misses = plan.setdefault('misses', [])
+        if any(m['run'] == packet['run'] and m['revision'] == packet['revision'] for m in misses):
+            return 'already queued'
+        misses.append({k: packet[k] for k in ('run', 'revision', 'trigger', 'evidence', 'experiment', 'fault')})
+        plan.setdefault('evidence', []).append(f"{packet['run']} on {packet['revision'][:8]} missed "
+                                               f"{packet['trigger']}. {packet['evidence']}")
+        plan.update(node=row['id'], owner='Harness QA', review_at=now,
+                    next_action=f"Build a detector for {packet['trigger']}. {packet['experiment']}. "
+                                f"Prove it with a controlled fault. {packet['fault']}. "
+                                "Keep the original issue open until a native replay reaches the trigger.")
+        b.atomic(path, plans)
+        b.atomic(directory / 'status.json', dict(b.read(directory / 'status.json'), next_at=0))
+    return 'queued'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('packet', type=Path)
@@ -124,6 +169,11 @@ def main():
     directory = args.home / 'tight-loop/backlog'
     packet = b.read(args.packet)
     number = packet['number']
+    if packet.get('action') == 'coverage':
+        if not args.apply:
+            raise SystemExit('Coverage is local only. Use --apply to queue a reviewed miss.')
+        print(coverage(directory, packet))
+        return
     plan = b.read(directory / 'plans.json')[str(number)]
     config = b.read(directory / 'settings.json')
     out = directory / 'verdicts'

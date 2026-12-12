@@ -296,6 +296,30 @@ class Pilot(unittest.TestCase):
         self.assertEqual('superseded', self.loop.jobs[job['claim']]['state'])
         self.assertTrue(self.loop.can_run_bug(replacement, self.now+1))
 
+    def test_reviewed_non_exposure_creates_one_detector_claim_instead_of_replaying_the_old_task(self):
+        import verdict
+        self.item.update(id='node', updated='stamp')
+        self.write()
+        self.loop.scan_bugs(now=self.now)
+        previous, = self.loop.queue
+        self.loop.put(previous, state='done', attempts=1)
+        plan = dict(owner='Mushroom QA', next_action=self.item['next_action'], review_at=self.now+500,
+                    acceptance='The dog remains safe during active pursuit')
+        b.atomic(self.out / 'plans.json', {'887': plan})
+        packet = dict(action='coverage', number=887, updated_at='stamp', reviewed=True, exposed=False,
+                      public=True, run='missed', revision='b'*40, trigger='active pursuit',
+                      evidence='No pursuit', experiment='Stage the pursuer', fault='Remove the pursuer')
+        self.assertEqual('queued', verdict.coverage(self.out, packet, now=self.now+1))
+        self.item['state'] = 'needs-replay'
+        b.apply_plan(self.item, b.read(self.out/'plans.json')['887'], None, {}, {}, self.now+2)
+        self.write()
+        self.loop.scan_bugs(now=self.now+3)
+        self.loop.scan_bugs(now=self.now+3)
+        job, = self.loop.queue
+        self.assertIn('Remove the pursuer', job['assignment'])
+        self.assertNotEqual(previous['claim'], job['claim'])
+        self.assertTrue(self.loop.can_run_bug(job, self.now+4))
+
     def test_cli_usage_is_evidence_without_a_price(self):
         log = self.qa / 'worker.log'
         log.write_text('model: gpt-6.2-sol\nreasoning effort: high\nuser\nsecret\ntokens used\n105,449\n')
