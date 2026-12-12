@@ -84,6 +84,7 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   const dog = { id: "dog", location: { x: 8.5, y: 231, z: 9.5 }, getProperty: () => "padded",
     getComponent: () => ({ tamedToPlayerId: "owner" }) };
   let tick = 0;
+  let aimTick;
   let staged;
   let obstruct = true;
   let uses = 0;
@@ -97,9 +98,12 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
     stopInteracting() {},
     getComponent: () => ({ container: { setItem() {}, getItem() { return leather; } } }),
     teleport(location) { this.location = location; },
-    lookAtLocation() {},
+    lookAtLocation() { aimTick = tick; },
     getEntitiesFromViewDirection() {
-      const blocking = obstruct && tick > staged && this.location.x === dog.location.x && this.location.z < dog.location.z;
+      assert.equal(aimTick, tick - 1, "Sample a fresh aim");
+      // #1809 returned no entity even one tick after both players were in position.
+      if (tick <= staged + 2) return [];
+      const blocking = obstruct && this.location.x === dog.location.x && this.location.z < dog.location.z;
       return blocking ? [{ entity: guest }, { entity: dog }] : [{ entity: dog }];
     },
     interact() {
@@ -115,5 +119,6 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   assert.ok(messages.some(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")));
   obstruct = false;
   await assert.rejects(use(owner, dog, leather, guest), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
+  assert.ok(tick - staged <= 8, "A missing guest must fail within the aim budget");
   assert.equal(uses, 1, "A missing obstruction must fail the setup before use");
 });

@@ -39,10 +39,13 @@ async function aim(player, dog, item, obstruction) {
     const start = dog.location;
     player.teleport({ ...start, z: start.z - 2 });
     obstruction.teleport({ ...start, z: start.z - 1 });
-    // Give the teleports and aim a tick to settle before relying on the crosshair, as for the repair below.
-    lookAtDog(player, dog);
-    await system.waitTicks(1);
-    const first = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity;
+    // #1707: the first ray can still be empty after both players reach their marks.
+    let first;
+    for (let tick = 0; tick < 8 && first?.id !== obstruction.id; tick++) {
+      lookAtDog(player, dog);
+      await system.waitTicks(1);
+      first = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity;
+    }
     expect(first?.id === obstruction.id, "The guest did not block the repair sightline: " + JSON.stringify({
       first: first?.id ?? null, type: first?.typeId ?? null,
       owner: player.location, guest: obstruction.location, dog: dog.location,
