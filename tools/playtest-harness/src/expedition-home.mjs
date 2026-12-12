@@ -2459,15 +2459,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
         if (detour) {
           pursuit = undefined;
-          // LST70E: when an uphill chase loops just out of range, cut a supported step into range before retracing.
-          if (target?.pos[1] > tile[1] + 1 && target.distance <= LIVESTOCK_HUNT_RANGE + 2
+          // Ezmvml, LST70E: when an uphill chase loops, cut a supported step closer before retracing.
+          if (target?.pos[1] > tile[1] + 1
               && await cutScoutingFoothold(action, here, {
-                anchor: target.pos, rejectedClimbs, maxAnchorDistance: LIVESTOCK_HUNT_RANGE,
+                anchor: target.pos, rejectedClimbs, maxAnchorDistance: target.distance,
               })) {
             detour = undefined;
             scoutingTrail.length = 0;
             stalls = 0;
-            await reportScouting?.('Cut a supported step to reach the animal above the ledge.');
+            await reportScouting?.('Cut a supported step toward the animal above the ledge.');
             continue;
           }
           const flock = target === sheep ? sheep : undefined;
