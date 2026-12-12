@@ -161,6 +161,53 @@ class FollowLivePinTest(unittest.TestCase):
         for lane, revision in (('mac', mac), ('linux', linux)):
             (self.home / 'releases' / f'production-{lane}-java.json').write_text(json.dumps({'revision': revision}))
 
+    def test_reclaims_only_reproducible_superseded_main_archives_under_pressure(self):
+        queue = self.home / 'releases'
+        with patch.object(release, 'REPO', self.repo), patch.object(java_autopilot, 'volume_has_room') as room:
+            def package(lane, rev, **extra):
+                target = lane + '-java'
+                folder = queue / f'{target}-{rev}'
+                archive = folder / f'expedition-{rev[:8]}.zip'
+                release.atomic(archive, release.git('archive', '--format=zip', rev))
+                release.save(folder / 'release.json', dict({
+                    'revision': rev, 'id': folder.name, 'target': target, 'submitted_at': release.timestamp(),
+                    'artifact': archive.name, 'status': 'live', 'owner': 'Main release',
+                    'sha256': release.sha(archive)}, **extra))
+                return archive
+
+            old = package('mac', self.first)
+            other = package('linux', self.first)
+            live = package('mac', self.second)
+            self.pin(self.second, self.first)
+            room.return_value = False
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(old.exists() and other.exists() and live.exists())
+            self.pin(self.second, self.second)
+            pin = queue / 'production-linux-java.json'
+            release.save(pin, {'revision': self.second, 'previous_pin': {'exact_revision': self.first}})
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(old.exists() and other.exists())
+            self.pin(self.second, self.second)
+            room.return_value = True
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(old.exists())
+            room.return_value = False
+            digest = release.sha(old)
+            other.write_bytes(b'changed after release')
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertFalse(old.exists())
+            self.assertTrue(live.exists() and other.exists())
+            self.assertEqual(release.sha(package('mac', self.first, status='staged')), digest)
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(old.exists())
+            custom = package('mac', self.first, owner='manual')
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(custom.exists())
+            old = package('mac', self.first)
+            with patch.object(release, 'git', return_value=b'different Git archive'):
+                java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertTrue(old.exists())
+
     def test_moves_to_the_shared_live_pin(self):
         self.pin(self.second, self.second)
         with patch.object(release, 'REPO', self.repo):
