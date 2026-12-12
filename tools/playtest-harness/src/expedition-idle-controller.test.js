@@ -409,6 +409,40 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
   assert.deepEqual(calls, ['before-bed', 'sleep']);
 });
 
+test('NzYf5U: resume unfinished shelter work once when the zombie clears in daylight', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [842, 121, 906], door: [841, 121, 904], entrance: [841, 120, 902], table: [840, 120, 901] };
+  const slots = [{ id: 'minecraft:wooden_pickaxe', count: 1, damage: 4, maxDamage: 59 },
+    { id: 'minecraft:cobblestone', count: 4 }, { id: 'minecraft:mutton', count: 1 }];
+  const exits = [];
+  const checks = [[2351, 4.5], [2442, 14.2], [2533, 14.6]];
+  const done = new Error('End of bedside observations');
+  const action = async (name, args) => {
+    const [tick, distance] = checks[0];
+    switch (name) {
+      case 'observe': return pose(tick, { timeOfDay: tick, food: 20, position: { x: 841.512, y: 121, z: 906.713 },
+        threats: [{ type: distance === 4.5 ? 'minecraft:zombie' : 'minecraft:creeper', distance }] });
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [] };
+      case 'look': return false;
+      case 'go_to':
+        assert.deepEqual(args.pos, camp.entrance);
+        assert.equal(exits.length, 0, 'A blocked exit must not start a loop');
+        exits.push(tick);
+        return { arrived: false };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async () => {
+    checks.shift();
+    if (!checks.length) throw done;
+    return { job: 'survey' };
+  };
+  await assert.rejects(adoptAtNight(action, camp), done);
+  assert.deepEqual(exits, [2442]);
+});
+
 test('62lYp2: clear the feeding line before sleep even when adoption needs no supplies', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const { createIdleController } = await import('./expedition-idle-controller.mjs');

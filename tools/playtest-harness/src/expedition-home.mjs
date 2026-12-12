@@ -98,6 +98,8 @@ const HAY_BALE = 'minecraft:hay_block';
 // vs4zYS: follow surveyed food up to 24 blocks from the door, but scout blindly only within 16.
 const SHELTER_SCOUT_RADIUS = 16;
 const SHELTER_PROVISION_RADIUS = 24;
+const SHELTER_DEPARTURE_CUTOFF = 9_000;
+const shelterWorkThreatened = player => player.threats?.some(threat => threat.distance <= 8);
 const nearShelter = (pos, entrance) =>
   Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
@@ -4134,8 +4136,8 @@ export async function prepareShelteredCamp(action, craft, camp, options) {
 async function prepareCampWithCover(action, craft, camp,
   { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
   const player = await action('observe');
-  if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
-      || player.threats?.some(threat => threat.distance <= 8)) return;
+  if (!player?.onGround || player.inWater || player.dead || player.health < 14
+      || player.timeOfDay >= SHELTER_DEPARTURE_CUTOFF || shelterWorkThreatened(player)) return;
   let stock = await action('get_inventory');
   // 7a7A5Q: check the shelter's reachable chest for the first meal before foraging outdoors.
   if (dogMealCount(stock) < 2 && await packCampChestMeals(action, camp, { allowReentry: false })) {
@@ -4280,10 +4282,12 @@ async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit)
 }
 
 export async function adoptAtNight(action, camp, craft,
-    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false, beforeLeavingShelter, replaceFieldCamp } = {}) {
+    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false,
+      shelterPolicy, beforeLeavingShelter, replaceFieldCamp } = {}) {
   if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit);
 
   const idleJobs = new Set();
+  let shelterWorkInterrupted = false;
   const bedApproach = [];
   const rejectedBedSteps = new Set();
   const triedBedDrops = new Set();
@@ -4370,6 +4374,16 @@ export async function adoptAtNight(action, camp, craft,
       && player.timeOfDay < EARLIEST_NATIVE_BEDTIME ? player.timeOfDay : undefined;
     if (daylight === undefined || daylight <= (lastDaylight ?? -1)) attemptsRemaining--;
     lastDaylight = daylight;
+    // NzYf5U: after taking cover, give unfinished camp work one more trip when the danger clears.
+    if (door && !expected && !pup && inReach && player.timeOfDay < SHELTER_DEPARTURE_CUTOFF
+        && !idleJobs.has('shelter-work')) {
+      shelterWorkInterrupted ||= shelterWorkThreatened(player);
+      if (shelterWorkInterrupted && safeWait) {
+        idleJobs.add('shelter-work');
+        await prepareShelteredCamp(action, craft, camp, { ...shelterPolicy, prepareStoneKit });
+        continue;
+      }
+    }
     if (canUseBed) {
       // Return to the placed bed while the route is still dry and light (xnuGEQ).
       if (!door && !nearBed) {
@@ -6747,7 +6761,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
-    if (surfaceOnly && player.threats?.some(threat => threat.distance <= 8)) break;
+    if (surfaceOnly && shelterWorkThreatened(player)) break;
     if (!beforeNight && !stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
       progressing = false;
       nextSleepCheck = player.gameTime + 300;

@@ -2146,7 +2146,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           : 'Sleep at camp, meet Mushroom, and feed him.');
         let fedAtBed = false;
         checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
-          priorDog, confirmReplacement, sleepStarted, prepareStoneKit: stage !== 'adoption',
+          priorDog, confirmReplacement, sleepStarted, shelterPolicy: policy, prepareStoneKit: stage !== 'adoption',
           replaceFieldCamp: async camp => {
             await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
             const { bed, table, door, entrance } = await prepareCampForAdoption();
