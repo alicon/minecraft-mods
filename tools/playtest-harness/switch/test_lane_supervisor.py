@@ -1638,8 +1638,11 @@ for item in sys.stdin:
                     "finished_at": f"2026-12-11T00:00:{i:02d}+00:00",
                     "segments": {"companion-feed": {"runs": [{"outcome": "pass"}]}},
                 }))
-            chosen, meta = select_switch_rung(scenarios, {"next": 0, "outcomes": {}}, 1000,
-                                              qa_home=home, revision=rev)
+            # Production selects without a revision override. Use the same
+            # installed-source receipt as the subsequent gameplay report.
+            with patch("lane_supervisor.verified_revision", return_value=rev) as verified:
+                chosen, meta = select_switch_rung(scenarios, {"next": 0, "outcomes": {}}, 1000, qa_home=home)
+            verified.assert_called_once_with(Path(__file__).resolve().parent, "lane_supervisor.py")
             self.assertIsNotNone(chosen)
             self.assertNotEqual(chosen[1]["id"], "companion-feed")
             self.assertEqual(meta["rung_id"], "switch-stay-follow")

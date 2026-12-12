@@ -122,6 +122,12 @@ def select_scenario(scenarios, state, now, *, unavailable=(), information_value=
     return local if local and local[1]["id"] not in unavailable else None
 
 
+def verified_source_revision():
+    if verified_revision:
+        return verified_revision(Path(__file__).resolve().parent, 'lane_supervisor.py')
+    return None
+
+
 def select_switch_rung(scenarios, state, now, *, qa_home, revision=None, unavailable=(), rng=None):
     """Select the next Switch scenario using the shared Bedrock rung ladder and variety generator."""
     bench_dir = Path(__file__).resolve().parents[2] / "mushroom-bench"
@@ -237,7 +243,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
-    if verified_revision and (revision := verified_revision(Path(__file__).resolve().parent, 'lane_supervisor.py')):
+    if revision := verified_source_revision():
         report['revision'] = revision
     if dispatch:
         report["dispatch"] = dispatch
