@@ -82,3 +82,62 @@ test('3hE218: use one spare torch at an unlit field bed and still sleep at dusk'
     assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
   }
 });
+
+test('f0AnHA: make a torch for the field bed only if the charcoal batch fits before dusk', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [5, 87, 50];
+  for (const start of [4673, 11101]) {
+    let time = start;
+    const pick = { id: 'minecraft:stone_pickaxe', count: 1, damage: 1, maxDamage: 131, slot: 8 };
+    const furnace = { id: 'minecraft:furnace', count: 1, slot: 0 };
+    const slots = [furnace, pick, { id: 'minecraft:mutton', count: 2, slot: 1 },
+      { id: 'minecraft:acacia_log', count: 5, slot: 2 }, { id: 'minecraft:acacia_planks', count: 2, slot: 3 },
+      { id: 'minecraft:stick', count: 3, slot: 7 }];
+    const cells = [5, 6].map(x => ({ x, y: 87, z: 50, b: 'minecraft:brown_bed' }));
+    cells.push({ x: 5, y: 86, z: 49, b: 'minecraft:grass_block' }, { x: 6, y: 86, z: 51, b: 'minecraft:grass_block' });
+    const placed = [];
+    let hand = pick;
+    let crosshair;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [], crosshair,
+          dimension: 'minecraft:overworld', gameTime: time, timeOfDay: time, position: { x: 5.35, y: 87, z: 51.5 } };
+        case 'get_entities': return { entities: time ? [] : [{ name: 'Mushroom', uuid: 'pup' }] };
+        case 'get_inventory': return { slots, mainHand: hand };
+        case 'get_blocks': return { cells };
+        case 'select_slot':
+          hand = slots.find(stack => stack.slot === args.slot);
+          return { mainHand: hand };
+        case 'place_block': {
+          const [x, y, z] = args.pos;
+          placed.push([hand.id, args.pos]);
+          cells.push({ x, y, z, b: hand.id });
+          hand.count--;
+          return { placed: true, blockAtPos: hand.id };
+        }
+        case 'interact_block':
+          if (String(args.pos) !== String(bed)) return { screenOpened: 'FurnaceScreen' };
+          time = 0;
+          slots.push({ id: 'mushroom_yorkie:field_guide', count: 1 });
+          return { screenOpened: 'InBedChatScreen' };
+        case 'get_container': return { type: 'minecraft:furnace', containerId: 4, slots: time === start
+          ? slots.map(stack => ({ ...stack, section: 'player' })) : [{ section: 'result', id: 'minecraft:charcoal' }] };
+        case 'click_slot': return {};
+        case 'stop': time = start + 200; return {};
+        case 'transfer_items': slots.push({ id: args.item, count: 1 }); return { moved: 1 };
+        case 'look': crosshair = { pos: args.at, block: furnace.id }; return {};
+        case 'break_block': cells.pop(); return { broken: true };
+        case 'go_to': furnace.count++; return { arrived: true };
+        case 'craft': slots.push({ id: args.item, count: args.count, slot: 4 }); return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    action.idlePulse = async () => {
+      assert.deepEqual(placed, start === 4673 ? [[furnace.id, [6, 87, 51]], ['minecraft:torch', [5, 87, 49]]] : []);
+      assert.equal(furnace.count, 1);
+      time = 12597;
+      return { job: 'survey' };
+    };
+    assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
+  }
+});

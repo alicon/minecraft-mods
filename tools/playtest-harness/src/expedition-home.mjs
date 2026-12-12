@@ -4404,16 +4404,21 @@ async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit)
 async function lightFieldBed(action, player, bed) {
   const torch = 'minecraft:torch';
   const stock = await action('get_inventory');
-  if (!stock?.slots || count(stock, torch) < 2) return;
+  if (!hasShelterLightingSupplies(stock) || count(stock, torch) === 1) return;
+  // f0AnHA: make missing torches while there's time to smelt one log and pack the furnace before dusk.
+  const smelt = FIELD_CAMP_WORK_END - player.timeOfDay >= FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS
+    && Boolean(usableQuarryPickaxe(stock));
   const placeTorch = async (act, _here, cells) => {
     if (!cells.some(cell => VANILLA_BED.test(cell.b) && hasPlacedBed(cells, bed, cell.b))) return;
-    const pos = nearbyBuildingSpots(cells, player.position, false)
+    const current = await act('observe');
+    if (!safeToLightShelter(current)) return;
+    const pos = nearbyBuildingSpots(cells, current.position, false)
       .find(([x, y, z]) => y === bed[1] && Math.abs(x - bed[0]) + Math.abs(z - bed[2]) === 1);
     if (!pos || !await hold(act, torch, { allowConsumed: true })) return;
     await act('place_block', { pos });
     return pos;
   };
-  return lightPassage(action, { smelt: false, placeTorch });
+  return lightPassage(action, { smelt, placeTorch });
 }
 
 export async function adoptAtNight(action, camp, craft,
