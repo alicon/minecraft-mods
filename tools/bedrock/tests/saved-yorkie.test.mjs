@@ -79,3 +79,41 @@ test("a guest passing in front of both old approaches cannot receive the owner's
   await assert.rejects(use(actor, dog, stack), /crosshair missed/);
   assert.equal(uses, 1, "Never interact through a closer player");
 });
+
+test("a stale ray after staging the guest cannot fake or skip the blocked vest repair (#1707)", async () => {
+  const dog = { id: "dog", location: { x: 8.5, y: 231, z: 9.5 }, getProperty: () => "padded",
+    getComponent: () => ({ tamedToPlayerId: "owner" }) };
+  let tick = 0;
+  let staged;
+  let obstruct = true;
+  let uses = 0;
+  const guest = {
+    id: "guest", typeId: "minecraft:player",
+    teleport(location) { this.location = location; staged = tick; },
+  };
+  const leather = { typeId: "minecraft:leather" };
+  const owner = {
+    name: "VestOwner", id: "owner",
+    stopInteracting() {},
+    getComponent: () => ({ container: { setItem() {}, getItem() { return leather; } } }),
+    teleport(location) { this.location = location; },
+    lookAtLocation() {},
+    getEntitiesFromViewDirection() {
+      const blocking = obstruct && tick > staged && this.location.x === dog.location.x && this.location.z < dog.location.z;
+      return blocking ? [{ entity: guest }, { entity: dog }] : [{ entity: dog }];
+    },
+    interact() {
+      assert.equal(this.getEntitiesFromViewDirection()[0].entity.id, dog.id);
+      uses++;
+      return true;
+    },
+  };
+  const { use, messages } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    { waitTicks(n) { tick += n; } });
+  await use(owner, dog, leather, guest);
+  assert.equal(uses, 1);
+  assert.ok(messages.some(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")));
+  obstruct = false;
+  await assert.rejects(use(owner, dog, leather, guest), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
+  assert.equal(uses, 1, "A missing obstruction must fail the setup before use");
+});
