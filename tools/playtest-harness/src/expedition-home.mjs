@@ -6292,8 +6292,10 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
 
 async function moveToCoveredExit(action, plan, player, wait) {
   const { entities } = await action('get_entities', { radius: 24, max: 96 });
-  const nearby = entities?.filter(entity => entity.hostile || player.threats.some(t => t.id === entity.id));
-  if (!nearby?.length || player.threats.some(t => !nearby.some(e => e.id === t.id && e.pos))) return false;
+  const threats = new Set(player.threats.map(threat => threat.id));
+  const nearby = entities?.filter(entity => entity.hostile || threats.has(entity.id));
+  if (!nearby?.length || nearby.some(({ pos }) => pos?.length !== 3 || !pos.every(Number.isFinite))
+      || player.threats.some(t => t.id == null || !nearby.some(e => e.id === t.id))) return false;
   const [x, y, z] = plan.floor;
   const survey = await action('get_blocks', { center: [x, y + 3, z], size: [23, 9, 23], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
@@ -6302,10 +6304,11 @@ async function moveToCoveredExit(action, plan, player, wait) {
   for (const pos of route.path) {
     const [x, y, z] = pos;
     for (const cut of [[x, y + 1, z], pos]) {
-      if (!(await breakVisible(action, cut))?.broken) return false;
+      assert.ok((await breakVisible(action, cut))?.broken, 'Could not dig the covered passage');
     }
     await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
-    if (!await settleOnDryStep(action, pos, wait, true, player.health, feet, { allowNudge: false })) return false;
+    assert.ok(await settleOnDryStep(action, pos, wait, true, player.health, feet, { allowNudge: false }),
+      'Could not reach the next step under cover');
   }
   Object.assign(plan, route);
   return true;
@@ -6370,7 +6373,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     }
     assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
     // z3Du5E: if the exit stays guarded, try one covered passage. Recheck the new stairs before opening.
-    if (daylight && hidden.gameTime >= exitDeadline && !plan.path
+    if (daylight && hidden.gameTime >= exitDeadline && hidden.onGround && !plan.path
         && threats.every(threat => threat.lineOfSight === false)
         && await moveToCoveredExit(action, plan, hidden, wait)) {
       await report?.('Dug away from the guarded roof. Checking the new stairs before climbing out.');

@@ -6424,12 +6424,28 @@ test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit o
   await verifyDugoutOpening([23_569, 24_021, 24_172], tick => tick === 24_172 ? [] : hidden(tick), undefined, { reflexes });
 });
 
+test('z3Du5E: keep the first roof and check for a following mob before opening the second', async () => {
+  const ticks = [23_569, 24_021, 24_423];
+  const run = follows => {
+    const reflexes = { evadeCreepers: true };
+    const mob = { id: 4578, type: 'minecraft:creeper', pos: [52.2, 70, 1.5] };
+    const threats = (_, { x }) => {
+      if (follows && x >= 59) mob.pos[0] = 58.8;
+      return [{ ...mob, distance: Math.hypot(x - mob.pos[0], 3), lineOfSight: false }];
+    };
+    return verifyDugoutOpening(ticks, threats, () => [mob], { reflexes, alternateCap: '59,69,1' })
+      .finally(() => assert.equal(reflexes.evadeCreepers, true));
+  };
+  await run(false);
+  await assert.rejects(run(true), /exit stayed unsafe/);
+});
+
 async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
-    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, ...finalObservation
+    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, alternateCap, ...finalObservation
   } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
-  for (let x = 49; x <= 57; x++) {
+  for (let x = 49; x <= (alternateCap ? 64 : 57); x++) {
     for (let z = -3; z <= 5; z++) {
       const surface = x <= 50 ? 69 : 70;
       for (let y = 65; y < surface; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
@@ -6474,13 +6490,18 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
         if (sealed && gameTime === ticks.at(-1) && Object.keys(finalObservation).length) return { ...player, ...finalObservation };
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
-          threats: sealed ? threatsAt(gameTime) : [],
+          threats: sealed ? threatsAt(gameTime, player.position) : [],
           crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
         assert.ok(terrain.delete(String(args.pos)));
         if (sealed) {
-          assert.equal(String(args.pos), cap);
+          if (alternateCap && args.pos[1] < 69) {
+            assert.equal(reflexes.evadeCreepers, false);
+            return { broken: true };
+          }
+          assert.equal(String(args.pos), alternateCap ?? cap);
+          if (alternateCap) assert.ok(terrain.has(cap));
           assert.notEqual(reflexes.evadeCreepers, false, 'Restore evasion before lifting the lid');
           assert.equal(ticks[poll], ticks.at(-1), 'Open the cap after a fresh dawn check clears the threat');
           sealed = false;
@@ -6505,7 +6526,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
   };
   assert.equal(await shelterUnderRangedFire(action, player, {
     waitThroughNight: true,
-    wait: async () => { assert.ok(++poll < ticks.length); },
+    wait: async delay => { if (delay === 2_500) assert.ok(++poll < ticks.length); },
   }), true);
   assert.equal(player.position.y, 70);
   return lights;

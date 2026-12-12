@@ -389,7 +389,6 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
   const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
   const soft = (x, y, z) => /^minecraft:(?:grass_block|dirt|podzol)$/.test(blocks.get(String([x, y, z])));
   const clearance = ([x, y, z]) => Math.min(...hazards.map(pos => distance([x + 0.5, y, z + 0.5], pos)));
-  const safeStairs = exit => exit.every(({ landing }) => clearance(landing) > 7);
   for (const [dx, dz] of CARDINAL) {
     const path = [];
     // Leave three blocks for the stairs and one for their surroundings in the survey.
@@ -404,7 +403,10 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
       if (clearance(tile) <= clearance(path.at(-1) ?? [x, y, z])) break;
       path.push(tile);
       if (clearance(tile) <= 7) continue;
-      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], safeStairs);
+      // The previous step is now air. It cannot support the foot of a staircase.
+      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit =>
+        (exit[0].landing[0] !== tx - dx || exit[0].landing[2] !== tz - dz)
+        && exit.every(({ landing }) => clearance(landing) > 7));
       if (plan) return { ...plan, path };
     }
   }
