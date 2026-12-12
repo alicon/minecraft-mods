@@ -17,6 +17,8 @@ const PAGES = [
   { title: "Leave it memories", image: ICONS + "treat", steps: "" },
   { title: "To your mat", image: ICONS + "heel",
     steps: "Place a camp mat on clear ground with Mushroom nearby. Stand a few blocks from the mat with him. Hold this guide and Use it on Mushroom. He walks to his mat and waits. Come close to him to bring him along again.\n\nPractice at home, then give him the cue early when you see trouble." },
+  { title: "Carry Mushroom", image: ICONS + "heel",
+    steps: "Too steep for those little legs? Use an empty hand to ask Mushroom to sit. Crouch and Use him again to pick him up.\n\nStand up and walk. Find a dry spot with room beside you. Crouch again to put him down. Stand up and Use him with an empty hand to keep walking together." },
 ];
 
 function memoryText(paws, pup) {

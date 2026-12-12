@@ -121,6 +121,21 @@
         "minecraft:interact": {
           "interactions": [
             {
+              "interact_text": "action.interact.mushroom_carry",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other" },
+                    { "test": "is_sitting" },
+                    { "test": "is_sneaking", "subject": "other" },
+                    { "test": "all_slots_empty", "subject": "other", "value": "main_hand" }
+                  ]
+                },
+                "event": "mushroom_yorkie:pick_up",
+                "target": "self"
+              }
+            },
+            {
               "use_item": true,
               "interact_text": "action.interact.mushroom_feed",
               "on_interact": {
@@ -763,6 +778,7 @@
           "mushroom_yorkie:wearing_harness": false
         }
       },
+      "mushroom_yorkie:pick_up": {},
       "mushroom_yorkie:ordered_sit": {
         "set_property": {
           "mushroom_yorkie:ordered_sit": true

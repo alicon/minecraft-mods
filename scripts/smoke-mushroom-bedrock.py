@@ -309,6 +309,7 @@ def main():
             if args.verify_stay_walk:
                 shutil.copyfile(STAY_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_STAY_WALK_PASS")
+                exercise_world(server_dir, "MUSHROOM_CARRY_REOPENED")
             if args.verify_expedition_travel:
                 shutil.copyfile(EXPEDITION_TRAVEL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAVEL_PASS")
