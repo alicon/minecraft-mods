@@ -461,7 +461,7 @@ export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false, protectedGround, maxClears = Infinity } = {}) {
+  { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
@@ -480,8 +480,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const landing = [tx, y + 1, tz];
     if (rejected.has(String(landing)) || !quarryBlock(at(tx, y, tz), false)) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
-    if (!clear.length || ceiling.length + clear.length > maxClears
-        || !clear.every(height => removable(at(tx, height, tz)))) continue;
+    if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     const exposed = [[0, 0], ...CARDINAL].some(([sx, sz]) =>
       [y, y + 1, y + 2, y + 3].some(height => QUARRY_HAZARD.test(at(tx + sx, height, tz + sz) ?? '')));

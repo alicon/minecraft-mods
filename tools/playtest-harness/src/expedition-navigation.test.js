@@ -3491,6 +3491,37 @@ test('the wool scout clears one block when a repeated ledge has no other dry exi
     error => error === reachedStep);
 });
 
+test('the wool scout cuts a step before retracing a level ledge toward higher sheep (qDPykT)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const trail = [[4, 96, -11], [4, 96, -16]];
+  const flock = [73.73, 130, 12.48];
+  const cells = Array.from({ length: 9 }, (_, i) => cell(4, 95, -16 + i));
+  cells.push(cell(5, 96, -16, 'dirt'), cell(5, 97, -16, 'dirt'), cell(5, 98, -16));
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: 4.499, y: 96, z: -15.588 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'look':
+        player.crosshair = { pos: args.at, block: args.at?.[1] === 98 ? 'minecraft:grass_block' : 'minecraft:dirt' };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, [5, 97, -16]);
+        assert.deepEqual(cuts, [[5, 98, -16], [5, 97, -16]]);
+        player.position = { x: 5.5, y: 97, z: -15.5 };
+        return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await stepOut(action, player, trail, flock, 'elevation', new Set(),
+    undefined, undefined, 90, { rejectedClimbs: new Set() }));
+  assert.equal(player.position.y, 97);
+});
+
 test('the wool scout steps across a branch to a checked grass landing (dDbZhw)', async () => {
   const { descendExpeditionCanopy, gatherWool } = await import('./expedition-home.mjs');
   let position = [-96.69, 116, -20.62];
