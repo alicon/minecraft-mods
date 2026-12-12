@@ -1,5 +1,6 @@
 import fcntl
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -225,6 +226,62 @@ class FollowLivePinTest(unittest.TestCase):
             with patch.object(release, 'git', return_value=b'different Git archive'):
                 java_autopilot.reclaim_superseded_archives(self.home)
             self.assertTrue(old.exists())
+
+    def test_cold_mac_copy_needs_an_idle_verified_release_and_a_newer_install(self):
+        queue = self.home / 'releases'
+        runtime = self.home / 'mac-runtime'
+        config = self.home / 'dads-beast/pool-config.json'
+        noelle = self.home / 'noelle-lane/status.json'
+        revision = self.first
+        self.pin(self.second, self.second)
+        pin = {'mac': {'exact_revision': self.second}}
+        release.save(config, {'fleet_campaign_rollout': pin})
+        with patch.object(release, 'REPO', self.repo), patch.object(java_autopilot, 'volume_has_room', return_value=False):
+            folder = queue / f'mac-java-{revision}'
+            old = runtime / f'expedition-{revision[:8]}.zip'
+            current = runtime / f'expedition-{self.second[:8]}.zip'
+            data = release.git('archive', '--format=zip', revision)
+            release.atomic(old, data)
+            release.save(folder / 'release.json', {
+                'revision': revision, 'target': 'mac-java', 'id': folder.name, 'status': 'live',
+                'owner': 'Main release', 'artifact': old.name, 'sha256': release.sha(old),
+                'submitted_at': release.timestamp()})
+            def keep():
+                java_autopilot.reclaim_superseded_archives(self.home)
+                self.assertTrue(old.exists())
+
+            keep()
+            release.atomic(current, release.git('archive', '--format=zip', self.second))
+            keep()
+            os.utime(old, (1, 1))
+            current.rename(runtime / 'absent')
+            keep()
+            (runtime / 'absent').rename(current)
+            release.save(config, {'fleet_campaign_rollout': None})
+            keep()
+            release.save(config, {'fleet_campaign_rollout': pin, 'mac_campaign_comparison': [{'revision': revision[:8]}]})
+            keep()
+            release.save(config, {'fleet_campaign_rollout': pin})
+            release.save(noelle, {'active_revision': revision})
+            keep()
+            release.save(noelle, {'active_revision': self.second})
+            old.write_bytes(b'not the released archive')
+            os.utime(old, (1, 1))
+            keep()
+            old.unlink()
+            outside = self.home / 'elsewhere.zip'
+            outside.write_bytes(data)
+            os.utime(outside, (1, 1))
+            old.symlink_to(outside)
+            keep()
+            old.unlink()
+            old.write_bytes(data)
+            os.utime(old, (1, 1))
+            with patch.object(release, 'git', return_value=b'not reproducible'):
+                keep()
+            java_autopilot.reclaim_superseded_archives(self.home)
+            self.assertFalse(old.exists())
+            self.assertTrue(current.is_file() and outside.is_file() and (folder / 'release.json').is_file())
 
     def test_ship_and_pin_refresh_lock_the_shared_refs_through_the_tip_read(self):
         remote = self.repo.parent / 'origin'
