@@ -7,6 +7,7 @@ const coords = ({ position }) => [position.x, position.y, position.z];
 const range = (first, second) => Math.hypot(...first.map((axis, index) => axis - second[index]));
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
+const pickupTicks = 18;
 // KlNBjC: Java expands the player box one block on each horizontal axis.
 // Include both half-widths and leave room to stop short of the tile center.
 const pickupReach = 1 + 0.3 + 0.125 - adjacentStop;
@@ -54,15 +55,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const origin = coords(pose).map(Math.floor);
   const area = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
-  const direct = (cells, from, to) => String(dryWaypoint(cells, from, [], undefined, 'surface',
-    new Set(), undefined, [to], { searchSteps: 3 })) === String(to);
-  const viable = (tile, cells = area.cells) => {
+  const direct = (cells, from, to, maxDrop = 1) => String(dryWaypoint(cells, from, [], undefined, 'surface',
+    new Set(), undefined, [to], { searchSteps: 3, maxDrop })) === String(to);
+  const inBounds = tile => {
     const point = tileCenter(tile);
-    // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
-    return Math.abs(tile[1] - origin[1]) <= 1 && range(point, anchor) <= leash
-      && (!companion || range(point, companion.pos) <= 5)
-      && direct(cells, origin, tile) && (tile[1] === origin[1] || direct(cells, tile, origin));
+    return range(point, anchor) <= leash && (!companion || range(point, companion.pos) <= 5);
   };
+  // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
+  const viable = (tile, cells = area.cells) => Math.abs(tile[1] - origin[1]) <= 1 && inBounds(tile)
+    && direct(cells, origin, tile) && (tile[1] === origin[1] || direct(cells, tile, origin));
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
@@ -82,19 +83,33 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const [x, y, z] = drop;
     const onDrop = viable(drop);
     // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
-    const stance = onDrop ? drop : [x - 1, x, x + 1].flatMap(px =>
+    let stance = onDrop ? drop : [x - 1, x, x + 1].flatMap(px =>
       [z - 1, z, z + 1].map(pz => [px, y, pz]))
       .filter(([px, , pz]) => Math.abs(px + 0.5 - item.pos[0]) < pickupReach
         && Math.abs(pz + 0.5 - item.pos[2]) < pickupReach)
       .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos))
       .find(tile => viable(tile));
+    // neEMhd: if no straight pickup works, take one dry, level turn inside camp.
+    let corner;
+    if (!stance && y === origin[1] && x !== origin[0] && z !== origin[2] && inBounds(drop)) {
+      corner = [[x, y, origin[2]], [origin[0], y, z]].find(turn => inBounds(turn)
+        && direct(area.cells, origin, turn, 0) && direct(area.cells, turn, drop, 0));
+      if (corner) stance = drop;
+    }
     if (!stance) continue;
     const fresh = await action('observe');
-    if (!safeIdleWork(fresh) || fresh.gameTime + 18 >= due) return;
+    if (!safeIdleWork(fresh) || fresh.gameTime + pickupTicks * (corner ? 2 : 1) >= due) return;
     tried.add(item.id);
     const before = await action('get_inventory');
+    if (corner) {
+      const step = await action('go_to', { pos: corner, stopDistance: adjacentStop, maxTicks: pickupTicks });
+      if (!step?.arrived) return;
+      const here = await action('observe');
+      if (!safeIdleWork(here) || here.gameTime + pickupTicks >= due
+          || String(coords(here).map(Math.floor)) !== String(corner)) return;
+    }
     // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
-    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : adjacentStop, maxTicks: 18 });
+    const moved = await action('go_to', { pos: stance, stopDistance: stance === drop ? 0.35 : adjacentStop, maxTicks: pickupTicks });
     const after = await action('get_inventory');
     const count = stock => stock?.slots?.filter(stack => stack.id === item.item.id)
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
