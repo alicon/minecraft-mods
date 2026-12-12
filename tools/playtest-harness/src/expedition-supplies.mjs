@@ -3547,7 +3547,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
-      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor)) && recent.length === 8
+      // iH7ipC: steps aimed at the previous tree cannot establish a loop on this approach.
+      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor))
+          && recent.length === 8 && (!target || timberApproach.trail.length >= recent.length)
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
           && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {

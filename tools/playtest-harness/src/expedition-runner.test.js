@@ -816,8 +816,8 @@ test('the timber scout keeps the second spruce in sight when the near route stal
   // The first horizon scan saw both spruces. Only the north fork approaches the other one.
   const next = await firstStarterScoutStep(t, {
     position: { x: 16.5, y: 72, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
-    replayedLandings: [[17, 72, 0], [17, 72, 1], [18, 72, 1], [18, 72, 0],
-      [19, 72, 0], [19, 72, 1], [20, 72, 1]],
+    replayedLandings: [[20, 75, 11], [17, 72, 0], [17, 72, 1], [18, 72, 1], [18, 72, 0],
+      [19, 72, 0], [19, 72, 1], [20, 72, 1], [20, 72, 1]],
     timber: [{ name: 'minecraft:spruce_log', positions: [[-51, 71, 30], [-59, 70, -61]] }],
     cells: Array.from({ length: 19 }, (_, i) => ({ x: 20, y: 71, z: i - 6, b: 'minecraft:snow_block' })),
   });
