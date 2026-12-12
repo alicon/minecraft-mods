@@ -3366,6 +3366,20 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const matches = wider?.matches ?? [];
         target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0]
           ?? await closestLog(matches, positionAtStart.position);
+        // When the first local search is empty, look around the loaded horizon before choosing a direction.
+        if (!target && !horizonTimber && (visited.length === 1 || walksWithoutTimber === 24)) {
+          const distant = [];
+          for (let bearing = 0; bearing < 8; bearing++) {
+            const heading = bearing * Math.PI / 4;
+            const range = 3 * widerRadius;
+            const center = [Math.floor(x + range * Math.sin(heading)), here[1],
+              Math.floor(z + range * Math.cos(heading))];
+            const horizon = await action('scan_blocks', { ...scanArgs, center, radius: widerRadius });
+            distant.push(...(horizon?.matches ?? []));
+          }
+          horizonTimber = await closestLog(distant, positionAtStart.position);
+          target = horizonTimber;
+        }
         // Wq3OJH: check for timber ahead beyond the local scan, and keep its bearing through dry detours.
         if (!target && Number.isFinite(positionAtStart.yaw)) {
           if (!horizonTimber || rejectedTrunks.has(trunkColumn(horizonTimber))
