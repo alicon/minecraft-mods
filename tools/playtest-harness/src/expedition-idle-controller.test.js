@@ -764,3 +764,12 @@ test('lVKhev: collect loose sticks beside the bed before sleeping', async () => 
   for (const x of [47, 48]) cells.push({ x, y: 67, z: 32, b: 'minecraft:red_bed' });
   await checkCampPickup([47, 67, 32], drop, cells, { x: 46.50025, y: 67, z: 32.47402 }, 6361);
 });
+
+test('WWaCRu: turn past the table and step up for two sticks before returning to bed', async () => {
+  const drop = { id: 2869, pos: [172.23, 74, -671.12], item: { id: 'minecraft:stick', count: 2 } };
+  const cells = [171, 172].flatMap(x => [-675, -674, -673, -672, -671].map(z =>
+    ({ x, y: z < -673 ? 72 : 73, z, b: 'minecraft:grass_block' })));
+  cells.push({ x: 171, y: 73, z: -674, b: 'minecraft:crafting_table' },
+    { x: 170, y: 73, z: -675, b: 'minecraft:white_bed' });
+  await checkCampPickup([170, 73, -675], drop, cells, { x: 171.748, y: 73, z: -674.725 }, 10032);
+});
