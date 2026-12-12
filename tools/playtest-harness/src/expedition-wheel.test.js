@@ -59,6 +59,7 @@ test('20T3fI: finish the verified timber harvest and collect its drops before yi
   let broken = 0;
   const action = async (name, args) => {
     await yieldIfAsked();
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [] };
     if (name === 'get_entities') return { entities: [] };
     assert.equal(name, 'break_block');
     assert.deepEqual(args.pos, logs[broken]);
