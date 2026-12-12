@@ -718,6 +718,30 @@ test('hide and seek cannot pass after skipping an unfinished zigzag leg', async 
   assert.deepEqual(state.player, [5, 64, 7]);
 });
 
+test('pwiM9x: Noelle watches the original Mushroom catch up at the end of each lap', async () => {
+  const { circlePoints, playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 64, 0];
+  const laps = circlePoints(home);
+  const looks = [];
+  const play = async (name, args) => {
+    if (name === 'look') {
+      assert.deepEqual(args, { entityId: 21 });
+      looks.push(state.walks.length);
+      return;
+    }
+    const result = await action(name, args);
+    if (name === 'get_entities' && result.entities[0]?.uuid === UUID) {
+      Object.assign(result.entities[0], { id: 21, health: 12, lineOfSight: true });
+      result.entities.unshift({ uuid: 'another-dog', id: 11, distance: 1, health: 12 });
+    }
+    return result;
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
+  assert.deepEqual(state.walks.slice(0, laps.length), laps);
+  assert.deepEqual(looks.filter(steps => steps <= laps.length), [9, 9, 17, 17]);
+});
+
 test('circle run records only waypoints reached on its planned laps', async () => {
   const { circlePoints, playLikeNoelle } = await load();
   const { action, state, helpers } = world();
