@@ -6447,6 +6447,58 @@ test('pTfRiv: adoption walks back to the field bed before trying to sleep', asyn
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
 });
 
+test('SrUc0z: swim ashore before resuming the field-bed approach', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [106, 71, 21];
+  const shore = [60, 63, 31];
+  const player = {
+    inWorld: true, dimension: 'minecraft:overworld', health: 20, food: 18,
+    timeOfDay: 9719, gameTime: 9719, onGround: false, inWater: true, air: 247,
+    position: { x: 49.14728087822218, y: 59.91747473040981, z: 31.972854398088867 },
+  };
+  const cells = [cell(49, 59, 31, 'water'), cell(49, 60, 31, 'water'), cell(49, 61, 31, 'water')];
+  for (let x = 49; x < shore[0]; x++) cells.push(cell(x, 62, 31, 'water'));
+  for (let z = 31; z <= 34; z++) cells.push(cell(60, 62, z, 'gravel'));
+  const dryApproach = new Error('Started the dry bed approach from the bank');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return structuredClone(player);
+      case 'look': return {};
+      case 'get_inventory': return { slots: [{ id: 'minecraft:mutton', count: 3 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks':
+        if (args.size[0] === 23) {
+          assert.deepEqual(args.center, shore);
+          assert.equal(player.inWater, false);
+          throw dryApproach;
+        }
+        return { cells };
+      case 'move':
+        assert.equal(args.jump, true);
+        if (player.air < 270) {
+          assert.equal(args.forward, undefined, 'Surface for air before steering');
+          player.position.y = 62;
+          player.air = 300;
+          return {};
+        }
+        assert.equal(args.forward, true, 'Swim horizontally after surfacing');
+        assert.ok(args.yaw < -80 && args.yaw > -105, 'Steer toward the bank east of the player');
+        player.position.x = Math.min(60.5, player.position.x + 3);
+        if (player.position.x === 60.5) {
+          player.position.y = 63;
+          player.onGround = true;
+          player.inWater = false;
+        }
+        return {};
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  action.idlePulse = async () => assert.fail('The controller must recover footing before waiting for bedtime');
+
+  await assert.rejects(adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }),
+    error => error === dryApproach);
+});
+
 test('adoption tries the other observed bed half when Use leaves the player standing', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-20, 65, 56];
