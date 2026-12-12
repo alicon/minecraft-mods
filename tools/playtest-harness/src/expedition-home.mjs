@@ -1518,6 +1518,14 @@ export async function retreatFromCloseCreeper(action, player) {
   return Boolean(threats?.length) && retreatFromNearbyMob(action, { ...player, threats }, [], new Set());
 }
 
+// WR9z4m, Q8gL5K: bears with cubs can charge before they appear in the threat list.
+export async function giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities) {
+  entities ??= (await action('get_entities', { type: POLAR_BEAR, radius: POLAR_BEAR_CLEARANCE, max: 16 }))?.entities;
+  const bear = entities?.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
+  return Boolean(bear) && retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
+    POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape);
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape } = {}) {
   // A scouting walk can cover ten blocks before the next observation.
@@ -2598,12 +2606,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       ? { pos: sheep.pos, best: sheep.distance, expires: round + FLOCK_SIGHTING_ROUNDS } : undefined;
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
-    const { entities } = await action('get_entities', lookForFood ? { radius: 24, max: 64 }
-      : { type: POLAR_BEAR, radius: POLAR_BEAR_CLEARANCE, max: 16 });
-    // WR9z4m: give dangerous wildlife room before scouting, regardless of hunger.
-    const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
-    if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
-      POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape)) {
+    const entities = lookForFood ? (await action('get_entities', { radius: 24, max: 64 })).entities : undefined;
+    if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
       continue;
