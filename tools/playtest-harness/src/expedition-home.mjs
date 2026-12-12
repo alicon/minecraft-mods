@@ -95,7 +95,9 @@ const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
 const MELON_SLICE = 'minecraft:melon_slice';
 const HAY_BALE = 'minecraft:hay_block';
-const SHELTER_PROVISION_RADIUS = 16;
+// vs4zYS: follow a surveyed crop up to 24 blocks from the door, but scout blindly only within 16.
+const SHELTER_SCOUT_RADIUS = 16;
+const SHELTER_PROVISION_RADIUS = 24;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
@@ -4052,11 +4054,12 @@ async function forageBesideShelter(action, craft, camp) {
   const visited = [];
   const rejected = new Set();
   const attempts = forageAttempts();
-  const stayNear = { pos: entrance, distance: SHELTER_PROVISION_RADIUS };
+  const stayNear = { pos: entrance, distance: SHELTER_SCOUT_RADIUS };
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
-    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= stayNear.distance;
+    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
   let mayPlaceWorkbench = true;
-  for (let step = 0; step < 8; step++) {
+  // Scale the trip budget with its range so the last pickup still leaves time to craft.
+  for (let step = 0; step < SHELTER_PROVISION_RADIUS / 2; step++) {
     const stock = await action('get_inventory');
     if (dogMealCount(stock) >= 2) return;
     const player = await observeAfterLanding(action);
@@ -4067,7 +4070,7 @@ async function forageBesideShelter(action, craft, camp) {
       camp.table ??= await placeCampWorkbench(action, camp, false);
       if (camp.table) {
         // bgkhcr: the table goes where we gathered the hay, within the shelter's foraging radius.
-        if (await reachQuarryWorkbench(action, entrance, camp.table, stayNear.distance)
+        if (await reachQuarryWorkbench(action, entrance, camp.table, SHELTER_PROVISION_RADIUS)
             && await openWorkbench(action, camp.table)) {
           try {
             await craft('minecraft:wheat', 9);
