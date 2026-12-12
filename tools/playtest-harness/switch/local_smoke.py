@@ -60,7 +60,9 @@ def quit_focused(path):
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        samples = [rgb.getpixel(point) for point in ((181, 477), (228, 500), (567, 477), (567, 500))]
+        # Sample both sides inside the shared interior of the two pause-menu
+        # scales (444–493 and 456–522), clear of the label and outline.
+        samples = [rgb.getpixel((x, y)) for x in (181, 567) for y in (465, 484)]
         return all(green >= 120 and green > 1.8 * max(red, blue) for red, green, blue in samples)
 
 
