@@ -4166,6 +4166,13 @@ export async function adoptAtNight(action, camp, craft,
       await setTimeout(500);
       continue;
     }
+    // SrUc0z: get back on dry ground before waiting or walking toward the bed.
+    if (player.inWater && attemptsRemaining > 0) {
+      lastDaylight = lastDusk = undefined;
+      attemptsRemaining--;
+      assert.ok(await swimToDryGround(action, player, false, bed), 'Could not swim ashore to return to the bed');
+      continue;
+    }
     const bedtime = isBedtime(player);
     const { x, y, z } = player.position ?? {};
     const withinBedReach = Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
