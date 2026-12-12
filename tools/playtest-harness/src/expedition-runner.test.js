@@ -873,6 +873,27 @@ test('the timber scout gives a newly visible zombie room before walking downhill
   assert.ok(next[2] > 431, 'take the open slope south of the zombie');
 });
 
+test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { timeout: 25_000 }, async t => {
+  // The first 48 jungle logs in scan 7, followed by the adjacent column from survey 18.
+  const positions = [
+    [-33, 63, 38], [-33, 64, 38], [-42, 64, 41], [-34, 64, 44], [-33, 65, 38], [-33, 66, 38],
+    [-37, 66, 43], [-48, 67, 38], [-33, 67, 38], [-48, 67, 41], [-47, 67, 44], [-48, 68, 38],
+    [-33, 68, 38], [-48, 68, 41], [-48, 69, 38], [-33, 69, 38], [-48, 69, 41], [-48, 70, 38],
+    [-48, 70, 41], [-48, 71, 38], [-48, 71, 41], [-44, 71, 45], [-38, 71, 45], [-48, 72, 38],
+    [-48, 72, 41], [-48, 73, 38], [-48, 73, 41], [-48, 74, 38], [-48, 74, 41], [-48, 75, 38],
+    [-48, 75, 41], [-48, 76, 38], [-30, 63, 32], [-25, 63, 33], [-28, 63, 36], [-28, 63, 39],
+    [-25, 63, 39], [-28, 63, 42], [-25, 64, 33], [-18, 64, 42], [-30, 64, 45], [-18, 64, 45],
+    [-25, 65, 33], [-30, 65, 45], [-25, 66, 33], [-30, 66, 45], [-25, 67, 33], [-17, 67, 37],
+    ...[70, 71, 72, 73, 74].map(y => [-33, y, 49]),
+  ];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -31.5, y: 74, z: 48.5 }, yaw: 0, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:jungle_log', positions }],
+    cells: [{ x: -32, y: 73, z: 48, b: 'minecraft:jungle_leaves' }],
+  });
+  assert.deepEqual(next, [-33, 73, 49]);
+});
+
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
   // The two dry routes in the survey centered at [22, 132, 145].
   const ground = [[22, 131, 145],
@@ -1039,9 +1060,10 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     if (name === 'get_entities') result = { entities: player.threats };
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
-      result = { matches: timber.map(({ name, positions }) => ({ name, positions: positions.filter(pos =>
-        pos.every((value, axis) => Math.abs(value - center[axis]) <= args.radius)) }))
-        .filter(({ positions }) => positions.length) };
+      result = { matches: timber.map(({ name, positions }) => {
+        const found = positions.filter(pos => pos.every((value, axis) => Math.abs(value - center[axis]) <= args.radius));
+        return { name, positions: found.slice(0, args.max), truncated: found.length > args.max };
+      }).filter(({ positions }) => positions.length) };
     }
     const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
     if (!player.onGround && (name === 'go_to' || name === 'scan_blocks')) {
