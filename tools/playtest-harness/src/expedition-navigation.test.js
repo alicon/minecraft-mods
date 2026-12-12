@@ -14690,6 +14690,23 @@ test('a scout overhanging a village path crouches back and settles on its shallo
   assert.equal(observations, 2);
 });
 
+test('RCHW1T: center on the supporting leaf before seeking solid ground', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 17,
+    position: { x: 19.30000001192093, y: 72, z: 288.7127285944203 } };
+  const volume = { cells: [cell(19, 71, 288, 'vine'), cell(19, 71, 289, 'jungle_leaves'), cell(19, 72, 289, 'vine')] };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'move') return moves.push(args);
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: 19.5, y: 72, z: 289.5 } };
+  };
+  assert.equal(await stepOut(action, player, [], [35.8, 83, 319.16], 'surface',
+    new Set(), undefined, undefined, 90, { volume }), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && moves[0].sneak && Math.abs(moves[0].yaw + 14.25) < 1);
+});
+
 test('a grounded player overhanging a drop centers on the supporting shelf before scouting farther', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const uphill = [-74, 70, -13];
