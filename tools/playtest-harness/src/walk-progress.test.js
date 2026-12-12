@@ -751,3 +751,31 @@ test('pybZVI: stronghold fallback tries the same slab only once on unchanged ter
   resetWalkProgress(rejected, { terrainChanged: true });
   assert.equal(await recover(), true);
 });
+
+test('XBJjiX keeps a completed step when the drop warning is for the gap beyond the new bridge', async () => {
+  const { takeWalkOpening } = await import('./expedition-home.mjs');
+  const landing = [824, 0, 1303];
+  for (const result of ['settled', 'drifted', 'wet', 'blocked', 'short']) {
+    let samples = 0;
+    let warnings = 0;
+    let walks = 0;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: [{ x: 824, y: -1, z: 1303, b: 'minecraft:mossy_stone_bricks' }] };
+      if (name === 'observe') {
+        const before = walks === 0;
+        const slipped = !before && ++samples > 1 && result === 'drifted';
+        return { inWorld: true, health: 20, onGround: true, inWater: !before && result === 'wet',
+          position: { x: 824.5, y: 0, z: before || slipped || result === 'short' ? 1304.3 : 1303.826 } };
+      }
+      assert.equal(name, 'go_to', 'Do not nudge the player farther into a drop warning');
+      assert.deepEqual(args.pos, landing);
+      assert.equal(++walks, 1);
+      return { arrived: false, position: [824.5, 0, result === 'short' ? 1304.3 : 1303.83],
+        reason: result === 'blocked' ? 'blocked by minecraft:stone (feet)' : 'drop of more than 3 blocks ahead, stopped' };
+    };
+    const crossed = await takeWalkOpening(action, landing, 'stronghold', () => warnings++);
+    assert.equal(crossed, result === 'settled', result);
+    assert.equal(warnings, Number(['drifted', 'wet', 'short'].includes(result)), result);
+    if (crossed) assert.ok(samples >= 2, 'Confirm the player stayed on the supported block');
+  }
+});
