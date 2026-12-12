@@ -2655,6 +2655,31 @@ test('YbGnpA: only urgent hunger turns the wool scout away from a flock for back
   assert.deepEqual(await firstWalk(8), [-1, 86, 59]);
 });
 
+test('YJDwWy: skip a sideways pig chase while closing on sheep with 15 food', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 15, position: { x: 811.35, y: 71, z: 576.5 } };
+  const sheep = { id: 4194, type: 'minecraft:sheep', pos: [816.24, 71, 558.18], distance: 18.93 };
+  const pig = { id: 2491, type: 'minecraft:pig', pos: [813.75, 72, 576.78], distance: 2.45 };
+  const cells = Array.from({ length: 9 }, (_, i) => cell(811, 70, 576 - i));
+  let waypoint;
+  await gatherWool(async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: waypoint ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return player;
+      case 'get_entities':
+        assert.notEqual(args.type, pig.type, 'started a pig hunt');
+        return { entities: args.type === 'sheep' ? [sheep] : args.type ? [] : [pig] };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        waypoint = args.pos;
+        return { arrived: true, position: waypoint };
+      default: assert.fail(name);
+    }
+  }, async () => false);
+  assert.ok(waypoint[2] < 576);
+});
+
 test('gjUrAO: the wool scout heads toward food on the surface instead of a chicken below it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 15,
