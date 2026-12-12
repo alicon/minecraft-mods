@@ -22,6 +22,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -163,9 +164,12 @@ final class ExpeditionForestFireClientScenario {
 			level.setBlockAndUpdate(obstruction, Blocks.BIRCH_LOG.defaultBlockState());
 		}
 		if (pattern == Pattern.CREEP) {
-			for (int x = 1; x <= 3; x++) {
+			// Connect the fire charge to the clearing with low brush. A raised canopy
+			// loses its first link when we clear the lookout and its leaves decay.
+			var brush = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
+			for (int x = 1; x <= 4; x++) {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
-				level.setBlockAndUpdate(center.offset(x, 1, 0), Blocks.OAK_LEAVES.defaultBlockState());
+				level.setBlockAndUpdate(center.offset(x, 0, 0), brush);
 			}
 			// Keep fuel away from the observer's feet and head while leaving the fire lane intact.
 			for (var occupied : BlockPos.betweenClosed(lookout, lookout.above())) {
