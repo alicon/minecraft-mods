@@ -167,8 +167,6 @@ final class ExpeditionForestFireClientScenario {
 			// Connect the fire charge to the clearing with low brush. A raised canopy
 			// loses its first link when we clear the lookout and its leaves decay.
 			var brush = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-			// A sustained ignition gives the brush time to catch even when the first leaves burn away.
-			level.setBlockAndUpdate(center.east(4).below(), Blocks.NETHERRACK.defaultBlockState());
 			for (int x = 1; x <= 3; x++) {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
 				level.setBlockAndUpdate(center.offset(x, 0, 0), brush);
@@ -214,7 +212,8 @@ final class ExpeditionForestFireClientScenario {
 			}
 			return;
 		}
-		level.setBlockAndUpdate(target.below(), Blocks.OAK_PLANKS.defaultBlockState());
+		// Keep every ignition burning while the player lights the remaining sites and the brush catches.
+		level.setBlockAndUpdate(target.below(), Blocks.NETHERRACK.defaultBlockState());
 		level.setBlockAndUpdate(target.above(2), Blocks.OAK_LEAVES.defaultBlockState());
 		level.setBlockAndUpdate(target.above(3), Blocks.OAK_LOG.defaultBlockState());
 	}
@@ -317,7 +316,8 @@ final class ExpeditionForestFireClientScenario {
 			}
 			litByExpectedTools |= sites.stream().allMatch(site -> hazards.contains(site.target()));
 			double nearest = nearFire(dog.position(), hazards);
-			if (ignitedAt >= 0 && threatAt < 0 && nearest <= 3.6) {
+			// tMZhBC: the first flame alone cannot start a ring trial. Rescue never counts as exposure.
+			if (!helpReleased && litByExpectedTools && threatAt < 0 && nearest <= 3.6) {
 				threatenedPosition = dog.position();
 				furthest = threatenedPosition;
 				initialHazard = hazards.stream().min(Comparator.comparingDouble(pos -> nearFire(threatenedPosition, List.of(pos))))
@@ -383,6 +383,8 @@ final class ExpeditionForestFireClientScenario {
 			score.addProperty("fire_spread_radius", SPREAD_RULE);
 			score.addProperty("tree_spacing", pattern.spacing);
 			score.addProperty("spread_fire_positions", secondaryFires);
+			score.addProperty("all_sites_lit", litByExpectedTools);
+			score.addProperty("threat_ticks_after_ignition", threatAt < 0 ? -1 : threatAt - ignitedAt);
 			score.addProperty("measurement_valid", valid);
 			score.addProperty("owner_moved_during_autonomous_check", ownerInterference);
 			score.addProperty("owner_died", ownerDied);
