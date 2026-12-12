@@ -7340,7 +7340,6 @@ async function quarryStoneKit(playerAction, craft, camp,
   progressing = false;
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');
-  const furnace = count(materials, FURNACE);
   if (count(materials, COBBLESTONE) < cobblestoneNeeded(materials)) {
     if (!beforeNight) throw new Error('Could not earn enough cobblestone for a pickaxe and furnace');
     const campSteps = [];
@@ -7354,39 +7353,42 @@ async function quarryStoneKit(playerAction, craft, camp,
     }
     return;
   }
-  const makePickaxe = needsPickaxe(materials);
-  if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
-    await ensurePlanks(action, craft, 2);
-    await craft('minecraft:stick', 4);
-  }
-  let fieldTable;
-  let nearbyTable;
-  const player = await action('observe');
-  // Sh5HaN: use wood already in the pack when daylight chores end across a quarry.
-  if (safeCompanionWait(player) && (!beforeNight || player.timeOfDay < 11_000)) {
-    const here = feet(player);
-    if (Math.hypot(...here.map((axis, index) => axis - table[index])) > 8) {
-      nearbyTable = await openNearbyExpeditionTable(action);
-      if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here, carriedOnly: beforeNight })) {
-        fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
+  // E9M71G: keep the recipe stone for the workbench through the return walk and both crafts.
+  await withControllerWheel('finishing the stone kit', async () => {
+    const makePickaxe = needsPickaxe(materials);
+    if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
+      await ensurePlanks(action, craft, 2);
+      await craft('minecraft:stick', 4);
+    }
+    let fieldTable;
+    let nearbyTable;
+    const player = await action('observe');
+    // Sh5HaN: use wood already in the pack when daylight chores end across a quarry.
+    if (safeCompanionWait(player) && (!beforeNight || player.timeOfDay < 11_000)) {
+      const here = feet(player);
+      if (Math.hypot(...here.map((axis, index) => axis - table[index])) > 8) {
+        nearbyTable = await openNearbyExpeditionTable(action);
+        if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here, carriedOnly: beforeNight })) {
+          fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
+        }
       }
     }
-  }
-  // NxVtJy: Replace a workbench confirmed missing before walking back toward it again.
-  if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true })) {
-    if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
-      await ensurePlanks(action, craft, 4, timberSite);
-      await craft('minecraft:crafting_table', 1);
+    // NxVtJy: Replace a workbench confirmed missing before walking back toward it again.
+    if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true })) {
+      if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
+        await ensurePlanks(action, craft, 4, timberSite);
+        await craft('minecraft:crafting_table', 1);
+      }
+      const replacement = await placeCampWorkbench(action, camp);
+      if (!fieldTable) camp.table = replacement;
+      fieldTable = replacement;
+      await openCampTable(action, replacement, visited);
     }
-    const replacement = await placeCampWorkbench(action, camp);
-    if (!fieldTable) camp.table = replacement;
-    fieldTable = replacement;
-    await openCampTable(action, replacement, visited);
-  }
-  if (makePickaxe) await craft(STONE_PICKAXE, 1);
-  if (!furnace) await craft(FURNACE, 1);
-  await action('stop', { closeScreen: true });
-  if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
+    if (makePickaxe) await craft(STONE_PICKAXE, 1);
+    if (!count(materials, FURNACE)) await craft(FURNACE, 1);
+    await action('stop', { closeScreen: true });
+    if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
+  });
   if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
 }
 
