@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -261,6 +262,30 @@ def background_pin(home, receipt):
     return result
 
 
+def bug_slot(attempts, limit, now):
+    """Earliest shared slot under the rolling 24-hour cap. Other workers may take it first."""
+    if type(limit) is not int or limit < 1:
+        return None
+    recent = sorted(t for t in attempts if t > now - 86400)
+    return now if len(recent) < limit else recent[-limit] + 86400
+
+
+def queue_evidence(row, slot, now):
+    # Scheduling metadata must never change the assignment key or reset its review deadline.
+    retry = max((j.get('retry_at') or 0 for j in row['claims'] if j['state'] == 'pending'), default=0)
+    eligible = None if slot is None else max(retry, slot)
+    row['eligible_at'] = eligible
+    if eligible is None:
+        reason = 'New attempts disabled by the daily limit'
+    elif eligible <= now:
+        reason = 'Waiting for worker capacity and dispatch checks'
+    else:
+        gate = 'retry delay' if retry > slot else 'shared rolling 24-hour limit'
+        when = datetime.fromtimestamp(math.ceil(eligible)).astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')
+        reason = f'Earliest possible attempt {when} ({gate})'
+    row['evidence'] = [*row.get('evidence', []), reason]
+
+
 def local_state(home, branches):
     meta = home / 'meta-supervisor'
     visual, claims, rigs, checkouts = {}, defaultdict(list), {}, Counter()
@@ -279,10 +304,12 @@ def local_state(home, branches):
         match = re.match(r'^[^/]+/(?:[a-z]+-)*(\d+)(?:-|$)', branch)
         if match:
             checkouts[int(match[1])] += 1
+    attempts = []
     for f in (home / 'tight-loop/claims').glob('*.json'):
         job = read(f)
         number = (job.get('bug') or {}).get('number')
         if number:
+            attempts.extend(job.get('attempt_times', []))
             folder = home / 'tight-loop/workers' / f.stem
             observed = usage(folder / 'worker.log')
             claims[number].append(dict(claim=f.stem, state=job['state'], run=job['id'],
@@ -338,7 +365,7 @@ def local_state(home, branches):
             pass
         pins['mac-supervisor'] = dict(revision=receipt['revision'], at=receipt.get('at'), pid=pid if live else None,
                                       installed=receipt['revision'] if live else None, files=receipt.get('files'))
-    return dict(visual=visual, claims=claims, rigs=rigs, checkouts=checkouts, pins=pins)
+    return dict(visual=visual, claims=claims, attempts=attempts, rigs=rigs, checkouts=checkouts, pins=pins)
 
 
 def classify(title, labels):
@@ -346,6 +373,8 @@ def classify(title, labels):
         return 'epic'
     if 'mushroom-bug' in labels:
         return 'companion'
+    if re.match(r'(?i)^gameplay idea\b', title):
+        return 'feature'
     if re.search(r'(?i)(coverage stalled|lane looped|desktop is locked|hdmi|handshake)', title):
         return 'infrastructure'
     if re.search(r'(?i)guest|multiplayer|rejoin|realm|two.client', title):
@@ -417,7 +446,8 @@ def describe(issue, local, prs, previous, now):
     if prs:
         state, action = 'in-review', 'Check PR status and outstanding acceptance criteria before scheduling work'
     if active:
-        state, action = 'working', 'Collect the active worker receipt before scheduling another attempt'
+        state = 'working' if any(j['state'] == 'claimed' for j in active) else 'queued'
+        action = active[-1].get('assignment') or action
     if assignees:
         owner, state, action = ', '.join(assignees), 'assigned', 'Respect the named assignee and check for a handoff'
     held = {label.lower() for label in labels} & {'hold', 'paused', 'on hold', 'do not automate', 'wontfix', 'duplicate'}
@@ -491,9 +521,8 @@ def apply_plan(row, plan, repo, pins, before, now, *, release_repo=None):
     row['fix_pr'] = plan.get('pr')
     if row['state'] == 'escalated' and row['claims'][-1].get('assignment') != plan['next_action']:
         row.update(state='needs-replay', blocker=None)
-    if row['state'] not in ('needs-replay', 'triage', 'awaiting-deployment', 'awaiting-replay', 'working'):
+    if row['state'] not in ('needs-replay', 'triage', 'awaiting-deployment', 'awaiting-replay', 'queued', 'working'):
         return
-    working = row['state'] == 'working'
     row.update(owner=plan['owner'], next_action=plan['next_action'], review_at=plan['review_at'])
     if 'merge' not in plan:
         return
@@ -502,7 +531,8 @@ def apply_plan(row, plan, repo, pins, before, now, *, release_repo=None):
     if not targets or any(x['state'] != 'present' for x in targets.values()):
         row.update(state='awaiting-deployment', blocker='Verify target pins and the fix in each installed revision')
         return
-    row['state'] = 'working' if working else 'awaiting-replay'
+    if row['state'] not in ('queued', 'working'):
+        row['state'] = 'awaiting-replay'
     # A new release alone is not a reason to buy another worker. Compare the affected file contents.
     signature = {host: v['files'] for host, v in targets.items()}
     row['content_id'] = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
@@ -640,6 +670,7 @@ def reconcile(home, repo, call, old, now, directory):
             # Preserve the GitHub inventory, but withhold new assignments while ownership is uncertain.
             unavailable[scope] = error_context(exc) or type(exc).__name__
     local = local_state(home, branches)
+    slot = bug_slot(local['attempts'], settings.get('daily_attempts', 4), now)
     prior = {item['number']: item for item in old.get('items', [])}
     items = [describe(issue, local, sorted(refs[n]), prior.get(n, {}), now) for n, issue in issues.items()]
     dependents = Counter(d for row in items for d in row['dependencies'])
@@ -653,6 +684,8 @@ def reconcile(home, repo, call, old, now, directory):
         plan = plans.get(str(row['number']))
         if plan:
             apply_plan(row, plan, repo, local['pins'], before, now, release_repo=repositories.get('release-autopilot'))
+        if row['state'] == 'queued':
+            queue_evidence(row, slot, now)
         row['changed_at'] = now if before.get('body_hash') != row['body_hash'] else before.get('changed_at', now)
         row['open_links'] = [n for n in row['linked'] if n in issues]
         row['priority'] += min(20, 5 * dependents[row['number']])

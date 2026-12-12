@@ -764,7 +764,7 @@ class Loop:
             return {}, {}
         issues = {r['number']: r for r in snapshot['items']
                   if BUG_LABEL in r['labels'] and (config['mode'] == 'active' or r['number'] in config.get('issues', []))
-                  and r['state'] in ('triage', 'needs-replay', 'working', 'awaiting-replay') and not r['prs']
+                  and r['state'] in ('triage', 'needs-replay', 'queued', 'working', 'awaiting-replay') and not r['prs']
                   and not r['checkouts'] and not r.get('blocker') and not r.get('visual')}
         return config, issues
 
@@ -782,10 +782,9 @@ class Loop:
         issue = issues.get(job['bug']['number'])
         if not issue or not self.current_assignment(job, issue):
             return False
-        attempts = sum(t > now - 86400 for j in self.jobs.values() if j.get('bug')
-                       for t in j.get('attempt_times', []))
-        limit = config.get('daily_attempts', 4)
-        return type(limit) is int and attempts < limit
+        from backlog import bug_slot
+        attempts = (t for j in self.jobs.values() if j.get('bug') for t in j.get('attempt_times', []))
+        return bug_slot(attempts, config.get('daily_attempts', 4), now) == now
 
     def scan_bugs(self, now=None, issues=None):
         """One active claim per issue. The service lock serializes scans and dispatch."""

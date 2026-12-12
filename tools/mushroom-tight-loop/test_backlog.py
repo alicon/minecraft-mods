@@ -35,6 +35,13 @@ class Inventory(unittest.TestCase):
         stream = iter(responses)
         return b.refresh(self.home, self.out, self.home, lambda *args: next(stream), self.now, force=True)
 
+    def test_unlabelled_gameplay_ideas_go_to_feature_planning(self):
+        items = [issue(1815, title="Gameplay idea — Ability to carry Mushroom"),
+                 issue(1816, title="Gameplay idea - scoop up a pet in multiplayer")]
+        snapshot = self.refresh(page(items), page([], name='pullRequests'))
+        for row in snapshot['items']:
+            self.assertEqual(('feature', 'Chief of staff'), (row['kind'], row['owner']))
+
     def test_sampler_reports_verified_application_even_after_judgment_exits(self):
         local = b.local_state(self.home, [])
         pin = local['pins']['mac-supervisor'] = dict(pid=7321)
@@ -326,6 +333,51 @@ class Pilot(unittest.TestCase):
     def write(self):
         b.atomic(self.out / 'snapshot.json', dict(items=[self.item], observed_at=self.now))
         b.atomic(self.out / 'settings.json', self.config)
+
+    def test_queued_is_not_claimed_and_eligibility_matches_the_rolling_budget(self):
+        self.item.update(id="i887", body_hash="prior")
+        self.write()
+        self.loop.scan_bugs(now=self.now)
+        pending, = self.loop.queue
+        # Closed issues still consume slots. A retry occupies its own slot.
+        self.loop.put(dict(claim='closed', state='done', id='older', queued=1, bug=dict(number=1),
+                           attempts=2, attempt_times=[self.now-600, self.now-60]))
+        item = issue(887, body=f'- Report `{self.trial}`', labels={'nodes': [dict(name='mushroom-bug')]})
+        b.atomic(self.out / 'plans.json', {'887': dict(acceptance='original dog alive', owner='QA',
+            merge='a'*40, next_action=self.item['next_action'], review_at=self.now-1, evidence=['trigger'])})
+
+        def refresh():
+            replies = iter([page([item]), page([], name='pullRequests')])
+            targets = {'linux': dict(state='present', revision='a'*40, files=['file'])}
+            with patch.object(b, 'workspace', return_value=[]), patch.object(b, 'check_deployments', return_value=targets):
+                return b.refresh(self.qa, self.out, self.qa, lambda *a: next(replies), self.now, force=True)['items'][0]
+
+        row = refresh()
+        self.assertEqual('queued', row['state'])
+        self.assertEqual(self.now - 1, row['review_at'])
+        self.assertEqual('trigger', row['evidence'][0])
+        self.assertIn('rolling', row['evidence'][-1])
+        self.assertEqual(self.now + 85800, row['eligible_at'])
+        self.assertFalse(self.loop.can_run_bug(pending, self.now))
+        self.now += 85800
+        self.assertEqual('queued', refresh()['state'])
+        self.assertTrue(self.loop.can_run_bug(pending, self.now))
+        self.loop.scan_bugs(now=self.now)
+        self.assertEqual([pending['claim']], [j['claim'] for j in self.loop.queue])
+        self.loop.put(pending, state='claimed', attempts=1, attempt_times=[self.now])
+        row = refresh()
+        self.assertEqual('working', row['state'])
+        self.assertEqual(['trigger'], row['evidence'])
+
+    def test_unplanned_queue_preserves_the_assignment_and_disabled_budget(self):
+        self.config['daily_attempts'] = 0
+        self.write()
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        row = b.describe(issue(887), b.local_state(self.qa, []), [], {}, self.now)
+        self.assertEqual(job['assignment'], row['next_action'])
+        self.assertFalse(self.loop.can_run_bug(job, self.now))
+        self.assertIsNone(b.bug_slot([], 0, self.now))
 
     def test_observe_freshness_other_owners_and_pause(self):
         for key, val in [('state', 'held'), ('state', 'assigned'), ('prs', [8]), ('checkouts', 1),
