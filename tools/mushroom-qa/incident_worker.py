@@ -30,7 +30,6 @@ FEEDING_REVIEW_POLICY = 'java-feeding-two-host-gate-v1'
 SOFTWARE_FOLLOWUPS = {'investigating', 'verifying', 'candidate_ready'}
 NATIVE_JOBS = {
     'Mac · Bedrock': 'com.alicon.mushroom-mac-bedrock',
-    'Windows · Bedrock server': 'com.alicon.mushroom-background-bedrock',
 }
 PRIVATE = re.compile(r"(?i)(?:/Users/[^\s]+|/private/tmp/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:bearer|password|token|api[_-]?key)\s*[:=]\s*[^\s,]+)")
 

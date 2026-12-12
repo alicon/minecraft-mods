@@ -27,6 +27,13 @@ except ModuleNotFoundError:
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 JAVA_JOB = 'com.alicon.mushroom-qa-pool'
 SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
+SERVER_JOB = 'com.alicon.mushroom-background-bedrock'
+EXPERIMENT_JOBS = {
+    'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),
+    'java_experiment': (JAVA_JOB, 'dads-beast/pool_supervisor.py', 'dads-beast/pool-config.json'),
+    'server_experiment': (SERVER_JOB, 'background-bedrock/runner.py', 'background-bedrock/config.json'),
+}
+EXPERIMENT_LABELS = {job for job, _, _ in EXPERIMENT_JOBS.values()}
 POOL_STALE = 180
 RETRY_SECONDS = 60
 
@@ -157,7 +164,8 @@ def adapter_status(base, adapter, dispatch, now, *, act):
         return {'state': 'paused', 'reason': 'Test device reserved for the operator'}
     managed = adapter.get('job') or adapter.get('phase')
     if managed and now - epoch(heartbeat.get('observed_at')) > adapter.get('stale_seconds', 120):
-        if act and adapter.get('job'):
+        # A managed experiment's clock belongs to the app. Keep its label for explicit Runner Control requests.
+        if act and adapter.get('job') and adapter['job'] not in EXPERIMENT_LABELS:
             request_job(adapter['job'], dispatch, now)
         if heartbeat:
             return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation',

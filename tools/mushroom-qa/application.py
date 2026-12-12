@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from supervisor import JAVA_JOB, QA_HOME, SWITCH_JOB, job_target, read_json, write_json
+from supervisor import EXPERIMENT_JOBS, QA_HOME, job_target, read_json, write_json
 from mission import MISSION, expire
 from approvals import execute_approved_budgets
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
@@ -20,10 +20,6 @@ from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_cont
 LABEL = 'com.alicon.mushroom-qa-supervisor'
 JAVA_RELEASE_MODES = {'ship': 'promote', 'release_compare': 'compare'}
 BEDROCK_RELEASE_MODES = {'bedrock_ship': 'promote'}
-EXPERIMENT_JOBS = {
-    'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),
-    'java_experiment': (JAVA_JOB, 'dads-beast/pool_supervisor.py', 'dads-beast/pool-config.json'),
-}
 PHASES = {
     'coordinator': 'supervisor.py',
     **dict.fromkeys(JAVA_RELEASE_MODES, 'java_autopilot.py'),
@@ -47,7 +43,7 @@ INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
                    'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
-                   'java_experiment': 90}
+                   'java_experiment': 90, 'server_experiment': 15}
 
 
 def boot_session():

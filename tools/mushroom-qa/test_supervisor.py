@@ -142,6 +142,16 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'paused')
             self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
 
+    def test_a_stale_server_observation_does_not_start_a_second_experiment(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            root = Path(tmp)
+            label = 'Windows · Bedrock server'
+            adapter = dict(job='com.alicon.mushroom-background-bedrock', status_file='status.json')
+            supervisor.write_json(root / 'status.json', dict(status='running', observed_at=STAMP))
+            result = supervisor.reconcile(root, {}, {'adapters': {label: adapter}}, NOW + 400, act=True)
+            self.assertEqual(result['lanes'][label]['state'], 'stale')
+            dispatch.assert_not_called()
+
     def test_custom_adapter_and_provider_independent_refill(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
             root = Path(tmp)
