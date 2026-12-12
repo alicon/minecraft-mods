@@ -16631,6 +16631,23 @@ test('an enclosed player can clear a leaf above solid ground', async () => {
   assert.deepEqual(exitObstruction(blocks.filter(block => block.y !== 1), [0, 1, 0]), [1, 2, 0]);
 });
 
+test('clear a leaf over a checked drop only with a dry way onward (aCSOjN)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { position: { x: 22.58, y: 81, z: 206.5 }, onGround: true, health: 20 };
+  const cells = [cell(22, 80, 206), cell(23, 82, 206, 'oak_leaves'), cell(23, 78, 206)];
+  const cuts = [];
+  const scout = () => stepOut(async (name, args) => {
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  }, player, [], [68, 80, 226], undefined, new Set(), undefined, undefined, 90,
+  { volume: { cells }, maxDrop: 3, checkDropExit: true });
+  assert.equal(await scout(), false);
+  cells.push(cell(23, 79, 205), cell(24, 78, 205), cell(24, 79, 204), cell(25, 77, 204), cell(25, 78, 203));
+  assert.ok(await scout());
+  assert.deepEqual(cuts, [[23, 82, 206]]);
+});
+
 test('a scout cuts a bamboo stalk instead of shuttling between the same dry tiles (7Om4gl)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const { exitObstruction } = await import('./expedition-navigation.mjs');

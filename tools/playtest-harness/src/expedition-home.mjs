@@ -1265,7 +1265,20 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd)) {
-    const obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined);
+    let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined);
+    // aCSOjN: clear foliage over a drop only if the walk planner verifies the landing and a way onward.
+    if (!pos && !obstruction && checkDropExit && !volume.stats?.unloadedChunks) {
+      for (const plant of volume.cells) {
+        if (Math.abs(plant.x - x) + Math.abs(plant.z - z) !== 1 || plant.y < y || plant.y > y + 1
+            || !/(_leaves|:bamboo)$/.test(plant.b)) continue;
+        const cleared = volume.cells.filter(cell => cell !== plant);
+        const step = dryWaypoint(cleared, center, visited, destination, preferredGround, rejectedSteps, avoid, undefined, footing);
+        if (step && step[0] === plant.x && step[2] === plant.z && step[1] <= y - 2) {
+          obstruction = [plant.x, plant.y, plant.z];
+          break;
+        }
+      }
+    }
     if (obstruction) {
       const [x, y, z] = obstruction;
       const table = volume.cells.some(cell => cell.x === x && cell.y === y && cell.z === z
