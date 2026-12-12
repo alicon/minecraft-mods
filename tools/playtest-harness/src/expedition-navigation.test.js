@@ -80,7 +80,7 @@ test('UZLpFJ: a surrounded scout can leave through the gap between pillagers', a
     return { arrived: true, position: step };
   };
   assert.ok(await stepOut(action, player, [[4, 87, 13]], [-1, 86, 10], 'surface', new Set(),
-    undefined, undefined, 90, { avoidVisibleMobs: true, checkDropExit: true, volume: { cells } }));
+    undefined, undefined, 90, { avoidNearbyMobs: true, checkDropExit: true, volume: { cells } }));
   assert.deepEqual(step, [14, 83, 13], 'take the open slope east before turning north into more space');
 });
 
