@@ -95,6 +95,30 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_BARITONE_JAR'], str(artifact))
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_WALK_DRIVER'], 'baritone')
 
+    def test_mac_samples_only_background_runs_near_the_disk_ceiling(self):
+        revision = 'a' * 40
+        backlog = Backlog.__new__(Backlog)
+        backlog.qa = Path('qa')
+        backlog.native_revisions = {revision: revision}
+        period = 'MUSHROOM_DEEP_DIVE_PERIOD'
+        for room, label, heartbeat, configured, expected in (
+            (False, 'world-exploration', False, None, '12'),
+            (False, 'heartbeat', True, None, '12'),
+            (False, 'targeted-regression', False, None, None),
+            (False, 'creative-scout', False, None, None),
+            (False, 'world-exploration', False, '2', '2'),
+            (True, 'world-exploration', False, None, None),
+        ):
+            with self.subTest(room=room, label=label, configured=configured):
+                source = {period: configured} if configured else {}
+                backlog.definitions = {'S1': {'stage': 'stone', 'environment': source.copy()}}
+                trial = Trial(label, revision, 20, 'S1', ('seed-1', 1, None), heartbeat_only=heartbeat)
+                with patch('standing.volume_has_room', return_value=room):
+                    environment = backlog.definition(trial, 'mac')['environment']
+                self.assertEqual(environment.get(period), expected)
+                self.assertEqual(environment['MUSHROOM_EXPEDITION_LIVE_VIEW'], '1')
+                self.assertEqual(backlog.definitions['S1']['environment'], source)
+
     def test_linux_background_survival_keeps_a_sampled_film(self):
         revision = 'a' * 40
         backlog = Backlog.__new__(Backlog)
