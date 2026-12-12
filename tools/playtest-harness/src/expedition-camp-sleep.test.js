@@ -52,6 +52,36 @@ test('THJaIu: try the bed after landing and defer work only if Minecraft accepts
   }
 });
 
+test('eykIeY: gather timber after bouncing onto the bed with no planks', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const ticks = [5306, 5308, 5311, 5314, 5317, 5318, 5321, 5324, 5326];
+  const slots = [
+    { id: 'minecraft:mutton', count: 4, slot: 2 },
+    { id: 'minecraft:stick', count: 3, slot: 7 },
+    { id: 'minecraft:furnace', count: 1, slot: 4 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 8 },
+  ];
+  const oak = [-11, 73, -79];
+  const approached = new Error('Approached the oak');
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const timeOfDay = ticks.shift() ?? 5326;
+      return { ...player, raining: false, timeOfDay, onGround: timeOfDay === 5326,
+        position: { x: -15.994, y: 71.5625, z: -77.921 } };
+    }
+    assert.equal(ticks.length, 0, 'Finish landing before starting camp work');
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:oak_log', positions: [oak] }] };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, oak);
+      throw approached;
+    }
+    assert.fail(`Skipped the timber trip for ${name}`);
+  };
+  await assert.rejects(adoptAtNight(action, { bed: [-17, 71, -79] }), error => error === approached);
+});
+
 test('keep the first-meal errand when the player has no food for Mushroom', async () => {
   const { tryRainyCampBed } = await import('./expedition-home.mjs');
   assert.equal(await tryRainyCampBed(async name => {

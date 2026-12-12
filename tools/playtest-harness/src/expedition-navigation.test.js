@@ -1567,16 +1567,20 @@ test('climbing out of a scouting ledge keeps the reached elevation', async () =>
   assert.deepEqual(dryWaypoint(floor, start, [], target, 'uphill'), [-1, 64, 0]);
 });
 
-test('a starter without tools can clear checked solid rock for a dry climb', async () => {
+for (const [type, start, landing, base = type, top = type] of [
+  ['stone', [0, 63, 0], [1, 64, 0]],
+  ['terracotta', [71, 87, 131], [70, 88, 131]], // j8n7rA, first stair on the third visit
+  ['white_terracotta', [70, 88, 131], [70, 89, 132], 'terracotta', 'light_gray_terracotta'],
+]) test(`a starter without tools can clear checked ${type} for a dry climb`, async () => {
   const { cutScoutingFoothold } = await import('./expedition-home.mjs');
-  const start = [0, 63, 0];
-  const landing = [1, 64, 0];
-  const cells = [cell(1, 63, 0, 'stone'), cell(1, 64, 0, 'stone'), cell(1, 65, 0, 'stone')];
+  const [x, y, z] = landing;
+  const cells = [cell(x, y - 1, z, base), cell(x, y, z, type), cell(x, y + 1, z, top)];
   const cut = [];
   let at = start;
   let lookedAt;
   const state = () => ({ inWorld: true, onGround: true, health: 20,
-    position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 }, crosshair: { pos: lookedAt, block: 'minecraft:stone' } });
+    position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+    crosshair: lookedAt && { pos: lookedAt, block: cells.find(block => block.y === lookedAt[1])?.b } });
   const action = async (name, args) => {
     switch (name) {
       case 'get_blocks': return { cells };
@@ -1594,12 +1598,12 @@ test('a starter without tools can clear checked solid rock for a dry climb', asy
       default: assert.fail(name);
     }
   };
-  const options = { anchor: [4, 68, 0], allowCeiling: true, allowHandRock: true };
+  const options = { anchor: landing, allowCeiling: true, allowHandRock: true };
   assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), true);
-  assert.deepEqual(cut, [[1, 65, 0], [1, 64, 0]]);
+  assert.deepEqual(cut, [[x, y + 1, z], landing]);
   at = start;
   assert.equal(await cutScoutingFoothold(action, state(), { ...options, allowHandRock: false, rejectedClimbs: new Set() }), false);
-  cells.push(cell(1, 66, 0, 'water'));
+  cells.push(cell(x, y + 2, z, 'water'));
   assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), false);
   assert.equal(cut.length, 2);
 });
@@ -5263,34 +5267,37 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   assert.deepEqual(ascents, [62, 63, 64]);
 });
 
-test('the emergency dugout clears the short grass that hides its first dirt block', async () => {
+for (const [cover, position, timeOfDay] of [
+  ['short_grass', { x: -373.494, y: 64, z: 243.5 }, 10_532],
+  ['wildflowers', { x: 12.511, y: 97, z: 7.431 }, 14_954], // ErbVZ7
+]) test(`the emergency dugout clears ${cover} before mining the ground beneath it`, async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  const position = { x: -373.494, y: 64, z: 243.5 };
-  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 10_532, position };
-  const surface = [-374, 64, 243];
-  const floor = [-374, 63, 243];
-  const terrain = [cell(...surface, 'short_grass')];
-  for (let x = -377; x <= -371; x++) {
-    for (let z = 240; z <= 246; z++) {
-      for (let y = 60; y < 64; y++) terrain.push(cell(x, y, z, y === 63 ? 'grass_block' : 'dirt'));
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay, position };
+  const surface = [Math.floor(position.x), position.y, Math.floor(position.z)];
+  const [sx, sy, sz] = surface;
+  const floor = [sx, sy - 1, sz];
+  const terrain = [cell(...surface, cover)];
+  for (let x = sx - 3; x <= sx + 3; x++) {
+    for (let z = sz - 3; z <= sz + 3; z++) {
+      for (let y = sy - 4; y < sy; y++) terrain.push(cell(x, y, z, y === sy - 1 ? 'grass_block' : 'dirt'));
     }
   }
   const attempted = [];
   let aim;
-  let grass = true;
+  let covered = true;
   const action = async (name, args) => {
     switch (name) {
       case 'get_blocks': return { cells: terrain };
       case 'get_inventory': return { slots: [{ id: 'minecraft:oak_planks', count: 4 }] };
       case 'look': aim = args.at; return {};
       case 'observe': return { ...player, crosshair: {
-        type: 'block', pos: grass ? surface : aim, block: grass ? 'minecraft:short_grass' : 'minecraft:grass_block',
+        type: 'block', pos: covered ? surface : aim, block: covered ? `minecraft:${cover}` : 'minecraft:grass_block',
       } };
       case 'break_block':
         attempted.push(args.pos);
-        if (grass) {
+        if (covered) {
           assert.deepEqual(args.pos, surface);
-          grass = false;
+          covered = false;
           return { broken: true };
         }
         assert.deepEqual(args.pos, floor);
@@ -8613,6 +8620,40 @@ test('kEsenm: a missed sheep chase does not return to the ledge it fell from', a
   assert.equal(await hunt(action, sheep, item => item === 'minecraft:white_wool', () => walks.length < 2), false);
   assert.deepEqual(walks, [{ entityId: sheep.id, stopDistance: 1.65, maxTicks: 40 }]);
   assert.ok(surveyedLanding);
+});
+
+test('Hxcq4A: a blocked hunt follows the detour around low branches to the animal', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const chicken = { id: 454, type: 'minecraft:chicken', pos: [78.78, 110, 113.5] };
+  const cells = [cell(81, 108, 110), cell(81, 111, 110, 'spruce_leaves'),
+    cell(80, 109, 110), cell(80, 111, 110, 'spruce_leaves'),
+    cell(80, 109, 111), cell(80, 111, 111, 'spruce_leaves')];
+  for (let x = 78; x <= 81; x++) cells.push(cell(x, 108, 109));
+  for (let z = 110; z <= 112; z++) cells.push(cell(78, 109, z));
+  let position = { x: 82.5, y: 109, z: 109.5 };
+  let direct = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [chicken] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 13, position,
+        crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (args.entityId === chicken.id) {
+          assert.equal(++direct, 1, 'Do not run straight back into the same ledge');
+          position = { x: 81.3, y: 109, z: 110.7 };
+          return { arrived: false, reason: 'blocked by minecraft:grass_block at 80,109,111 (feet)' };
+        }
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, chicken, () => false, () => position.z < 112);
+  assert.deepEqual(position, { x: 78.5, y: 110, z: 112.5 });
 });
 
 test('X2rVd5: a blocked livestock chase near lava stays on surveyed footing', async () => {
@@ -16819,5 +16860,19 @@ test('VOjK6p: only dig out the floor over Mushroom when the next step can hold t
     const supported = ['stone', 'stone_brick_stairs'].includes(ground);
     assert.equal(cuts.some(pos => String(pos) === '13,111,12'), supported, String(ground));
     assert.deepEqual(walked, supported ? [[13, 111, 12]] : []);
+  }
+});
+
+test('only a healthy daylight scout reaching fresh ground continues the timber search (liMcEl)', async () => {
+  const { canContinueTimberScout } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
+    position: { x: -628, y: 93, z: 226 }, food: 19, health: 20, threats: [] };
+  const trail = Array.from({ length: 48 }, (_, i) => [-628, 93, 130 + 2 * i]);
+  assert.equal(canContinueTimberScout(scout, trail, 32), true);
+  assert.equal(canContinueTimberScout(scout, [[-628, 82, 221], ...trail], 32), false);
+  assert.equal(canContinueTimberScout(scout, trail.slice(-12), 32), false);
+  for (const change of [{ position: undefined }, { onGround: false }, { inWater: true }, { food: 6 }, { health: 11 },
+    { timeOfDay: 12_000 }, { threats: [{ distance: 8 }] }]) {
+    assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
   }
 });

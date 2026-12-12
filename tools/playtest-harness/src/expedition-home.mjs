@@ -9,8 +9,8 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
+  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
@@ -428,7 +428,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   const visited = [];
   const rejectedSteps = new Set();
   const approachRange = 1.65;
-  let routeAroundDrop = false;
+  let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let plantClearances = 0;
   const findPrey = async () => (await action('get_entities', { type: animal.type, radius: 16 }))
@@ -442,11 +442,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent.
-    const directChase = !lowerGround && !routeAroundDrop;
+    const directChase = !lowerGround && !useSurveyedRoute;
     const movement = directChase
       ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
-    routeAroundDrop ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
+    useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     // The movement tolerance is tighter than the native attack reach.
     const aimed = await aimAtEntity(action, animal.id);
     if (canContinue && !await canContinue()) return false;
@@ -455,7 +455,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (!player?.inWorld || player.dead || player.health < 8) return false;
       // kEsenm: if a missed chase dropped us off a ledge, check for a dry route from the landing.
       if (directChase && before?.position && player.position && before.position.y - player.position.y > 1) {
-        routeAroundDrop = true;
+        useSurveyedRoute = true;
       }
       const hit = player.crosshair;
       // OXzo9w: clear verified headroom above our footing even when the animal is uphill.
@@ -476,13 +476,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       visited.push(start);
       let volume;
       let exactTargets;
-      if (routeAroundDrop || (livestock && movement?.reason?.startsWith('blocked by '))) {
+      if (useSurveyedRoute || (livestock && movement?.reason?.startsWith('blocked by '))) {
         volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
         if (!volume?.cells || volume.stats?.unloadedChunks) return false;
         // X2rVd5: a blocked pursuit beside lava needs surveyed footing for the rest of the chase.
-        routeAroundDrop ||= volume.cells.some(cell => cell.b === 'minecraft:lava');
+        useSurveyedRoute ||= volume.cells.some(cell => cell.b === 'minecraft:lava');
       }
-      if (routeAroundDrop) {
+      if (useSurveyedRoute) {
         const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
           && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
@@ -503,9 +503,9 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         }
         return false;
       }
-      // WvzFnK: stick to surveyed footing after taking a detour around a drop.
-      // The animal can jump back into range while the drop is still in the way.
-      routeAroundDrop ||= Boolean(lowerGround);
+      // Hxcq4A, WvzFnK: follow the detour around a blockage or drop. Turning straight
+      // back toward the animal after the first step can undo that step.
+      useSurveyedRoute ||= Boolean(lowerGround || volume);
       continue;
     }
     blockedApproaches = 0;
@@ -3044,8 +3044,8 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
 
 async function observeAfterLanding(action) {
   let player = await action('observe');
-  // ecogcP, htkfJJ: let a short hop or drop finish before giving up on a ground task.
-  for (let check = 0; check < 4 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
+  // eykIeY: allow a full landing before skipping camp work. A bed bounce took 20 ticks.
+  for (let check = 0; check < 10 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
     await setTimeout(125);
     player = await action('observe');
   }
@@ -3094,17 +3094,10 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
-  let landingChecks = 4;
-  for (let job = 0; job < 24;) {
-    const player = await action('observe');
-    if (!player?.inWorld || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14) break;
-    // YajkRT: a walk can finish mid-hop. Give the player up to half a second to land before skipping camp work.
-    if (!player.onGround) {
-      if (landingChecks-- === 0) break;
-      await setTimeout(125);
-      continue;
-    }
-    job++;
+  for (let job = 0; job < 24; job++) {
+    const player = await observeAfterLanding(action);
+    if (!player?.inWorld || player.dead || player.inWater || !player.onGround
+        || player.timeOfDay >= 10_300 || player.health < 14) break;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
     // iuftYb: when adoption is the goal, spend daylight on Mushroom's meal instead of stocking the expedition kit.
@@ -4567,7 +4560,8 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   }
   if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   const hasTool = await selectBreakingTool(action, hit.block, requirePickaxe);
-  if (!hasTool && !(allowHandRock && SCOUTING_ROCK.test(hit.block))) return null;
+  const canBreakByHand = allowHandRock && (SCOUTING_ROCK.test(hit.block) || TERRACOTTA.test(hit.block));
+  if (!hasTool && !canBreakByHand) return null;
   const maxTicks = !hasTool || hit.block === 'minecraft:obsidian' ? 240 : 115;
   const result = await action('break_block', { pos, maxTicks });
   if (!result && await finishObservedBreak(action, pos, block => block === hit.block)) return { broken: true };
@@ -5700,6 +5694,15 @@ async function waitAtShelterForDaylight(action, bed, report, {
   }
 }
 
+export function canContinueTimberScout(player, trail, radius) {
+  // liMcEl: renew a search only if the last stretch cleared a full survey radius of old ground.
+  const earlier = trail.slice(0, -24);
+  return Boolean(earlier.length && player?.inWorld && player.position && !player.dead && player.onGround && !player.inWater
+    && !player.onFire && player.health >= 14 && player.food > 6 && player.dimension === 'minecraft:overworld'
+    && player.timeOfDay < FIELD_CAMP_WORK_END && !player.threats?.some(threat => threat.distance <= 12)
+    && earlier.every(([x, , z]) => Math.hypot(player.position.x - x, player.position.z - z) >= radius));
+}
+
 export function canShelterTimberScout(player) {
   return Boolean(player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.onFire
     && player.health >= 8 && player.health < 14 && isBedtime(player)
@@ -5785,9 +5788,10 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   }
   const [surfaceX, surfaceY, surfaceZ] = here;
   const surfaceCover = cells.find(({ x, y, z }) => x === surfaceX && y === surfaceY && z === surfaceZ)?.b;
+  // ErbVZ7: clear walkable ground cover before aiming at the first block of the shaft.
   const upperCover = cells.some(({ x, y, z, b }) => x === surfaceX && y === surfaceY + 1 && z === surfaceZ
-    && b === surfaceCover && /^minecraft:(?:tall_grass|large_fern)$/.test(b));
-  if (/^minecraft:(?:leaf_litter|snow|short_grass|tall_grass|fern|large_fern)$/.test(surfaceCover ?? '')) {
+    && b === surfaceCover && TALL_COVER.test(b));
+  if (GROUND_COVER.test(surfaceCover)) {
     const cover = upperCover ? [surfaceX, surfaceY + 1, surfaceZ] : here;
     if (!(await breakVisible(action, cover))?.broken) return false;
   }

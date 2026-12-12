@@ -73,6 +73,8 @@ function stallSpotPenalty([tx, , tz]) {
   if (!explorationState?.failedZones.length) return 0;
   return explorationState.failedZones.some(([fx, , fz]) => Math.hypot(tx - fx, tz - fz) <= 1.5) ? 12 : 0;
 }
+export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
+export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_PLANTS = /:(?:bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
@@ -467,8 +469,9 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
+  // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
+  const foothold = block => quarryBlock(block, false) || TERRACOTTA.test(block) || block === 'minecraft:snow_block';
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
-  const foothold = block => quarryBlock(block, false) || block === 'minecraft:snow_block';
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
   // ksZ1it: sand beside a cut stays put when we can see the base of the entire column.
