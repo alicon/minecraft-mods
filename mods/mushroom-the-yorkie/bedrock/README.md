@@ -114,7 +114,7 @@ Use `--upgrade-from /path/to/earlier-mushroom.mcaddon` to spawn the Yorkie in an
 
 Add `--verify-fetch` to exercise interaction with two simulated players on Bedrock Dedicated Server 26.66. It checks short and tall grass, treats and ordinary food, ownership, interruption during a carry, inventory limits, cargo persistence, shallow-water returns, covered pools and an unsafe ledge. The fixture enables GameTest in its disposable world after the ordinary add-on checks. The add-on uses the stable Script API.
 
-Add `--verify-boat` to exercise a vanilla floating boat with a Survival owner and a guest. The fixture checks the guest seat, an obstructed approach, a clear boarding path, a dry sit and the original dog following his owner ashore at full health.
+Add `--verify-boat` to exercise a vanilla floating boat with a Survival owner and a guest. The fixture checks the guest seat, an obstructed approach, boarding from a guarded water edge, a dry sit and the original dog following his owner ashore at full health.
 
 Use `--verify-parity` to run only the focused grass and ordinary food scenarios after the basic startup and restart checks.
 
