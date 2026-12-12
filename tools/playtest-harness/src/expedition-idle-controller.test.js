@@ -657,15 +657,29 @@ test('KuS17p: advancing dusk at the placed bed keeps the first sleep attempt on 
 });
 
 test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', async () => {
-  const { adoptAtNight } = await import('./expedition-home.mjs');
-  const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const bed = [-61, 66, 54];
   const drop = { id: 3056, pos: [-64.44, 66, 54.88], item: { id: 'minecraft:spruce_log', count: 1 } };
   const ground = [-65, -64, -63, -62, -61].map(x => ({ x, y: 65, z: 54, b: 'minecraft:grass_block' }));
   const cells = [...ground, { x: -64, y: 66, z: 54, b: 'minecraft:fern' },
     { x: -61, y: 66, z: 54, b: 'minecraft:black_bed' }];
-  let position = { x: -62.46711150380534, y: 66, z: 54.650131341718655 };
-  let gameTime = 9_118;
+  await checkCampPickup(bed, drop, cells, { x: -62.46711150380534, y: 66, z: 54.650131341718655 }, 9_118);
+});
+
+test('caHpSL: collect the sapling around the raised bank and return to bed', async () => {
+  const bed = [-65, 64, -127];
+  const drop = { id: 857, pos: [-61.71, 64, -130.12], item: { id: 'minecraft:oak_sapling', count: 1 } };
+  const cells = [-65, -64, -63, -62].flatMap(x => [-131, -130, -129, -128, -127]
+    .map(z => ({ x, y: 63, z, b: 'minecraft:grass_block' })));
+  for (const [x, z] of [[-63, -128], [-62, -128], [-62, -129], [-62, -130]]) {
+    cells.push({ x, y: 64, z, b: 'minecraft:grass_block' });
+  }
+  cells.push({ x: -65, y: 64, z: -127, b: 'minecraft:red_bed' });
+  await checkCampPickup(bed, drop, cells, { x: -64.45943, y: 64, z: -127.35291 }, 1991);
+});
+
+async function checkCampPickup(bed, drop, cells, position, gameTime) {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let pickedUp = false;
   let slept = false;
   const action = async (name, args) => {
@@ -681,12 +695,12 @@ test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', as
       case 'go_to': {
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
-        pickedUp ||= x === -65 && z === 54;
+        pickedUp ||= x === Math.floor(drop.pos[0]) && z === Math.floor(drop.pos[2]);
         return { arrived: true, position: [position.x, y, position.z] };
       }
       case 'interact_block':
         assert.deepEqual(args.pos, bed);
-        assert.ok(Math.hypot(position.x + 60.5, position.z - 54.5) <= 3);
+        assert.ok(Math.hypot(position.x - bed[0] - 0.5, position.z - bed[2] - 0.5) <= 3);
         slept = true;
         return { screenOpened: 'InBedChatScreen' };
       default: assert.fail(name);
@@ -701,4 +715,4 @@ test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', as
   };
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
   assert.ok(pickedUp && slept);
-});
+}
