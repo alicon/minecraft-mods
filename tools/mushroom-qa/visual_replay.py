@@ -49,7 +49,11 @@ def missing(home, path, now):
     if len(seen) < SAMPLE:
         for seed in request['seeds']:
             if seed not in seen and str(int(seed)) == seed and -(2**63) <= int(seed) < 2**63:
-                return dict(revision=revision, seed=seed, side=request['side'], anchor=anchor, slug=path.stem)
+                # A baseline still needs an entire post-fix cohort. Count actual
+                # missing starts, since the request may predate other experiments.
+                remaining = SAMPLE - len(seen) + (SAMPLE if request['side'] == 'before' else 0)
+                return dict(revision=revision, seed=seed, side=request['side'], anchor=anchor,
+                            slug=path.stem, remaining=remaining)
 
 
 def next_job(home, records, now):
@@ -60,8 +64,8 @@ def next_job(home, records, now):
             continue
         job = missing(home, path, now)
         if job:
-            pending.append((last.get('started', 0), path, job))
-    return min(pending)[1:] if pending else None
+            pending.append((job['remaining'], last.get('started', 0), path, job))
+    return min(pending)[-2:] if pending else None
 
 
 def run(home, job, slot, lease, stop, receipt, state):

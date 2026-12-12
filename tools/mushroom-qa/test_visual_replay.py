@@ -72,6 +72,36 @@ class VisualReplay(unittest.TestCase):
         write_json(self.path, self.case)
         self.assertEqual(replay.missing(self.home, self.path, NOW)['revision'], LIVE)
 
+    def test_finish_a_verified_comparison_before_starting_another_baseline(self):
+        # #1076 needed one final seed. A new baseline sorted ahead of it by name.
+        last = self.path.with_name('premature-handoff.json')
+        case = dict(self.case, slug=last.stem, verified_pin=dict(fix=FIX),
+                    collecting={'known': dict(pin=dict(revision=LIVE, fix=FIX))},
+                    replay=dict(self.request, side='after', revision=LIVE, seeds=['1', '2', '3']))
+        write_json(last, case)
+        self.records.mkdir(parents=True)
+        write_json(self.records / last.name, dict(started=NOW - 60))
+        self.natural(LIVE, 1)
+        self.natural(LIVE, 2)
+        path, job = replay.next_job(self.home, self.records, NOW)
+        self.assertEqual((path, job['seed']), (last, '3'))
+        # The actual public cohort wins over the stale three-seed request.
+        self.natural(LIVE, 3)
+        self.assertEqual(replay.next_job(self.home, self.records, NOW)[0], self.path)
+
+    def test_choose_the_nearest_live_verdict_then_the_least_recently_served(self):
+        for slug, revision in [('first', LIVE), ('second', FIX)]:
+            path = self.path.with_name(slug + '.json')
+            write_json(path, dict(self.case, slug=slug, verified_pin=dict(fix=FIX),
+                                   collecting={'live': dict(pin=dict(revision=revision, fix=FIX))},
+                                   replay=dict(self.request, side='after', revision=revision)))
+        self.records.mkdir(parents=True)
+        write_json(self.records / 'second.json', dict(started=NOW - 60))
+        self.natural(FIX, 1)
+        self.assertEqual(replay.next_job(self.home, self.records, NOW)[0].stem, 'second')
+        self.natural(LIVE, 1)
+        self.assertEqual(replay.next_job(self.home, self.records, NOW)[0].stem, 'first')
+
     def test_respects_application_pause_standing_drain_and_ordinary_dispatch(self):
         self.assertTrue(replay.enabled(self.home, NOW))
         self.assertFalse(replay.enabled(self.home, NOW + 181))
