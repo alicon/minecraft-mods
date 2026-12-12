@@ -1436,8 +1436,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     let interruptedByCombat = false;
     let nativeFlee = false;
     // Take the escape step before regrouping with Mushroom (8gb7Pw).
+    // ohSDdb: measure mob clearance at the block centers the player walks to.
     const moved = await stepOut(evade, player, visited, away, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90, { onBlocked: reason => {
+      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
           || reason === 'interrupted: retreating from a nearby threat';
