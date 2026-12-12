@@ -18,6 +18,22 @@ def git(repo, *argv):
 
 
 class ComparisonRuntimeTest(unittest.TestCase):
+    def test_prepared_practice_is_declared_even_when_an_arm_is_unavailable(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,
+              patch.object(java_autopilot, 'catalog')):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            benchmark.return_value.worker.return_value = None
+            candidate = {'based_on': 'base', 'revision': 'candidate'}
+            evidence = {'stages': ['defeat-ender-dragon', 'reach-portal-room']}
+            self.assertFalse(java_autopilot.compare(home, work, candidate, evidence))
+            plan = release.load(work / 'plan.json')
+            self.assertEqual(['defeat-ender-dragon'], plan['prepared_end_practice'])
+            self.assertFalse((work / 'summary.json').exists())
+
+
     def test_only_a_live_comparison_rebuilds_an_evicted_candidate_runtime(self):
         with (TemporaryDirectory() as directory,
               patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,

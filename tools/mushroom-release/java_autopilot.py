@@ -19,7 +19,7 @@ from time import monotonic, sleep
 import release
 from fixture_runner import FixtureDrainError, run_builder
 from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
-from main_qualification import MAC_STOP, REVISION, application_paused, qualify_main
+from main_qualification import END_PRACTICE, MAC_STOP, REVISION, application_paused, qualify_main
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
@@ -332,8 +332,13 @@ def compare(home, work, candidate, evidence, *, priority=False):
     results = release.load(work / 'summary.json', {})
     plan = work / 'plan.json'
     if not plan.exists():
+        practice = {stage for stages in END_PRACTICE.values() for stage in stages}
+        arenas = [name for name in evidence['stages'] if name in practice]
         release.save(plan, {'base': previous, 'candidate': current, 'stages': evidence['stages'],
-                            'needed_per_stage': PAIR_COUNT, 'host': 'linux', 'started_at': release.timestamp()})
+                            'prepared_end_practice': arenas, 'needed_per_stage': PAIR_COUNT,
+                            'host': 'linux', 'started_at': release.timestamp()})
+        if arenas:
+            print(f"Prepared End practice only: {', '.join(arenas)}. Track campaign victory under #699.", flush=True)
         print(f'Fresh-start comparison: {previous[:8]} -> {current[:8]}', flush=True)
     scope = catalog(home)
     settings = release.load(release.pool_config(home))['linux_benchmark']
