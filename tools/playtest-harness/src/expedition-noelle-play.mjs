@@ -257,6 +257,10 @@ export async function cameAlong(action, uuid, {
   let lastProgress = 0;
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
+    // Turn around to watch Mushroom catch up, even when he is still swimming.
+    if (Number.isInteger(dog?.id) && dog.health > 0 && dog.lineOfSight !== false) {
+      await action('look', { entityId: dog.id });
+    }
     if (dog && dog.distance <= near && (!atDestination || atDestination(dog.pos))) {
       if (++closeSamples >= confirmations) return true;
       closestGap = dog.distance;
