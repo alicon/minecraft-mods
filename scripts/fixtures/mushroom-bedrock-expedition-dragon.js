@@ -6,6 +6,44 @@ const DRAGON = "minecraft:ender_dragon";
 // Put the observer within reach of the dragon's breath at the exit fountain.
 const ORIGIN = { x: 9.5, y: 72, z: 0.5 };
 
+// Record only this dog's life. An invalid handle by itself cannot tell us
+// whether the dog died, unloaded or was removed by another script.
+function observeDog(dog, owner) {
+  const originalId = dog.id;
+  const evidence = { originalId, ownerId: owner.id };
+  function trace(event) {
+    console.warn("MUSHROOM_NATIVE_DRAGON_DOG " + JSON.stringify({ event, tick: system.currentTick, ...evidence }));
+  }
+  world.afterEvents.entityHurt.subscribe(({ hurtEntity, damage, damageSource }) => {
+    if (hurtEntity.id !== originalId) return;
+    evidence.damage = { cause: damageSource.cause, amount: damage, by: damageSource.damagingEntity?.typeId };
+    trace("hurt");
+  });
+  world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
+    if (deadEntity.id !== originalId) return;
+    evidence.death = { cause: damageSource.cause, by: damageSource.damagingEntity?.typeId };
+    trace("died");
+  });
+  world.afterEvents.entityRemove.subscribe(({ removedEntityId }) => {
+    if (removedEntityId !== originalId) return;
+    evidence.removed = true;
+    trace("removed");
+  });
+  function living(phase) {
+    if (dog.isValid && dog.id === originalId) {
+      const health = dog.getComponent("minecraft:health")?.currentValue;
+      if (health > 0 && !evidence.death && !evidence.removed) {
+        evidence.lastAlive = { tick: system.currentTick, position: dog.location, health };
+        return evidence.lastAlive;
+      }
+    }
+    throw new Error("Lost original Mushroom " + phase + " " + JSON.stringify(evidence));
+  }
+  living("at spawn");
+  trace("spawned");
+  return living;
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const over = world.getDimension("overworld");
@@ -20,7 +58,9 @@ world.afterEvents.worldLoad.subscribe(async () => {
     if (owner.dimension.id !== end.id) throw new Error("The probe owner could not enter the vanilla End");
     owner.teleport(ORIGIN);
     const dog = end.spawnEntity(YORKIE, { ...ORIGIN, z: 1.5 });
+    const living = observeDog(dog, owner);
     await system.waitTicks(5);
+    living("before taming");
     if (!dog.getComponent("minecraft:tameable")?.tame(owner)) throw new Error("The probe dog did not tame");
     owner.addEffect("resistance", 2200, { amplifier: 4, showParticles: false });
     const existingClouds = new Set(end.getEntities({ type: "minecraft:area_effect_cloud" }).map(cloud => cloud.id));
@@ -38,6 +78,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     });
     for (let tick = 0; tick < 1800; tick += 5) {
       await system.waitTicks(5);
+      const waiting = living("before breath");
       if (tick === 100 && !end.getEntities({ type: DRAGON }).length) {
         try {
           end.spawnEntity(DRAGON, { x: 0.5, y: 90, z: 0.5 });
@@ -49,7 +90,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
         .filter(cloud => !existingClouds.has(cloud.id));
       if (tick % 100 === 0) console.warn("MUSHROOM_NATIVE_DRAGON_OBSERVED " + JSON.stringify({
         dragons: end.getEntities({ type: DRAGON }).map(dragon => dragon.location), clouds: clouds.map(cloud => cloud.location),
-        owner: owner.location, dog: dog.isValid ? dog.location : null, fireballs, impacts,
+        owner: owner.location, dog: waiting, fireballs, impacts,
       }));
       // Perched breath can create a cloud directly. The only player in this
       // disposable arena uses no potions, and pre-existing clouds are excluded.
@@ -67,22 +108,25 @@ world.afterEvents.worldLoad.subscribe(async () => {
         end.fillBlocks(new BlockVolume({ x: x - 8, y: y - 1, z: z - 8 }, { x: x + 8, y: y - 1, z: z + 8 }), "minecraft:end_stone");
         end.fillBlocks(new BlockVolume({ x: x - 8, y, z: z - 8 }, { x: x + 8, y: y + 2, z: z + 8 }), "minecraft:air");
         owner.teleport({ x: cloud.x - 6.5, y, z: cloud.z });
+        living("staging breath");
         dog.teleport({ x: cloud.x + 2.25, y, z: cloud.z });
         const originalId = dog.id;
+        console.warn("MUSHROOM_NATIVE_DRAGON_DOG_START " + JSON.stringify({
+          originalId, ownerId: owner.id, cloud, ...living("at breath entry"),
+        }));
         for (let elapsed = 0; elapsed < 140; elapsed += 2) {
           await system.waitTicks(2);
-          const location = dog.location;
+          const { position: location, health } = living("during retreat");
           if (dog.getProperty("mushroom_yorkie:home_goal") === "camp"
-            && Math.hypot(location.x - cloud.x, location.z - cloud.z) > 4.05
-            && dog.getComponent("minecraft:health")?.currentValue > 0) {
+            && Math.hypot(location.x - cloud.x, location.z - cloud.z) > 4.05) {
             console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT " + JSON.stringify({
-              originalId, at: location, from: cloud, health: dog.getComponent("minecraft:health").currentValue,
+              originalId, at: location, from: cloud, health,
             }));
             return;
           }
         }
         throw new Error("The real Dragon cloud did not produce a living retreat: " + JSON.stringify({
-          cloud, position: dog.location, health: dog.getComponent("minecraft:health")?.currentValue,
+          cloud, ...living("after retreat"),
         }));
       }
     }
