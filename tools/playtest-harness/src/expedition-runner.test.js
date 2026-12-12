@@ -979,6 +979,24 @@ test('the starter scout approaches the same spruce from closer footing after a d
   assert.deepEqual(next, [152, 69, 71]);
 });
 
+test('the timber scout tries a newly spotted oak before abandoning it (ymPM3j)', { timeout: 25_000 }, async t => {
+  // Replay the stalled ridge, then the descent before scan 660 found a different oak.
+  const ridge = [[-141, 93, 4], [-141, 97, 0], [-141, 96, 1], [-141, 95, 2],
+    [-141, 94, 3], [-141, 95, 2], [-141, 96, 1], [-141, 97, 0]];
+  const descent = [[-142, 91, 32], [-142, 85, 42], [-139, 83, 42], [-139, 82, 43], [-139, 76, 51],
+    [-139, 76, 50], [-139, 77, 49], [-139, 78, 47], [-138, 77, 47], [-138, 77, 46]];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -111.5, y: 64, z: 0.5 }, yaw: 0, food: 20, replayedLandings: [...ridge, ...descent],
+    timber: [{ name: 'minecraft:oak_log', positions: [[-197, 86, -5], [-205, 87, 24]] }],
+    // Survey 668. The first level step leads to the west climb before the path drops to the shore.
+    cells: [
+      ...[76, 76, 75, 74, 73, 71, 70, 70, 70].map((y, i) => ({ x: -138, y, z: 46 + i })),
+      { x: -139, y: 77, z: 47 }, { x: -140, y: 78, z: 47 }, { x: -139, y: 78, z: 46 },
+    ].map(block => ({ ...block, b: 'minecraft:grass_block' })),
+  });
+  assert.deepEqual(next, [-138, 77, 47]);
+});
+
 test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)', { timeout: 25_000 }, async t => {
   // Footing from survey 212. The west step stays on the lip, the south step leads around the east end.
   const ground = [[31, 81, -43], [32, 81, -43], [32, 81, -42], [33, 81, -42], [33, 81, -41],
