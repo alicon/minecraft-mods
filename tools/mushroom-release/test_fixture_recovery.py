@@ -64,6 +64,14 @@ class FixtureRecoveryTest(unittest.TestCase):
         self.assertEqual(release.load(ledger), [[1, 2, 3, 4]])
         self.assertEqual(list(self.pool.glob('batch-*')), [self.pool / 'batch-0000'])
 
+    def test_fixture_builder_uses_loom_ci_mode_for_the_disposable_client(self):
+        with patch.object(fixture_runner.subprocess, 'Popen') as spawn, patch.object(fixture_runner, 'drain'):
+            fixture_runner.run_builder(self.home, {}, None, sys.stdout)
+        args = spawn.call_args.args[0]
+        self.assertIn('-Dfabric.loom.ci=true', args)
+        self.assertIn('-Pyorkie_benchmark_fixtures', args)
+        self.assertIn(':mushroom-the-yorkie:runClientGameTest', args)
+
     def test_timeout_drains_detached_writer_before_cleanup_and_keeps_three_starts(self):
         child = """
 import os, signal, sys, time
