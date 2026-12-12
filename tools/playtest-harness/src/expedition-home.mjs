@@ -67,6 +67,7 @@ const EXPEDITION_SWORD_DURABILITY = 40;
 export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const ARCHER_WARNING_DISTANCE = 16;
 const EXTENDED_RETREAT_DISTANCE = 16;
+const isRangedThreat = threat => ARCHER.test(threat.type) || threat.type === 'minecraft:witch';
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
@@ -349,7 +350,7 @@ export function canPauseForHealingMeal(player) {
     && player.health < 16 && player.food < 18 && player.onGround && !player.inWater
     && !player.threats?.some(threat => threat.distance <= 6
       || (threat.distance <= EXTENDED_RETREAT_DISTANCE && (isOverworldEnderman(player, threat)
-        || (threat.lineOfSight !== false && ARCHER.test(threat.type)))));
+        || (threat.lineOfSight !== false && isRangedThreat(threat)))));
 }
 
 export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
@@ -1423,20 +1424,21 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let pursuit;
   let hazards;
   let mountedTarget;
-  let exposedToArcher;
+  let exposedToRangedThreat;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
   for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
-    const ranged = ARCHER.test(threat.type);
+    const ranged = isRangedThreat(threat);
     const enderman = isOverworldEnderman(player, threat);
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
-    const woundedUnderFire = (ranged || threat.type === 'minecraft:witch') && player.health <= 14;
-    // NBlC7w: an unshielded scout gives a visible archer room before taking the first hit.
-    const exposedWithoutShield = ranged && threat.lineOfSight === true && player.offhand?.id !== SHIELD;
-    const rangedWarning = exposedWithoutShield ? Math.max(warningDistance, EXTENDED_RETREAT_DISTANCE) : warningDistance;
-    const normalWarning = ranged ? skeletonWarning ?? rangedWarning : warningDistance;
+    const woundedUnderFire = ranged && player.health <= 14;
+    // rq48Lm: leave an exposed ranged threat before the first hit. Arrow cover only applies to archers.
+    const archer = ARCHER.test(threat.type);
+    const exposed = ranged && threat.lineOfSight === true && !(archer && player.offhand?.id === SHIELD);
+    const rangedWarning = exposed ? Math.max(warningDistance, EXTENDED_RETREAT_DISTANCE) : warningDistance;
+    const normalWarning = archer ? skeletonWarning ?? rangedWarning : rangedWarning;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, EXTENDED_RETREAT_DISTANCE) : normalWarning;
     // Mounted spear zombies close fast. The native threat list can omit their horse (#648).
@@ -1454,7 +1456,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
-    exposedToArcher = ranged && woundedUnderFire && threat.lineOfSight === true;
+    exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
     hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
     break;
@@ -1506,8 +1508,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (Object.keys(restore).length) await action('set_reflexes', restore);
   }
   // 6nmOeJ: the last safe retreat step ended on an exposed shelf. Take solid
-  // cover before the scout can step back into the archer's firing lane.
-  if (exposedToArcher && !player.threats.some(threat => threat.distance < 5 && !ARCHER.test(threat.type))
+  // cover before the scout can step back into view.
+  if (exposedToRangedThreat && !player.threats.some(threat => threat.distance < 5 && !isRangedThreat(threat))
       && await shelterUnderRangedFire(action.evade ?? action, player, { allowNearbySite: true })) return true;
   // No step away from a creeper that is still far off (mVQxgP froze ~480 times in a dirt hole for a creeper 11-14
   // blocks away, then lost Mushroom): a player keeps working and only holds still once it is within 7 blocks.
@@ -4503,9 +4505,9 @@ export async function adoptAtNight(action, camp, craft,
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
-    // Step out of an archer's firing lane before waiting at a field bed or retrying sleep while wounded.
+    // Get out of sight before waiting at a field bed or retrying sleep while wounded.
     if (!door && (!bedtime || player.health <= 14) && player.threats?.some(threat =>
-      ARCHER.test(threat.type) && threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.lineOfSight === true)
+      isRangedThreat(threat) && threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.lineOfSight === true)
       && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps)) {
       attemptsRemaining--;
       continue;
