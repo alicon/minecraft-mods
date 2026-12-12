@@ -34,7 +34,7 @@ public final class MushroomExpeditionFooting {
 				? Vec3.atBottomCenterOf(owner) : null;
 	}
 
-	private static boolean travelStandable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {
+	static boolean travelStandable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {
 		if (!standable(level, dog, pos)) {
 			return false;
 		}

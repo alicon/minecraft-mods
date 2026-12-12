@@ -72,7 +72,7 @@ final class MushroomSittingPose {
 		faceYaw(yorkie, yaw);
 	}
 
-	private static void faceYaw(MushroomYorkieEntity yorkie, float yaw) {
+	static void faceYaw(MushroomYorkieEntity yorkie, float yaw) {
 		yorkie.setYRot(yaw);
 		yorkie.yBodyRot = yaw;
 		yorkie.yHeadRot = yaw;

@@ -50,6 +50,12 @@ final class MushroomOwnerCommandInteractions {
 			return;
 		}
 
+		if (yorkie.carry.active()) return;
+		if (player.isSecondaryUseActive() && yorkie.isOrderedToSit()) {
+			yorkie.carry.pickUp(yorkie, player);
+			return;
+		}
+
 		if (player.isSecondaryUseActive() && yorkie.hasHarness()) {
 			MushroomHarnessInteractions.removeHarness(yorkie, player);
 			return;

@@ -6,6 +6,12 @@ import net.minecraft.world.entity.EntityType;
 
 /** Version-specific registration for native vehicle boarding regressions. */
 public final class VehicleGameTests {
+	/** The owner can carry the original dog across a steep drop. */
+	@GameTest
+	public void carrySittingYorkie(GameTestHelper helper) {
+		CarryScenario.run(helper);
+	}
+
 	/** Helping a passenger out cancels movement intended for its old seat. */
 	@GameTest
 	public void dismountStopsStaleSteering(GameTestHelper helper) {

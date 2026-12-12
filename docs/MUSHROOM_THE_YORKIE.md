@@ -26,6 +26,16 @@ skills they already know. Completing a lesson should feel earned. New
 situations should keep giving the pair room to grow. Let playtesting reveal
 which combinations are fun and where another exercise would help.
 
+## Carrying Mushroom
+
+At a steep ledge, take off any lead and use an empty hand to ask Mushroom to sit.
+Crouch and use an empty hand on him again to pick him up. Stand up and walk.
+When you reach dry ground with room beside you, crouch again to put him down.
+If there is no safe spot, stand up and try again somewhere else.
+He waits seated until you ask him to follow. Only his owner can lift him.
+
+On Java, crouch and use an empty hand on a standing Mushroom to take off his harness.
+
 ## Expedition vest
 
 Craft a Padded Yorkie Vest with wool, leather and string. Use it on your

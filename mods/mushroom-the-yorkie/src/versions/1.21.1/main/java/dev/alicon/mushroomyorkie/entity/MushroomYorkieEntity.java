@@ -58,6 +58,7 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	PetNeeds needs = new PetNeeds();
 	long lastHungerTick = -1;
 	boolean restingForHunger;
+	final MushroomCarry carry = new MushroomCarry();
 	final MushroomDomesticState domestic = new MushroomDomesticState();
 	final MushroomReliefState relief = new MushroomReliefState();
 	final MushroomPeacefulMobMemory peacefulMobMemory = new MushroomPeacefulMobMemory();
