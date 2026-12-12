@@ -4565,7 +4565,8 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   }
   if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   const hasTool = await selectBreakingTool(action, hit.block, requirePickaxe);
-  if (!hasTool && !(allowHandRock && SCOUTING_ROCK.test(hit.block))) return null;
+  const canBreakByHand = allowHandRock && (SCOUTING_ROCK.test(hit.block) || TERRACOTTA.test(hit.block));
+  if (!hasTool && !canBreakByHand) return null;
   const maxTicks = !hasTool || hit.block === 'minecraft:obsidian' ? 240 : 115;
   const result = await action('break_block', { pos, maxTicks });
   if (!result && await finishObservedBreak(action, pos, block => block === hit.block)) return { broken: true };
