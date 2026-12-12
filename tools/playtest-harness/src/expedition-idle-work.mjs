@@ -28,9 +28,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (tried.has('look')) return;
     tried.add('look');
     const yaw = pose.yaw ?? 0;
+    // aKFdfA: survey a blocked view at scouting pitch so every turn doesn't stare at the ground.
+    const pitch = pose.crosshair?.type === 'block' ? 4 : pose.pitch;
     // 8hlcjM: when waiting against an obstruction, look for a clear view from the same spot.
     for (let turn = 1; turn <= 6; turn++) {
-      await action('look', { yaw: yaw + turn * 55 });
+      await action('look', { yaw: yaw + turn * 55, pitch });
       if (!['miss', 'block'].includes(pose.crosshair?.type)) break;
       const facing = await action('observe');
       if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || facing.crosshair?.type !== 'block') break;

@@ -237,6 +237,27 @@ test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leave
   }
 });
 
+test('aKFdfA: look up from the leaf underfoot to survey camp after a descent', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(1714, { timeOfDay: 1714, food: 20, yaw: 251.55981, pitch: 85.70233,
+    position: { x: 4.348863459615947, y: 72, z: -2.4496058454086778 },
+    crosshair: { type: 'block', pos: [4, 71, -3], block: 'minecraft:spruce_leaves' } });
+  const turns = [];
+  const action = async (name, args) => {
+    if (name === 'look') return turns.push(args);
+    assert.equal(name, 'observe');
+    const view = { ...player, ...turns.at(-1) };
+    if (view.pitch === player.pitch) return view;
+    // At eye level the first heading hits leaves, the next looks across camp.
+    return { ...view, crosshair: turns.length === 1
+      ? { ...player.crosshair, pos: [7, 73, -1] } : { type: 'miss' } };
+  };
+  await doIdleWork(action, player, {
+    activity: 'before-bed', anchor: [2.5, 71, -0.5], due: 11_500, tried: new Set(), leash: 4, lookOnly: true,
+  });
+  assert.deepEqual(turns, [{ yaw: player.yaw + 55, pitch: 4 }, { yaw: player.yaw + 110, pitch: 4 }]);
+});
+
 test('8hlcjM: a before-bed survey turns past close leaves to a clear view', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(6379, { timeOfDay: 6379, food: 19, yaw: 0.011427044, pitch: 4,
