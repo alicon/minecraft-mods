@@ -560,16 +560,18 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     }
     return { ...area, cells: [...area.cells, ...occupied.values()] };
   };
-  const openRecallSightline = ([x, y, z], [dx, dy, dz]) => {
+  const recallView = ([x, y, z], [dx, dy, dz]) => {
     const eye = [x + 0.5, y + 1.62, z + 0.5];
     const target = [dx, dy + 0.23, dz];
-    // Rank clear-looking stances first. The native crosshair still decides
-    // whether normal Use can reach him from the actual standing position.
+    // dvBkAn, kjK7qH: a lower bank can put Mushroom within reach even when our feet are farther apart.
+    // The native crosshair still decides whether we can use the cue from the actual stance.
+    const distance = Math.hypot(...eye.map((at, axis) => at - target[axis]));
+    const beyondReach = Math.max(0, distance - 3);
     for (let sample = 1; sample < 12; sample++) {
       const block = blocks.get(eye.map((at, axis) => Math.floor(at + (target[axis] - at) * sample / 12)).join(','));
-      if (hasDrySupport(block) || /:(?:crafting_table|furnace)$/.test(block ?? '')) return false;
+      if (hasDrySupport(block) || /:(?:crafting_table|furnace)$/.test(block ?? '')) return { open: false, beyondReach };
     }
-    return true;
+    return { open: true, beyondReach };
   };
   const recallStances = ([dx, dy, dz]) => {
     const walkable = walkingArea([dx, dy, dz]).cells;
@@ -577,17 +579,18 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       const fromOwner = Math.hypot(x - here[0], z - here[2]);
       const fromDog = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
       return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 2
-        && fromDog >= 2.35 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
+        && fromDog >= 2.35 && fromDog <= 3.2 && fromOwner >= 2 && fromOwner <= 5;
     }).map(({ x, y, z }) => [x, y + 1, z]);
     return targets.filter(target => dryWaypoint(walkable, here, [], target, 'surface',
       undefined, undefined, [target]))
       .map(target => ({
         target,
-        open: openRecallSightline(target, [dx, dy, dz]),
+        ...recallView(target, [dx, dy, dz]),
         margin: Math.abs(target[1] - here[1]) <= 1
           && Math.hypot(target[0] + 0.5 - dx, target[1] - dy, target[2] + 0.5 - dz) >= 2.55,
       }))
-      .sort((first, second) => Number(second.open) - Number(first.open) || Number(second.margin) - Number(first.margin))
+      .sort((first, second) => Number(second.open) - Number(first.open) || first.beyondReach - second.beyondReach
+        || Number(second.margin) - Number(first.margin))
       .map(({ target }) => target);
   };
   const walkStance = async (target, seatedPosition) => {
