@@ -9,7 +9,7 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -6970,6 +6970,16 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
         || !await cutTunnel(action, blockers, placed, true))) return null;
     if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
+      // Gn5SBC: clear the stair from solid footing. A wall hides the placement face and bars occupy it.
+      if (climb > 0 && lean.some(Boolean)) {
+        const obstructions = [];
+        if (volume.cells.some(cell => cell.x === next[0] && cell.y === next[1] && cell.z === next[2]
+            && hasStrongholdSupport(cell.b))) obstructions.push(clear.shift());
+        if (DOORWAY_OBSTRUCTION.test(footing())) obstructions.push(floorAt);
+        if (obstructions.length && (!player.onGround || player.onFire || player.health < 14
+            || !buildingMaterial(await action('get_inventory'))
+            || !await cutTunnel(action, obstructions, placed, true))) return null;
+      }
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
       // blocks into the portal room and burned to death in its lava).
