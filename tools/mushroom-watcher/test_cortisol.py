@@ -101,6 +101,20 @@ class WaitingTest(unittest.TestCase):
         self.assertEqual(cortisol.waiting(rows, self.now(120)), 'smelting')
         self.assertLess(cortisol.level(rows, self.now(120))[0], idle)
 
+    def test_hdiutw_counts_only_play_after_the_long_wait_for_bedtime(self):
+        rows = [observe(0), *[observe(second) for second in range(570, 626, 3)]]
+        rows.append({'at': at(626), 'action': 'stationary_activity', 'activity': 'before-bed'})
+        rows.extend(observe(second) for second in range(627, 650, 3))
+        self.assertFalse(cortisol.waiting(rows, self.now(649)))
+        self.assertEqual(cortisol.level(rows, self.now(649)), (0.0, [], 'settled'))
+        rows.append(observe(650, health=16))
+        self.assertEqual(cortisol.level(rows, self.now(650))[2], 'danger')
+        rows.extend(observe(second) for second in range(655, 750, 3))
+        stress, why, _ = cortisol.level(rows, self.now(750))
+        self.assertGreaterEqual(stress, cortisol.DEEP_AT)
+        self.assertIn('no progress for 124s', why)
+        self.assertIn('standing still', why)
+
     def test_a_cooking_furnace_counts_as_waiting(self):
         furnace = {'at': at(110), 'action': 'get_container', 'observation': {
             'type': 'minecraft:furnace', 'slots': [{'slot': 0, 'section': 'input', 'id': 'minecraft:raw_iron', 'count': 3}]}}

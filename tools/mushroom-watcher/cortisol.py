@@ -95,24 +95,26 @@ def failed(row):
 WAIT_FRESH = 20  # seconds a declared wait counts as current
 
 
-def waiting(rows, now):
-    """What the autopilot is deliberately waiting on right now, or ''. A wait is declared by the controller
+def last_wait(rows):
+    """Return the time and purpose of the last wait. A wait is declared by the controller
     (stationary_activity / idle_work rows name the activity), or seen in a container it opened that is still
     working (a furnace with something in its input slot). Waiting isn't being stuck."""
     for row in reversed(rows):
-        age = now - stamp(row)
-        if age > WAIT_FRESH:
-            break
         action = row.get('action')
         if action in ('stationary_activity', 'idle_work') and row.get('activity'):
-            return str(row['activity'])
+            return stamp(row), str(row['activity'])
         obs = _obs(row)
         if action == 'get_container' and any(kind in str(obs.get('type', '')) for kind in ('furnace', 'smoker')):
             slots = obs.get('slots') if isinstance(obs.get('slots'), list) else []
             if any(isinstance(slot, dict) and slot.get('section') == 'input' and (slot.get('count') or 0) > 0
                    for slot in slots):
-                return 'smelting'
-    return ''
+                return stamp(row), 'smelting'
+    return -math.inf, ''
+
+
+def waiting(rows, now):
+    at, activity = last_wait(rows)
+    return activity if now - at <= WAIT_FRESH else ''
 
 
 def calm_wait_in_trace(path, now):
@@ -147,8 +149,10 @@ def level(rows, now):
     signals = {}
 
     last_progress = max((stamp(r) for r in rows if productive(r)), default=stamp(rows[0]))
-    idle = now - last_progress
-    waits = waiting(rows, now)
+    # HDiUtW: waking up should not inherit the entire time spent waiting for night.
+    waited_at, _ = last_wait(rows)
+    idle = now - max(last_progress, waited_at)
+    waits = now - waited_at <= WAIT_FRESH
     # qESI2X: time spent standing still during a declared wait is expected. Other stress signals still count.
     if idle > 30 and not waits:
         signals[f'no progress for {idle:.0f}s'] = min(1.0, (idle - 30) / 90)
@@ -165,7 +169,7 @@ def level(rows, now):
     if not busy and covered and len(spots) >= 2:
         net = math.dist(spots[0], spots[-1])
         path = sum(math.dist(a, b) for a, b in zip(spots, spots[1:]))
-        if path < 1.5 and not waits:
+        if path < 1.5 and not waits and now - waited_at >= 0.75 * WINDOW:
             signals['standing still'] = 0.6
         elif path >= 15 and net < path / 4:
             signals['pacing without getting anywhere'] = 0.6
