@@ -6,9 +6,14 @@ reaches a final state. The postmortem then tiles the frames into contact-sheet.p
 Started by scripts/run-mushroom-java-survival.sh unless MUSHROOM_DEEP_DIVE=0.
 """
 import os
+import stat
+import struct
 import sys
 import time
+import zlib
+from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 PERIOD = float(os.environ.get('MUSHROOM_DEEP_DIVE_PERIOD', '1.5'))
 FINAL = ('finished', 'failed', 'passed', 'interrupted', 'blocked')
@@ -21,23 +26,76 @@ def finished(report):
         return False
 
 
+def compact(frame):
+    """Repack only Minecraft's complete single-data-chunk PNG, preserving every filtered scanline."""
+    temporary = None
+    try:
+        old = frame.lstat()
+        if (not stat.S_ISREG(old.st_mode) or old.st_nlink != 1 or frame.parent.is_symlink()
+                or not 4096 < old.st_size < 32 * 1024 ** 2):
+            return
+        # Native RGBA captures have an 8-byte signature, a 25-byte header,
+        # one IDAT with a length and CRC, and a 12-byte end marker.
+        data = frame.read_bytes()
+        if (data[:16] != b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' or data[24:29] != bytes([8, 6, 0, 0, 0])
+                or zlib.crc32(data[12:29]) != int.from_bytes(data[29:33], 'big')
+                or data[37:41] != b'IDAT' or data[-12:] != b'\0\0\0\0IEND\xaeB`\x82'
+                or int.from_bytes(data[33:37], 'big') != len(data) - 57
+                or zlib.crc32(data[37:-16]) != int.from_bytes(data[-16:-12], 'big')):
+            return
+        width, height = struct.unpack('>II', data[16:24])
+        size = (4 * width + 1) * height
+        if not 0 < size <= 32 * 1024 ** 2:
+            return
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(data[41:-16], size + 1)
+        if not decoder.eof or decoder.unused_data or len(raw) != size:
+            return
+        body = b'IDAT' + zlib.compress(raw)
+        if len(body) >= len(data) - 53:  # Compare the IDAT type and payload only.
+            return
+        with NamedTemporaryFile(dir=frame.parent, delete=False) as out:
+            temporary = Path(out.name)
+            out.write(data[:33] + struct.pack('>I', len(body) - 4) + body
+                      + struct.pack('>I', zlib.crc32(body)) + data[-12:])
+        os.chmod(temporary, stat.S_IMODE(old.st_mode))
+        os.utime(temporary, ns=(old.st_atime_ns, old.st_mtime_ns))
+        current = frame.lstat()
+        if os.path.samestat(old, current) and old.st_ctime_ns == current.st_ctime_ns:
+            os.replace(temporary, frame)
+    except (OSError, zlib.error, struct.error):
+        pass  # Never stop recording or lose a frame for a storage optimization.
+    finally:
+        if temporary:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
 def record(report):
     request = report / 'campaign-progress-view'
     (report / 'deep-dive-recording').write_text(f'{os.getpid()}\n')
     count = 0
+    previous = None
     while report.is_dir() and not finished(report):
+        started = time.monotonic()
         if not request.exists():
             label = f'95-deep-{count:04d}'
+            frame = report / 'progress-screenshots' / (label + '.png')
+            fresh = not frame.exists()
             temporary = report / f'.{label}'
             temporary.write_text(label + '\n')
             try:
                 os.link(temporary, request)
                 count += 1
+                # Use the interval after posting a new request. Keep capture off the game thread.
+                if previous:
+                    compact(previous)
+                previous = frame if fresh else None
             except FileExistsError:
                 pass
             finally:
                 temporary.unlink(missing_ok=True)
-        time.sleep(PERIOD)
+        time.sleep(max(0, PERIOD - (time.monotonic() - started)))
     return count
 
 
