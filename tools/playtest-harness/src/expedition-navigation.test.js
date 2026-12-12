@@ -14843,6 +14843,29 @@ test('an enclosed player can clear a leaf above solid ground', async () => {
   assert.deepEqual(exitObstruction(blocks.filter(block => block.y !== 1), [0, 1, 0]), [1, 2, 0]);
 });
 
+test('a scout cuts a bamboo stalk instead of shuttling between the same dry tiles (7Om4gl)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const { exitObstruction } = await import('./expedition-navigation.mjs');
+  const here = [-48, 67, -4];
+  const stalk = [67, 68, 69].map(y => cell(-47, y, -4, 'bamboo'));
+  const floor = [-50, -49, -48, -47, -46].map(x => cell(x, 66, -4, 'podzol'));
+  const cells = [...floor, ...stalk];
+  const player = { position: { x: -47.6, y: 67, z: -3.5 }, onGround: true, health: 20 };
+  const history = [here, [-49, 67, -4], here, [-49, 67, -4], here];
+  const cuts = [];
+  const action = async (name, args) => {
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  };
+  assert.ok(await stepOut(action, player, history, undefined, 'pasture', new Set(), undefined,
+    undefined, 90, { volume: { cells }, preferPasture: true }));
+  assert.deepEqual(cuts, [[-47, 67, -4]]);
+  assert.equal(exitObstruction(stalk, here), null);
+  assert.equal(exitObstruction([cell(-47, 66, -4, 'lava'), ...stalk], here), null);
+  assert.equal(exitObstruction([...floor, stalk[0], cell(-47, 68, -4, 'stone')], here), null);
+});
+
 test('a crafting table can be packed when it blocks a dry step toward camp', async () => {
   const { exitObstruction } = await import('./expedition-navigation.mjs');
   const here = [0, 1, 0];
