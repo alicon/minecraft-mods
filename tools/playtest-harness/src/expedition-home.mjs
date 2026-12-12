@@ -73,6 +73,7 @@ const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
+const FLOCK_SIGHTING_ROUNDS = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
@@ -2422,7 +2423,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
     const sheep = nearby.entities.find(entity => canPursue(entity, 8));
-    if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE ? { pos: sheep.pos, expires: round + 6 } : undefined;
+    if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE
+      ? { pos: sheep.pos, best: sheep.distance, expires: round + FLOCK_SIGHTING_ROUNDS } : undefined;
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
     const { entities } = await action('get_entities', lookForFood ? { radius: 24, max: 64 }
@@ -2655,6 +2657,14 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;
+    else if (lastSeen && landing) {
+      // ZQ8OI1: keep the flock bearing while short dry steps gain new ground. Pacing cannot renew it.
+      const distance = Math.hypot(...landing.map((value, axis) => value - lastSeen[axis]));
+      if (distance <= sheepSighting.best - 1) {
+        sheepSighting.best = distance;
+        sheepSighting.expires = round + FLOCK_SIGHTING_ROUNDS;
+      }
+    }
     if (moved || await leaveCanopy(here)) {
       stalls = 0;
     } else {
