@@ -494,8 +494,8 @@ def reconcile(home, repo, call, old, now, directory):
                   prior_failures=read(directory / 'status.json').get('failures', 0))
     samples = [v for v in old.get('samples', []) if now - 7 * 86400 < v['at'] < now]
     return dict(version=1, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
-                effort=effort_summary(local['claims'], verdicts),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
+                effort=effort_summary(local['claims'], verdicts),
                 history=old.get('history', []) + changes)
 
 
