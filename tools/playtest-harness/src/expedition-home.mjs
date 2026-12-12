@@ -2588,7 +2588,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
       const result = await action('place_block', { pos });
-      if (!gravel && (!result?.placed || result.blockAtPos !== item)) continue;
+      const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
+      if (!gravel && (!result?.placed || (result.blockAtPos !== item && !wallTorch))) continue;
       if (!table && !gravel) return pos;
     }
     // CWJxLX: check for both bed halves before retrying, even if the click reported failure.

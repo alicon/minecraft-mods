@@ -95,6 +95,8 @@ export const CHAMBER_MASONRY = /^minecraft:(?:(?:chiseled_|polished_)?tuff|(?:ch
 const PARTIAL_SUPPORT = /^minecraft:[a-z0-9_]+_(?:stairs|slab)$/;
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;
 
+const air = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
+
 function gap(id) {
   return id === undefined || HEADROOM.test(id) || WALKABLE_FLOWERS.test(id);
 }
@@ -263,14 +265,14 @@ function buildingSpots(cells, player, bed, fitsAir, allowAdjacent) {
 }
 
 export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
-  return buildingSpots(cells, player, bed, id => id === undefined, allowAdjacent).map(({ pos }) => pos);
+  return buildingSpots(cells, player, bed, air, allowAdjacent).map(({ pos }) => pos);
 }
 
 export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
-  const clearable = id => id === 'minecraft:snow' || coverType.test(id);
+  const clearable = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
   const cover = new Set(cells.filter(({ b }) => clearable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
-  return buildingSpots(cells, player, bed, id => id === undefined || clearable(id), allowAdjacent).flatMap(({ pos, head, adjacent }) => {
+  return buildingSpots(cells, player, bed, id => air(id) || clearable(id), allowAdjacent).flatMap(({ pos, head, adjacent }) => {
     const space = bed ? [pos, head, ...adjacent].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]) : [pos];
     const covered = new Map(space.filter(point => cover.has(point.join(','))).map(point => [point.join(','), point]));
     return covered.size ? [{ pos, clear: [...covered.values()] }] : [];
@@ -579,7 +581,6 @@ export function hasOpenTerrace(cells, [x, y, z]) {
 export function missingQuarryExitSupport(cells, [x, y, z]) {
   const blocks = new Map(cells.map(cell => [`${cell.x},${cell.y},${cell.z}`, cell.b]));
   const at = (dx, height, dz) => blocks.get(`${dx},${height},${dz}`);
-  const air = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
   if (![y - 1, y, y + 1].every(height => air(at(x, height, z)))) return null;
   const foundation = [y - 2, y - 3].find(height => hasDrySupport(at(x, height, z)));
   if (foundation === undefined || !air(at(x, foundation + 1, z))) return null;
