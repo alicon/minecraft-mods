@@ -3287,17 +3287,23 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
   const approachVisits = new Map();
   let clearedObstacles = 0;
   let previousDistance = Infinity;
+  // z8kHnD: keep the same driver while rechecking a close offer after a miss.
+  const mealReason = 'finish and verify Mushroom’s meal';
+  const recheck = (...args) => withControllerWheel(mealReason, () => action(...args));
+  let retryingMeal = false;
   for (let attempt = 0; attempt < attempts; attempt++) {
-    let player = await action('observe');
+    const check = retryingMeal ? recheck : action;
+    retryingMeal = false;
+    let player = await check('observe');
     if (!player || player.dead) return false;
     if (inPlace && (!player.onGround || player.inWater || player.threats?.some(threat => threat.distance < 7))) return false;
     if (!inPlace && await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
     if (player.health < 8 || player.threats?.some(threat => threat.distance <= 3)) return false;
-    const observed = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
+    const observed = await check('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const dog = observed?.entities.find(entity => entity.uuid === uuid && entity.health !== 0);
     if (dog?.distance <= 4.4) {
       // Finish and confirm a meal before giving up the controls (lUCyo8: the watcher spent a second mutton).
-      const { meal, aimed, fed } = await withControllerWheel('finish and verify Mushroom’s meal', async () => {
+      const { meal, aimed, fed } = await withControllerWheel(mealReason, async () => {
         const inventory = await readFeedingInventory(action);
         const meal = DOG_FOOD.find(item => count(inventory, item));
         if (!meal) return { fed: false };
@@ -3320,6 +3326,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
         return { fed: Number.isFinite(dog.health) && original?.health > dog.health };
       });
       if (fed !== undefined) return fed;
+      retryingMeal = true;
       const hit = aimed?.crosshair;
       if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
           && attempt + 1 < attempts && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
