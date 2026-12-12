@@ -1113,11 +1113,11 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
     undefined, undefined, 90, { volume, exactTargets: stances });
 }
 
-async function visibleScoutHazards(action, player) {
-  const visible = player.threats?.filter(threat => threat.lineOfSight && !isDistantDaylightSpider(player, threat));
-  if (!visible?.length) return [];
+async function scoutHazards(action, player) {
+  const threats = player.threats?.filter(threat => !isDistantDaylightSpider(player, threat));
+  if (!threats?.length) return [];
   const nearby = await action('get_entities', { radius: EXTENDED_RETREAT_DISTANCE + 1, max: 96 });
-  return (nearby?.entities ?? []).filter(mob => mob.hostile && visible.some(threat => threat.id === mob.id))
+  return (nearby?.entities ?? []).filter(mob => mob.hostile && threats.some(threat => threat.id === mob.id))
     .map(mob => mob.pos);
 }
 
@@ -1159,7 +1159,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidVisibleMobs, allowRetreatGap, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, allowRetreatGap, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1241,9 +1241,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
-  // OH1mQd: prefer a scouting route that opens space from visible mobs before a long walk puts them in reach.
-  if (!pos && (allowRetreatGap || (avoidVisibleMobs && !avoid))) {
-    const hazards = avoid ?? await visibleScoutHazards(action, player);
+  // OH1mQd, wxxGwN: give nearby threats room even when a ridge blocks the view.
+  if (!pos && (allowRetreatGap || (avoidNearbyMobs && !avoid))) {
+    const hazards = avoid ?? await scoutHazards(action, player);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
@@ -1688,7 +1688,7 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return 'unreachable';
   if (await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
-    { volume, exactTargets: targets, avoidVisibleMobs: true })) return 'routed';
+    { volume, exactTargets: targets, avoidNearbyMobs: true })) return 'routed';
   if (canCross && volume.cells.some(({ b }) => isWaterColumnBlock(b))) {
     const current = await action('observe');
     if (canCross(current) && String(feet(current)) === String([x, y, z])) {
@@ -2830,7 +2830,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
-        leaveCanopy, avoidReversal, rejectedClimbs, avoidVisibleMobs: true,
+        leaveCanopy, avoidReversal, rejectedClimbs, avoidNearbyMobs: true,
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
           && !lastSeen && !lastRetreat && safeToLightShelter(here)
           && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)

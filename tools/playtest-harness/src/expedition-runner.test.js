@@ -910,6 +910,18 @@ test('the timber scout gives a newly visible zombie room before walking downhill
   assert.ok(next[2] > 431, 'take the open slope south of the zombie');
 });
 
+test('the timber scout keeps the hill between it and a pursuing pillager (wxxGwN)', { timeout: 25_000 }, async t => {
+  // Survey 216. The pillager was behind the ridge on observation 217. Its next fix was at 226.
+  const cells = [82, 82, 82, 81, 80, 79, 79, 79, 79, 79, 80, 80, 81, 82, 83, 83, 83, 83, 83, 84, 84, 84, 84]
+    .map((y, i) => ({ x: -50 + i, y, z: 4, b: 'minecraft:grass_block' }));
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -38.488, y: 81, z: 4.449 }, yaw: -21.17, food: 20, stage: 'stone',
+    cells, oak: [-26, 84, 13], threats: [{ id: 280, type: 'minecraft:pillager', distance: 12.5,
+      hostile: true, lineOfSight: false, pos: [-27.56, 84.63, 3.24] }],
+  });
+  assert.ok(next[0] < -39, `keep heading west instead of walking uphill into the pursuer, got ${next}`);
+});
+
 test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { timeout: 25_000 }, async t => {
   // The first 48 jungle logs in scan 7, followed by the adjacent column from survey 18.
   const positions = [
