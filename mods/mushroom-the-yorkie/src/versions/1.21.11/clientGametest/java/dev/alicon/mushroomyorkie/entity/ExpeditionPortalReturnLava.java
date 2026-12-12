@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
@@ -41,7 +42,21 @@ final class ExpeditionPortalReturnLava {
 					|| !nether.getBlockState(FRONT).isAir()) {
 				throw new AssertionError("Expected the original dry portal bank near " + FRONT + ": " + waiting);
 			}
-			// A shaft carries the delayed flow away from the adjacent dry walking lane.
+			// Keep the independently advancing iUayJG lavafall out of this controlled exposure.
+			for (var cell : BlockPos.betweenClosed(new BlockPos(17, 38, -10), new BlockPos(17, 40, -1))) {
+				nether.setBlockAndUpdate(cell, Blocks.NETHERRACK.defaultBlockState());
+			}
+			for (var cell : BlockPos.betweenClosed(new BlockPos(8, 38, -10), new BlockPos(16, 41, -2))) {
+				if (nether.getFluidState(cell).is(FluidTags.LAVA)) {
+					nether.setBlockAndUpdate(cell, Blocks.AIR.defaultBlockState());
+				}
+			}
+			// The source needs walls as well as a drain. Otherwise it spreads across the ceiling.
+			for (var side : Direction.Plane.HORIZONTAL) {
+				var cell = FRONT.above(2).relative(side);
+				original.put(cell, nether.getBlockState(cell));
+				nether.setBlockAndUpdate(cell, Blocks.NETHERRACK.defaultBlockState());
+			}
 			for (int dy = -4; dy <= 2; dy++) {
 				var cell = FRONT.offset(0, dy, 0);
 				original.put(cell, nether.getBlockState(cell));
@@ -93,6 +108,18 @@ final class ExpeditionPortalReturnLava {
 		throw new AssertionError("Native portal replay did not prove a safe refusal");
 	}
 
+	void rejectForcedCrossing(TestServerContext server) {
+		server.runOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var fluid = minecraft.getLevel(Level.NETHER).getFluidState(FRONT);
+			if (owner == null || owner.level().dimension() != Level.OVERWORLD || !fluid.is(FluidTags.LAVA)
+					|| fluid.isSource()) {
+				throw new AssertionError("The portal fault control did not cross while the staged flow was live");
+			}
+			throw new AssertionError("The player crossed the return portal despite freshly surveyed lava at 14,38,-5");
+		});
+	}
+
 	void verifyReunion(TestServerContext server) {
 		server.runOnServer(minecraft -> {
 			var pair = healthyPair(minecraft, Level.OVERWORLD);
@@ -107,7 +134,7 @@ final class ExpeditionPortalReturnLava {
 		}
 	}
 
-	private Pair healthyPair(MinecraftServer minecraft, net.minecraft.resources.ResourceKey<Level> dimension) {
+	private Pair healthyPair(MinecraftServer minecraft, ResourceKey<Level> dimension) {
 		var owner = minecraft.getPlayerList().getPlayer(ownerId);
 		if (owner == null || !(owner.level() instanceof ServerLevel level) || level.dimension() != dimension
 				|| !(level.getEntity(dogId) instanceof MushroomYorkieEntity dog) || !dog.belongsTo(owner)
