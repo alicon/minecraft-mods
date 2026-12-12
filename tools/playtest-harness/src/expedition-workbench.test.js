@@ -168,3 +168,34 @@ test('a stocked, distant or unsafe player leaves camp intact and never swings at
     assert.equal(camp.table, pos);
   }
 });
+
+test('xxyQ5B: step down through a leaf to the dropped bench only with a checked landing', async () => {
+  const { recoverWorkbench } = await import('./expedition-workbench.mjs');
+  const pos = [-6, 64, 90];
+  const drop = { id: 728, pos: [-5.12, 64, 90.88], item: { id: 'minecraft:crafting_table', count: 1 } };
+  for (const dry of [true, false]) {
+    const cuts = [];
+    let down = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true, threats: [],
+          position: { x: -4.5, y: down ? 64 : 65, z: 90.5 }, crosshair: { pos, block: drop.item.id } };
+        case 'get_inventory': return { slots: down ? [drop.item] : [] };
+        case 'get_entities': return { entities: [drop] };
+        case 'get_blocks': return { stats: { unloadedChunks: 0 }, cells: [
+          { x: -5, y: 64, z: 90, b: 'minecraft:oak_leaves' },
+          { x: -5, y: 63, z: 90, b: dry ? 'minecraft:grass_block' : 'minecraft:water' },
+        ] };
+        case 'look': return {};
+        case 'break_block':
+          cuts.push(args.pos);
+          if (args.pos[0] === -5) down = true;
+          return { broken: true };
+        case 'go_to': return { arrived: false, position: [-4.5, 65, 90.5], reason: 'stuck 0.43 blocks away' };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await recoverWorkbench(action, pos), dry);
+    assert.deepEqual(cuts, dry ? [pos, [-5, 64, 90]] : [pos]);
+  }
+});
