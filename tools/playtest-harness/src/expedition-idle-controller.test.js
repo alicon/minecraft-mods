@@ -203,6 +203,16 @@ test('HtPCO2: clear the nearer tuft before aiming through it at the far side of 
   assert.deepEqual(cleared, [near, [12, 69, -176]]);
 });
 
+test('qnxvQu: clear both tufts across the bed within Survival block reach', async () => {
+  const player = pose(2828, { timeOfDay: 2828, position: { x: 82.9192, y: 72, z: -25.6407 } });
+  const cells = [
+    ...[-25, -24].map(z => ({ x: 82, y: 72, z, b: 'minecraft:white_bed' })),
+    ...[81, 82].map(x => ({ x, y: 72, z: -23, b: 'minecraft:short_grass' })),
+  ];
+  const cleared = await clearedBedsideGrass(player, cells, [82.5, 72, -24.5], 2);
+  assert.deepEqual(cleared, [[82, 72, -23], [81, 72, -23]]);
+});
+
 test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
   const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
   const cells = [
@@ -211,7 +221,7 @@ test('yefqaK: clear reachable grass beside the far half of the bed without walki
     { x: 114, y: 71, z: 26, b: 'minecraft:short_grass' },
   ];
   const cleared = await clearedBedsideGrass(player, cells, [110.5, 71, 27.5], 3);
-  assert.deepEqual(cleared, [[111, 71, 29], [110, 71, 29]]);
+  assert.deepEqual(cleared, [[111, 71, 29], [110, 71, 29], [109, 71, 29]]);
 });
 
 test('0VaiJi: clear grass on the step beside the bed before it blocks feeding Mushroom', async () => {
