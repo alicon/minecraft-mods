@@ -3606,9 +3606,10 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   const heightGap = entity => entity.pos[1] - player.position.y;
   const inForageRange = entity => !stayNearby || Math.abs(heightGap(entity)) < 3
     && (shelterEntrance ? nearShelter(entity.pos, shelterEntrance) : entity.distance <= 6);
-  const mealDrops = nearby?.entities.filter(entity => !attempts.drops.has(entity.id)
+  const isMeal = entity => !attempts.drops.has(entity.id)
     && inForageRange(entity) && (!shelterEntrance || safeAround(entity.pos))
-    && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE));
+    && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE);
+  const mealDrops = nearby?.entities.filter(isMeal);
   const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
     const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
@@ -3619,8 +3620,10 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // picked up before arrival is reported, and Mushroom may have fallen behind.
     return;
   }
-  const looseMeal = (!stayNearby || shelterEntrance) && player.timeOfDay < 10_500 && mealDrops?.find(entity =>
-    entity.distance <= 24 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
+  // MEZG73: either scan can show breakfast. Keep the full hostile clearance inside the observed radius.
+  const daylightMeal = (drops, radius) => (!stayNearby || shelterEntrance) && player.timeOfDay < 10_500
+    && drops?.find(entity => entity.distance <= radius - 8 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
+  let looseMeal = daylightMeal(mealDrops, 32);
   const reachableAnimal = entities => entities?.filter(entity =>
     (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep') && heightGap(entity) >= -22 && heightGap(entity) <= 9
     && inForageRange(entity)
@@ -3633,6 +3636,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     { stayNearby, keepCompanion, shelterEntrance, hayForFood })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
+    hostiles.push(...(scouting?.entities ?? []).filter(entity => entity.hostile));
+    looseMeal = daylightMeal(scouting?.entities.filter(isMeal), 64);
     animal = reachableAnimal(scouting?.entities);
   }
   if (animal?.distance <= 6 && Math.abs(animal.pos[1] - player.position.y) < 3) {

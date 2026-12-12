@@ -11340,6 +11340,35 @@ test('iqFMSF: keep closing on breakfast with Mushroom while each short walk gain
   }
 });
 
+test('MEZG73: use a safe loose meal from the wider daylight scan before wandering off', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  for (const mode of ['daylight', 'guarded', 'night', 'outside screened area']) {
+    const distance = mode === 'outside screened area' ? 60 : 37;
+    const drop = { id: 2662, type: 'minecraft:item', item: { id: 'minecraft:rabbit' }, distance, pos: [distance, 69, 0] };
+    const threat = { id: 9, type: 'minecraft:zombie', hostile: true, distance: 36, pos: [36, 69, 1] };
+    const walk = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: mode === 'night' ? 15000 : 550,
+          position: { x: 0.5, y: 64, z: 0.5 }, threats: [] };
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities':
+          if (args.type) return { entities: [{ uuid: 'original', pos: [0, 64, 1], health: 12, distance: 1 }] };
+          return { entities: args.radius < distance ? [] : mode === 'guarded' ? [drop, threat] : [drop] };
+        case 'get_blocks': return { cells: Array.from({ length: 27 }, (_, i) => cell(i - 13, 63, 0)) };
+        case 'go_to':
+          assert.equal(args.entityId, undefined, 'approach by dry waypoints before a local pickup');
+          walk.push(args.pos[0]);
+          return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await forageExpeditionMeal(action, { toward: [-40, 64, 0], companionUuid: 'original', maxAttempts: 1 });
+    assert.equal(walk.length, 1);
+    assert.equal(walk[0] > 0, mode === 'daylight', mode);
+  }
+});
+
 test('a brief long-range sheep sighting takes priority over an empty route toward camp', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 21, type: 'minecraft:sheep', distance: 55, pos: [55, 112, 0] };
