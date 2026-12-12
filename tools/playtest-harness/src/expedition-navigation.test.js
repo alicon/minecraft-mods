@@ -7345,6 +7345,33 @@ test('stone mining keeps the block under an overlapping edge of the player (qLNh
   assert.deepEqual(broken, [exposedStone]);
 });
 
+test('stone mining leaves the wall holding back water and takes the dry face (BkjUbo)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const position = { x: 207.7, y: 58, z: -817.65779 };
+  const wall = [208, 59, -819];
+  const dry = [208, 59, -817];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 10, maxDamage: 59 };
+  let aimed;
+  let cobble = 8;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: { pos: aimed, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...wall, 'stone'), cell(208, 59, -820, 'water'), cell(...dry, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: cobble }] };
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, dry);
+        cobble++;
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [185, 63, -833], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), true);
+});
+
 test('a fire interruption stops further mining and walks away from the lava', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
