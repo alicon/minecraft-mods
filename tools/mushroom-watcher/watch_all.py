@@ -55,13 +55,21 @@ def status_paths(qa_home):
                 yield from job.glob('reports/expedition-survival.*/status')
     else:
         for root in ('bench/runs', 'mac-java-reports', 'dojo'):
-            # A report is a leaf. Its screenshots and archived worlds can
-            # contain millions of files but never another live client.
             for folder, children, files in os.walk(qa_home / root):
+                if 'scored.json' in files:
+                    children.clear()
+                    continue
                 if 'status' in files:
                     yield Path(folder) / 'status'
-                if os.path.basename(folder).startswith('expedition-survival.') or 'live-view-enabled' in files:
+                if 'live-view-enabled' in files:
                     children.clear()
+                # A report is a leaf. Probe its status directly without listing the recording.
+                for name in children:
+                    if name.startswith('expedition-survival.'):
+                        report = Path(folder) / name
+                        if not report.is_symlink():
+                            yield report / 'status'
+                children[:] = [name for name in children if not name.startswith('expedition-survival.')]
 
 
 def running_reports(qa_home=QA_HOME, max_age=86400):

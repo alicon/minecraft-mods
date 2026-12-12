@@ -33,6 +33,27 @@ class WatchAllTelemetryTests(unittest.TestCase):
             (disabled / 'watcher-disabled').touch()
             self.assertEqual(set(watch_all.running_reports(qa)), set(real))
 
+    def test_mac_discovery_skips_scored_jobs_and_never_lists_report_contents(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(watch_all, 'LINUX', False):
+            qa = Path(tmp)
+            seed = qa / 'bench/runs/rev/stage/seed'
+            closed = seed / 'completed'
+            active = seed / 'current'
+            for job in (closed, active):
+                report = job / 'reports/expedition-survival.game'
+                report.mkdir(parents=True)
+                for marker in ('bridge.json', 'live-view-enabled'):
+                    (report / marker).touch()
+                (report / 'status').write_text('ready')
+            (closed / 'scored.json').write_text('{}')
+            (active / 'expedition-survival.link').symlink_to(closed / 'reports/expedition-survival.game')
+            with mock.patch.object(os, 'scandir', wraps=os.scandir) as scan:
+                current = active / 'reports/expedition-survival.game'
+                self.assertEqual(list(watch_all.running_reports(qa)), [current])
+            visited = {Path(call.args[0]) for call in scan.call_args_list}
+            self.assertNotIn(closed / 'reports', visited)
+            self.assertNotIn(current, visited)
+
     def test_app_watch_returns_when_idle_and_keeps_each_report_single(self):
         with tempfile.TemporaryDirectory() as tmp:
             qa = Path(tmp)
