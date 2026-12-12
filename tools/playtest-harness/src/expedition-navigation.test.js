@@ -15280,6 +15280,30 @@ test('stone scouting follows a dry approach to a rock face below the ridge (ofBq
   assert.equal(continueToFace(floor), null);
 });
 
+test('a scout takes a dry shelter exit before retracing the hall (HhWhXC)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { onGround: true, position: { x: 269.56, y: 63, z: 251.49 } };
+  const walked = [[268, 63, 250], [268, 63, 251], [269, 63, 251]];
+  const hall = [
+    ...[267, 268, 269, 270].map(x => cell(x, 62, 251, 'cobblestone')),
+    cell(269, 66, 251, 'spruce_planks'),
+    cell(270, 63, 251, 'spruce_door'), cell(270, 64, 251, 'spruce_door'),
+  ];
+  const scout = async footing => {
+    const cells = [...hall, cell(271, 62, 251, footing)];
+    const walks = [];
+    await stepOut(async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true };
+    }, player, walked, undefined, 'stone');
+    return walks;
+  };
+  assert.deepEqual(await scout('dirt_path'), [[271, 63, 251]]);
+  assert.deepEqual(await scout('water'), [[267, 63, 251]]);
+});
+
 test('starter stone scouting cuts a dry exit from a two-tile camp ledge', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const bed = [487, 70, 30];
