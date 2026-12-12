@@ -69,6 +69,13 @@ function warnTrail(dog, handler) {
   handler.onScreenDisplay.setActionBar({ translate: "mushroom.camp.trail_unsafe" });
 }
 
+// A rider is crossing on a mount, not asking the dog to swim after them.
+// Keep the bank until there is a safe path or a clear seat.
+function stayingDry(handler) {
+  return !!handler.getComponent("minecraft:riding")
+    || (!handler.isInWater && hasDrySupport(handler.dimension, handler.location));
+}
+
 function updateTrail(dog) {
   const home = dog.getProperty(HOME);
   const holding = home === "trail";
@@ -93,7 +100,7 @@ function updateTrail(dog) {
   // The dog's hitbox can still be grounded after its center crosses a wet edge.
   // Use that footing before checking the next step, even if movement has slowed.
   const recovery = dryTrailRecovery(dog.dimension, dog.location, handler.location);
-  if (recovery && !handler.isInWater && hasDrySupport(handler.dimension, handler.location)) {
+  if (recovery && stayingDry(handler)) {
     dog.applyImpulse({ x: (recovery.x - x) * 0.22 - velocity.x, y: 0,
       z: (recovery.z - z) * 0.22 - velocity.z });
     warnings.delete(dog.id);
@@ -133,10 +140,9 @@ function updateTrail(dog) {
   };
   const closeToHandler = direction && distanceSquared(dog.location, handler.location) < 2 ** 2;
   const shouldCheck = direction && checking && (!closeToHandler || checking.approachingEdge);
-  const handlerOnDryGround = shouldCheck && checking.approachingEdge
-    && !handler.isInWater && hasDrySupport(handler.dimension, handler.location);
+  const handlerStaysDry = shouldCheck && checking.approachingEdge && stayingDry(handler);
   if (!shouldCheck || !unsafeTrailStep(
-    dog.dimension, checking.step, checking.dx, checking.dz, checking.approachingEdge, handlerOnDryGround
+    dog.dimension, checking.step, checking.dx, checking.dz, checking.approachingEdge, handlerStaysDry
   )) {
     if (holding) dog.triggerEvent(storage("home_idle"));
     warnings.delete(dog.id);
