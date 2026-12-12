@@ -3257,11 +3257,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const bearing = createScoutingBearing();
   const visited = [];
   const rejected = new Set();
-  const rejectedTrunks = new Set();
+  const rejectedTrunks = new Map();
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
+  const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
   const widerRadius = 32;
   const surveyedCaps = new Map();
   const closestLog = (matches, position) => chooseDistantStarterLog(action, matches.flatMap(match => match.positions)
@@ -3304,6 +3305,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     }
     assert.ok(positionAtStart?.onGround && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8,
       'Could not scout for wood safely');
+    // ZRd084: reconsider a stalled tree when the detour brings the scout closer.
+    for (const [column, stall] of rejectedTrunks) {
+      if (stall && trunkRange(stall.target, positionAtStart.position) <= stall.range - 1) rejectedTrunks.delete(column);
+    }
     const scan = await action('scan_blocks', scanArgs);
     trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks, interruptedLog);
     const { x, y, z } = positionAtStart.position;
@@ -3343,7 +3348,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
               continue;
             }
           }
-          rejectedTrunks.add(trunkColumn(trunk.logs[0]));
+          rejectedTrunks.set(trunkColumn(trunk.logs[0]), null);
           await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');
         }
       }
@@ -3389,7 +3394,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           positionAtStart = await action('observe');
           continue;
         }
-        rejectedTrunks.add(trunkColumn(target));
+        rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
         lookElsewhereUntil = step + 10;
         walksWithoutTimber = Math.max(walksWithoutTimber, 12);
         await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
