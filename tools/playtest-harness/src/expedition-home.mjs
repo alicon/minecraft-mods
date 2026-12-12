@@ -77,6 +77,8 @@ const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
 const FIELD_CAMP_WORK_END = 11_500;
+// WOj3WP: gather timber within the same radius used to pack supplies at camp.
+const CAMP_SUPPLY_RADIUS = 12;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
 const SWIM_STROKE_TICKS = 14;
 const SWIM_TICKS_PER_BLOCK = 8;
@@ -2740,11 +2742,12 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   const attemptedDrops = new Set();
   const detoured = new Set();
   const scan = { blocks: WOOD_LOGS, radius: knobs.scanRadius, max: 40 };
+  const withinCamp = pos => !camp || Math.hypot(...pos.map((axis, index) => axis - camp[index])) <= CAMP_SUPPLY_RADIUS;
   const candidatesFrom = (view, { x, y, z }) => view.matches
     .flatMap(({ name, positions }) => positions.map(pos => ({ name, pos })))
     .filter(({ pos }) => !attempted.has(String(pos)))
     .filter(({ pos }) => Math.abs(pos[1] + 0.5 - y - 1.62) < knobs.eyeWindow)
-    .filter(({ pos }) => !camp || Math.hypot(...pos.map((axis, index) => axis - camp[index])) <= 9)
+    .filter(({ pos }) => withinCamp(pos))
     .sort((a, b) => Math.hypot(a.pos[0] + 0.5 - x, a.pos[1] + 0.5 - y - 1.62, a.pos[2] + 0.5 - z)
       - Math.hypot(b.pos[0] + 0.5 - x, b.pos[1] + 0.5 - y - 1.62, b.pos[2] + 0.5 - z));
   const initial = (await action('observe')).position;
@@ -2766,7 +2769,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         const drops = await action('get_entities', { type: 'item', radius: 6 });
         const nearby = drops?.entities?.filter(drop => drop.pos && !attemptedDrops.has(drop.id)
           && WOOD_LOGS.includes(drop.item?.id.replace(/^minecraft:/, '')) && Math.abs(drop.pos[1] - y) <= 1.5
-          && (!camp || Math.hypot(...drop.pos.map((axis, index) => axis - camp[index])) <= 9)) ?? [];
+          && withinCamp(drop.pos)) ?? [];
         const distance = ({ pos }) => Math.hypot(pos[0] - x, pos[1] - y, pos[2] - z);
         for (const drop of nearby.sort((a, b) => distance(a) - distance(b))) {
           attemptedDrops.add(drop.id);
@@ -2890,7 +2893,7 @@ export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly =
     const player = await action('observe');
     if (!player?.onGround || player.inWater || player.health < 14
         || player.threats?.some(threat => threat.distance <= 8)
-        || Math.hypot(...feet(player).map((value, index) => value - camp[index])) > 12) return false;
+        || Math.hypot(...feet(player).map((value, index) => value - camp[index])) > CAMP_SUPPLY_RADIUS) return false;
   }
   if (!await ensurePlanks(action, craft, planksNeeded, undefined, { camp })) return false;
   if (needsTable) await craft('minecraft:crafting_table', 1);
@@ -2921,7 +2924,7 @@ export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table },
   return 'camp';
 }
 
-async function reachQuarryWorkbench(action, bed, table, maxCampDistance = 12) {
+async function reachQuarryWorkbench(action, bed, table, maxCampDistance = CAMP_SUPPLY_RADIUS) {
   const [x, y, z] = table;
   const rejected = new Set();
   for (let walk = 0; walk <= 3; walk++) {
