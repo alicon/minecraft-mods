@@ -15477,6 +15477,48 @@ test('crafts the earned stone kit on supported ground when the camp table is far
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('the workbench return cuts a stair out of a repeating quarry walk (xR5LDh)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [23, 69, 74];
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 8304,
+    position: { x: 30.614, y: 68, z: 80.499 } };
+  const cells = [cell(30, 67, 80, 'stone'), cell(31, 67, 80, 'stone'),
+    cell(30, 68, 79, 'dirt'), cell(30, 69, 79, 'dirt'), cell(30, 70, 79),
+    cell(30, 69, 78), cell(30, 69, 77), ...Array.from({ length: 8 }, (_, i) => cell(30 - i, 68, 76)),
+    cell(23, 68, 75), cell(...table, 'crafting_table')];
+  const terrain = new Map(cells.map(c => [String([c.x, c.y, c.z]), c]));
+  const crafts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory':
+        return { slots: [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 }] };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'look':
+        player.crosshair = { pos: args.at, block: terrain.get(String(args.at))?.b };
+        return {};
+      case 'break_block':
+        return { broken: terrain.delete(String(args.pos)) };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (z === 79) {
+          assert.ok(terrain.has('30,68,79'));
+          assert.ok(!terrain.has('30,69,79') && !terrain.has('30,70,79'));
+        }
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position) };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, bed: [24, 69, 73] }, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});
+
 test('rebuilds the stone workbench when the quarry blast leaves its old tile empty', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const tableId = 'minecraft:crafting_table';
