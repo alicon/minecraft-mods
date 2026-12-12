@@ -102,9 +102,11 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
     let time = start;
     const pick = { id: 'minecraft:stone_pickaxe', count: 1, damage: 1, maxDamage: 131, slot: 8 };
     const furnace = { id: 'minecraft:furnace', count: 1, slot: 0 };
-    const slots = [furnace, pick, { id: 'minecraft:mutton', count: 2, slot: 1 },
+    // Start after meal prep so this furnace fixture only needs to simulate charcoal.
+    const slots = [furnace, pick, { id: 'minecraft:mutton', count: 1, slot: 1 },
       { id: ravine ? 'minecraft:oak_log' : 'minecraft:acacia_log', count: ravine ? 10 : 5, slot: 2 },
       { id: 'minecraft:stick', count: sticks, slot: 7 }];
+    slots.push({ id: 'minecraft:cooked_mutton', count: 1, slot: 5 });
     if (planks) slots.push({ id: 'minecraft:acacia_planks', count: planks, slot: 3 });
     if (logs) slots[3] = { id: 'minecraft:birch_log', count: logs, slot: 10 };
     else if (ravine) slots.push({ id: 'minecraft:birch_log', count: 4, slot: 12 });
