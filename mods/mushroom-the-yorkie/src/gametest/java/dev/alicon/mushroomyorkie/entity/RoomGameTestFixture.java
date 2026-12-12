@@ -3,9 +3,16 @@ package dev.alicon.mushroomyorkie.entity;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
 
-/** Shared covered room; callers let native skylight settle before asserting shelter behavior. */
+/** Shared covered room with a native skylight precondition. */
 final class RoomGameTestFixture {
 	private RoomGameTestFixture() {
+	}
+
+	// Lighting is asynchronous. Wait for the actual roof before running the behavior checks once.
+	static void whenCovered(GameTestHelper helper, MushroomYorkieEntity yorkie, Runnable check) {
+		helper.startSequence().thenWaitUntil(() -> helper.assertTrue(
+				!helper.getLevel().canSeeSky(yorkie.blockPosition()), "Room never blocked skylight over Mushroom"))
+				.thenExecute(check);
 	}
 
 	static void build(GameTestHelper helper, int floorWidth, int floorDepth, boolean doorway) {

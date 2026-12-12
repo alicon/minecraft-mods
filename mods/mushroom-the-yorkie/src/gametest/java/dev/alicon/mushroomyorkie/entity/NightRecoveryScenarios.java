@@ -21,7 +21,7 @@ final class NightRecoveryScenarios {
 		owner.setGameMode(creative ? GameType.CREATIVE : GameType.SURVIVAL);
 		owner.setPos(yorkie.getX() - 1, yorkie.getY(), yorkie.getZ());
 		yorkie.claimFor(owner);
-		helper.runAfterDelay(10, () -> {
+		RoomGameTestFixture.whenCovered(helper, yorkie, () -> {
 			long priorTime = helper.getLevel().getDayTime();
 			try {
 				var level = helper.getLevel();

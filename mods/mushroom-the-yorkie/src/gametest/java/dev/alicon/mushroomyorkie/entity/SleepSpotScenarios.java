@@ -18,7 +18,7 @@ final class SleepSpotScenarios {
 		var owner = SurvivalGameTestPlayers.create(helper);
 		owner.setPos(yorkie.getX(), yorkie.getY(), yorkie.getZ() - 1);
 		yorkie.claimFor(owner);
-		helper.runAfterDelay(10, () -> {
+		RoomGameTestFixture.whenCovered(helper, yorkie, () -> {
 			long previousTime = helper.getLevel().getDayTime();
 			try {
 				helper.getLevel().setDayTime(18000);
