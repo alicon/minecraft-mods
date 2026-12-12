@@ -7,6 +7,14 @@ const interrupted = result => result?.reason?.startsWith('interrupted:');
 const safeToPack = player => player?.inWorld && player.onGround && !player.dead && !player.inWater
   && !player.onFire && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
+export async function recoverOrReplaceWorkbench(action, pos, replace) {
+  if (await recoverWorkbench(action, pos)) return true;
+  // Replacing the table can take a timber trip. Wait for safe footing before starting it.
+  if (!replace || !safeToPack(await action('observe'))) return false;
+  await replace();
+  return true;
+}
+
 export async function recoverWorkbench(action, pos) {
   if (hasTable(await action('get_inventory'))) return true;
   if (!safeToPack(await action('observe'))) return false;

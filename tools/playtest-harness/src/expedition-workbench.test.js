@@ -53,8 +53,8 @@ test('packing a workbench stops when a zombie interrupts the first break', async
   assert.deepEqual(tasks, ['look', 'break_block']);
 });
 
-test('a table hidden below the current ledge can remain in place', async () => {
-  const { recoverWorkbench } = await import('./expedition-workbench.mjs');
+test('a table hidden below the current ledge can be replaced from safe footing', async () => {
+  const { recoverOrReplaceWorkbench } = await import('./expedition-workbench.mjs');
   const pos = [-30, 75, -17];
   const action = async name => {
     if (name === 'observe') return {
@@ -66,7 +66,24 @@ test('a table hidden below the current ledge can remain in place', async () => {
     assert.equal(name, 'look');
     return {};
   };
-  assert.equal(await recoverWorkbench(action, pos), false);
+  let replacements = 0;
+  assert.equal(await recoverOrReplaceWorkbench(action, pos, () => { replacements++; }), true);
+  assert.equal(replacements, 1);
+});
+
+test('a workbench under attack is left behind without gathering replacement planks', async () => {
+  const { recoverOrReplaceWorkbench } = await import('./expedition-workbench.mjs');
+  const pos = [-46, 70, -8];
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:acacia_planks', count: 3 }] };
+    assert.equal(name, 'observe');
+    return {
+      inWorld: true, onGround: true, health: 20,
+      threats: [{ type: 'minecraft:zombie', distance: 2.7, lineOfSight: true }],
+    };
+  };
+  assert.equal(await recoverOrReplaceWorkbench(action, pos, () => assert.fail('Started replacing the workbench under attack')),
+    false);
 });
 
 test('recover a dropped workbench behind the leaves that block its pickup', async () => {
