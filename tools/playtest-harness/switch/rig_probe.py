@@ -24,6 +24,11 @@ def usb_ready(status):
     )) and status.get("usb_reports_per_second", 0) > 0
 
 
+def capture_no_signal(screen):
+    lines = [line.strip() for line in screen.splitlines() if line.strip()]
+    return bool(lines) and len(lines) <= 2 and any(contains(line, "No Signal") for line in lines)
+
+
 class RigProbe(Smoke):
     def __init__(self, args, control, capture, recognize, report):
         self.black = False
@@ -34,8 +39,9 @@ class RigProbe(Smoke):
 
     def read_screen(self, image):
         observation = self.read_detail(image, refresh=lambda: self.capture.frame(image))
-        self.black = observation["black"]
-        return "\n".join(observation["lines"])
+        screen = "\n".join(observation["lines"])
+        self.black = observation["black"] or capture_no_signal(screen)
+        return screen
 
     def observe(self, observation):
         if self.black:
@@ -81,15 +87,25 @@ class RigProbe(Smoke):
         return self.until_visible(lambda response: self.black or classify_screen(response) != "unverified",
                                   "a recognized Switch or Minecraft screen", 10)
 
+    def wait_for_hdmi(self, response, samples=18):
+        for _ in range(samples):
+            if not (self.black or capture_no_signal(response)):
+                return response
+            time.sleep(.5)
+            response = self.screen()
+        return response
+
     def focus_minecraft_on_home(self, response):
         wait_for_controller(self.args.controller_host)
         self.record("switch-home-browsing", response)
-        # From the toolbar, Up enters the recent software row. Read the
-        # focused software name before sending A, even at the end of the row.
-        route = () if contains(response, "Options") else ("up",)
-        for button in route + ("left",) * 7:
+        # From the toolbar, Up enters the recent software row. All Software and
+        # software tiles already sit on the row and step left up to 12 tiles.
+        on_row = contains(response, "Options") or contains(response, "All Software")
+        route = () if on_row else ("up",)
+        steps = 12 if on_row else 7
+        for button in route + ("left",) * steps:
             self.control.press(button)
-            response = self.screen()
+            response = self.wait_for_hdmi(self.screen())
             phase = classify_screen(response)
             if phase in {"home", "minecraft_closed"}:
                 return response
@@ -100,14 +116,13 @@ class RigProbe(Smoke):
 
     def recover(self, response):
         controller_ready = False
-        if self.black:
-            # Require two fresh black frames before trying HOME. Unreadable text
-            # over a lit image is common while a title or world loads.
-            time.sleep(.5)
-            response = self.screen()
-            while self.black and self.wakes_left:
+        if self.black or capture_no_signal(response):
+            # Capture dongles behind an HDMI splitter can emit black or No Signal
+            # frames for ~6-7s after opening /dev/video0 before locking HDMI.
+            response = self.wait_for_hdmi(response)
+            while (self.black or capture_no_signal(response)) and self.wakes_left:
                 response = self.home_wake(response)
-            if self.black:
+            if self.black or capture_no_signal(response):
                 self.record("hdmi-black-after-home", response)
                 raise Blocked("HDMI remained black after two HOME attempts")
         if classify_screen(response) == "home_browse":
@@ -116,6 +131,7 @@ class RigProbe(Smoke):
         if switch_home(response):
             if not controller_ready:
                 wait_for_controller(self.args.controller_host, stable_samples=3)
+                controller_ready = True
             self.record("minecraft-selected-on-home", response)
             self.control.press("a")
             response = self.until_visible(
@@ -123,6 +139,9 @@ class RigProbe(Smoke):
                 "Minecraft after continuing the selected tile",
             )
         if classify_screen(response) == "controller":
+            if not controller_ready:
+                wait_for_controller(self.args.controller_host, stable_samples=3)
+                controller_ready = True
             try:
                 return self.recover_controller(response)
             except Blocked:
