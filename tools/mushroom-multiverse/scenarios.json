@@ -460,6 +460,36 @@
       ]
     },
     {
+      "id": "noelle-day-out",
+      "suite": "creative",
+      "creative": {
+        "capability": "playing with Mushroom like Noelle (8)",
+        "failure_kind": "noelle-day-out"
+      },
+      "title": "Noelle and Mushroom spend a day at the pond",
+      "player_goal": "Chase Cupcake, swim, wander off during Stay, play two running games and finish with pats in one uninterrupted outing.",
+      "checks": [
+        "The original Mushroom comes home after each game and Cupcake stays safe.",
+        "Both reach the far bank and return before the long Stay. Mushroom finishes on dry ground beside his owner."
+      ],
+      "lanes": {
+        "Mac · Java": {
+          "adapter": "java:noelle-play",
+          "variants": [
+            "day-out"
+          ]
+        }
+      },
+      "variations": [
+        {
+          "id": "day-out",
+          "terrain": "sunny meadow with a pond and a name-tagged sheep",
+          "equipment": "six mutton",
+          "training": "owned"
+        }
+      ]
+    },
+    {
       "id": "noelle-pet-marathon",
       "suite": "creative",
       "creative": {

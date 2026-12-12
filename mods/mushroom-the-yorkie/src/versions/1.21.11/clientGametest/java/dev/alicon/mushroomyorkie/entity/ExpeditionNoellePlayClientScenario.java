@@ -10,8 +10,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -89,9 +91,20 @@ final class ExpeditionNoellePlayClientScenario {
 				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
 		Files.writeString(status.resolveSibling("noelle-companion"), fixture.dogId().toString());
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		var outing = "day-out".equals(profile) ? new Outing() : null;
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 9_000; tick += 5) {
 			String result = Files.readString(status);
+			if (outing != null) {
+				server.runOnServer(minecraft -> {
+					var level = minecraft.overworld();
+					if (!(level.getEntity(fixture.sheepId()) instanceof Sheep sheep) || sheep.getHealth() < sheep.getMaxHealth()) {
+						throw new AssertionError("Cupcake disappeared or took damage on the outing");
+					}
+					outing.observe(fixture.home(), minecraft.getPlayerList().getPlayer(ownerId),
+							(MushroomYorkieEntity) level.getEntity(fixture.dogId()), "finished".equals(result));
+				});
+			}
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -116,6 +129,32 @@ final class ExpeditionNoellePlayClientScenario {
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The controller did not finish Noelle play (" + profile + ")");
+	}
+
+	// Check the route on the server, independently of controller progress messages.
+	private static final class Outing {
+		private boolean swam;
+		private boolean across;
+		private boolean returned;
+		private boolean stayed;
+
+		void observe(BlockPos home, ServerPlayer owner, MushroomYorkieEntity dog, boolean finished) {
+			if (owner == null || !owner.isAlive() || dog == null || !dog.isAlive() || !dog.isOwnedBy(owner)) {
+				throw new AssertionError("Lost the original owner and Mushroom during the outing");
+			}
+			double distance = dog.distanceToSqr(owner);
+			boolean together = distance <= 64 && !owner.isInWater() && !dog.isInWater() && !dog.isOrderedToSit();
+			swam |= owner.isInWater() && owner.getX() >= home.getX() + 18 && owner.getX() < home.getX() + 25;
+			across |= swam && together && Math.min(owner.getX(), dog.getX()) >= home.getX() + 25;
+			boolean atHome = together && owner.distanceToSqr(Vec3.atBottomCenterOf(home)) <= 4;
+			returned |= across && atHome;
+			// Allow for the dog sitting a few steps closer to the far end of the 40-block trail.
+			stayed |= returned && dog.isOrderedToSit() && distance >= 35 * 35;
+			if (finished && (!stayed || !atHome)) {
+				throw new AssertionError("Incomplete outing: swam=" + swam + " across=" + across
+						+ " returned=" + returned + " stayed=" + stayed + " home=" + atHome);
+			}
+		}
 	}
 
 	private record Fixture(BlockPos home, UUID dogId, int runtimeId, UUID sheepId) {
