@@ -74,3 +74,16 @@ requires `action` of `reopen` and a fresh run reproducing the specific failure
 after a managed closure. External and disputed closures go to the chief for
 review. Visual comparisons stay with `class_outcomes.py`. The unattended
 inventory has no issue mutation path.
+
+### Backlog review rotation (#1534)
+
+In active mode an ordinary chief wake can carry up to five overdue reviews every half hour. The inventory reserves one review in five for neglected work. A named assignee, hold, open PR, checkout, active claim, specialist replay or incomplete inventory keeps the ticket out of this rotation. The prompt carries numbers and ticket IDs. Verify the issue, responsible role and current work before acknowledging. The installed command is
+
+```sh
+python3 "$HOME/Library/Application Support/MushroomQA/tight-loop/app/backlog.py" review NUMBER KEY \
+  --next 'Concrete next check' --evidence 'Public run or issue comment' --hours 12
+```
+
+The review retains the responsible role and sets a new deadline. No GitHub write or automatic closure occurs. A sent wake leaves the review overdue until the chief supplies a disposition. A failed queue submission retains the ticket for retry. A changed issue body or reopening invalidates the old disposition on the next scan.
+
+Bug workers use public reports and checked release content. A stale pending experiment is superseded before spending. Two equivalent completed attempts without resolution go to the chief for a different experiment. Receipts remain on disk. Changing the mode in backlog/settings.json to observe stops new assignments and keeps reconciliation and existing receipts. The pilot mode restricts bug jobs to the configured numbers and omits general review tickets.

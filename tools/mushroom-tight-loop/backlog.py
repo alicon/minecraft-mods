@@ -179,6 +179,7 @@ def local_state(home, branches):
             claims[number].append(dict(claim=f.stem, state=job['state'], run=job['id'],
                                        revision=job.get('revision'), attempts=job.get('attempts', 0),
                                        checkout='tl/' + f.stem in running, queued=job['queued'],
+                                       assignment=job.get('assignment'), at=job.get('at'),
                                        receipt=job.get('result'), fix=job.get('rung_fix'),
                                        retry_at=job.get('retry_after'), reason=job.get('reason'),
                                        model=observed.get('model') or job.get('model'), effort=observed.get('effort') or job.get('effort'),
@@ -257,7 +258,7 @@ def describe(issue, local, prs, previous, now):
     rig = local['rigs'].get(number)
     kind = 'visual' if case else classify(title, labels)
     owner, action, acceptance = ACTIONS[kind]
-    jobs = sorted(local['claims'].get(number, []), key=lambda j: j['queued'])
+    jobs = sorted(local['claims'].get(number, []), key=lambda j: j.get('created_at') or j.get('at') or j['queued'])
     active = [j for j in jobs if j['state'] in ('pending', 'claimed')]
     state, blocker = 'triage', None
     if kind == 'epic':
@@ -339,6 +340,8 @@ def apply_plan(row, plan, repo, pins, before, now):
     row['evidence'] = plan.get('evidence', [])
     row['acceptance'] = plan['acceptance']
     row['fix_pr'] = plan.get('pr')
+    if row['state'] == 'escalated' and row['claims'][-1].get('assignment') != plan['next_action']:
+        row.update(state='needs-replay', blocker=None)
     if row['state'] not in ('needs-replay', 'triage', 'awaiting-deployment', 'awaiting-replay', 'working'):
         return
     working = row['state'] == 'working'
@@ -358,6 +361,48 @@ def apply_plan(row, plan, repo, pins, before, now):
         row['replay_build'] = before.get('replay_build')
     elif before.get('content_id') or plan.get('queue_initial'):
         row['replay_build'] = ', '.join(f"{host} {v['revision']}" for host, v in targets.items())
+
+
+def record_review(directory, number, key, action, evidence, hours, now=None):
+    """Accept a dated disposition only for the current review ticket, without rewriting deployment plans."""
+    now = int(time.time() if now is None else now)
+    if not (1 <= hours <= 168 and 0 < len(action.strip()) <= 400 and 0 < len(evidence.strip()) <= 400):
+        raise ValueError('Supply a next action, evidence and review interval of 1 to 168 hours')
+    with (directory / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        snapshot = read(directory / 'snapshot.json')
+        path = directory / 'reviews.json'
+        reviews = read(path)
+        ticket = next((r for r in snapshot.get('handoffs', [])
+                       if r['number'] == number and r['key'] == key), None)
+        if not 0 <= now - snapshot.get('observed_at', 0) <= 2 * INTERVAL:
+            raise ValueError('Stale inventory')
+        if not ticket or reviews.get(str(number), {}).get('key') == key:
+            raise ValueError('Missing, changed or already handled review')
+        if read(directory / 'settings.json').get('mode') != 'active' or read(directory / 'status.json').get('failures'):
+            raise ValueError('Reviews paused')
+        reviews[str(number)] = dict(ticket, at=now, review_at=now + hours * 3600,
+                                    next_action=action, evidence=evidence)
+        atomic(path, reviews)
+
+
+def review_tickets(items, order, directory, settings, unavailable, now):
+    reviews = read(directory / 'reviews.json')
+    by_number = {r['number']: r for r in items}
+    tickets = []
+    for n in order:
+        row = by_number[n]
+        if row['checkouts'] or row['visual'] or row.get('report') or row.get('fix_pr') or row['blocker']:
+            continue
+        review = reviews.get(str(n), {})
+        stamp = dict(number=n, node=row['id'], body=row['body_hash'], reopened=row['reopened_at'])
+        if all(review.get(k) == v for k, v in stamp.items()):
+            row.update(next_action=review['next_action'], review_at=review['review_at'],
+                       evidence=[review['evidence']])
+        if row['review_at'] <= now and settings.get('mode') == 'active' and not unavailable:
+            key = hashlib.sha256(json.dumps([stamp, row['review_at']], sort_keys=True).encode()).hexdigest()[:24]
+            tickets.append(dict(stamp, key=key))
+    return tickets
 
 
 def reconcile(home, repo, call, old, now, directory):
@@ -428,6 +473,7 @@ def reconcile(home, repo, call, old, now, directory):
         order.append(row['number'])
         oldest.remove(row)
         waiting.remove(row)
+    tickets = review_tickets(items, order, directory, settings, unavailable, now)
     import digest
     as_of = datetime.fromtimestamp(now, timezone.utc).astimezone()
     play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
@@ -443,7 +489,7 @@ def reconcile(home, repo, call, old, now, directory):
                   unavailable=sorted(unavailable),
                   prior_failures=read(directory / 'status.json').get('failures', 0))
     samples = [v for v in old.get('samples', []) if now - 7 * 86400 < v['at'] < now]
-    return dict(version=1, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+    return dict(version=1, handoffs=tickets, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 history=old.get('history', []) + changes)
 
@@ -486,6 +532,17 @@ def refresh(home, directory, repo, call, now=None, force=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    if len(sys.argv) > 1 and sys.argv[1] == 'review':
+        parser.add_argument('review')
+        parser.add_argument('number', type=int)
+        parser.add_argument('key')
+        parser.add_argument('--next', required=True)
+        parser.add_argument('--evidence', required=True)
+        parser.add_argument('--hours', required=True, type=int)
+        args = parser.parse_args()
+        directory = Path(__file__).resolve().parent.parent / 'backlog'
+        record_review(directory, args.number, args.key, args.next, args.evidence, args.hours)
+        raise SystemExit(0)
     parser.add_argument('--home', type=Path, required=True)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)

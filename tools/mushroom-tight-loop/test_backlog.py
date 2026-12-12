@@ -52,6 +52,33 @@ class Inventory(unittest.TestCase):
         self.assertEqual(1, rows[2]['checkouts'])
         self.assertEqual([], r['review_order'])
 
+    def test_active_routes_due_unlabelled_work_and_keeps_held_work_out(self):
+        self.out.mkdir()
+        b.atomic(self.out / 'settings.json', dict(mode='active'))
+        issues = [issue(1), issue(2), issue(3, labels=dict(nodes=[dict(name='paused')])),
+                  issue(4, assignees=dict(nodes=[dict(login='tester')]))]
+        def scan():
+            return self.refresh(page(issues), page([], name='pullRequests'))
+        first = scan()
+        self.assertFalse(first['handoffs'])
+        self.now += 90000
+        due = scan()
+        task, = due['handoffs']
+        self.assertEqual(1, task['number'])
+        b.record_review(self.out, 1, task['key'], 'Test the owner join', 'captured reproduction', 3, self.now)
+        reviewed = scan()
+        self.assertFalse(reviewed['handoffs'])
+        row = next(r for r in reviewed['items'] if r['number'] == 1)
+        self.assertEqual(self.now + 10800, row['review_at'])
+        self.assertEqual('Test the owner join', row['next_action'])
+        self.assertEqual(['captured reproduction'], row['evidence'])
+        with self.assertRaises(ValueError):
+            b.record_review(self.out, 1, task['key'], 'Overwrite', 'old', 3, self.now)
+        self.now += 11000
+        self.assertNotEqual(task['key'], scan()['handoffs'][0]['key'])
+        b.atomic(self.out / 'settings.json', dict(mode='observe'))
+        self.assertFalse(scan()['handoffs'])
+
     def test_partial_fetch_preserves_last_good_snapshot_and_backs_off(self):
         self.refresh(page([issue(1)]), page([], name='pullRequests'))
         original = (self.out / 'snapshot.json').read_bytes()
@@ -218,6 +245,38 @@ class Pilot(unittest.TestCase):
         b.atomic(self.out / 'status.json', dict(failures=0))
         self.loop.put(job, attempt_times=[self.now - 60, self.now - 32])
         self.assertFalse(self.loop.can_run_bug(job, self.now))
+
+    def test_two_completed_reviews_same_evidence_escalate_then_allow_changed_experiment(self):
+        self.item.update(content_id='same-files')
+        self.write()
+        for delta in (0, 510):
+            self.loop.scan_bugs(now=self.now+delta)
+            job, = self.loop.queue
+            self.loop.put(job, state='done', attempts=1, result='inconclusive')
+        self.item.update(review_at=self.now+511)
+        self.write()
+        for _ in range(2):
+            self.loop.scan_bugs(now=self.now+512)
+        self.assertFalse(self.loop.queue)
+        self.assertEqual(1, len(list((self.state / 'escalations').glob('*.json'))))
+        self.assertEqual(2, len([j for j in self.loop.jobs.values() if j['state'] == 'done']))
+        self.item.update(next_action='Force the missing pursuer in a fixture')
+        self.write()
+        self.loop.scan_bugs(now=self.now+513)
+        next_job, = self.loop.queue
+        self.assertIn('Force', next_job['assignment'])
+
+    def test_stale_pending_assignment_is_replaced_even_with_same_deadline(self):
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        self.item.update(next_action='Stage two pursuers')
+        self.write()
+        self.assertFalse(self.loop.can_run_bug(job, self.now))
+        self.loop.scan_bugs(now=self.now+1)
+        replacement, = self.loop.queue
+        self.assertNotEqual(job['claim'], replacement['claim'])
+        self.assertEqual('superseded', self.loop.jobs[job['claim']]['state'])
+        self.assertTrue(self.loop.can_run_bug(replacement, self.now+1))
 
     def test_cli_usage_is_evidence_without_a_price(self):
         log = self.qa / 'worker.log'

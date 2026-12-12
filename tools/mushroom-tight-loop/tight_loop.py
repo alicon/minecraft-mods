@@ -768,9 +768,19 @@ class Loop:
                   and not r['checkouts'] and not r.get('blocker') and not r.get('visual')}
         return config, issues
 
+    @staticmethod
+    def current_assignment(job, issue):
+        # Old claims lack the newer fields. Never cancel an in-flight worker.
+        return (job['trial'] == issue.get('report')
+                and (not job.get('node') or job['node'] == issue.get('id'))
+                and job.get('assignment') == issue.get('next_action')
+                and (job.get('content_id') == issue.get('content_id') if job.get('content_id')
+                     else job.get('replay_build') == issue.get('replay_build')))
+
     def can_run_bug(self, job, now):
         config, issues = self.bug_inventory(now)
-        if job['bug']['number'] not in issues:
+        issue = issues.get(job['bug']['number'])
+        if not issue or not self.current_assignment(job, issue):
             return False
         attempts = sum(t > now - 86400 for j in self.jobs.values() if j.get('bug')
                        for t in j.get('attempt_times', []))
@@ -789,7 +799,11 @@ class Loop:
             report = issue.get('report') or bug_report(issue)
             if not report or not Path(report).is_dir() or not public_trial(root_of(Path(report)), Path(report)):
                 continue
+            issue = dict(issue, report=report)
             history = [j for j in self.jobs.values() if (j.get('bug') or {}).get('number') == number]
+            for index, old in enumerate(history):
+                if old['state'] == 'pending' and not self.current_assignment(old, issue):
+                    history[index] = self.put(old, state='superseded', reason='Newer public evidence, target or experiment')
             if any(j['state'] in ('claimed', 'pending') and
                    ((j.get('bug') or {}).get('number') == number or j.get('trial') == report)
                    for j in self.jobs.values()):
@@ -797,17 +811,43 @@ class Loop:
             build = issue.get('replay_build')
             deadline = issue.get('review_at', 0)
             due = deadline if 0 < deadline <= now else None
-            same = [j for j in history if j['trial'] == report and j.get('replay_build') == build]
-            if same and (not due or any(j.get('review_due') == due or j['state'] == 'escalated' for j in same)):
+            def same_target(j):
+                if j.get('content_id') and issue.get('content_id'):
+                    return j['content_id'] == issue['content_id']
+                return j.get('replay_build') == build
+            same = [j for j in history if j['trial'] == report and same_target(j)
+                    and j['state'] != 'superseded']
+            equivalent = [j for j in same if j.get('assignment') == issue.get('next_action')]
+            if any(j['state'] == 'escalated' for j in equivalent):
+                continue
+            # Escalate once a due review also returns without resolution. Preserve both receipts.
+            completed = [j for j in equivalent if j['state'] == 'done']
+            if same and (not due or (len(completed) < 2 and any(j.get('review_due') == due for j in equivalent))):
                 continue
             key = f'bug:{number}:{report}'
+            if issue.get('next_action'):
+                key += ':' + claim_id(issue['next_action'])
             if build or due:
                 key += f':{build}:{due}'
-            claim = claim_id(key)
+            claim = claim_id(('escalate:' if len(completed) >= 2 else '') + key)
             if claim in self.jobs:
                 continue
             revision, _, ident = trial_parts(Path(report))
-            self.put(dict(claim=claim, state='pending', trial=report, id=ident, rung='mushroom-bug', revision=revision,
+            if len(completed) >= 2:
+                reason = 'Two reviews without a verdict on the same public evidence, experiment and build'
+                directory = STATE / 'escalations'
+                directory.mkdir(exist_ok=True)
+                record = dict(id=ident, at=now, issue=number, owner='Chief of staff', reason=reason,
+                              prior_claims=[j['claim'] for j in completed])
+                save(directory / (claim + '.json'), record)
+                self.put(dict(claim=claim, state='escalated', trial=report, rung='mushroom-bug',
+                              bug=dict(number=number, title=issue['title']), replay_build=build,
+                              content_id=issue.get('content_id'), assignment=issue.get('next_action'),
+                              queued=now, **record))
+                self.log(event='bug-escalated', claim=claim, issue=number, reason=reason)
+                continue
+            self.put(dict(claim=claim, state='pending', trial=report, id=ident, rung='mushroom-bug',
+                          node=issue.get('id'), content_id=issue.get('content_id'), revision=revision,
                           why='mushroom-bug', bug=dict(number=number, title=issue['title']),
                           review_line=f'mushroom-bug #{number}: {issue["title"]}',
                           model=config.get('model', 'gpt-6.2-sol'), effort=config.get('effort', 'medium'),
