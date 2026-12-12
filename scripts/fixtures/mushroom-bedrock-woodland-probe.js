@@ -143,7 +143,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     owner.teleport(at(65));
     pup.teleport(at(65));
     await system.waitTicks(130);
-    const blocked = dimension.spawnEntity(NS + "squirrel", at(69));
+    const blocked = dimension.spawnEntity(NS + "squirrel", chaseStart(at, pup));
     await waitFor(() => pup.getProperty(CHASE), "Mushroom never began the second chase");
     pup.teleport(at(65.2));
     blocked.teleport(at(69));
@@ -169,6 +169,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
   }
 });
 
+
+// The dog can follow the owner during the cooldown. Start the next chase
+// four blocks from where Mushroom is standing when the squirrel appears.
+function chaseStart(at, pup) {
+  const { x, z } = pup.location;
+  return at(x + (x <= 91 ? 4 : -4), z);
+}
 
 function pawCount(pup) {
   return JSON.parse(pup.getDynamicProperty(PAWS) ?? "[]").length;
@@ -198,10 +205,11 @@ async function practice(dimension, at, owner, pup) {
   const guest = spawnSimulatedPlayer({ dimension, ...at(36, 40.5) }, "WoodlandGuest", GameMode.Survival);
   guest.getComponent("minecraft:inventory").container.setItem(3, new ItemStack(GUIDE));
   owner.teleport(at(40));
-  pup.teleport(at(43));
+  pup.teleport(at(38));
   await system.waitTicks(130);
-  const first = dimension.spawnEntity(NS + "squirrel", at(47));
-  await waitFor(() => pup.getProperty(CHASE), "First training chase did not start");
+  const first = dimension.spawnEntity(NS + "squirrel", chaseStart(at, pup));
+  await waitFor(() => pup.getProperty(CHASE), () =>
+    "First training chase did not start " + JSON.stringify({ dog: pup.location, squirrel: first.location }));
   await cue(guest);
   expect(pup.getProperty(CUE) === "none" && pawCount(pup) === 0, "A guest used the owner's training cue");
 
@@ -236,11 +244,11 @@ async function practice(dimension, at, owner, pup) {
 
   await rehearse(1);
   console.warn("MUSHROOM_WOODLAND_ONE_PAW");
-  first.teleport(at(Math.min(pup.location.x + 4, 55), pup.location.z));
+  first.teleport(chaseStart(at, pup));
   await rehearse(1);
   const firstId = first.id;
   first.remove();
-  const second = dimension.spawnEntity(NS + "squirrel", at(Math.min(pup.location.x + 4, 55), pup.location.z));
+  const second = dimension.spawnEntity(NS + "squirrel", chaseStart(at, pup));
   await rehearse(2);
   console.warn("MUSHROOM_WOODLAND_TWO_PAWS");
   const secondId = second.id;
@@ -263,7 +271,7 @@ async function practice(dimension, at, owner, pup) {
   expect(stamps[0].squirrel === firstId && stamps[1].squirrel === secondId && stamps[2].squirrel === third.id,
     "Training did not retain the distinct practice stories");
   third.remove();
-  const freePlay = dimension.spawnEntity(NS + "squirrel", at(Math.min(pup.location.x + 4, 91), pup.location.z));
+  const freePlay = dimension.spawnEntity(NS + "squirrel", chaseStart(at, pup));
   await waitFor(() => pup.getProperty(CHASE), "Free-play chase did not resume after release", 150);
   freePlay.remove();
   await waitFor(() => !pup.getProperty(CHASE), "Chase did not finish after the target left");
