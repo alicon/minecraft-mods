@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from lane_lan import await_log, service, ssh
+from lane_lan import await_log, proxy_command, service, ssh
 from lane_recovery import close_and_launch, native_relaunch, open_software_home, playing_badge, wait_for_screen
 from lane_scenarios import assert_idle
 from local_smoke import WORLD_ROW_SEARCH, WorldActivationStalled, focused_world_crop, play_tabs
@@ -155,7 +155,7 @@ def start_relay(stack, guest, config, host, check_pause, *, evidence_prefix=''):
          '~/.local/share/mushroom-switch-supervisor/lan-relay.py'], relay_log,
     ))
     await_log(forward, relay_log, 'Switch discovery relay ready', 'Switch-only discovery relay', 12, check_pause)
-    proxy = list(config['proxy'])
+    proxy = proxy_command(config, guest.args.controller_host)
     proxy[proxy.index('-lan-upstream') + 1] = host['target']
     proxy[proxy.index('-media-upstream-address') + 1] = proxy[proxy.index('-media-client-address') + 1]
     proxy_log = guest.directory / f'{evidence_prefix}lan-proxy.log'
