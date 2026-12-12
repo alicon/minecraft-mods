@@ -889,3 +889,90 @@ test('circle points loop back to where they started', async () => {
   assert.equal(points.length, 17);
   assert.deepEqual(points[0], points.at(-1));
 });
+
+test('VKzIBm: when the next leg leads straight at a visible hostile, backtrack and take a different dry trail', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const scout = async (name, args) => {
+    const answer = await action(name, args);
+    if (name === 'observe' && state.player[0] >= 8 && state.sitting) {
+      return { ...answer, threats: [{ id: 637, type: 'minecraft:zombie', lineOfSight: true, distance: 11 }] };
+    }
+    if (name === 'get_entities' && !args.type) {
+      return { entities: [{ id: 637, pos: [19, 64, 0], type: 'minecraft:zombie', hostile: true }] };
+    }
+    return answer;
+  };
+  await playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+  assert.ok(state.walks.every(([x]) => x < 16), 'continued toward the hostile');
+  assert.ok(state.walks.some(([x]) => x <= -40), 'never completed a safe 40-block outing');
+  assert.equal(state.sitting, false);
+});
+
+test('PVyQiP: a sand bank has a reversible one-block staircase away from the mob corridor', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  let dug = false;
+  const scout = async (name, args) => {
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [0, 65, -15]);
+      assert.deepEqual(state.player, [0, 64, -14]);
+      dug = true;
+      return { broken: true };
+    }
+    if (name === 'get_blocks') {
+      const cells = [];
+      for (let x = 0; x <= 44; x++) cells.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+      for (let z = -1; z >= -44; z--) {
+        cells.push({ x: 0, y: z > -15 ? 63 : 65, z, b: 'minecraft:sand' });
+        if (z === -15) cells.push({ x: 0, y: 64, z, b: 'minecraft:sand' });
+      }
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'get_entities' && !args.type) return { entities: [{ id: 18, pos: [19, 64, 0] }] };
+    const answer = await action(name, args);
+    if (name === 'observe' && state.player[0] >= 8 && state.sitting) {
+      return { ...answer, threats: [{ id: 18, lineOfSight: true, distance: 11 }] };
+    }
+    return answer;
+  };
+  await playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+  assert.ok(dug);
+  assert.ok(state.walks.some(([, , z]) => z <= -40));
+  assert.equal(state.sitting, false);
+});
+
+test('vh2f19: scout before leaving camp, stay out of the overhang and leave wet sand alone', async () => {
+  const { playLikeNoelle } = await load();
+  for (const wet of [false, true]) {
+    const { state, action, helpers } = world();
+    const cells = [{ x: 22, y: 68, z: 0, b: 'minecraft:stone' }];
+    for (let x = 0; x <= 44; x++) cells.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+    for (let z = 0; z >= -44; z--) {
+      cells.push({ x: 1, y: z > -15 ? 63 : 65, z, b: 'minecraft:sand' });
+      if (z === -15) cells.push({ x: 1, y: 64, z, b: 'minecraft:sand' });
+    }
+    let digs = 0;
+    const scout = async (name, args) => {
+      if (name === 'get_blocks') {
+        const water = { x: 2, y: 65, z: -15, b: 'minecraft:water' };
+        return { cells: wet && args.size[0] === 3 ? [...cells, water] : cells, stats: { unloadedChunks: 0 } };
+      }
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, [1, 65, -15]);
+        digs++;
+        return { broken: true };
+      }
+      return action(name, args);
+    };
+    const outing = playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+    if (wet) await assert.rejects(outing, /safe step/);
+    else {
+      await outing;
+      assert.equal(state.sitting, false);
+      assert.ok(state.walks.some(([, , z]) => z <= -40));
+    }
+    assert.equal(digs, wet ? 0 : 1);
+    assert.ok(state.walks.every(([x]) => x <= 1));
+  }
+});
