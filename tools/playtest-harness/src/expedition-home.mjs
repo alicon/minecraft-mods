@@ -456,7 +456,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     // The movement tolerance is tighter than the native attack reach.
-    const aimed = await aimAtEntity(action, animal.id);
+    let aimed = await aimAtEntity(action, animal.id);
+    // o8oEDS: moving prey can slip past the crosshair on arrival. Aim once more before detouring.
+    if (movement?.arrived && aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.id !== animal.id) {
+      aimed = await aimAtEntity(action, animal.id);
+    }
     if (canContinue && !await canContinue()) return false;
     if (aimed?.crosshair?.id !== animal.id) {
       const player = aimed?.inWorld ? aimed : await action('observe');
