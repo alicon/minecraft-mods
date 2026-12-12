@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { withControllerWheel } from './expedition-wheel.mjs';
 import { safeIdleWork } from './expedition-idle-work.mjs';
 import { scheduledIdleWait } from './expedition-idle-controller.mjs';
 
@@ -27,10 +28,11 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
   const anchor = [pose.position.x, pose.position.y, pose.position.z];
   const due = pose.gameTime + FURNACE_COOK_TICKS * amount;
   await action('stop', { closeScreen: true });
-  pose = await scheduledIdleWait(action, { ...pose, screen: undefined }, {
+  // XMaody: keep the player within reach of a running furnace even when a scout asks to walk away.
+  pose = await withControllerWheel('waiting for the furnace', () => scheduledIdleWait(action, { ...pose, screen: undefined }, {
     // bsDoXD: do waiting chores within one block of the stance that opened the furnace.
     activity, due, canContinue, leash: 1, wallDeadline: performance.now() + amount * 16_000,
-  });
+  }));
   if (!pose?.inWorld || pose.dead || pose.onFire || pose.inWater
       || pose.threats?.some(threat => threat.distance <= 6) || canContinue && !await canContinue()) return null;
   const distance = Math.hypot(pose.position.x - pos[0] - 0.5,
