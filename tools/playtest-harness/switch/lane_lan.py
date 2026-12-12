@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import re
 import shutil
+import socket
 import subprocess
 import time
 
@@ -113,11 +114,27 @@ def await_log(process, log, marker, description, seconds, check_pause, *, grace_
     raise ServiceNotReady(f"{description} did not report {marker!r} in {seconds} seconds. See {log.name}.")
 
 
+def proxy_command(config, controller_host):
+    """Use the Mac's current route to the Switch rig for all client-facing sockets."""
+    # UDP connect selects a source address without sending a controller packet.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect((controller_host, 9))
+        address = route.getsockname()[0]
+
+    command = list(config["proxy"])
+    for flag in ("-bind", "-lan-discover"):
+        index = command.index(flag) + 1
+        port = command[index].rsplit(":", 1)[1]
+        command[index] = f"{address}:{port}"
+    command[command.index("-media-client-address") + 1] = address
+    return command
+
+
 @contextmanager
-def advertised_proxy(command, log, first_attempt, check_pause):
+def advertised_proxy(make_command, log, first_attempt, check_pause):
     marker = "(Mushroom Switch Expedition QA (companion),"
     description = "Mac LAN proxy advertisement"
-    with service(command, log) as proxy:
+    with service(make_command(), log) as proxy:
         try:
             await_log(proxy, log, marker, description, 28, check_pause)
         except ServiceNotReady:
@@ -130,7 +147,7 @@ def advertised_proxy(command, log, first_attempt, check_pause):
     # fresh Mac proxy session before treating its discovery as blocked.
     check_pause()
     log.replace(first_attempt)
-    with service(command, log) as proxy:
+    with service(make_command(), log) as proxy:
         await_log(proxy, log, marker, description, 18, check_pause)
         yield
 
@@ -158,7 +175,8 @@ def lan(runner, check_pause, *, server_run=None):
                   "Bedrock Dedicated Server", 48, check_pause,
                   grace_marker="Signed in to signaling service successfully", grace_seconds=20)
         stack.enter_context(advertised_proxy(
-            config["proxy"], logs["lan-proxy"], runner.directory / "lan-proxy-attempt-1.log", check_pause,
+            lambda: proxy_command(config, runner.args.controller_host),
+            logs["lan-proxy"], runner.directory / "lan-proxy-attempt-1.log", check_pause,
         ))
         yield logs["bds"]
 

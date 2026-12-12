@@ -982,7 +982,7 @@ class SwitchSupervisor(unittest.TestCase):
             first = Path(folder) / "lan-proxy-attempt-1.log"
             with patch("lane_lan.service", side_effect=service), patch(
                     "lane_lan.await_log", side_effect=[ServiceNotReady("missing advertisement"), None]):
-                with advertised_proxy(["proxy"], log, first, Mock()):
+                with advertised_proxy(lambda: ["proxy"], log, first, Mock()):
                     self.assertEqual(first.read_text(), "proxy log 1")
                     self.assertEqual(log.read_text(), "proxy log 2")
                     self.assertEqual(entries, [("start", 1), ("stop", 1), ("start", 2)])
