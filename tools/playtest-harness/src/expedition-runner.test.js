@@ -850,6 +850,18 @@ test('the scout checks the horizon again after crossing the earlier search area 
   assert.ok(step[2] < 0, 'turn north to the newly visible tree');
 });
 
+test('Q8gL5K: leave room for a bear and cub before walking to the first tree', { timeout: 25_000 }, async t => {
+  const wildlife = [[10.7, 67, -1.5], [11.6, 67, -2.9]].map((pos, id) => ({
+    id, type: 'minecraft:polar_bear', pos, distance: Math.hypot(pos[0] - 0.5, pos[2] - 0.5),
+  }));
+  const cells = Array.from({ length: 21 }, (_, i) => ({ x: i - 8, y: 66, z: 0, b: 'minecraft:grass_block' }));
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 0.5, y: 67, z: 0.5 }, yaw: -90, food: 20, cells, wildlife,
+    timber: [{ name: 'minecraft:spruce_log', positions: [[13, 66, 1], [13, 67, 1]] }],
+  });
+  assert.ok(next[0] < 0, `expected a walk away from both bears, got ${next}`);
+});
+
 test('the starter scout keeps clear of pursuers when an oak comes into view (iTdkfL)', { timeout: 25_000 }, async t => {
   const threats = [
     { id: 130, pos: [-31.26, 67, 2.34], distance: 11.98 },
@@ -1121,7 +1133,7 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
 
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision, airborneSamples = 0, threats = [], recordCut = false }) {
+  expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1156,7 +1168,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       }));
       result = { cells: landings.length && !player.threats.length ? floor : cells };
     }
-    if (name === 'get_entities') result = { entities: player.threats };
+    if (name === 'get_entities') result = { entities: [...player.threats, ...wildlife] };
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
       result = { matches: timber.map(({ name, positions }) => {
