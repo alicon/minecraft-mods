@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -6278,16 +6278,44 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
     'Could not close the top of the emergency dugout');
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
+  return leaveEmergencyDugout(action, plan, { report, waitThroughNight, tendShelter, wait });
+}
+
+export async function leaveEmergencyDugout(action, plan, { report, waitThroughNight, tendShelter, wait = setTimeout } = {}) {
   // z3Du5E: sprinting in a sealed shaft only burns food. Restore evasion before opening the roof.
   const evade = (await action('set_reflexes'))?.evadeCreepers;
   let health;
   try {
     if (evade) await action('set_reflexes', { evadeCreepers: false });
-    health = await waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait });
+    ({ health, plan } = await waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }));
   } finally {
     if (evade) await action('set_reflexes', { evadeCreepers: true });
   }
   return climbOutOfDugout(action, plan, health, wait);
+}
+
+async function moveUnderCover(action, player, plan, threats, wait) {
+  // Look beyond the current threat radius so the other end is clear too.
+  const { entities } = await action('get_entities', { radius: 24, max: 96 });
+  const nearby = entities?.filter(entity => entity.hostile || threats.some(t => t.id === entity.id));
+  if (!nearby?.length || threats.some(t => !nearby.some(e => e.id === t.id))) return;
+  const hazards = nearby.map(entity => entity.pos);
+  if (!hazards.every(pos => pos?.length === 3 && pos.every(Number.isFinite))) return;
+  const [x, y, z] = plan.floor;
+  const area = await action('get_blocks', { center: [x, y + 3, z], size: [25, 11, 25], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return;
+  const next = planCoveredExit(area.cells, plan.floor, hazards);
+  if (!next) return;
+  for (const landing of next.passage) {
+    const [x, y, z] = landing;
+    for (const block of [[x, y + 1, z], landing]) {
+      assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the covered passage');
+    }
+    await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
+    assert.ok(await settleOnDryStep(action, landing, wait, true, player.health, feet, { allowNudge: false }),
+      'Could not reach the next step under cover');
+  }
+  return next;
 }
 
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
@@ -6322,13 +6350,15 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
       const { entities } = await action('get_entities', { radius: 16, max: 96 });
       nearby = threats.map(threat => {
         const pos = entities.find(entity => entity.id === threat.id)?.pos;
+        assert.ok(!plan.passage || (pos?.length === 3 && pos.every(Number.isFinite)),
+          'Could not confirm the new stairs were clear after tunneling');
         if (!pos) return threat;
         const distance = Math.min(...plan.exit.map(({ landing: [x, y, z] }) =>
           Math.hypot(x + 0.5 - pos[0], y - pos[1], z + 0.5 - pos[2])));
         return { ...threat, distance };
       }).filter(isImmediateShelterThreat);
     }
-    if (daylight && !nearby.length) return coveredHealth;
+    if (daylight && !nearby.length) return { health: coveredHealth, plan };
     assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
       'The player has no readable Overworld clock in the emergency dugout');
     // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.
@@ -6348,6 +6378,17 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
       lastAdvanceAt = performance.now();
     }
     assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
+    // z3Du5E: if the roof stayed guarded through dawn, try one covered route. Recheck
+    // the new floor and every stair with fresh observations before opening anything.
+    if (daylight && hidden.gameTime >= exitDeadline && !plan.passage && hidden.onGround && !hidden.inWater && !hidden.onFire
+        && threats.every(threat => threat.id != null && threat.lineOfSight === false)) {
+      const next = await moveUnderCover(action, hidden, plan, threats, wait);
+      if (next) {
+        plan = next;
+        await report?.('Moved under cover to check another way out.');
+        continue;
+      }
+    }
     assert.ok(hidden.gameTime < exitDeadline, 'The emergency dugout exit stayed unsafe through daylight');
     // 7SeUS0: light a sealed shelter once it's safe. A torch fits at our feet even in a one-block shaft.
     if (!triedLight && !daylight && safeToLightShelter(hidden)) {
