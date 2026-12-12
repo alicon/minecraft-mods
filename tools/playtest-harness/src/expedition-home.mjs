@@ -1421,9 +1421,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     || (result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9);
   if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, feet,
     { onLanding: onDryArrival })) return true;
-  // Downhill momentum can carry an overland walker past the exact tile.
-  // Replan from the grounded observation instead of banning a usable exit.
-  if (needsLanding && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
+  // TwHOl4: momentum or a hit can carry a scout past the planned landing.
+  // Replan a retreat from the new footing before resuming the old task.
+  if (needsLanding && displacement >= 0.6
+      && ((avoid && !exactTargets) || ['surface', 'downhill', 'timber'].includes(preferredGround))) return true;
   // 5vGgVh: missing the final landing after walking several blocks doesn't invalidate the first step.
   if (needsLanding && result.arrived && Math.max(Math.abs(pos[0] - x), Math.abs(pos[2] - z)) > 1
       && Math.floor(result.position[0]) === pos[0] && Math.floor(result.position[2]) === pos[2]) return false;
