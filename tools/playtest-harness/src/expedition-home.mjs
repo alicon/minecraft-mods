@@ -1251,6 +1251,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (pos) routeFooting = ground;
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  // YI071W: if the entire survey is roofed, keep walking until there's a way outside.
+  if (!pos && preferPasture && avoidOverheadCover) {
+    routeFooting = { ...footing, avoidOverheadCover: false };
+    pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, routeFooting);
+  }
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const retracing = pos && previous && pos[1] <= y && dryStepKey(center, pos) === dryStepKey(center, previous);
@@ -2774,6 +2779,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           && (count(inventory, 'minecraft:stick') > 0 || carriedWoodInPlanks(inventory) >= 5),
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
+        // YI071W: scout outdoors unless following a sighting or escaping a threat.
+        avoidOverheadCover: !target && !lastSeen && !avoid,
         maxDrop: checkedDescent ? 3 : undefined, checkDropExit: checkedDescent,
         longDryRoute: downhillPursuit,
         onDryArrival: position => { landing = position; },
