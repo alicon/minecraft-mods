@@ -6356,6 +6356,36 @@ test('VQuUFY: a cut stair stays usable while nearby creepers are sealed in rock'
   assert.equal(walks.filter(pos => pos[0] === 97).length, 1);
 });
 
+test('TmBlIL: keep walking above a hidden creeper only while the ground covers it', async () => {
+  const { retreatFromCloseCreeper } = await import('./expedition-home.mjs');
+  const creeper = { id: 521, type: 'minecraft:creeper', hostile: true, pos: [-184.31, 75.29, -204.09], distance: 5.22 };
+  const player = { onGround: true, health: 20, position: { x: -186.485, y: 80, z: -203.501 },
+    threats: [{ id: 521, type: creeper.type, distance: 5.2, lineOfSight: false }] };
+  const bank = Array.from({ length: 8 }, (_, i) => cell(-187 - i, 79, -204));
+  const cover = [-186, -185, -184].flatMap(x =>
+    [cell(x, 77, -206, 'dirt'), cell(x, 77, -205, 'dirt'), cell(x, 79, -204)]);
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [creeper] };
+    if (name === 'get_blocks') return { cells: [...bank, ...cover].filter(({ x, y, z }) =>
+      [x, y, z].every((v, i) => {
+        const start = args.center[i] - Math.floor(args.size[i] / 2);
+        return v >= start && v < start + args.size[i];
+      })) };
+    if (name === 'set_reflexes') return {};
+    if (name === 'go_to') return { arrived: true, position: args.pos };
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromCloseCreeper(action, player), false);
+  player.threats[0].lineOfSight = true;
+  assert.equal(await retreatFromCloseCreeper(action, player), true);
+  player.threats[0].lineOfSight = false;
+  player.threats[0].hissing = true;
+  assert.equal(await retreatFromCloseCreeper(action, player), true);
+  player.threats[0].hissing = false;
+  cover.pop();
+  assert.equal(await retreatFromCloseCreeper(action, player), true);
+});
+
 test('solid rock above or below keeps a separated creeper from trapping a scout in retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const cases = [

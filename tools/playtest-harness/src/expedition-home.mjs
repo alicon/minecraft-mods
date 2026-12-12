@@ -1453,7 +1453,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
-    if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat.lineOfSight))) continue;
+    if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat))) continue;
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
@@ -1807,17 +1807,24 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
     { volume, longDryRoute: true });
 }
 
-async function separatedByRock(action, player, threat, lineOfSight) {
+async function separatedByRock(action, player, candidate, { lineOfSight, hissing }) {
   const { x, y, z } = player.position;
-  const [tx, ty, tz] = threat.pos;
-  if (!player.onGround || lineOfSight === true) return false;
+  const [tx, ty, tz] = candidate.pos;
+  if (!player.onGround || lineOfSight === true || hissing) return false;
   const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|cobblestone)$/;
   if (Math.abs(y - ty) < 6) {
     if (lineOfSight !== false) return false;
     // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
-    const center = [Math.floor(tx), Math.floor(ty) + 1, Math.floor(tz)];
-    const view = await action('get_blocks', { center, size: [3, 2, 3], format: 'json' });
-    return !view?.stats?.unloadedChunks && view?.cells?.length === 18 && view.cells.every(({ b }) => solidRock.test(b));
+    const base = Math.floor(ty);
+    const height = Math.max(2, Math.floor(y) - base);
+    const center = [Math.floor(tx), base + Math.floor(height / 2), Math.floor(tz)];
+    const view = await action('get_blocks', { center, size: [3, height, 3], format: 'json' });
+    if (!view?.cells || view.stats?.unloadedChunks) return false;
+    const solid = view.cells.filter(({ b }) => solidRock.test(b));
+    if (solid.filter(cell => cell.y < base + 2).length === 18) return true;
+    // TmBlIL: keep walking when solid ground covers every column above a hidden creeper, even on a sloping bank.
+    const cover = solid.filter(cell => cell.y >= base + 2);
+    return height >= 4 && new Set(cover.map(cell => `${cell.x},${cell.z}`)).size === 9;
   }
   const from = [x, y + 1.3, z];
   const to = [tx, ty + 1.3, tz];
