@@ -22,13 +22,13 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canPauseForHealingMeal, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  aimAtBlock, approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
-  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
+  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -886,11 +886,7 @@ try {
     const iron = new Set(['minecraft:iron_ore']);
     if (rung === 'find-exposed-iron') {
       await narrate('Objective', 'Find a reachable, exposed iron vein.');
-      const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
-      const positions = scan?.matches.find(match => iron.has(match.name))?.positions ?? [];
-      const target = positions[0];
-      assert.ok(target && await walk(target, 3), 'Could not approach a nearby iron vein');
-      assert.ok(iron.has((await aimAtBlock(action, { at: target }))?.block), 'No iron ore in the crosshair');
+      assert.ok(await sightExposedIron(action, walk), 'Could not reach and sight an exposed iron vein');
     } else {
       await narrate('Objective', 'Mine and collect three raw iron from the exposed vein.');
       const mined = new Set();
