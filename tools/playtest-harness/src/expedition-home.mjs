@@ -1315,9 +1315,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (threat.distance > (creeper ? creeperWarning : surveyRange)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
-    const surveyGroup = pursuit || warning > 7;
-    const nearby = await action('get_entities', surveyGroup || couldBeMounted
-      ? { radius: surveyRange + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
+    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted;
+    const nearby = await action('get_entities', surveyGroup
+      ? { radius: (creeper ? creeperWarning : surveyRange) + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
@@ -1326,9 +1326,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
     exposedToArcher = ranged && woundedUnderFire && threat.lineOfSight === true;
-    hazards = surveyGroup
-      ? nearby.entities.filter(entity => isHazard(entity) && (entity.distance ?? 0) <= warning).map(entity => entity.pos)
-      : danger.pos;
+    // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
+    hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
     break;
   }
   if (!danger) return false;
