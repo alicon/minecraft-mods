@@ -1124,12 +1124,29 @@ async function clearBlockingPlant(action, result, target, view, feetY) {
   return SOFT_VEGETATION.test(cell?.b) && (await action('break_block', { pos: cover, maxTicks: 30 }))?.broken;
 }
 
+// eKICcJ: take fuel from an exposed face beside the walk, leaving the floor intact.
+async function takeTorchCoal(action, [x, y, z], volume) {
+  if (volume.stats?.unloadedChunks) return false;
+  const ore = volume.cells.find(cell => cell.y === y && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1
+    && /^minecraft:(?:deepslate_)?coal_ore$/.test(cell.b));
+  if (!ore) return false;
+  const pos = [ore.x, y, ore.z];
+  const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
+    && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - y) <= 1);
+  if (!quarryLandingIsClear(opening, pos) || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) return false;
+  if (!(await breakVisible(action, pos, undefined, { expectedBlock: ore.b }))?.broken) return false;
+  const { entities } = await action('get_entities', { type: 'item', radius: 3 });
+  const drop = entities.find(item => item.item?.id === COAL && String(item.pos?.map(Math.floor)) === String(pos));
+  if (drop) await collectMineDrop(action, drop);
+  return true;
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidVisibleMobs,
+    requireStoneFace, avoidVisibleMobs, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1164,6 +1181,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
+  if (needTorchCoal && await takeTorchCoal(action, center, volume)) return true;
   if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps)) return true;
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
@@ -2748,6 +2766,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, avoidReversal, rejectedClimbs, avoidVisibleMobs: true,
+        needTorchCoal: !target && !lastSeen && !avoid && safeToLightShelter(here)
+          && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)
+          && inventory.slots.some(stack => stack.id.endsWith('_pickaxe') && durability(stack) > 1)
+          && (count(inventory, 'minecraft:stick') > 0 || carriedWoodInPlanks(inventory) >= 5),
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
         maxDrop: checkedDescent ? 3 : undefined, checkDropExit: checkedDescent,
