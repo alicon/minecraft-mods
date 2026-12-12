@@ -3410,8 +3410,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     for (const [column, stall] of rejectedTrunks) {
       if (stall && trunkRange(stall.target, positionAtStart.position) <= stall.range - 1) rejectedTrunks.delete(column);
     }
-    const scan = await action('scan_blocks', scanArgs);
-    trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks, interruptedLog, productiveColumn);
+    const { matches } = await action('scan_blocks', scanArgs);
+    // O0TC9x: a capped forest scan can omit the tree beside us. Check chopping range before scouting farther.
+    const nearby = matches.some(match => match.truncated)
+      ? (await action('scan_blocks', { ...scanArgs, radius: 6, max: 192 })).matches : [];
+    trunk = nearbyTrunk([...nearby, ...matches], positionAtStart.position, rejectedTrunks, interruptedLog, productiveColumn);
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk?.distance <= 6 || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
         && (await underRock(x, y, z)) === false) {
