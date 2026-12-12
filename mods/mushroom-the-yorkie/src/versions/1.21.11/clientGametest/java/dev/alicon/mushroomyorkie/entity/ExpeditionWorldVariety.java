@@ -123,20 +123,31 @@ final class ExpeditionWorldVariety {
 			boolean solid = y == bottom || !hole && y == top || wall;
 			level.setBlockAndUpdate(block, solid ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
 		}
-		// Neighbor updates during setup can drop seeds before the player makes an input.
+		discardSetupDrops(level, min, max);
+	}
+
+	// Remove drops from construction before the first player input. In a ravine,
+	// even the leaf litter at the old surface can fall onto the spawn.
+	private static void discardSetupDrops(ServerLevel level, BlockPos min, BlockPos max) {
 		var built = new AABB(min.getX(), min.getY(), min.getZ(), max.getX() + 1, max.getY() + 1, max.getZ() + 1);
 		level.getEntitiesOfClass(ItemEntity.class, built).forEach(ItemEntity::discard);
 	}
 
 	private static void river(ServerLevel level, BlockPos feet) {
-		for (var block : BlockPos.betweenClosed(feet.offset(2, -3, -12), feet.offset(8, 1, 12))) {
+		var min = feet.offset(2, -3, -12);
+		var max = feet.offset(8, 1, 12);
+		for (var block : BlockPos.betweenClosed(min, max)) {
 			int depth = block.getY() - feet.getY();
 			var material = depth == -3 ? Blocks.GRAVEL : depth < 0 ? Blocks.WATER : Blocks.AIR;
 			level.setBlockAndUpdate(block, material.defaultBlockState());
 		}
+		discardSetupDrops(level, min, max);
 	}
+
 	private static void ravine(ServerPlayer owner, ServerLevel level, BlockPos feet) {
-		for (var block : BlockPos.betweenClosed(feet.offset(-8, -8, -18), feet.offset(8, 3, 18))) {
+		var min = feet.offset(-8, -8, -18);
+		var max = feet.offset(8, 3, 18);
+		for (var block : BlockPos.betweenClosed(min, max)) {
 			int x = Math.abs(block.getX() - feet.getX());
 			int z = block.getZ() - feet.getZ();
 			int depth = block.getY() - feet.getY();
@@ -147,6 +158,7 @@ final class ExpeditionWorldVariety {
 					: depth >= surface - 2 ? Blocks.DIRT : Blocks.STONE;
 			level.setBlockAndUpdate(block, material.defaultBlockState());
 		}
+		discardSetupDrops(level, min, max);
 		owner.teleportTo(feet.getX() + 0.5, feet.getY() - 6, feet.getZ() + 0.5);
 	}
 
