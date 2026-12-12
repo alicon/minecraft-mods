@@ -90,6 +90,16 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r['history'], reopened['history'])
         self.assertEqual(row['updated_at'], reopened['items'][0]['reopened_at'])
 
+    def test_automatic_closure_goes_to_chief_with_the_unmet_criterion(self):
+        pr = issue(8, closingIssuesReferences={'nodes': [dict(number=1, repository=dict(nameWithOwner=b.PROJECT))]})
+        self.refresh(page([issue(1, body='- [ ] confirm trigger')]), page([pr], name='pullRequests'))
+        closed = dict(node_id='i1', state='closed', state_reason='completed',
+                      url=f'https://api.github.com/repos/{b.PROJECT}/issues/1', updated_at='2026-12-04T00:00:00Z')
+        result = self.refresh(page([]), page([], name='pullRequests'), closed)
+        event, = result['history']
+        self.assertEqual((8, 'Chief of staff', 'confirm trigger'),
+                         (event['check_pr'], event['owner'], event['acceptance']))
+
     def test_edits_do_not_reset_review_holds_or_bypass_specialists(self):
         visual = self.home / 'meta-supervisor/visual-classes'
         visual.mkdir(parents=True)

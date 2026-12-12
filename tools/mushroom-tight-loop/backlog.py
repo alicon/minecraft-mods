@@ -100,7 +100,12 @@ def departed(call, old, issues):
             reason = row.get('state_reason') or 'closed'
         else:
             raise ValueError('Missing open issue')
-        changes.append(dict(number=number, id=prior['id'], reason=reason, at=row['updated_at']))
+        change = dict(number=number, id=prior['id'], reason=reason, at=row['updated_at'])
+        if reason == 'completed' and (prior.get('fix_pr') or prior.get('closing_pr')):
+            # Closing keywords can fire before the target has even cut over. Keep a review
+            # obligation for the chief. A manual closure or a duplicate is never reversed here.
+            change.update(check_pr=prior.get('closing_pr') or prior['fix_pr'], acceptance=prior.get('acceptance'))
+        changes.append(change)
     return changes
 
 
@@ -185,6 +190,25 @@ def local_state(home, branches):
         pins[path.stem.removeprefix('production-')] = dict(revision=receipt.get('revision'),
                                                           at=receipt.get('at'),
                                                           installed=(receipt.get('pin') or {}).get('exact_revision'))
+    # QA services are installed directly, outside the Java and Bedrock pin coordinators.
+    # Validate the running process and both installed files against the deployment receipt.
+    state = home / 'tight-loop'
+    receipt = read(state / 'backlog/installation.json')
+    if receipt:
+        files = {'tools/mushroom-tight-loop/tight_loop.py': state / 'app/tight_loop.py',
+                 'tools/mushroom-qa/chief-of-staff/trial_wake.py': home / 'chief-of-staff/trial_wake.py'}
+        live = False
+        try:
+            if type(receipt.get('pid')) is not int or not 1 < receipt['pid'] < 2**31:
+                raise ValueError('Invalid supervisor PID')
+            os.kill(receipt['pid'], 0)
+            live = (0 <= time.time() - (state / 'heartbeat.json').stat().st_mtime <= 180
+                    and receipt.get('files') == {key: hashlib.sha256(path.read_bytes()).hexdigest()
+                                                for key, path in files.items()})
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        pins['mac-supervisor'] = dict(revision=receipt['revision'], at=receipt.get('at'),
+                                      installed=receipt['revision'] if live else None, files=receipt.get('files'))
     return dict(visual=visual, claims=claims, rigs=rigs, checkouts=checkouts, pins=pins)
 
 
@@ -254,7 +278,7 @@ def describe(issue, local, prs, previous, now):
         state, action = 'working', 'Collect the active worker receipt before scheduling another attempt'
     if assignees:
         owner, state, action = ', '.join(assignees), 'assigned', 'Respect the named assignee and check for a handoff'
-    held = set(labels) & {'hold', 'paused', 'on hold', 'do not automate', 'wontfix', 'duplicate'}
+    held = {label.lower() for label in labels} & {'hold', 'paused', 'on hold', 'do not automate', 'wontfix', 'duplicate'}
     if held:
         state, blocker = 'held', ', '.join(sorted(held))
         action = 'Check for a human decision before scheduling work'
@@ -298,7 +322,12 @@ def check_deployments(repo, pins, fix):
                 git('merge-base', '--is-ancestor', fix['merge'], rev)
                 for name, fragment in fix['checks'].items():
                     content = git('show', rev + ':' + name)
-                    files[name] = dict(blob=git('rev-parse', rev + ':' + name), found=fragment in content)
+                    found = fragment in content
+                    if host == 'mac-supervisor':
+                        expected = subprocess.run(['git', '-C', str(repo), 'show', rev + ':' + name],
+                                                  check=True, capture_output=True, timeout=10).stdout
+                        found = found and pin['files'].get(name) == hashlib.sha256(expected).hexdigest()
+                    files[name] = dict(blob=git('rev-parse', rev + ':' + name), found=found)
                 state = 'present' if files and all(x['found'] for x in files.values()) else 'changed'
             except subprocess.CalledProcessError as error:
                 state = 'missing' if error.returncode == 1 else 'unverified'
@@ -337,8 +366,18 @@ def reconcile(home, repo, call, old, now, directory):
     issues = collect(call, 'issues')
     pulls = collect(call, 'pullRequests')
     changes = departed(call, old, issues)
+    adjudicated = {(v['node'], v.get('updated_at')) for p in (directory / 'verdicts').glob('*.json')
+                if (v := read(p)).get('sent') and v.get('state') == 'closed'}
+    for change in changes:
+        if change.get('check_pr') and (change['id'], change['at']) not in adjudicated:
+            change.update(owner='Chief of staff', review_at=now,
+                          next_action='Check the closing event against the PR, installed targets and trigger evidence')
     refs = defaultdict(list)
+    closing = {}
     for pr in pulls.values():
+        for link in pr['closingIssuesReferences']['nodes']:
+            if link['repository']['nameWithOwner'] == PROJECT:
+                closing[link['number']] = pr['number']
         for number in references(pr):
             refs[number].append(pr['number'])
     reviewed = settings.get('reviewed_checkouts')
@@ -362,6 +401,8 @@ def reconcile(home, repo, call, old, now, directory):
     dependents = Counter(d for row in items for d in row['dependencies'])
     for row in items:
         before = prior.get(row['number'], {})
+        if row['number'] in closing:
+            row['closing_pr'] = closing[row['number']]
         if 'mushroom-bug' in row['labels']:
             from tight_loop import bug_report
             row['report'] = bug_report(issues[row['number']])
