@@ -64,7 +64,16 @@ world.afterEvents.worldLoad.subscribe(async () => {
         throw new Error("The owner could not dismount the dog while preserving the sit order: "
           + JSON.stringify({ exited, aboard: aboard(dog, cart), sit: dog.getProperty(SIT), expectedSit: sitting }));
       }
-      await system.waitTicks(80);
+      // #1517: reproduce the short stroll back onto the rail seen in the Follow failure.
+      if (!sitting) {
+        for (let tick = 0; tick < 18; tick++) {
+          const v = dog.getVelocity();
+          dog.applyImpulse({ x: -v.x, y: 0, z: -0.085 - v.z });
+          await system.waitTicks(1);
+          if (aboard(dog, cart)) throw new Error("A short stroll put Mushroom back on the rail");
+        }
+      }
+      await system.waitTicks(sitting ? 80 : 62);
       const ending = { riderOf: dog.getComponent("minecraft:riding")?.entityRidingOn?.typeId ?? null,
         id: dog.id, location: dog.location, cart: cart.location, owner: owner.location, inWater: dog.isInWater,
         grounded: dog.isOnGround, health: health.currentValue, sitting: dog.getProperty(SIT),
@@ -74,6 +83,14 @@ world.afterEvents.worldLoad.subscribe(async () => {
         throw new Error("The original dog did not stay safely on foot with the same order and owner " + JSON.stringify(ending));
       }
       console.warn("MUSHROOM_MINECART_OWNER_EXIT " + tag);
+      if (!sitting) {
+        dog.teleport(at(14.5, 10.5));
+        await system.waitTicks(8);
+        if (!cart.getComponent("minecraft:rideable")?.addRider(dog)) throw new Error("Could not offer a new ride");
+        await system.waitTicks(8);
+        if (!aboard(dog, cart)) throw new Error("A previous exit prevented a later ride");
+        console.warn("MUSHROOM_MINECART_NEW_RIDE");
+      }
       cart.remove();
       dog.remove();
       owner.disconnect();

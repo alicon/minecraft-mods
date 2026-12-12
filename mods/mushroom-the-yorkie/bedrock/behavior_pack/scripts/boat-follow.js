@@ -1,6 +1,7 @@
 import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
 import { dryCampFooting } from "./expedition-footing.js";
 import { blockAt, distanceSquared } from "./home-blocks.js";
+import { keepOffExitedCart } from "./minecart-exit.js";
 import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const BOAT = "minecraft:boat";
@@ -99,6 +100,7 @@ export function startBoatFollow() {
     for (const id of ["overworld", "nether", "the_end"]) {
       for (const pup of world.getDimension(id).getEntities({ type: YORKIE })) {
         try {
+          keepOffExitedCart(pup);
           followByBoat(pup);
         } catch (error) {
           if (!(error instanceof InvalidEntityError)) throw error;
