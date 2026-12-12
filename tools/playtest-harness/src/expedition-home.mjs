@@ -2082,7 +2082,8 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     { ...options, onWalkExit: followExit ? route => { walkRoute = route; } : undefined })
     ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
-  if (!stairs) return false;
+  // On level ground keep the original backtrack. Follow a dry escape when it climbs out of the hollow.
+  if (!stairs || (walkRoute && walkRoute.at(-1)[1] <= start[1])) return false;
 
   let expected = start;
   for (const { landing } of stairs) {
