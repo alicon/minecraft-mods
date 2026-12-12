@@ -148,6 +148,15 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(state['outcomes'][case['id']]['failures'], 1)
         self.assertIsNone(select_scenario([revised], state, 101))
 
+    def test_docked_disconnect_can_identify_the_quoted_minecraft_help_code(self):
+        screen = ('Multiplayer Connection Failed\nYour cllent is having trouble sstablishing a connection '
+                  'to nultiplayer servioes.\nSearch help Minecraftnet for "Door" for nore information.'
+                  '\nBack to menu\nShow details')
+        self.assertEqual(classify_screen(screen), "disconnected")
+        for label in ('"Door"', 'Back to menu', 'Multiplayer Connection Failed', 'Show details'):
+            with self.subTest(label=label):
+                self.assertNotEqual(classify_screen(screen.replace(label, 'Unknown')), 'disconnected')
+
     def test_recovers_the_dock_dimmed_boat_disconnect_without_guessing_other_screens(self):
         partial = 'search help.\nBack to menu\ncor has occurred'
         self.assertEqual(classify_screen(partial), 'unverified')
@@ -999,6 +1008,32 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(classify_screen(NETHERNET_DISCONNECT), "disconnected")
         self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("b", duration=.30)
+
+    @patch("lane_scenarios.time.sleep")
+    @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 0, 6, 6, 11])
+    def test_return_to_menu_can_fade_to_black_beyond_the_dialog_timeout(self, _clock, _sleep):
+        runner = Mock(black=True)
+        runner.observable_console.return_value = NETHERNET_DISCONNECT
+        runner.recover.return_value = NETHERNET_DISCONNECT
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.side_effect = ["", "", MENU]
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+
+    @patch("lane_scenarios.time.sleep")
+    @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 0, 6, 6, 42, 65])
+    @patch("lane_scenarios.native_relaunch")
+    def test_black_return_never_authorizes_more_input_or_extends_forever(self, relaunch, _clock, _sleep):
+        runner = Mock(black=True)
+        runner.observable_console.return_value = NETHERNET_DISCONNECT
+        runner.recover.return_value = NETHERNET_DISCONNECT
+        runner.worlds_screen.return_value = False
+        runner.screen.return_value = ""
+        with self.assertRaisesRegex(RigBlocked, "HDMI"):
+            assert_idle(runner)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+        relaunch.assert_not_called()
+        self.assertGreater(runner.screen.call_count, 1)
 
     @patch("lane_scenarios.time.sleep")
     @patch("lane_scenarios.time.monotonic", side_effect=range(0, 240, 20))
