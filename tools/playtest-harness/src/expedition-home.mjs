@@ -3159,7 +3159,7 @@ async function cookAtCamp(action, craft) {
   }
 }
 
-async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
+async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit, housePlanks) {
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
@@ -3174,7 +3174,10 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
     const rawMeals = count(inventory, MUTTON);
     stocked = rawMeals >= dogMeals && count(inventory, 'minecraft:cooked_mutton') >= 2
       && count(inventory, STONE_PICKAXE) > 0 && count(inventory, FURNACE) > 0;
-    if (stocked) break;
+    // dfQkuw: use safe daylight to gather the planned house's timber beyond the ordinary camp reserve.
+    const timber = carriedWoodInPlanks(inventory);
+    const needsHouseWood = prepareStoneKit && timber < housePlanks && safeCompanionWait(player);
+    if (stocked && !needsHouseWood) break;
     if (rawMeals < dogMeals) {
       const { entities } = await action('get_entities', { type: 'sheep', radius: 8, max: 12 });
       const sheep = entities.find(entity => entity.distance <= 6 && !triedAnimals.has(entity.id)
@@ -3186,12 +3189,7 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
       }
     }
     if (!prepareStoneKit) break;
-    const timber = inventory.slots.reduce((total, { id, count: amount }) => {
-      if (id.endsWith('_log')) return total + amount * 4;
-      if (id.endsWith('_planks')) return total + amount;
-      return total;
-    }, 0);
-    if (timber >= 32 || !await harvestReachableLog(action, bed)) break;
+    if ((timber >= 32 && !needsHouseWood) || !await harvestReachableLog(action, bed)) break;
   }
   if (prepareStoneKit && !stocked) await cookAtCamp(action, craft);
 }
@@ -4394,9 +4392,9 @@ export async function tryRainyCampBed(action, bed) {
   return useNativeBed(action, bed);
 }
 
-async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit) {
+async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit, housePlanks) {
   // FmGYBI: the bed approach below uses native reach, including from a lower terrace.
-  if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
+  if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit, housePlanks);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
   if (carriedBed) {
@@ -4430,8 +4428,8 @@ async function lightFieldBed(action, player, bed) {
 
 export async function adoptAtNight(action, camp, craft,
     { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false,
-      shelterPolicy, beforeLeavingShelter, replaceFieldCamp } = {}) {
-  if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit);
+      shelterPolicy, beforeLeavingShelter, replaceFieldCamp, housePlanks = 0 } = {}) {
+  if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit, housePlanks);
 
   const idleJobs = new Set();
   let shelterWorkInterrupted = false;
