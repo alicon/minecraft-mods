@@ -1514,9 +1514,10 @@ export function isCloseCreeper(threat) {
   return threat.type === 'minecraft:creeper' && threat.distance <= 6;
 }
 
-export async function retreatFromCloseCreeper(action, player) {
+export async function retreatFromCloseCreeper(action, player, destination) {
   const threats = player.threats?.filter(isCloseCreeper);
-  return Boolean(threats?.length) && retreatFromNearbyMob(action, { ...player, threats }, [], new Set());
+  return Boolean(threats?.length) && retreatFromNearbyMob(action, { ...player, threats }, [], new Set(),
+    undefined, undefined, undefined, { destination });
 }
 
 // WR9z4m, Q8gL5K: bears with cubs can charge before they appear in the threat list.
@@ -1528,7 +1529,7 @@ export async function giveBearsSpace(action, player, visited, rejectedSteps, rem
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
-  warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape } = {}) {
+  warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
   // A scouting walk can cover ten blocks before the next observation.
   let danger;
   let pursuit;
@@ -1563,7 +1564,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
-    if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat))) continue;
+    if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat, destination))) continue;
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
@@ -1937,7 +1938,7 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
     { volume, longDryRoute: true });
 }
 
-async function separatedByRock(action, player, candidate, { lineOfSight, hissing }) {
+async function separatedByRock(action, player, candidate, { lineOfSight, hissing }, destination) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = candidate.pos;
   if (!player.onGround || lineOfSight === true || hissing) return false;
@@ -1945,6 +1946,14 @@ async function separatedByRock(action, player, candidate, { lineOfSight, hissing
   const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|coarse_dirt|grass_block|cobblestone|(?:[a-z_]+_)?terracotta)$/;
   if (Math.abs(y - ty) < 6) {
     if (lineOfSight !== false) return false;
+    // Pbpw0G: a hidden creeper on the roof cannot interrupt a level step entirely under cover.
+    const [px, py, pz] = feet(player);
+    if (ty >= py + 3 && destination?.[1] === py && destination.every(Number.isInteger)
+        && Math.abs(destination[0] - px) + Math.abs(destination[2] - pz) === 1) {
+      const roof = await action('get_blocks', { center: [px, py + 2, pz], size: [3, 1, 3], format: 'json' });
+      if (!roof?.stats?.unloadedChunks && roof?.cells?.length === 9
+          && roof.cells.every(({ b }) => solidRock.test(b) || /^minecraft:\w+_planks$/.test(b))) return true;
+    }
     // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
     const base = Math.floor(ty);
     const height = Math.max(2, Math.floor(y) - base);
