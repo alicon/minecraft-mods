@@ -23,6 +23,35 @@ class TrialWakeTest(unittest.TestCase):
                 (report / 'game.log').write_text(f'Caused by: java.lang.AssertionError: {failure}\n')
                 self.assertEqual(wake.review_trial(report), f'REVIEW trial failed | {failure} | sheet: test.png')
 
+    def test_review_uses_the_exact_linux_score_after_controller_finished(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / 'creative/rev/creative-deep-dive-wreck/seed-1/run-standing-linux'
+            report = run / 'reports/expedition-survival.wreck'
+            report.mkdir(parents=True)
+            raw = 'REVIEW wreck rev finished span 49 | no error | sheet: wreck.png'
+            reason = 'deep-dive: Mushroom did not regroup at the pier'
+            receipt = {
+                'host': 'linux',
+                'revision': 'rev',
+                'finished_at': datetime.now(timezone.utc).isoformat(),
+                'report': 'reports/expedition-survival.wreck',
+                'outcome': 'fail-mushroom',
+                'category': reason,
+            }
+            score = run / 'scored.json'
+            result = subprocess.CompletedProcess([], 0, stdout=raw)
+            with patch.object(wake.subprocess, 'run', return_value=result):
+                score.write_text(json.dumps(receipt))
+                self.assertEqual(wake.review_trial(report),
+                                 f'REVIEW wreck rev failed span 49 | {reason} | sheet: wreck.png')
+                for mismatch in ({'report': 'reports/expedition-survival.other'}, {'revision': 'other'},
+                                 {'host': 'mac'}, {'finished_at': 'invalid'}):
+                    with self.subTest(mismatch=mismatch):
+                        score.write_text(json.dumps({**receipt, **mismatch}))
+                        self.assertEqual(wake.review_trial(report), raw)
+                score.write_text(json.dumps({**receipt, 'outcome': 'pass', 'category': None}))
+                self.assertEqual(wake.review_trial(report), raw)
+
     def test_queue_failure_retries_same_review_then_stays_quiet(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
