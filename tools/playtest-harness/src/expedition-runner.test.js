@@ -1315,7 +1315,14 @@ test('a timber scout that stalls on the coast swims to a new bank nearer the kno
 test('a timber scout leaves a searched shore for a surveyed new bank without a known tree', { timeout: 25_000 }, t =>
   assertStarterTimberCrossing(t, []));
 
+test('IkMr1Q: leave a stranded shore when abandoning a high tree, before scanning again', { timeout: 25_000 }, async t => {
+  // From [57,65,-545] to [55,84,-539], translated to the fixture's [0,63,0].
+  const scans = await assertStarterTimberCrossing(t, [[-2, 82, 6]]);
+  assert.equal(scans, 8);
+});
+
 async function assertStarterTimberCrossing(t, logs) {
+  let scans = 0;
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-crossing-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1338,6 +1345,7 @@ async function assertStarterTimberCrossing(t, logs) {
     if (name === 'get_inventory') result = { slots: [] };
     if (name === 'get_blocks') result = { cells };
     if (name === 'scan_blocks') {
+      if (!crossed && args.radius === 32) scans++;
       result = { matches: logs.length ? [{ name: 'minecraft:oak_log', positions: logs }] : [] };
       if (crossed) reply.error = { code: -32603, message: 'Timber search resumed across the water' };
     }
@@ -1364,6 +1372,7 @@ async function assertStarterTimberCrossing(t, logs) {
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Timber search resumed across the water/.test(error.stderr));
   assert.equal(crossed, true);
+  return scans;
 }
 
 test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 25_000 }, t =>
