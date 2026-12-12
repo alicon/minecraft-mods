@@ -292,5 +292,60 @@ class BedrockAutopilotStageHeartbeatTests(unittest.TestCase):
             self.assertTrue(data['updated_at'].endswith('Z'))
 
 
+class BedrockPromotionGatePolicyTests(unittest.TestCase):
+    def test_agent_change_origin_requires_verified_bedrock_rung_gate(self):
+        base, rev = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            switch = home / 'switch-supervisor'
+            (switch / 'source').mkdir(parents=True)
+            release.save(switch / 'config.json', {'scenarios': []})
+            release.save(home / 'releases/production-switch-bedrock.json', {'revision': base})
+
+            with (patch.object(release, 'require_main_ancestry'),
+                  patch.object(main, 'advancing', return_value=True)):
+                with self.assertRaisesRegex(RuntimeError, 'rung gate receipt'):
+                    autopilot.promote_switch_bedrock(
+                        home, rev, ['mods/mushroom-the-yorkie/bedrock/x'], {}, change_origin='agent',
+                    )
+
+            gate_receipt = {
+                'version': 1,
+                'scope': 'bedrock',
+                'path': 'rung-gate',
+                'change_origin': 'agent',
+                'platform': 'switch',
+                'base': base,
+                'candidate': rev,
+                'verdict': 'PASS',
+                'reason': 'Declared improvement measured',
+            }
+            autopilot.bedrock_gate.write_gate_receipt(home, gate_receipt)
+
+            def fake_git(*args, **kwargs):
+                if args[:2] == ('ls-tree', '--name-only'):
+                    return 'tools/playtest-harness/switch/lane_supervisor.py\n'
+                if args[:1] == ('show',):
+                    return f'# {args[1]}\n'.encode()
+                raise AssertionError(f'Unexpected git call: {args}')
+
+            def fake_addon(revision, scratch):
+                path = scratch / 'mushroom.mcaddon'
+                path.write_bytes(b'addon-' + revision.encode())
+                return path, release.sha(path)
+
+            with (patch.object(release, 'require_main_ancestry'),
+                  patch.object(release, 'git', side_effect=fake_git),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(autopilot, 'build_addon_from_revision', side_effect=fake_addon)):
+                receipt = autopilot.promote_switch_bedrock(
+                    home, rev, ['mods/mushroom-the-yorkie/bedrock/x'], {}, change_origin='agent',
+                )
+            self.assertEqual(receipt['revision'], rev)
+            self.assertEqual(receipt['change_origin'], 'agent')
+            self.assertEqual(receipt['gate']['path'], 'rung-gate')
+            self.assertEqual(receipt['gate']['verdict'], 'PASS')
+
+
 if __name__ == '__main__':
     unittest.main()

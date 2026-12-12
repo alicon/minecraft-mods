@@ -23,10 +23,17 @@ import release
 _QA_TOOLS = release.REPO / 'tools/mushroom-qa'
 if _QA_TOOLS.is_dir() and str(_QA_TOOLS) not in sys.path:
     sys.path.insert(0, str(_QA_TOOLS))
+_BENCH_TOOLS = release.REPO / 'tools/mushroom-bench'
+if _BENCH_TOOLS.is_dir() and str(_BENCH_TOOLS) not in sys.path:
+    sys.path.insert(0, str(_BENCH_TOOLS))
 try:
     import live_telemetry
 except ImportError:
     live_telemetry = None
+try:
+    import bedrock_gate
+except ImportError:
+    bedrock_gate = None
 
 
 def publish_stage(home, phase, *, revision=None, target=None, step=None, started_at=None):
@@ -57,6 +64,11 @@ RETAIL_ISSUE = '#1204'
 TARGET = 'background-bedrock'
 MAC_TARGET = 'mac-bedrock'
 SWITCH_TARGET = 'switch-bedrock'
+TARGET_PLATFORM = {
+    TARGET: 'linux-bedrock',
+    MAC_TARGET: 'mac-bedrock',
+    SWITCH_TARGET: 'switch',
+}
 SMOKE_CASE = 'owner-walk'
 SMOKE_SECONDS = 45
 SMOKE_SEED = 119
@@ -281,8 +293,29 @@ def run_linux_smoke(home, revision, bundle_path, bundle_sha, addon_sha, source_r
     }
 
 
+def verify_promotion_gate(home, target, revision, *, base=None, addon_sha256=None, change_origin='owner', smoke=None):
+    """Apply the two-path Bedrock promotion rule (#443): owner smoke vs agent rung gate."""
+    platform = TARGET_PLATFORM[target]
+    if change_origin == 'agent':
+        if bedrock_gate is None:
+            raise RuntimeError('bedrock_gate module is required to verify agent-found Bedrock promotions')
+        return bedrock_gate.require_bedrock_gate_pass(
+            home, revision, platform=platform, base=base or None, addon_sha256=addon_sha256,
+        )
+    if change_origin != 'owner':
+        raise ValueError(f'Unknown change_origin: {change_origin!r}')
+    if smoke is not None and bedrock_gate is not None:
+        decision = bedrock_gate.evaluate_owner_smoke(
+            home, platform=platform, candidate=revision, addon_sha256=addon_sha256, smoke_receipt=smoke,
+        )
+        if decision['verdict'] != 'PASS':
+            raise RuntimeError(f'Owner native smoke gate rejected {revision}: {decision["reason"]}')
+        return decision
+    return {'scope': 'bedrock', 'path': 'owner-smoke', 'change_origin': 'owner', 'platform': platform, 'verdict': 'PASS'}
+
+
 def promote_background_bedrock(home, candidate_id, revision, bundle_path, bundle_sha, addon_sha,
-                               source_root, smoke, checks, *, files=None):
+                               source_root, smoke, checks, *, files=None, change_origin='owner', gate_receipt=None):
     release.require_main_ancestry(revision)
     lane = home / 'background-bedrock'
     lane.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -324,14 +357,22 @@ def promote_background_bedrock(home, candidate_id, revision, bundle_path, bundle
         'bundle_sha256': bundle_sha,
         'addon_sha256': addon_sha,
         'rejoin_revision': rejoin_rev,
+        'change_origin': change_origin,
         'native': smoke,
         'checks': checks,
     }
+    if gate_receipt is not None:
+        receipt['gate'] = {
+            'path': gate_receipt.get('path'),
+            'platform': gate_receipt.get('platform'),
+            'verdict': gate_receipt.get('verdict'),
+            'reason': gate_receipt.get('reason'),
+        }
     release.save(prod_path, receipt)
     return receipt
 
 
-def qualify_and_promote(home, *, revision=None, force=False):
+def qualify_and_promote(home, *, revision=None, force=False, change_origin='owner'):
     if main.application_paused(home):
         return None
     lane = home / 'background-bedrock'
@@ -398,11 +439,15 @@ def qualify_and_promote(home, *, revision=None, force=False):
         smoke = run_linux_smoke(
             home, candidate_rev, bundle_path, bundle_sha, addon_sha, source_root, attempt / 'smoke.log',
         )
+        gate_receipt = verify_promotion_gate(
+            home, TARGET, candidate_rev, base=base or None, addon_sha256=addon_sha,
+            change_origin=change_origin, smoke=smoke,
+        )
         publish_stage(home, 'promoting', revision=candidate_rev, target=TARGET,
                       step='promote_background_bedrock', started_at=started_at)
         receipt = promote_background_bedrock(
             home, candidate_id, candidate_rev, bundle_path, bundle_sha, addon_sha,
-            source_root, smoke, checks, files=files,
+            source_root, smoke, checks, files=files, change_origin=change_origin, gate_receipt=gate_receipt,
         )
         with release.lock(queue / 'release.lock'):
             record = release.load(work / 'release.json', {})
@@ -534,7 +579,7 @@ def current_mac_pin(home):
     return revision if main.REVISION.fullmatch(revision) else ''
 
 
-def promote_mac_bedrock(home, revision, files, checks, *, force=False):
+def promote_mac_bedrock(home, revision, files, checks, *, force=False, change_origin='owner'):
     lane = home / 'mac-bedrock'
     config_path = lane / 'config.json'
     if not config_path.is_file() or operator_paused(lane):
@@ -548,6 +593,9 @@ def promote_mac_bedrock(home, revision, files, checks, *, force=False):
     if not force and has_production and not matches_paths(files, MAC_BEDROCK_PATHS):
         return None
 
+    gate_receipt = verify_promotion_gate(
+        home, MAC_TARGET, revision, base=base or None, change_origin=change_origin,
+    )
     release.require_main_ancestry(revision)
     addon_changed = force or not has_production or matches_paths(files, ('mods/mushroom-the-yorkie/bedrock/',))
     trail_changed = force or not has_production or matches_paths(
@@ -605,6 +653,12 @@ def promote_mac_bedrock(home, revision, files, checks, *, force=False):
         'candidate': f'{MAC_TARGET}-{revision}',
         'previous_pin': base or None,
         'addon_sha256': addon_sha,
+        'change_origin': change_origin,
+        'gate': {
+            'path': gate_receipt.get('path'),
+            'platform': gate_receipt.get('platform'),
+            'verdict': gate_receipt.get('verdict'),
+        },
         'fixtures': refreshed,
         'bench_source': installed_hashes,
         'checks': checks,
@@ -624,7 +678,7 @@ def current_switch_pin(home):
     return revision if main.REVISION.fullmatch(revision) else ''
 
 
-def promote_switch_bedrock(home, revision, files, checks, *, force=False):
+def promote_switch_bedrock(home, revision, files, checks, *, force=False, change_origin='owner'):
     lane = home / 'switch-supervisor'
     source_dir = lane / 'source'
     config_path = lane / 'config.json'
@@ -639,6 +693,9 @@ def promote_switch_bedrock(home, revision, files, checks, *, force=False):
     if not force and has_production and not matches_paths(files, SWITCH_BEDROCK_PATHS):
         return None
 
+    gate_receipt = verify_promotion_gate(
+        home, SWITCH_TARGET, revision, base=base or None, change_origin=change_origin,
+    )
     release.require_main_ancestry(revision)
     sys.path.insert(0, str(release.REPO / 'tools/mushroom-qa'))
     import bedrock_source
@@ -684,6 +741,12 @@ def promote_switch_bedrock(home, revision, files, checks, *, force=False):
         'candidate': f'{SWITCH_TARGET}-{revision}',
         'previous_pin': base or None,
         'addon_sha256': addon_sha,
+        'change_origin': change_origin,
+        'gate': {
+            'path': gate_receipt.get('path'),
+            'platform': gate_receipt.get('platform'),
+            'verdict': gate_receipt.get('verdict'),
+        },
         'paused_preserved': (lane / 'paused').exists(),
         'bench_source': installed_hashes,
         'checks': checks,
@@ -693,7 +756,7 @@ def promote_switch_bedrock(home, revision, files, checks, *, force=False):
     return receipt
 
 
-def qualify_retail_lanes(home, *, revision=None, force=False, target=None):
+def qualify_retail_lanes(home, *, revision=None, force=False, target=None, change_origin='owner'):
     if main.application_paused(home):
         return {}
     queue = home / 'releases'
@@ -713,7 +776,10 @@ def qualify_retail_lanes(home, *, revision=None, force=False, target=None):
     for lane, (base, promote) in lanes.items():
         files = changed_files(base, candidate_rev) if base else None
         try:
-            receipt = promote(home, candidate_rev, files, checks, force=force)
+            if change_origin == 'owner':
+                receipt = promote(home, candidate_rev, files, checks, force=force)
+            else:
+                receipt = promote(home, candidate_rev, files, checks, force=force, change_origin=change_origin)
             if receipt:
                 results[lane] = receipt
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -729,15 +795,27 @@ def main_cli(argv=None):
     parser.add_argument('--revision', help='Explicit origin/main commit SHA to qualify and promote')
     parser.add_argument('--force', action='store_true', help='Qualify even if no Bedrock paths changed')
     parser.add_argument('--target', choices=('all', TARGET, MAC_TARGET, SWITCH_TARGET), default='all')
+    parser.add_argument('--change-origin', choices=('owner', 'agent'), default='owner')
     args = parser.parse_args(argv)
     queue = args.qa_home / 'releases'
     queue.mkdir(parents=True, exist_ok=True)
     with release.lock(queue / 'bedrock-promote.lock'):
         if args.target in ('all', TARGET):
-            qualify_and_promote(args.qa_home, revision=args.revision, force=args.force)
+            if args.change_origin == 'owner':
+                qualify_and_promote(args.qa_home, revision=args.revision, force=args.force)
+            else:
+                qualify_and_promote(
+                    args.qa_home, revision=args.revision, force=args.force, change_origin=args.change_origin,
+                )
         if args.target in ('all', MAC_TARGET, SWITCH_TARGET):
             target = None if args.target == 'all' else args.target
-            qualify_retail_lanes(args.qa_home, revision=args.revision, force=args.force, target=target)
+            if args.change_origin == 'owner':
+                qualify_retail_lanes(args.qa_home, revision=args.revision, force=args.force, target=target)
+            else:
+                qualify_retail_lanes(
+                    args.qa_home, revision=args.revision, force=args.force, target=target,
+                    change_origin=args.change_origin,
+                )
 
 
 if __name__ == '__main__':
