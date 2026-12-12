@@ -73,6 +73,29 @@ def running_reports(qa_home=QA_HOME, max_age=86400):
             continue
 
 
+def running_switch_reports(qa_home=QA_HOME, max_age=3600):
+    """Discover active Switch HDMI runs (#444) for bridge-less commentary."""
+    if LINUX:
+        return
+    root = Path(qa_home) / 'switch-evidence'
+    if not root.is_dir():
+        return
+    now = time.time()
+    for report_json in root.glob('supervised-*/report.json'):
+        try:
+            if now - report_json.stat().st_mtime > max_age:
+                continue
+            report = report_json.parent
+            if ((report / 'watcher-disabled').exists() or (report / 'lane-result.json').is_file()
+                    or not (report / 'latest.jpg').is_file()):
+                continue
+            meta = json.loads(report_json.read_text(encoding='utf-8'))
+            if isinstance(meta, dict) and meta.get('status') == 'running':
+                yield report
+        except (OSError, ValueError):
+            continue
+
+
 def _budget_phase(qa_home):
     if watch_spend is None:
         return None
@@ -142,6 +165,16 @@ def main():
             watching[report] = process
             started_at[report] = time.time()
             print(f'watching {report.name} ({len(watching)} live)', flush=True)
+        for report in running_switch_reports(args.qa_home):
+            if report in watching or len(watching) >= args.max:
+                continue
+            with (report / 'watcher.out').open('a') as log:
+                process = subprocess.Popen([sys.executable, str(HERE / 'switch_watch.py'), '--report', str(report),
+                                            '--every', args.every, '--model', args.model],
+                                           stdout=log, stderr=subprocess.STDOUT)
+            watching[report] = process
+            started_at[report] = time.time()
+            print(f'watching switch {report.name} ({len(watching)} live)', flush=True)
         scan_ms = (time.monotonic() - scan_started) * 1000.0
         publish_status(args.qa_home, watching, started_at, scan_ms=scan_ms, max_watchers=args.max)
         time.sleep(args.scan)
