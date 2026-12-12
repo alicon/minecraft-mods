@@ -109,7 +109,7 @@ class LocalSmoke(RigProbe):
             panel = gray.crop((135, 160, 1145, 565)).resize((1515, 608))
             ImageOps.autocontrast(panel, cutoff=(1, .4)).save(crop)
         readable = "\n".join(self.read_detail(crop)["lines"])
-        return readable if (lan_disconnect_code(readable) == "boat" or classify_screen(readable) == "disconnected") else screen
+        return readable if (lan_disconnect_code(readable) == "boat" or classify_screen(readable) in {"disconnected", "save_space"}) else screen
 
     def worlds_screen(self, screen):
         if local_worlds(screen):
@@ -216,7 +216,11 @@ class LocalSmoke(RigProbe):
             if quit_focused(self.current):
                 self.record("save-and-quit-selected", response)
                 self.control.press("a")
-                response = self.wait(self.worlds_screen, 40, "local Worlds after Save & Quit")
+                # The tabs and Create button appear before the list loads, even when a system save error follows.
+                response = self.wait(
+                    lambda s: self.worlds_screen(s) and matches_world(s, "Edit"),
+                    40, "loaded local world list after Save & Quit",
+                )
                 self.record("worlds-after-save", response)
                 return
         self.record("save-and-quit-focus-unverified", response)

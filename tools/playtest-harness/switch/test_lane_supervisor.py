@@ -1054,6 +1054,36 @@ class SwitchSupervisor(unittest.TestCase):
         LocalSmoke.open_pause_for_exit(runner)
         self.assertEqual(runner.control.press.call_args_list, [call("plus", duration=.28)] * 2)
 
+    def test_console_storage_refusal_stops_input_and_reports_the_required_space(self):
+        warning = ("Save data cannot be created because there is not\nenough free space.\n"
+                   "Archive software and free up 130.5 MB or more of\nfree space in the system memory.\nCancel\nNext")
+        runner = Mock()
+        runner.ocr.return_value = warning
+        with self.assertRaisesRegex(RigBlocked, "130.5 MB"):
+            Smoke.screen(runner)
+        runner.observe.assert_called_with("save_space")
+        runner.control.press.assert_not_called()
+        self.assertEqual(classify_screen(MENU + "\n" + warning), "save_space")
+        self.assertNotEqual(classify_screen("Archive software\nSystem Memory\nCancel\nNext"), "save_space")
+
+    @patch("local_smoke.quit_focused", return_value=True)
+    def test_exit_requires_loaded_world_rows_not_the_loading_spinner(self, _focus):
+        runner = Mock()
+        runner.worlds_screen.side_effect = lambda screen: "Worlds" in screen
+        spinner = "PLAY\nWorlds (16)\nRealms\nBack\nServers\nCreate new world"
+        loaded = spinner + "\nCreative\n2.6MB\n12/09/26\nEdit"
+
+        def wait(predicate, seconds, description):
+            if seconds == 8:
+                return "pause"
+            self.assertFalse(predicate(spinner))
+            self.assertTrue(predicate(loaded))
+            self.assertFalse(predicate("Creative\n2.6MB\nEdit"))
+            return loaded
+        runner.wait.side_effect = wait
+        LocalSmoke.leave_local(runner)
+        runner.record.assert_called_with("worlds-after-save", loaded)
+
     def test_save_and_quit_focus_fits_both_pause_menu_scales(self):
         with tempfile.TemporaryDirectory() as folder:
             frame = Path(folder) / "pause.jpg"
