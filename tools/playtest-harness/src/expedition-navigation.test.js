@@ -10884,6 +10884,7 @@ test('PghkYO: swap the packed axe for the shovel before the first oak swing', as
   const cuts = [];
   const action = async (name, args) => {
     switch (name) {
+      case 'observe': return player;
       case 'get_blocks': return { cells: [79, 80, 81].map(y => cell(-3, y, 2, 'oak_log')) };
       case 'get_inventory': return stock;
       case 'get_container': return { slots: [{ section: 'player', invSlot: 9, slot: 9 }] };
@@ -10928,7 +10929,7 @@ test('a timed out starter break keeps the active swing until the log is gone', a
     events.push(name);
     if (name === 'break_block') return String(args.pos) === String(log) ? null : { broken: true };
     if (name === 'observe') {
-      return { inWorld: true, health: 20, agent: { breaking: ++observed <= 2 ? String(log) : null } };
+      return { inWorld: true, onGround: true, health: 20, agent: { breaking: ++observed <= 2 ? String(log) : null } };
     }
     if (name === 'get_blocks') {
       assert.deepEqual(args, { center: log, size: [1, 1, 1], format: 'json' });
@@ -10937,7 +10938,7 @@ test('a timed out starter break keeps the active swing until the log is gone', a
     assert.fail(name);
   };
   assert.equal(await chopStarterTrunk(action, [log, nextLog], [], new Set(), () => events.push('collect')), true);
-  assert.deepEqual(events, ['break_block', 'observe', 'observe', 'observe', 'get_blocks', 'break_block', 'collect']);
+  assert.deepEqual(events, ['break_block', 'observe', 'observe', 'observe', 'get_blocks', 'observe', 'break_block', 'collect']);
 });
 
 test('starter trunk retries the log after clearing the leaf blocking its mining ray', async () => {
