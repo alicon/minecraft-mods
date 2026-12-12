@@ -7309,6 +7309,46 @@ test('a blocked mining pickup takes the surveyed step to the drop column (7i2yXt
   assert.deepEqual(cuts, [landing, overhang]);
 });
 
+test('a blocked pickup steps back off the rim before judging the drop (BUhTDK)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [106, 65, -109];
+  const dirt = [106, 67, -109];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59 };
+  const drop = { id: 1260, pos: [106.73, 65.13, -108.63], item: { id: 'minecraft:cobblestone', count: 1 } };
+  const cuts = [];
+  let aim;
+  let position = { x: 107.30000001192093, y: 66, z: -108.34662800223416 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: { pos: aim, block: String(aim) === String(stone) ? 'minecraft:stone' : 'minecraft:dirt' } };
+      case 'get_blocks': return { cells: [
+        cell(107, 65, -109, 'stone'), cell(106, 64, -109, 'stone'),
+        ...[64, 65, 66].map(y => cell(107, y, -108, 'stone')),
+        cell(...dirt, 'dirt'), ...(cuts.length ? [] : [cell(...stone, 'stone')]),
+      ] };
+      case 'get_inventory': return { mainHand: pick, slots: position.y === 65 ? [pick, drop.item] : [pick] };
+      case 'look': aim = args.at; return {};
+      case 'select_slot': return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        if (args.entityId === drop.id && cuts.length === 1) {
+          position = { x: 107.30000001192093, y: 67, z: -108.2505711097648 };
+          return { arrived: false, reason: 'blocked by minecraft:dirt at 106,67,-109 (feet); break it or go around' };
+        }
+        assert.deepEqual(args.pos, cuts.length === 1 ? [107, 66, -109] : stone);
+        position = cuts.length === 1 ? { x: 107.447, y: 66, z: -108.393 } : { x: 106.5, y: 65, z: -108.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const pickedUp = await mineVisible(action, [92, 70, -101], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone']), new Set(['107,66,-108', '107,65,-109']));
+  assert.deepEqual(cuts, [stone, dirt]);
+  assert.equal(pickedUp, true);
+});
+
 test('quarry pickup still counts cobblestone that enters inventory before the walk request', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [-6, 76, 204];
