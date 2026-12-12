@@ -35,7 +35,7 @@ async function useOnFloor(action, item, target, { approach = false } = {}) {
 
 export async function runForestFire(action, report, narrate, writeMarker) {
   const config = JSON.parse(await readFile(join(report, 'forest-fire-fixture.json'), 'utf8'));
-  const { ignitions, pattern, assembly, rescue, obstruction } = config;
+  const { ignitions, pattern, assembly, rescue, obstruction, dogId } = config;
   const statusPath = join(report, 'forest-fire-live.json');
   const readLive = async () => {
     const raw = await readFile(statusPath, 'utf8').catch(error => {
@@ -67,10 +67,14 @@ export async function runForestFire(action, report, narrate, writeMarker) {
   // The player holds position during the autonomous measurement. The native
   // witness records owner motion and releases the rescue phase.
   await action('stop');
+  const watchDog = async () => {
+    if (Number.isInteger(dogId)) await action('look', { entityId: dogId });
+  };
   let state;
   for (let attempt = 0; attempt < 360; attempt++) {
     state = await readLive();
     await show(state);
+    if (state?.health > 0) await watchDog();
     if (state && (state.phase === 'rescue' || state.phase === 'regroup')) break;
     await setTimeout(300);
   }
@@ -86,7 +90,15 @@ export async function runForestFire(action, report, narrate, writeMarker) {
   }
   if (state.health > 0) {
     await narrate('Decision', 'Wait on the open west path for Mushroom to regroup.');
-    await action('go_to', { pos: assembly, stopDistance: 0.6, maxTicks: 100 });
+    // zMdFzj: the fire reflex can interrupt the walk as we step down from the lookout.
+    const walkToSafety = () => action('go_to', { pos: assembly, stopDistance: 0.6, maxTicks: 100 });
+    let walk = await walkToSafety();
+    for (let retry = 0; !walk?.arrived && walk?.reason?.startsWith('interrupted:') && retry < 3; retry++) {
+      await setTimeout(500);
+      walk = await walkToSafety();
+    }
+    assert.ok(walk?.arrived, `Could not reach the forest-fire regroup point: ${walk?.reason ?? 'walk failed'}`);
+    await watchDog();
   }
   await writeMarker('forest-fire-regroup');
   for (let attempt = 0; attempt < 100; attempt++) {
