@@ -2396,6 +2396,29 @@ test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('fTYU45: the wool scout remembers a dry landing across an avatar walk', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const cells = [75, 76, 76, 76, 77, 77, 77, 77, 77].map((y, i) => cell(118, y, 138 - i));
+  for (let x = 119; x <= 123; x++) cells.push(cell(x, 75, 138));
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: walks.length < 2 ? [] : [{ id: 'minecraft:brown_wool', count: 3 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 14,
+        // The avatar moved between the first arrival and the next scouting round.
+        position: walks.length ? { x: 119.5, y: 76, z: 138.72 } : { x: 118.52, y: 76, z: 138.5 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        walks.push(args.pos);
+        return { arrived: true, position: walks.length === 1 ? [118.5, 78, 130.59] : args.pos, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await gatherWool(action, async () => false);
+  assert.deepEqual(walks, [[118, 78, 130], [123, 76, 138]]);
+});
+
 test('a grass scout takes a short dry turn after returning to a shoreline tile', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   // FNclhE, 15:30:37.090 UTC. The northbound climb is three blocks long.
