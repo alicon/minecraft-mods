@@ -3386,6 +3386,22 @@ test('mixed wool uses a single collected dye to complete the most common color',
   assert.deepEqual(craft, [['minecraft:white_dye', 1], ['minecraft:white_wool', 1]]);
 });
 
+test('the wool scout spots the two-dye flowers beside the Bm6nvI birches', async () => {
+  const { findDyeSource } = await import('./expedition-home.mjs');
+  const player = { position: { x: 66.573, y: 112, z: -41.5 } };
+  const stock = { slots: [{ id: 'minecraft:white_wool', count: 2 }, { id: 'minecraft:gray_wool', count: 1 }] };
+  const positions = [[57, 112, -43], [59, 112, -42]];
+  for (const [name, color] of [['minecraft:lilac', 'magenta'], ['minecraft:peony', 'pink']]) {
+    const action = async (_, { blocks, radius }) => ({
+      matches: radius >= 10 && blocks.includes(name) ? [{ name, positions }] : [],
+    });
+    const target = await findDyeSource(action, player, stock, new Set());
+    assert.deepEqual(target?.pos, positions[1]);
+    assert.equal(target.color, color);
+    assert.equal(target.dyeYield, 2);
+  }
+});
+
 test('two nearby sunflowers finish two white and one black wool in EICe7L', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const sunflower = 'minecraft:sunflower';
