@@ -11185,6 +11185,40 @@ test('regrouping steps down through a tree to solid ground near Mushroom', async
   assert.deepEqual(walked, [[2, 68, 0]]);
 });
 
+test('nzpBpz: open stairs to Mushroom and leave a way back up instead of pacing on his roof', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const dog = [456, 79, 851];
+  const cells = [cell(457, 80, 852), cell(456, 80, 852), cell(457, 80, 851), cell(456, 80, 851),
+    cell(457, 79, 851, 'oak_leaves'), cell(456, 78, 851, 'oak_leaves')];
+  let position = { x: 457.501, y: 81, z: 852.593 };
+  let aim;
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position, inWorld: true, onGround: true, health: 20,
+      crosshair: aim && { pos: aim, block: 'minecraft:grass_block' } };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') { aim = args.at; return; }
+    if (name === 'break_block') {
+      const index = cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos));
+      assert.equal(cells[index]?.b, 'minecraft:grass_block');
+      cells.splice(index, 1);
+      return { broken: true };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await recoverWalkRoute(action, dog, [], new Set(), 'elevation'));
+  assert.deepEqual(walks, [[457, 80, 851], dog]);
+  assert.ok(dryWaypoint(cells, dog, [], undefined, 'grass', undefined, undefined, [[457, 81, 852]]));
+});
+
 test('the tether descends past the rim before releasing Mushroom on a walkable route', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, pos: [3.5, 76, 0.5] };

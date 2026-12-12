@@ -693,6 +693,21 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       .filter(pos => distance(pos) < distance(center) && (alignedStair || pos[1] >= y || across(pos) < across(center)))
       .sort((a, b) => distance(a) - distance(b));
     const candidates = inspectLandings(landings);
+    const placedFooting = placedFootingFor(rejected);
+    let supportMaterial;
+    const usableCut = ({ clear }) => clear.every(pos => !placedFooting.has(String(pos)) && terrain(blocks.get(String(pos))));
+    // nzpBpz: open a supported stair to a lower goal before walking across its roof.
+    if (rise === -2 && across(center) > 1) {
+      const steps = sides.map(([sx, , sz]) => [sx, y - 1, sz]).filter(pos => across(pos) === 1);
+      for (const step of inspectLandings(steps)) {
+        const [bottom] = inspectLandings([destination], false, 1, step.landing);
+        if (!bottom?.clear.length || !usableCut(step) || !usableCut(bottom)) continue;
+        const moved = await traverseCut(step, center);
+        if (moved === null) continue;
+        if (moved) await traverseCut(bottom, step.landing);
+        return moved;
+      }
+    }
     for (const { landing, clear } of candidates) {
       if (!clear.length && !rejected.has(dryStepKey(center, landing))) {
         const walked = await walkOpening(landing);
@@ -762,10 +777,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // A player lays a block over a gap wherever it is, not only in stronghold masonry (S1piAD: a water channel with holes
     // in the floor lay between the player and Mushroom 3 blocks away in a cave, and the regroup gave up).
     const repairs = inspectLandings(landings.filter(pos => pos[1] <= y && pos[1] >= y - 1), true);
-    const placedFooting = placedFootingFor(rejected);
-    let supportMaterial;
-    const usableCut = ({ clear }) => clear.every(pos => !placedFooting.has(String(pos)) && terrain(blocks.get(String(pos))));
-    const traverseCut = async ({ landing, clear, placement }, from, checkLight = true) => {
+    async function traverseCut({ landing, clear, placement }, from, checkLight = true) {
       const [tx, ty, tz] = landing;
       const [fx, fy, fz] = from;
       const cut = placement ? `support:${placement}`
@@ -832,7 +844,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         rejected.add(dryStepKey(from, landing));
       }
       return traversed;
-    };
+    }
     const surveyedCut = ([px, py, pz], from) => Math.abs(px - x) <= 3 && Math.abs(pz - z) <= 3
       && py - 1 >= y - verticalRadius && Math.max(from[1], py) + 2 <= y + verticalRadius;
     for (const candidate of [...candidates, ...repairs]) {
