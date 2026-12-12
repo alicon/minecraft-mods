@@ -1,6 +1,7 @@
 from contextlib import contextmanager, nullcontext
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 from random import Random
@@ -328,6 +329,42 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "left the safe lane"):
             walk(runner, outside, 10.25, origin, Mock(), Mock())
         runner.control.press.assert_not_called()
+
+    @patch("lane_companion.time.sleep")
+    @patch("lane_companion.gameplay_receipt")
+    @patch("lane_companion.use_on_mushroom")
+    def test_stay_returns_within_reach_of_a_dog_seated_off_center(self, use, _receipt, _sleep):
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        for side, heading in ((-1, -.43), (-1, -12), (1, 12)):
+            with self.subTest(side=side, heading=heading):
+                # Switch seed 444152141 stopped 3.45 blocks from the seated dog.
+                # Also exercise drift toward each boundary at the allowed heading limit.
+                dog = {**origin, "x": 14.874, "z": origin["z"] + side * 2.626}
+                start = {"position": origin, "dogPosition": dog, "tick": 50, "seed": 444152141,
+                         "rotation": {"y": -90 + heading}, "held": None, "sitting": False}
+                runner = Mock(report={})
+                position = origin.copy()
+
+                def press(action, duration):
+                    offset = {"forward": 0, "back": 180, "strafe-left": -90, "strafe-right": 90}
+                    angle = math.radians(heading + offset[action])
+                    position["x"] += math.cos(angle) * duration * 4.5
+                    position["z"] += math.sin(angle) * duration * 4.5
+                    self.assertLessEqual(abs(position["z"] - origin["z"]), 2.5)
+
+                def sample(tick):
+                    sitting = use.call_count == 1
+                    return {**start, "position": position.copy(), "tick": tick + 5, "sitting": sitting,
+                            "dogPosition": dog if sitting else position.copy()}
+
+                runner.control.press.side_effect = press
+                use.reset_mock()
+                use.side_effect = lambda _, state, *_args: {**state, "sitting": not state["sitting"]}
+                verify_stay(runner, start, sample, Mock())
+                back = use.call_args_list[1].args[1]["position"]
+                # The probe aims .22 blocks above the ground from an eye height of 1.52.
+                self.assertLessEqual(math.hypot(back["x"] - dog["x"], back["z"] - dog["z"], 1.52 - .22), 3)
+                self.assertAlmostEqual(runner.report["followed"]["position"]["z"], origin["z"], delta=.45)
 
     @patch("lane_companion.gameplay_receipt")
     @patch("lane_companion.use_on_mushroom")
