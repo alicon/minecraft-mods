@@ -1656,6 +1656,34 @@ test('a stranded full-health starter can drop from the spawn canopy to a verifie
   assert.equal(canopyLanding([leaves, { ...grass, y: 72 }], start, 20, recovery), null);
 });
 
+test('a stranded starter crosses surveyed canopy footing after dusk (IFxRfN)', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const player = {
+    inWorld: true, onGround: true, health: 20, threats: [], timeOfDay: 13529,
+    position: { x: 0.5, y: 84, z: 0.5 },
+  };
+  const here = [0, 84, 0];
+  const branch = [0, 84, -2];
+  const cells = [0, -1, -2].flatMap(z => [
+    cell(0, 83, z, 'spruce_leaves'), cell(0, 84, z, 'snow'),
+  ]);
+  const arrived = { ...player, position: { x: 0.5, y: 84, z: -1.5 } };
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(({ z }) => Math.abs(z) <= Math.floor(args.size[2] / 2)),
+        stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'observe') return arrived;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, branch);
+    return { arrived: true, position: Object.values(arrived.position) };
+  };
+
+  assert.equal(await descendExpeditionCanopy(action, player, {
+    starterRecovery: true, visited: [here], toward: [-19, 71, -6], rejected: new Set(),
+  }), arrived);
+});
+
 test('a starter stranded over a long drop walks onto a surveyed branch toward timber', async () => {
   const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
   const here = [16, 76, 0];

@@ -1551,14 +1551,16 @@ export async function descendExpeditionCanopy(action, player, {
     player = await action('observe');
   }
   if (!safe(player) || !player.onGround) return null;
-  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
+  if (starterRecovery && (player.health < 20
       || player.threats?.some(threat => threat.distance <= 12))) return null;
+  // IFxRfN: keep surveyed branch walks available after dusk, when longer drops are unsafe.
+  const allowLongDrop = starterRecovery && !(player.timeOfDay >= 11500);
   const start = feet(player);
   const [x, y, z] = start;
-  const volume = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
-    size: [3, starterRecovery ? 11 : 7, 3], format: 'json' });
+  const volume = await action('get_blocks', { center: [x, y - (allowLongDrop ? 3 : 2), z],
+    size: [3, allowLongDrop ? 11 : 7, 3], format: 'json' });
   const landing = !volume?.stats?.unloadedChunks
-    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery });
+    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop });
   if (!landing) {
     return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
       ? action('observe') : null;
