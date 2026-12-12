@@ -1400,11 +1400,12 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
 }
 
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
+  const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
   const volume = await action('get_blocks', { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
   if (!volume.cells.some(cell => cell.b === 'minecraft:lava')) {
-    return await walk(logs[1]) ? 'direct' : 'unreachable';
+    return await walk(approach) ? 'direct' : 'unreachable';
   }
 
   // Stay on load-bearing ground near a lava drop, even if the straight walk is short.
@@ -1412,7 +1413,7 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= STARTER_LOG_REACH))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
-  return await stepOut(action, player, visited, logs[1], 'surface', rejectedSteps, undefined, undefined, 90,
+  return await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
     { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
 }
 
@@ -1521,6 +1522,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       progressing = true;
       continue;
     }
+    // kPY8bt: a defense interruption leaves a productive trunk worth finishing after retreat.
+    if (progressing && mined?.reason?.startsWith('interrupted: defending against ')) return { interruptedLog: pos };
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
       if (player?.inWorld && !player.dead) {

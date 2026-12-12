@@ -1148,6 +1148,93 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
   assert.equal(craftRequests, 0);
 });
 
+test('the starter scout resumes a productive chop after defending itself (kPY8bt)', { timeout: 25_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-timber-interrupted-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const acacia = 'minecraft:acacia_log';
+  const trunk = [134, 135, 136, 137, 138].map(y => [20, y, -69]);
+  const footing = Array.from({ length: 10 }, (_, i) => ({ x: 20, y: 133, z: -66 - i, b: 'minecraft:stone' }));
+  const zombie = { id: 168, type: 'minecraft:zombie', distance: 3.3, lineOfSight: true,
+    health: 11, pos: [19.5, 133, -65.23], hostile: true };
+  const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    health: 20, food: 20, gameTime: 723, position: { x: 20.5, y: 134, z: -67.526 } };
+  const swings = [];
+  let position = player.position;
+  let cuts = 0;
+  let defending = false;
+  let retreated = false;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const reply = { jsonrpc: '2.0', id };
+    const positions = trunk.slice(cuts);
+    let result = {};
+    switch (name) {
+      case 'observe':
+        result = { ...player, position, threats: defending ? [zombie] : [],
+          crosshair: defending ? { type: 'block', pos: trunk[2], block: acacia } : { type: 'miss' } };
+        break;
+      case 'get_inventory': result = { slots: cuts ? [{ id: acacia, count: cuts, slot: 0 }] : [] }; break;
+      case 'get_entities': result = { entities: defending ? [zombie] : [] }; break;
+      case 'scan_blocks':
+        result = { matches: [{ name: acacia, positions }] };
+        if (args.radius > 16) reply.error = { code: -32603, message: 'The scout started looking for another tree' };
+        break;
+      case 'get_blocks':
+        result = { cells: [...footing, ...positions.map(([x, y, z]) => ({ x, y, z, b: acacia }))]
+          .filter(cell => [cell.x, cell.y, cell.z].every((value, i) => value >= args.center[i] - Math.floor(args.size[i] / 2)
+            && value < args.center[i] - Math.floor(args.size[i] / 2) + args.size[i])) };
+        break;
+      case 'break_block':
+        swings.push(args.pos);
+        if (cuts === 2 && swings.length === 3) {
+          defending = true;
+          result = { broken: false, block: acacia, ticks: 26, reason: 'interrupted: defending against minecraft:zombie' };
+        } else if (!defending && String(args.pos) === String(trunk[cuts])) {
+          cuts++;
+          result = { broken: true, block: acacia };
+        }
+        break;
+      case 'go_to':
+        if (defending && args.pos[2] <= -71) {
+          retreated = true;
+          defending = false;
+          position = { x: 20.49, y: 134, z: -72.34 };
+        } else if (!defending && String(args.pos) === String(trunk[2])) {
+          position = player.position;
+        }
+        result = { arrived: true, position: Object.values(position) };
+        break;
+      case 'craft': reply.error = { code: -32603, message: 'The scout reached starter crafting' }; break;
+    }
+    if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    response.end(JSON.stringify(reply));
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'ready');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), /The scout reached starter crafting/);
+  assert.ok(retreated);
+  assert.deepEqual(swings, [...trunk.slice(0, 3), trunk[2]]);
+});
+
 test('the timber scout waits for a landing and swims back to shore after a fall (LP0n1N)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-landing-'));
   const source = join(root, 'tools/playtest-harness/src');
