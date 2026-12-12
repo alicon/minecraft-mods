@@ -112,9 +112,16 @@ def departed(call, old, issues):
 def references(pr):
     numbers = {i['number'] for i in pr['closingIssuesReferences']['nodes']
                if i['repository']['nameWithOwner'] == PROJECT}
-    for line in (pr.get('body') or '').splitlines():
-        if re.match(r'(?i)^\s*(?:refs?|references|addresses|relates to)\b', line):
-            numbers.update(map(int, re.findall(r'(?<![\w/.-])#(\d+)\b', line)))
+    # Credits and a parent epic often precede "Refs". Stop at the end of the actual
+    # reference list so incidental comparisons do not acquire someone else's issue.
+    lists = re.finditer(r'(?im)(?:^|[.!;]\s+|^[-*]\s+)\s*(?:refs?|references|addresses|'
+                        r'relates to|related to|tracks|part of)\s*:?\s*'
+                        r'(#\d+\b(?:[ \t]*(?:,|&|and\b)[ \t]*#\d+\b)*)', pr.get('body') or '')
+    for match in lists:
+        numbers.update(map(int, re.findall(r'#(\d+)', match[1])))
+    head = re.match(r'^(?:codex|chief)/(\d+)(?:-|$)', pr.get('headRefName', ''))
+    if head:
+        numbers.add(int(head[1]))
     return numbers
 
 
