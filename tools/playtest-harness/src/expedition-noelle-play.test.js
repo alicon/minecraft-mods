@@ -463,6 +463,58 @@ test('739cGU: the chase follows the original Cupcake as she moves and counts suc
   assert.match(route.join('\n'), /6 of 7/);
 });
 
+test('zQjiut: run sideways to keep Cupcake in view on clear ground, but walk around a gap', async () => {
+  const { playLikeNoelle, circlePoints } = await load();
+  const { state, action, helpers } = world();
+  state.player = [6, 64, 0];
+  const legs = circlePoints([0, 64, 0], 3, 6, 1);
+  const movements = [];
+  const scored = [];
+  let turn = -1;
+  let yaw;
+  const play = async (name, args) => {
+    if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+      turn++;
+      return { entities: [{ id: 238, uuid: 'cupcake', name: 'Cupcake', pos: [0.5, 64, 0.5], health: 8 }] };
+    }
+    if (name === 'look') {
+      yaw = args.yaw ?? Math.atan2(state.player[0], -state.player[2]) * 180 / Math.PI;
+      return { yaw, pitch: 18 };
+    }
+    if (name === 'observe') return { ...await action(name, args), yaw, pitch: 18 };
+    if (name === 'get_blocks') {
+      const cells = [];
+      for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) {
+        if (turn !== 2 || x !== 0 || z !== 3) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+      }
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'move') {
+      const [x, , z] = state.player;
+      const heading = (args.yaw ?? yaw) * Math.PI / 180;
+      const sideways = Number(!!args.left) - Number(!!args.right);
+      const distance = sideways * args.ticks * 0.215;
+      assert.equal(Math.abs(sideways), 1);
+      assert.ok(!args.forward && !args.back && !args.jump);
+      assert.ok((x * Math.sin(heading) - z * Math.cos(heading)) / Math.hypot(x, z) > 0.65, JSON.stringify({x, z, yaw, turn}));
+      movements.push(turn);
+      // One interrupted input does not complete a leg. The normal walker has to finish it.
+      if (turn !== 4) state.player = [x + distance * Math.cos(heading), 64, z + distance * Math.sin(heading)];
+      return {};
+    }
+    return action(name, args);
+  };
+  play.reportObjectiveProgress = (_, n) => {
+    const [x, , z] = state.player;
+    assert.ok(Math.hypot(legs[n - 1][0] - x, legs[n - 1][2] - z) <= 1);
+    scored.push(n);
+  };
+  assert.equal(await playLikeNoelle(play, UUID, [0, 64, 0], 'sheep-chase', helpers), true);
+  assert.deepEqual(scored, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(movements, [1, 3, 4, 5, 6]);
+  assert.deepEqual(state.walks.slice(0, 3), [legs[0], legs[2], legs[4]]);
+});
+
 test('the sheep chase fails if Cupcake was never seen or no chase waypoint was reached', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world();

@@ -6,7 +6,8 @@ import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
 import { companionWaterAtFeet, settleOnDryStep } from './expedition-home.mjs';
-import { dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
+import { headingError, headingTo } from './expedition-agility.mjs';
+import { clearWalkingLine, dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -225,12 +226,42 @@ async function visiblePlayCreepers(action, player) {
   return positions.length ? positions : undefined;
 }
 
+// zQjiut: sidestep across clear ground to keep watching the animal we are circling.
+async function sidestepForPlay(action, player, destination) {
+  const { x, y, z } = player.position;
+  const goal = { x: destination[0] + 0.5, z: destination[2] + 0.5 };
+  const length = Math.hypot(goal.x - x, goal.z - z);
+  if (!Number.isFinite(player.yaw) || length <= 1 || length > 4 || player.threats?.length) return;
+  const heading = headingTo(player.position, goal);
+  const facing = (player.yaw % 360 + 540) % 360 - 180;
+  const left = headingError(heading + 90, facing) < 90;
+  const yaw = heading + (left ? 90 : -90);
+  if (headingError(yaw, facing) > 45) return;
+  const center = [x, y, z].map(Math.floor);
+  const field = await action('get_blocks', { center, size: [13, 5, 13], format: 'json' });
+  if (!field?.cells || field.stats?.unloadedChunks !== 0
+      || field.cells.some(({ b }) => /:(?:ice|packed_ice|blue_ice|lava|fire|soul_fire|cactus)$/.test(b))) return;
+  const blocks = new Map(field.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  if (!clearWalkingLine((...pos) => blocks.get(String(pos)), center, destination, [x, z], new Set())) return;
+  // Leave room to coast. Only the observed landing can complete the leg.
+  if (!await action('look', { yaw })) return;
+  await action('move', { [left ? 'left' : 'right']: true, ticks: Math.round((length - 0.35) / 0.215) });
+  return action('observe');
+}
+
 // Survey a change of level before moving. A free play destination can use a reachable alternative.
-async function reachPlayDestination(action, uuid, destination, wait, { exact = false } = {}) {
+async function reachPlayDestination(action, uuid, destination, wait, { exact = false, watching = false } = {}) {
   let player = await action('observe');
   if (!onDryPlayGround(player)) return false;
   let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   if (!creepers && destination[1] === Math.floor(player.position.y)) {
+    if (watching) {
+      const landing = await sidestepForPlay(action, player, destination);
+      if (landing) {
+        if (!onDryPlayGround(landing) || Math.floor(landing.position.y) !== destination[1]) return false;
+        if (Math.hypot(landing.position.x - destination[0] - 0.5, landing.position.z - destination[2] - 0.5) <= 1) return true;
+      }
+    }
     const arrived = await walk(action, destination, wait);
     if (arrived) return true;
     player = await action('observe');
@@ -477,8 +508,9 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       if (!sheep?.pos) break;
       sheepId = sheep.uuid;
       // XHT7bX: face Cupcake at each turn before running the next leg around her.
-      if (await watchPlaymate(action, sheep)) await wait(400);
-      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), wait, { exact: true })) {
+      const watching = await watchPlaymate(action, sheep);
+      if (watching) await wait(400);
+      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), wait, { exact: true, watching })) {
         reached++;
         action.reportObjectiveProgress?.(profile, reached);
       }
