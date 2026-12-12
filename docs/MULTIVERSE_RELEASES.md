@@ -48,6 +48,12 @@ more, and a one-sided exact paired p-value of at most 0.05. Missing or unscored 
 the score. The coordinator records clear drops in the release receipt as fix-forward follow-ups.
 Java pins advance through the same qualification path for those fixes.
 
+Changes to crystal, dragon and shared End camp behavior keep the ordinary release smoke.
+The post-release comparison then exercises the affected prepared arenas. See
+`prepared_end_practice` in `plan.json` for the relevant stage IDs. A practice pass counts
+only for that assisted start. A campaign win under #699 needs a fresh Survival world,
+an earned dragon victory and a return with the original living Mushroom.
+
 The candidate selector can automatically promote a directional gate PASS against the current pin.
 A paused standing fleet can allow Linux candidate gates through `gate_admission_when_paused`;
 the opt-in sets an active seat ceiling and a physical memory reserve. Configure `candidate_lanes`

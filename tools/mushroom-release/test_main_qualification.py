@@ -359,3 +359,30 @@ class MainQualificationTest(unittest.TestCase):
                     self.assertEqual(checks['bedrock-smoke']['marker'], 'PASS bedrock-smoke')
                 else:
                     self.assertIsNone(selected)
+
+
+class EndPracticeComparisons(unittest.TestCase):
+    def setUp(self):
+        self.definitions = {name: {} for name in ('clear-caged-crystals', 'clear-end-crystals',
+                            'defeat-ender-dragon', 'reach-portal-room', 'find-exposed-iron')}
+
+    def stages(self, *files):
+        smoke = main.smoke_rung(files, self.definitions)
+        return main.comparison_stages(files, self.definitions, smoke)
+
+    def test_end_changes_get_prepared_replays_without_making_victory_a_release_smoke(self):
+        changed = 'tools/playtest-harness/src/expedition-dragon-fight.mjs'
+        self.assertEqual('find-exposed-iron', main.smoke_rung([changed], self.definitions))
+        self.assertEqual(['defeat-ender-dragon'], self.stages(changed))
+        self.assertEqual(['clear-caged-crystals'], self.stages('expedition-end-cage.mjs'))
+        self.assertEqual(['clear-end-crystals'], self.stages('expedition-end-crystals.mjs'))
+        self.assertEqual(['clear-end-crystals', 'defeat-ender-dragon', 'reach-portal-room'],
+                         self.stages('expedition-home.mjs', changed, 'expedition-end-camp.mjs'))
+        self.assertEqual(['clear-end-crystals', 'defeat-ender-dragon'],
+                         self.stages('entity/ExpeditionEndCrystalClientScenario.java'))
+        self.assertEqual(['find-exposed-iron'], self.stages('expedition-dragon-fight.test.js'))
+        self.assertEqual(['reach-portal-room'], self.stages('expedition-home.mjs'))
+
+    def test_absent_practice_definition_does_not_make_smoke_unrunnable(self):
+        del self.definitions['defeat-ender-dragon']
+        self.assertEqual(['find-exposed-iron'], self.stages('expedition-dragon-fight.mjs'))

@@ -120,6 +120,31 @@ def smoke_rung(files, definitions):
     return DEFAULT_SMOKE
 
 
+# Prepared comparisons run after promotion. An earned Survival victory is tracked separately.
+END_PRACTICE = {
+    'expedition-end-cage.mjs': ('clear-caged-crystals',),
+    'expedition-end-crystals.mjs': ('clear-end-crystals',),
+    'expedition-dragon-fight.mjs': ('defeat-ender-dragon',),
+    'expedition-end-camp.mjs': ('clear-end-crystals', 'defeat-ender-dragon'),
+    'expedition-end-water.mjs': ('clear-end-crystals', 'defeat-ender-dragon'),
+    'ExpeditionEndVictoryClientScenario.java': ('defeat-ender-dragon',),
+    'ExpeditionEndShelterClientScenario.java': ('clear-end-crystals', 'defeat-ender-dragon'),
+    'ExpeditionEndCrystalClientScenario.java': ('clear-end-crystals', 'defeat-ender-dragon'),
+}
+
+
+def comparison_stages(files, definitions, smoke):
+    affected = {stage for path in files for stage in END_PRACTICE.get(Path(path).name, ())}
+    prepared = sorted(affected.intersection(definitions))
+    if missing := sorted(affected.difference(definitions)):
+        print(f'End practice missing from the public catalog: {missing}', flush=True)
+    # Retain a second targeted comparison for a mixed release. An unrelated default smoke
+    # already has a native receipt and need not consume eight more pairs before End practice.
+    if not prepared or smoke != DEFAULT_SMOKE:
+        prepared.append(smoke)
+    return prepared
+
+
 def smoke_case(home, cases, rung, base):
     cases = {case[0]: case for case in cases}
     database = home / 'knowledge/knowledge.sqlite3'
@@ -202,7 +227,7 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
         smoke['fixture_sha256'] = release.load(case[2] / 'fixture.json')['sha256_of_tar']
     return {'source': 'main', 'revision': revision, 'target': f'{lane}-java', 'build': checks['build'],
             'tests': [checks['harness']], 'smoke': smoke, 'bridge_sha256': gate['bridge_sha256'],
-            'baritone_sha256': baritone, 'stages': [rung]}
+            'baritone_sha256': baritone, 'stages': comparison_stages(files, catalog.definitions, rung)}
 
 
 def qualify_main(home, register, *, revision=None):
