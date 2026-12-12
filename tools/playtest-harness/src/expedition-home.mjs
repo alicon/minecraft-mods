@@ -1761,6 +1761,12 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   const pendingLogs = new Set(logs.map(String));
   trunk: for (const pos of logs) {
     if (!pendingLogs.has(String(pos))) continue;
+    // FHQbjm: a pursuer can catch up during a single bare-handed chop.
+    if (progressing) {
+      const player = await harvest('observe');
+      if (!player?.inWorld || player.dead || !player.onGround || player.health < 8
+          || await retreatFromNearbyMob(action, player, visited, rejectedSteps)) return false;
+    }
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
     let clearedCover = 0;
     while (mined?.status === 'blocked' && mined.blockedAt) {
