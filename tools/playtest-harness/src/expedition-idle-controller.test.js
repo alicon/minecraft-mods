@@ -145,14 +145,8 @@ test('n9KANp: clear the bedside grass that would intercept feeding and recall be
   assert.equal(cleared.length, 2, 'leave distant grass and already tried tiles alone');
 });
 
-test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
+async function clearedBedsideGrass(player, cells, anchor, attempts = 1) {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
-  const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
-  const cells = [
-    ...[27, 28].map(z => ({ x: 110, y: 71, z, b: 'minecraft:brown_bed' })),
-    ...[109, 110, 111].map(x => ({ x, y: 71, z: 29, b: 'minecraft:short_grass' })),
-    { x: 114, y: 71, z: 26, b: 'minecraft:short_grass' },
-  ];
   const cleared = [];
   let aim;
   const action = async (name, args) => {
@@ -165,9 +159,32 @@ test('yefqaK: clear reachable grass beside the far half of the bed without walki
       default: assert.fail(name);
     }
   };
-  const options = { activity: 'before-bed', anchor: [110.5, 71, 27.5], due: 11500, leash: 4, tried: new Set() };
-  for (let i = 0; i < 3; i++) await doIdleWork(action, player, options);
+  const options = { activity: 'before-bed', anchor, due: 11_500, leash: 4, tried: new Set() };
+  for (let i = 0; i < attempts; i++) await doIdleWork(action, player, options);
+  return cleared;
+}
+
+test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
+  const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
+  const cells = [
+    ...[27, 28].map(z => ({ x: 110, y: 71, z, b: 'minecraft:brown_bed' })),
+    ...[109, 110, 111].map(x => ({ x, y: 71, z: 29, b: 'minecraft:short_grass' })),
+    { x: 114, y: 71, z: 26, b: 'minecraft:short_grass' },
+  ];
+  const cleared = await clearedBedsideGrass(player, cells, [110.5, 71, 27.5], 3);
   assert.deepEqual(cleared, [[110, 71, 29], [111, 71, 29]]);
+});
+
+test('0VaiJi: clear grass on the step beside the bed before it blocks feeding Mushroom', async () => {
+  const player = pose(7713, { timeOfDay: 7713, food: 19, position: { x: 44.49986, y: 68, z: 93.7 } });
+  const target = [45, 69, 93];
+  const cells = [
+    ...[44, 45].map(x => ({ x, y: 68, z: 94, b: 'minecraft:brown_bed' })),
+    { x: 46, y: 69, z: 92, b: 'minecraft:short_grass' },
+    { x: 45, y: 69, z: 93, b: 'minecraft:short_grass' },
+  ];
+  const cleared = await clearedBedsideGrass(player, cells, [44.5, 68, 94.5]);
+  assert.deepEqual(cleared, [target]);
 });
 
 test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leaves', async () => {
