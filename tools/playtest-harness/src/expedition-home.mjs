@@ -29,6 +29,7 @@ const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
 const INK_SAC = 'minecraft:ink_sac';
 const FIELD_GUIDE = 'mushroom_yorkie:field_guide';
+export const NEUTRAL_ATTACKER = /polar_bear|wolf|iron_golem|bee|llama|panda|piglin|enderman|goat|dolphin/;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
@@ -521,6 +522,14 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       continue;
     }
     blockedApproaches = 0;
+    // QK4niz: a clear view of the sheep doesn't mean it's alone. A wolf can
+    // catch up during the chase and get clipped even with the right aim.
+    if (livestock) {
+      const { entities } = await action('get_entities', { radius: 6, max: 96 });
+      const prey = entities.find(entity => entity.id === animal.id);
+      if (prey?.pos && entities.some(entity => NEUTRAL_ATTACKER.test(entity.type)
+          && entity.health > 0 && Math.hypot(...entity.pos.map((axis, i) => axis - prey.pos[i])) < 2.5)) return false;
+    }
     await action('attack_entity', { entityId: animal.id });
     hit++;
     await setTimeout(725);

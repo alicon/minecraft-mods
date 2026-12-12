@@ -9422,6 +9422,32 @@ test('o8oEDS: after arrival a hunt aims again once before detouring past moving 
   }
 });
 
+test('QK4niz: leave livestock alone when a neutral animal crowds it on arrival', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 75, type: 'minecraft:sheep', pos: [-53.33, 69, 59.48], health: 3 };
+  for (const [type, offset, leave] of [['wolf', 0, true], ['bee', 1, true], ['wolf', 4, false], ['pig', 0, false]]) {
+    let struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities':
+          if (struck) return { entities: [] };
+          if (args.type) return { entities: [sheep] };
+          return { entities: [sheep, { id: 76, type: 'minecraft:' + type, health: 8,
+            pos: [-52.66 + offset, 69.01, 59.47] }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: -52.95, y: 69, z: 58.97 }, crosshair: { id: sheep.id } };
+        case 'go_to': return { arrived: true };
+        case 'look': return { aimed: true };
+        case 'attack_entity': struck = true; return { targetAlive: false };
+        default: assert.fail(name);
+      }
+    };
+    await hunt(action, sheep, () => false);
+    assert.equal(struck, !leave, type);
+  }
+});
+
 test('a hunt uses the native crosshair after an approach times out within reach', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 21, type: 'minecraft:sheep', pos: [2.3, 64, 0.5] };
