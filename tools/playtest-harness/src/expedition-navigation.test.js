@@ -3007,6 +3007,25 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('sRcOuP: take the clearing that extends the search past the old trail', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Two level routes at [16,70,-336]. The north clearing curves back toward the prior sweep.
+  const start = [16, 70, -336];
+  const recent = [[25, 70, -341], [25, 70, -338], [25, 70, -337], [25, 70, -336], [15, 70, -336], start];
+  const trail = [[23, 70, -351], [25, 69, -351], ...recent];
+  const cells = [
+    [16, -337], [16, -338], [16, -339], [16, -340], [16, -341], [16, -342],
+    [15, -342], [14, -342], [14, -343], [14, -344], [14, -345], [14, -346], [13, -346],
+    [15, -336], [14, -336], [14, -335], [14, -334], [14, -333], [14, -332],
+    [13, -332], [12, -332], [11, -332], [10, -332], [9, -332], [8, -332], [8, -333],
+  ].map(([x, z]) => cell(x, 69, z));
+  const scout = (visited, target) => dryWaypoint(cells, start, visited, target, 'grass',
+    new Set(), undefined, undefined, { preferPasture: true, minimumRange: 4 });
+  assert.deepEqual(scout(recent), [16, 70, -342]);
+  assert.deepEqual(scout(trail), [14, 70, -336]);
+  assert.deepEqual(scout(trail, [14, 70, -346]), [16, 70, -342]);
+});
+
 test('HXaKpC: take the snowy exit instead of circling back to grass by the ravine', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two dry routes from the 07:58:58.415 survey. The grass at [119,62,37] is beside the old trail.
