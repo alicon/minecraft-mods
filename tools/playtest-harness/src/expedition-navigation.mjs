@@ -388,7 +388,6 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
-  const safeStairs = exit => exit.every(({ landing }) => clear(landing));
   const options = [];
   for (const [dx, dz] of CARDINAL) {
     const passage = [];
@@ -400,7 +399,11 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
             && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
       passage.push([tx, y, tz]);
       if (!clear([tx, y, tz])) continue;
-      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], safeStairs);
+      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit => {
+        // The block behind us was dug out. It cannot support the first stair.
+        const [sx, , sz] = exit[0].landing;
+        return (sx !== tx - dx || sz !== tz - dz) && exit.every(({ landing }) => clear(landing));
+      });
       if (!plan) continue;
       options.push({ ...plan, passage });
       break;
