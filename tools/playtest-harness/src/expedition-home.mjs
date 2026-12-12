@@ -4197,8 +4197,24 @@ async function useNativeBed(action, bed, onMissing) {
   return (await action('observe'))?.screen === 'InBedChatScreen';
 }
 
-export async function adoptAtNight(action, camp, craft,
-    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, beforeLeavingShelter, replaceFieldCamp } = {}) {
+function withinBedReach({ position }, bed) {
+  const { x, y, z } = position ?? {};
+  return Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
+}
+
+// THJaIu: the bridge reports rain for both showers and thunderstorms. Let the bed decide
+// once before leaving camp for daylight work. Only a native sleep screen defers the work.
+export async function tryRainyCampBed(action, bed) {
+  const player = await observeAfterLanding(action);
+  if (!player?.raining || player.dimension !== 'minecraft:overworld' || player.screen
+      || player.timeOfDay >= EARLIEST_NATIVE_BEDTIME || !safeCompanionWait(player)
+      || !withinBedReach(player, bed)) return false;
+  const stock = await action('get_inventory');
+  if (!stock?.slots || !dogMealCount(stock)) return false;
+  return useNativeBed(action, bed);
+}
+
+async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit) {
   // FmGYBI: the bed approach below uses native reach, including from a lower terrace.
   if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
@@ -4210,6 +4226,11 @@ export async function adoptAtNight(action, camp, craft,
     }
   }
   await action('look', { pitch: 4 });
+}
+
+export async function adoptAtNight(action, camp, craft,
+    { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false, beforeLeavingShelter, replaceFieldCamp } = {}) {
+  if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit);
 
   const idleJobs = new Set();
   const bedApproach = [];
@@ -4259,11 +4280,10 @@ export async function adoptAtNight(action, camp, craft,
       continue;
     }
     const bedtime = isBedtime(player);
-    const { x, y, z } = player.position ?? {};
-    const withinBedReach = Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
+    const inReach = withinBedReach(player, bed);
     // KuS17p: keep the advancing dusk wait and its first bed use together. A stalled clock
     // or lost footing leaves the watcher free to help, and native combat still runs.
-    const dusk = withinBedReach && player.onGround && !player.inWater && !player.onFire
+    const dusk = inReach && player.onGround && !player.inWater && !player.onFire
       && player.dimension === 'minecraft:overworld' && player.timeOfDay >= FIELD_CAMP_WORK_END
       && (bedtime || player.timeOfDay < EARLIEST_NATIVE_BEDTIME) ? player.timeOfDay : undefined;
     finishingBed = dusk > lastDusk;
@@ -4292,7 +4312,7 @@ export async function adoptAtNight(action, camp, craft,
     }
     const safeWait = !bedtime && safeCompanionWait(player);
     const canUseBed = bedtime || safeWait;
-    const nearBed = canUseBed && withinBedReach;
+    const nearBed = canUseBed && inReach;
     // A slow native server still needs to reach night. Count stalled waits and
     // failed attempts, while safe daylight at the bed is visibly advancing.
     const daylight = safeWait && nearBed && player.dimension === 'minecraft:overworld'
