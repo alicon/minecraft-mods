@@ -384,7 +384,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
 }
 
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
-export function planCoveredExit(cells, [x, startY, z], hazards) {
+export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
@@ -393,8 +393,8 @@ export function planCoveredExit(cells, [x, startY, z], hazards) {
     const options = [];
     for (const [dx, dz] of CARDINAL) {
       const passage = [];
-      // Leave four more blocks in the survey for the three stairs and their neighbors.
-      for (let step = 1; step <= 8; step++) {
+      // 1109xJ: share the eight steps across the whole passage, even if a mob follows us.
+      for (let step = 1; stepsDug + step <= 8; step++) {
         const tx = x + dx * step, tz = z + dz * step;
         const head = step === 1 ? startY + 1 : y + 1;
         const cut = head === y + 1 ? [y, y + 1] : [y, y + 1, head];
