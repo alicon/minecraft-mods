@@ -6,6 +6,10 @@ const dogType = 'mushroom_yorkie:mushroom_yorkie';
 const coords = ({ position }) => [position.x, position.y, position.z];
 const range = (first, second) => Math.hypot(...first.map((axis, index) => axis - second[index]));
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
+const adjacentStop = 0.3;
+// KlNBjC: Java expands the player box one block on each horizontal axis.
+// Include both half-widths and leave room to stop short of the tile center.
+const pickupReach = 1 + 0.3 + 0.125 - adjacentStop;
 
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
@@ -80,14 +84,17 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
     const stance = onDrop ? drop : [x - 1, x, x + 1].flatMap(px =>
       [z - 1, z, z + 1].map(pz => [px, y, pz]))
-      .find(tile => range(tileCenter(tile), item.pos) <= 1 && viable(tile));
+      .filter(([px, , pz]) => Math.abs(px + 0.5 - item.pos[0]) < pickupReach
+        && Math.abs(pz + 0.5 - item.pos[2]) < pickupReach)
+      .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos))
+      .find(tile => viable(tile));
     if (!stance) continue;
     const fresh = await action('observe');
     if (!safeIdleWork(fresh) || fresh.gameTime + 18 >= due) return;
     tried.add(item.id);
     const before = await action('get_inventory');
     // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
-    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : 0.3, maxTicks: 18 });
+    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : adjacentStop, maxTicks: 18 });
     const after = await action('get_inventory');
     const count = stock => stock?.slots?.filter(stack => stack.id === item.item.id)
       .reduce((total, stack) => total + stack.count, 0) ?? 0;

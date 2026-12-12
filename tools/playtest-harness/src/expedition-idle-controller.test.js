@@ -299,6 +299,30 @@ test('onj3Fb: step down for a nearby sapling only with a dry way back', async ()
   assert.equal(await attempt(), undefined, 'skip the descent without confirmed footing back at camp');
 });
 
+test('KlNBjC: a dry step beside the seeds leaves them inside the pickup box', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5876, { timeOfDay: 5876, position: { x: 42.501, y: 67, z: -41.512 } });
+  const drop = { id: 1451, pos: [43.51, 66, -39.74], item: { id: 'minecraft:wheat_seeds', count: 1 } };
+  const cells = [-42, -41, -40].map(z => ({ x: 42, y: z === -40 ? 65 : 66, z, b: 'minecraft:grass_block' }));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [drop] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    walks.push(args);
+    return { arrived: true };
+  };
+  const attempt = () => doIdleWork(action, player, {
+    activity: 'before-bed', anchor: [42.5, 67, -42.5], due: 11_500, tried: new Set(['look']), leash: 4,
+  });
+  await attempt();
+  assert.deepEqual(walks.map(({ pos, stopDistance }) => [pos, stopDistance]), [[[42, 66, -40], 0.3]]);
+  drop.pos[0] = 43.64;
+  assert.equal(await attempt(), undefined, 'skip the walk if stopping short can leave the item out of reach');
+});
+
 test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const acrossGap = [64, 97, 34];
