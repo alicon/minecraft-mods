@@ -1222,6 +1222,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
       const removed = table ? await breakVisible(action, obstruction)
         : await action('break_block', { pos: obstruction, maxTicks: 30 });
       if (removed?.broken) return true;
+      // IV7kng: clear the plant in the way before swinging at the same unreachable exit again.
+      const cover = removed?.blockedAt;
+      if (removed?.status === 'blocked' && Array.isArray(cover) && String(cover) !== String(obstruction)
+          && cover[1] >= center[1] && !volume.stats?.unloadedChunks
+          && volume.cells.some(cell => cell.x === cover[0] && cell.y === cover[1] && cell.z === cover[2]
+            && SOFT_VEGETATION.test(cell.b))
+          && (await action('break_block', { pos: cover, maxTicks: 30 }))?.broken) return true;
     }
     if (!pos) return false;
   }
