@@ -3758,6 +3758,38 @@ test('ESLAhj: a wool scout resumes searching when its backtrack circles the same
   assert.equal(walks, 7);
 });
 
+test('bR8PmR: a wool scout takes a side route when its dry backtrack starts oscillating', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const south = [-2, 108, -36];
+  const north = [-2, 108, -40];
+  const side = [-1, 108, -40];
+  const trail = [south, north, south, north, south, north, south];
+  const terrain = Array.from({ length: 5 }, (_, index) => cell(-2, 107, -40 + index, 'stone'));
+  terrain.push(cell(-1, 107, -40, 'stone'));
+  const turned = new Error('The scout took the surveyed side route');
+  let position = north;
+  let walks = 0;
+  const action = async (name, args) => {
+    const [x, y, z] = position;
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      position: { x: x + 0.5, y, z: z + 0.5 }, health: 20, food: 15, timeOfDay: 2110, threats: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    if (++walks === 3) {
+      assert.deepEqual(args.pos, side);
+      throw turned;
+    }
+    assert.deepEqual(args.pos, walks === 1 ? south : north);
+    position = args.pos;
+    return { arrived: true, position: [position[0] + 0.5, position[1], position[2] + 0.5] };
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+    error => error === turned);
+});
+
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));
