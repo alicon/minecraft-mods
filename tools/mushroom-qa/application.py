@@ -33,16 +33,16 @@ PHASES = {
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
-    'strategy_research': 'strategy_research.py',
     'watcher_lessons': 'sleep.py',
-    'convergence': 'converge.py',
     'steward': 'steward.py',
     'measure': 'measure.py',
     'bedrock_coverage': 'triage.py',
 }
+# Research consumes findings from a completed fleet or trial review. It never wakes itself.
+JUDGMENT = {'strategy_research': ('strategy_research.py', 45), 'convergence': ('converge.py', 3600)}
 INTERVAL = 30
-PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
-                   'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
+PHASE_INTERVALS = {'scenario_scout': 300, 'steward': 300, 'measure': 300,
+                   'bedrock_coverage': 300, 'watcher_lessons': 1800,
                    'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
                    'java_experiment': 90, 'server_experiment': 15, 'noelle_experiment': 60,
                    'watcher_experiment': 15, 'trial_judgment': 15}
@@ -87,6 +87,8 @@ class Application:
         self.spawn = spawn
         self.children = {}
         self.due = dict.fromkeys(PHASES, 0)
+        previous = read_json(self.meta / 'application-status.json').get('judgment')
+        self.judgment = previous if isinstance(previous, dict) else {}
         self.exits = {}
         self.started = self.timestamp(time.time())
         self.boot_session = boot_session()
@@ -125,10 +127,21 @@ class Application:
                 options['env']['MUSHROOM_WATCH_DAILY_USD'] = str(limit)
         return self.spawn([sys.executable, '-B', str(script), *arguments], **options)
 
+    def judgment_work(self, now):
+        for name, (script, interval) in JUDGMENT.items():
+            record = self.judgment.get(name)
+            last = record.get('at') if isinstance(record, dict) else None
+            if type(last) in (int, float) and 0 <= now - last < interval:
+                continue
+            yield name, script
+
     def tick(self, now):
+        reviewed = None
         for phase, child in list(self.children.items()):
             exit_code = child.poll()
             if exit_code is not None:
+                if exit_code == 0 and phase in ('coordinator', 'trial_judgment'):
+                    reviewed = phase
                 self.exits[phase] = {'code': exit_code, 'at': self.timestamp(now)}
                 del self.children[phase]
 
@@ -142,8 +155,11 @@ class Application:
                     except (OSError, sqlite3.Error) as error:
                         print(f'Permission queue unavailable: {type(error).__name__}', file=sys.stderr)
             if not self.stopping:
-                for phase, module in PHASES.items():
-                    if phase in self.children or now < self.due[phase]:
+                jobs = PHASES.copy()
+                if reviewed:
+                    jobs.update(self.judgment_work(now))
+                for phase, module in jobs.items():
+                    if phase in self.children or now < self.due.get(phase, 0):
                         continue
                     if phase != 'coordinator' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
                         continue
@@ -185,9 +201,12 @@ class Application:
                             arguments.extend(['--notify-thread', notify])
                     if phase not in ('coordinator', 'agent') and not script.is_file():
                         continue
-                    self.due[phase] = now + PHASE_INTERVALS.get(phase, INTERVAL)
+                    if phase not in JUDGMENT:
+                        self.due[phase] = now + PHASE_INTERVALS.get(phase, INTERVAL)
                     try:
                         self.children[phase] = self.start_phase(phase, script, arguments)
+                        if phase in JUDGMENT:
+                            self.judgment[phase] = {'source': reviewed, 'at': now}
                     except OSError:
                         self.exits[phase] = {'code': 127, 'at': self.timestamp(now)}
         write_json(self.meta / 'application-status.json', {
@@ -199,6 +218,7 @@ class Application:
             'state': 'draining' if self.stopping else 'paused' if paused else 'running',
             'workers': {phase: child.pid for phase, child in self.children.items()},
             'last_exit': self.exits,
+            'judgment': self.judgment,
         })
 
     def request_stop(self, *_):
