@@ -11,7 +11,7 @@ public final class WaterRestGameTests {
 	}
 
 	/** Water clears existing sleep, blocks sleep/sit requests, and permits sleep again once dry. */
-	@GameTest
+	@GameTest(maxTicks = 40)
 	public void waterClearsSleepAndRejectsRest(GameTestHelper helper) {
 		WaterRestScenarios.waterClearsSleepAndRejectsRest(helper);
 	}
@@ -22,7 +22,7 @@ public final class WaterRestGameTests {
 	}
 
 	/** Approach the top of a low bed instead of stopping on the floor beside it. */
-	@GameTest
+	@GameTest(maxTicks = 40)
 	public void bedApproachPathReachesBed(GameTestHelper helper) {
 		SleepSpotScenarios.bedApproachPathReachesBed(helper);
 	}

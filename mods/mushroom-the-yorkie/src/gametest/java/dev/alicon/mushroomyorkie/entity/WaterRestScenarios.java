@@ -47,7 +47,7 @@ final class WaterRestScenarios {
 		var owner = SurvivalGameTestPlayers.create(helper);
 		owner.setPos(yorkie.getX() - 1, yorkie.getY(), yorkie.getZ());
 		yorkie.claimFor(owner);
-		helper.runAfterDelay(10, () -> {
+		RoomGameTestFixture.whenCovered(helper, yorkie, () -> {
 			try {
 				helper.getLevel().setDayTime(18000);
 				// NoAI fixture motion does not establish landing; the stone floor is directly below.

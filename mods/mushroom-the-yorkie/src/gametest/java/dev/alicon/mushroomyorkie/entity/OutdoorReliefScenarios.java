@@ -28,7 +28,7 @@ final class OutdoorReliefScenarios {
 		owner.setPos(yorkie.getX() - 1, yorkie.getY(), yorkie.getZ());
 		yorkie.claimFor(owner);
 		yorkie.needs = new PetNeeds(0, decay ? 81 : 100, 80, 80);
-		helper.runAfterDelay(10, () -> assertTrip(helper, yorkie, priorTime, decay));
+		RoomGameTestFixture.whenCovered(helper, yorkie, () -> assertTrip(helper, yorkie, priorTime, decay));
 	}
 
 	private static void assertTrip(GameTestHelper helper, MushroomYorkieEntity yorkie, long priorTime, boolean decay) {
