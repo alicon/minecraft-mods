@@ -28,6 +28,19 @@ export function backlogView(snapshot, {el,link,date,refresh}) {
       el("div",{},el("strong",{},name),el("span",{},play(snapshot.play[key])))),
     el("small",{},"Last 24 hours · Time from first to last recorded action in each trial.")));
 
+  const routes = Object.entries(snapshot.effort || {});
+  if(routes.length) root.append(el("details",{class:"review-effort"},
+    el("summary",{},el("strong",{},"Review effort")),
+    el("small",{},"Public Mushroom bug reviews · All retained jobs. Mixed routes include model or effort changes. "
+      +"Times run from worker start to receipt. Only verified verdicts count toward resolution and reopen rates."),
+    ...routes.sort(([a],[b])=>a.localeCompare(b)).map(([name,g]) =>
+      el("div",{class:"route-usage"},el("strong",{},name+" · "+g.issues+(g.issues===1?" issue":" issues")),
+        el("div",{},g.attempts+" attempts · "+g.retries+" retries · "+g.escalated+" escalated · "
+          +elapsed(g.worker_s)+" timed in "+g.timed+"/"+g.jobs+" jobs"),
+        el("div",{},g.reported_tokens.toLocaleString()+" reported tokens · "+g.partial_usage+" with incomplete usage"),
+        el("div",{},g.verified+" verified · "+g.reopened+" reopened · Median time to verification "
+          +(g.median_resolution_s==null?"pending":elapsed(g.median_resolution_s)))))));
+
   const tabs = el("div",{class:"backlog-tabs",role:"group","aria-label":"Issue filters"});
   const compact = el("select",{class:"issue-filter","aria-label":"Issue status"});
   const search = el("input",{type:"search",placeholder:"Find an issue, owner or build","aria-label":"Filter backlog"});

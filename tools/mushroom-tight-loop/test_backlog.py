@@ -329,3 +329,34 @@ class MissingCheckoutTest(unittest.TestCase):
             self.assertEqual(1, result['issues'])
             self.assertEqual('operation not permitted', result['unavailable']['workers']['category'])
             self.assertNotIn('secret', json.dumps(result))
+
+class Effort(unittest.TestCase):
+    def test_compare_complete_issue_histories_without_crediting_the_last_model(self):
+        claims = {1: [dict(model='sol', effort='medium', attempts=1, last_tokens=30, started=100,
+                           finished=130, state='done')],
+                  2: [dict(model='sol', effort='medium', attempts=2, last_tokens=40, started=200,
+                           finished=210, state='done'),
+                      dict(model='astra', effort='high', attempts=1, last_tokens=50, started=240,
+                           finished=252, state='done')],
+                  3: [dict(model='sol', effort='medium', attempts=1, started=300, state='escalated')],
+                  4: [dict(state='pending', attempts=0)]}
+        events = [dict(number=1, state='closed', sent=160), dict(number=2, state='closed', sent=300),
+                  dict(number=2, state='open', sent=320), dict(number=3, state='closed', changed='lost reply')]
+        data = b.effort_summary(claims, events)
+        self.assertEqual(['mixed routes', 'sol medium'], sorted(data))
+        mixed = data['mixed routes']
+        self.assertEqual((1, 1, 1, 100), (mixed['verified'], mixed['reopened'], mixed['retries'],
+                                        mixed['median_resolution_s']))
+        self.assertEqual((90, 22, 1), (mixed['reported_tokens'], mixed['worker_s'], mixed['partial_usage']))
+        sol = data['sol medium']
+        self.assertEqual((2, 1, 60, 1), (sol['issues'], sol['verified'], sol['median_resolution_s'], sol['escalated']))
+        self.assertEqual((1, 1), (sol['partial_usage'], sol['timed']))
+        self.assertNotIn('price', str(data))
+
+    def test_never_infer_resolution_from_completion_or_an_old_verdict(self):
+        data = b.effort_summary({4: [dict(model='sol', effort='medium', attempts=1, state='done',
+                                          started=300, finished=320)]},
+                                [dict(number=4, state='closed', sent=200)])
+        row = data['sol medium']
+        self.assertIsNone(row['median_resolution_s'])
+        self.assertEqual(0, row['verified'])

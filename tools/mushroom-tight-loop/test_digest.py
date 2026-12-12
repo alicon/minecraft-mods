@@ -68,3 +68,16 @@ class PlayReceiptTest(unittest.TestCase):
                       observed_at=now.timestamp())
         self.assertIn('1 overdue', digest.compose([], [], [], [], [], now, report))
         self.assertIn('stale', digest.compose([], [], [], [], [], now + timedelta(hours=1), report))
+
+class WorkerEffort(unittest.TestCase):
+    def test_digest_distinguishes_paid_attempts_from_verified_resolutions(self):
+        now = datetime(2026,12,11,8)
+        data = dict(issues=2, attempts=3, retries=1, escalated=1, reported_tokens=12100, partial_usage=1,
+                    worker_s=300, timed=2, jobs=2, verified=0, reopened=0, median_resolution_s=None)
+        snapshot = dict(observed_at=now.timestamp(), items=[], effort={'mixed routes': data})
+        text = digest.compose([], [], [], [], [], now, snapshot)
+        self.assertIn('12,100 reported tokens (1 with incomplete usage)', text)
+        self.assertIn('median to verification pending', text)
+        data.update(verified=1, reopened=1, median_resolution_s=600)
+        text = digest.compose([], [], [], [], [], now, snapshot)
+        self.assertIn('1 verified · 1 reopened · median to verification 10.0 min', text)
