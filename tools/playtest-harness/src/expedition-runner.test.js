@@ -858,6 +858,21 @@ test('the first walk after fleeing a skeleton also keeps clear of the zombies (6
   assert.deepEqual(next, [-25, 81, 30]);
 });
 
+test('the timber scout gives a newly visible zombie room before walking downhill (OH1mQd)', { timeout: 25_000 }, async t => {
+  // Grass from survey 210. The first recorded zombie position comes from action 221, after the walk.
+  const cells = [
+    ...[76, 76, 76, 76, 75, 75, 75, 74, 74, 73, 73, 72].map((y, i) => ({ x: -468 + i, y, z: 431 })),
+    ...[77, 77, 77, 78, 78, 78, 78, 78, 78, 78, 78].map((y, i) => ({ x: -468, y, z: 432 + i })),
+  ].map(block => ({ ...block, b: 'minecraft:grass_block' }));
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -467.201, y: 77, z: 431.509 }, yaw: -88.22, food: 20, stage: 'stone',
+    cells, oak: [-416, 61, 420], threats: [{ id: 443, type: 'minecraft:zombie', distance: 16,
+      hostile: true, lineOfSight: true, pos: [-454.42, 72.53, 428.74] }],
+  });
+  assert.equal(next[0], -468);
+  assert.ok(next[2] > 431, 'take the open slope south of the zombie');
+});
+
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
   // The two dry routes in the survey centered at [22, 132, 145].
   const ground = [[22, 131, 145],

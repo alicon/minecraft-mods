@@ -3534,7 +3534,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // CVhfgC: return to open scouting when an uphill route retraces level ground without a foothold.
         const retraced = ascent.stalled >= 3 && recent.slice(0, -1).some(tile => String(tile) === String(here));
         if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected,
-          undefined, lastRetreat))) {
+          undefined, lastRetreat, 90, { avoidVisibleMobs: true }))) {
           const cut = !retraced && await cutScoutingFoothold(action, await action('observe'), ascent);
           if (!cut && ascent.stalled >= 3) {
             // xBFx7v: before abandoning an uphill tree, check for a walkable bank closer to it.
@@ -3579,7 +3579,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
-          { allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
+          { avoidVisibleMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: !target,
