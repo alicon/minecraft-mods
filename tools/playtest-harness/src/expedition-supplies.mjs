@@ -28,7 +28,7 @@ import {
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
-  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, verifyAndStockCamp,
+  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -2118,9 +2118,13 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     checkpoint.phase = 'camp';
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
+  let sleepStarted = false;
   if (checkpoint.phase === 'camp') {
     await reviewFleetJob();
-    if (checkpoint.camp.door) {
+    sleepStarted = await tryRainyCampBed(action, checkpoint.camp.bed);
+    if (sleepStarted) {
+      await narrate('Decision', 'Sleeping through the storm before heading out for supplies.');
+    } else if (checkpoint.camp.door) {
       // O8qNI9: use the daylight before sleep to find Mushroom's first meal.
       await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
     } else if (stage !== 'adoption') {
@@ -2131,14 +2135,14 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'adoption') {
-    await reviewFleetJob();
+    if (!sleepStarted) await reviewFleetJob();
     const priorDog = checkpoint.fieldRecovery ? checkpoint.dog : undefined;
     await narrate('Objective', priorDog
       ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
       : 'Sleep at camp, meet Mushroom, and feed him.');
     let fedAtBed = false;
     checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
-      priorDog, confirmReplacement, prepareStoneKit: stage !== 'adoption',
+      priorDog, confirmReplacement, sleepStarted, prepareStoneKit: stage !== 'adoption',
       replaceFieldCamp: async camp => {
         await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
         const { bed, table, door, entrance } = await prepareCampForAdoption();
