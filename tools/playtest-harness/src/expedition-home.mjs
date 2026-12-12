@@ -1120,6 +1120,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const retracing = pos && previous && pos[1] <= y && dryStepKey(center, pos) === dryStepKey(center, previous);
+  // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
+  if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
+      && player.onGround && !player.inWater && !volume.stats?.unloadedChunks) {
+    const exit = shelterExitBeside(volume.cells, center);
+    if (exit && !rejectedSteps.has(dryStepKey(center, exit.entrance))) {
+      if (await leaveShelter(action, exit)) return true;
+      rejectedSteps.add(dryStepKey(center, exit.entrance));
+      return false;
+    }
+  }
   if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1
       && await cutScoutingFoothold(action, player, {
         anchor: destination, rejectedClimbs,
