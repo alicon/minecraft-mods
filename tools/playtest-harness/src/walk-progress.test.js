@@ -297,7 +297,7 @@ test('stronghold recovery gains one supported step when the room is directly abo
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
   const goal = [0, 30, 0];
-  for (const condition of ['stone', 'lava', 'unsupported']) {
+  for (const condition of ['stone', 'lava', 'lava beside the takeoff ceiling', 'unsupported']) {
     const floor = [1, 22, 0];
     const takeoffClearance = [0, 24, 0];
     const landing = [1, 23, 0];
@@ -306,6 +306,8 @@ test('stronghold recovery gains one supported step when the room is directly abo
     const cells = [cell([0, 21, 0]), cell(takeoffClearance), cell(landing), cell(head)];
     if (condition !== 'unsupported') cells.push(cell(floor));
     if (condition === 'lava') cells.push(cell([1, 25, 0], 'minecraft:lava'));
+    // pvQOfg: clear the wall ahead, never a ceiling holding back lava behind you.
+    if (condition === 'lava beside the takeoff ceiling') cells.push(cell([-1, 24, 0], 'minecraft:lava'));
     let position = { x: 0.5, y: 22, z: 0.5 };
     let aimed;
     const cuts = [], walks = [];

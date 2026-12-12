@@ -52,5 +52,34 @@ class RecallTest(unittest.TestCase):
                 self.assertEqual(list(sleep.finished_games({str(reports['practice'])})), [])
             self.assertEqual(sleep.rung_of(reports['practice']), 'reach-portal-room')
 
+    def test_finished_watched_switch_bedrock_reports_supply_lessons(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            done = root / 'switch-evidence/supervised-companion-feed-20261212T040000Z'
+            done.mkdir(parents=True)
+            (done / 'report.json').write_text(json.dumps({
+                'status': 'passed', 'platform': 'Nintendo Switch',
+                'rung_id': 'switch-feed', 'scenario_id': 'companion-feed',
+                'reason': 'Original dog healed cleanly.',
+            }))
+            (done / 'watcher.jsonl').write_text(json.dumps({
+                'noticed': [{'kind': 'dog_hungry', 'stuck': False}],
+                'line': 'Feeding Mushroom now.',
+            }) + '\n')
+            unwatched = root / 'switch-evidence/supervised-causeway-unwatched'
+            unwatched.mkdir(parents=True)
+            (unwatched / 'report.json').write_text(json.dumps({'status': 'passed', 'scenario_id': 'causeway'}))
+            running = root / 'switch-evidence/supervised-causeway-running'
+            running.mkdir(parents=True)
+            (running / 'report.json').write_text(json.dumps({'status': 'running', 'scenario_id': 'causeway'}))
+            (running / 'watcher.jsonl').touch()
+            with mock.patch.object(sleep, 'QA_HOME', root):
+                self.assertEqual(list(sleep.finished_games(set())), [done])
+                self.assertEqual(list(sleep.finished_games({str(done)})), [])
+            summary = sleep.digest(done)
+            self.assertEqual(summary['rung'], 'switch-feed')
+            self.assertEqual(summary['outcome'], 'passed')
+            self.assertEqual(summary['platform'], 'Nintendo Switch')
+
 if __name__ == '__main__':
     unittest.main()

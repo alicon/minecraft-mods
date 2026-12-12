@@ -244,6 +244,26 @@ test('a quarry route recognizes the placed cobbled deepslate stair above a caver
   assert.equal(route([...floor, cell(...landing, 'water')]), null);
 });
 
+test('AqsqCM can walk on solid trial chamber masonry where a stronghold breaks into the room', async () => {
+  const { dryWaypoint, hasDrySupport } = await import('./expedition-navigation.mjs');
+  const here = [1110, -29, -1043];
+  const next = [1111, -29, -1043];
+  const path = (floor, ...extra) => dryWaypoint([
+    cell(1110, -30, -1043, 'waxed_copper_block'), cell(1111, -30, -1043, floor), ...extra,
+  ], here, [], next, 'surface', new Set(), undefined, [next]);
+  for (const floor of ['waxed_oxidized_copper', 'waxed_oxidized_cut_copper', 'cut_copper',
+    'waxed_copper_block', 'weathered_copper', 'waxed_exposed_chiseled_copper', 'tuff_bricks',
+    'chiseled_tuff_bricks', 'chiseled_tuff', 'polished_tuff']) {
+    assert.deepEqual(path(floor), next, floor);
+  }
+  for (const floor of ['waxed_copper_grate', 'waxed_oxidized_cut_copper_slab', 'tuff_wall',
+    'copper_trapdoor', 'copper_bulb', 'trial_spawner', 'vault']) {
+    assert.equal(hasDrySupport('minecraft:' + floor), false, floor);
+  }
+  assert.equal(path('waxed_oxidized_copper', cell(...next, 'water')), null);
+  assert.equal(path('tuff_bricks', cell(...next, 'lava')), null);
+});
+
 test('ClT6Wh can walk across a solid dripstone shelf but keeps clear of spikes', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 89, 0];
@@ -5453,6 +5473,36 @@ test('a creeper at fourteen blocks diverts the next scouting walk before the fus
     assert.fail(name);
   };
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+});
+
+test('LBTaby: retreat sideways when a spider and skeleton block the way away from a zombie', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [
+    { id: 1171, type: 'minecraft:zombie', hostile: true, pos: [-115.19, 71, 9.58], distance: 6.25 },
+    { id: 1053, type: 'minecraft:spider', hostile: true, pos: [-103.31, 67.24, 12.29], distance: 6.57 },
+    { id: 585, type: 'minecraft:skeleton', hostile: true, pos: [-98.37, 66, 11.92], distance: 11.62 },
+  ];
+  const player = { position: { x: -109.41, y: 69, z: 11.50 }, health: 16, timeOfDay: 4669, onGround: true,
+    threats: entities.map(({ id, type, distance }) => ({ id, type, distance, lineOfSight: true })) };
+  const cells = [
+    ...[69, 69, 68, 68, 68, 67, 67].map((y, i) => cell(-110 + i, y - 1, 11)),
+    ...[67, 67, 68, 68, 69, 69].map((y, i) => cell(-104, y - 1, 12 + i)),
+    ...[69, 69, 70, 70, 70].map((y, i) => cell(-110, y - 1, 12 + i)),
+  ];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.equal(walks.length, 1);
+  assert.ok(walks[0][2] > 11, `Expected the side exit, walked to ${walks[0]}`);
 });
 
 test('QAOHuL: escaping a close creeper takes priority over a nearer spider', async () => {

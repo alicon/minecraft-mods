@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "platform": "switch",
+  "scope": "bedrock",
+  "park_window": 10,
+  "park_min_passes": 8,
+  "unpark_max_passes": 5,
+  "rungs": [
+    {
+      "id": "switch-adopt",
+      "scenario_id": "companion-adopt",
+      "parent": "S0-adopt",
+      "level": 1,
+      "label": "Adopt Mushroom from a prepared start on Switch",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "adopt"
+      },
+      "biomes": ["plains", "meadow", "birch_forest", "taiga"],
+      "times_of_day": ["dawn", "day", "afternoon"],
+      "weathers": ["clear", "rain"],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "switch-feed",
+      "scenario_id": "companion-feed",
+      "parent": "S0-adopt",
+      "level": 2,
+      "label": "Feed an injured Mushroom and verify HP recovery",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "feed"
+      },
+      "biomes": ["plains", "meadow", "forest", "taiga"],
+      "times_of_day": ["dawn", "day", "dusk"],
+      "weathers": ["clear", "rain"],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "switch-stay-follow",
+      "scenario_id": "companion-stay",
+      "parent": "S0-adopt",
+      "level": 3,
+      "label": "Ask Mushroom to stay, then call back to follow",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "stay"
+      },
+      "biomes": ["plains", "birch_forest", "savanna", "meadow"],
+      "times_of_day": ["day", "afternoon", "dusk"],
+      "weathers": ["clear", "rain"],
+      "timeout_seconds": 240
+    },
+    {
+      "id": "switch-causeway",
+      "scenario_id": "causeway",
+      "parent": "S1-stone",
+      "level": 1,
+      "label": "Cross narrow causeway keeping the original dog dry",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-template",
+        "probe_case": "causeway"
+      },
+      "biomes": ["river_bank", "taiga", "snowy_taiga", "plains"],
+      "times_of_day": ["dawn", "day", "dusk"],
+      "weathers": ["clear", "rain", "thunder"],
+      "timeout_seconds": 245
+    },
+    {
+      "id": "switch-follow-terrain",
+      "scenario_id": "companion-rescue",
+      "parent": "S1-stone",
+      "level": 2,
+      "label": "Follow across steep icy terrain and recover supplies",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "rescue"
+      },
+      "biomes": ["snowy_slopes", "taiga", "stony_peaks", "grove"],
+      "times_of_day": ["dawn", "day", "dusk"],
+      "weathers": ["clear", "snow", "rain"],
+      "timeout_seconds": 260
+    },
+    {
+      "id": "switch-supply-escort",
+      "scenario_id": "supply-escort",
+      "parent": "S1-stone",
+      "level": 3,
+      "label": "Recover supplies and escort Mushroom back to camp",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "rescue"
+      },
+      "biomes": ["snowy_slopes", "taiga", "plains", "meadow"],
+      "times_of_day": ["day", "afternoon", "dusk"],
+      "weathers": ["clear", "rain", "snow"],
+      "timeout_seconds": 270
+    },
+    {
+      "id": "switch-survive-night",
+      "scenario_id": "companion-night",
+      "parent": "S2-iron",
+      "level": 1,
+      "label": "Survive a night with Mushroom under varied weather",
+      "driver": "switch-lan",
+      "prepared_start": {
+        "fixture": "causeway-candidate-template",
+        "probe_case": "night"
+      },
+      "biomes": ["plains", "forest", "taiga", "savanna"],
+      "times_of_day": ["dusk", "night"],
+      "weathers": ["clear", "rain", "thunder"],
+      "timeout_seconds": 300
+    },
+    {
+      "id": "switch-rejoin-same-dog",
+      "scenario_id": "retail-lead-rejoin",
+      "parent": "S3-nether",
+      "level": 1,
+      "label": "Save, leave, and rejoin keeping the original dog",
+      "driver": "retail-pair",
+      "prepared_start": {
+        "fixture": "Mushroom-Lead-182-QA-Tether-Walk-Marker.mcworld",
+        "probe_case": "rejoin"
+      },
+      "biomes": ["plains", "meadow", "birch_forest"],
+      "times_of_day": ["dawn", "day", "afternoon"],
+      "weathers": ["clear", "rain"],
+      "timeout_seconds": 650
+    }
+  ]
+}

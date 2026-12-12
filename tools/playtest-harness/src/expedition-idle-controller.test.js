@@ -359,6 +359,48 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
   assert.deepEqual(calls, ['before-bed', 'sleep']);
 });
 
+test('3K7scS: eat spare cooked mutton while waiting at camp and keep Mushroom’s last meal', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  for (const spare of [true, false]) {
+    const cooked = { id: 'minecraft:cooked_mutton', slot: 0, count: spare ? 2 : 1 };
+    const slots = [cooked];
+    if (spare) slots.push({ id: 'minecraft:mutton', slot: 3, count: 2 });
+    let food = 15;
+    let time = 7206;
+    const action = async (name, args) => {
+      if (name === 'observe') return pose(time, { timeOfDay: time, food, pitch: 4,
+        position: { x: 71.482, y: 78, z: 177.580 } });
+      if (name === 'get_inventory') return { slots };
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'get_entities') return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
+      if (name === 'look') return {};
+      if (name === 'select_slot') {
+        assert.equal(args.slot, cooked.slot);
+        return { mainHand: cooked };
+      }
+      if (name === 'use_item') {
+        cooked.count--;
+        food = 20;
+        return { completed: true, food };
+      }
+      if (name === 'interact_block') {
+        assert.equal(time, 12624);
+        time = 0;
+        slots.push({ id: 'mushroom_yorkie:field_guide', count: 1 });
+        return { screenOpened: 'InBedChatScreen' };
+      }
+      assert.fail(name);
+    };
+    action.idlePulse = async () => {
+      assert.equal(food, spare ? 20 : 15);
+      time = 12624;
+      return { job: 'survey' };
+    };
+    assert.equal(await adoptAtNight(action, { bed: [72, 78, 177] }), 'pup');
+    assert.equal(cooked.count, 1);
+  }
+});
+
 test('KuS17p: advancing dusk at the placed bed keeps the first sleep attempt on course', async t => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const { requestName, watcherWheel } = await import('./expedition-wheel.mjs');

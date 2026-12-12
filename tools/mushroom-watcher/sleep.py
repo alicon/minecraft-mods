@@ -80,6 +80,10 @@ def rung_of(report):
     parts = report.parts
     if report.parent.name == 'reports' and report.parents[2].name == 'jobs':
         return load(report.parents[1] / 'request.json', {}).get('segment') or '?'
+    for receipt_name in ('report.json', 'result.json'):
+        receipt = load(report / receipt_name, {})
+        if receipt.get('rung_id') or receipt.get('scenario_id'):
+            return receipt.get('rung_id') or receipt.get('scenario_id')
     return parts[-4] if len(parts) >= 4 else '?'
 
 
@@ -93,7 +97,18 @@ def rows(path):
 
 def digest(report):
     """A compact summary of one finished game."""
-    out = {'rung': rung_of(report), 'outcome': (report / 'status').read_text().strip()}
+    status_file = report / 'status'
+    if status_file.is_file():
+        outcome = status_file.read_text().strip()
+        receipt = {}
+    else:
+        receipt = load(report / 'report.json', {}) or load(report / 'result.json', {})
+        outcome = str(receipt.get('status') or 'unknown')
+    out = {'rung': rung_of(report), 'outcome': outcome}
+    if receipt.get('platform'):
+        out['platform'] = receipt['platform']
+    if receipt.get('reason'):
+        out['reason'] = str(receipt['reason'])[:200]
     try:
         deaths = [m.group(1) for line in (report / 'game.log').read_text(errors='ignore').splitlines()
                   if 'Server thread' in line for m in [DEATH.search(line)] if m]
@@ -140,6 +155,20 @@ def finished_games(slept):
                 and (report / 'actions.jsonl').is_file() and (report / 'watcher.jsonl').is_file()
                 and not (report / 'watcher-disabled').exists()):
             yield report
+    bedrock_layouts = (
+        'switch-evidence/*/report.json',
+        'mac-bedrock/evidence/*/result.json',
+        'background-bedrock/evidence/*/result.json',
+    )
+    for receipt_path in (p for layout in bedrock_layouts for p in QA_HOME.glob(layout)):
+        report = receipt_path.parent
+        if (str(report) in slept or not (report / 'watcher.jsonl').is_file()
+                or (report / 'watcher-disabled').exists()):
+            continue
+        receipt = load(receipt_path, {})
+        state = str(receipt.get('status') or '')
+        if state in ('passed', 'failed', 'blocked'):
+            yield report
 
 
 def consolidate(model, key, lessons, digests):
@@ -154,9 +183,17 @@ def consolidate(model, key, lessons, digests):
     return kept[:MAX_LESSONS]
 
 
+def _report_mtime(report):
+    for candidate in ('status', 'report.json', 'result.json', 'watcher.jsonl'):
+        path = report / candidate
+        if path.is_file():
+            return path.stat().st_mtime
+    return 0.0
+
+
 def sleep_once(model, key, batch=40):
     slept = set(load(SLEPT, []))
-    games = sorted(finished_games(slept), key=lambda r: (r / 'status').stat().st_mtime)[-batch:]
+    games = sorted(finished_games(slept), key=_report_mtime)[-batch:]
     if not games:
         return 0
     digests = [digest(report) for report in games]

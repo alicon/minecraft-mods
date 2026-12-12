@@ -17,6 +17,11 @@ import time
 
 REPO = Path(__file__).resolve().parents[2]
 LADDER_PATH = Path(__file__).resolve().with_name('ladders-bedrock.json')
+SWITCH_LADDER_PATH = Path(__file__).resolve().with_name('ladders-switch.json')
+LADDER_BY_PLATFORM = {
+    'linux-bedrock': LADDER_PATH,
+    'switch': SWITCH_LADDER_PATH,
+}
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 PLATFORM = 'linux-bedrock'
 LANE = 'Windows · Bedrock server'
@@ -24,6 +29,9 @@ TICK_RATE = 20
 PARK_WINDOW = 10
 PARK_MIN_PASSES = 8
 UNPARK_MAX_PASSES = 5
+DEFAULT_BIOMES = ('plains', 'meadow', 'taiga', 'birch_forest', 'snowy_slopes', 'river_bank')
+DEFAULT_TIMES = ('dawn', 'day', 'afternoon', 'dusk', 'night')
+DEFAULT_WEATHERS = ('clear', 'rain', 'thunder')
 
 RUN_SMOKE = """
 set -eu
@@ -41,11 +49,41 @@ env -u MUSHROOM_BEDROCK_SERVER_PREFIX timeout --kill-after=15s "${timeout_s}s" \
 """
 
 
-def load_ladder(path=LADDER_PATH):
-    data = json.loads(Path(path).read_text(encoding='utf-8'))
-    if data.get('platform') != PLATFORM or not data.get('rungs'):
-        raise ValueError(f'Invalid Bedrock ladder catalog: {path}')
+def load_ladder(path=None, *, platform=PLATFORM):
+    target = Path(path) if path is not None else LADDER_BY_PLATFORM.get(platform)
+    if target is None:
+        raise ValueError(f'Unknown Bedrock ladder platform: {platform!r}')
+    data = json.loads(target.read_text(encoding='utf-8'))
+    expected = data.get('platform')
+    if expected not in LADDER_BY_PLATFORM or (path is None and expected != platform) or not data.get('rungs'):
+        raise ValueError(f'Invalid Bedrock ladder catalog: {target}')
     return data
+
+
+def generate_variation(rung, seed):
+    """Deterministically pick TV-friendly biome/time/weather variation for a rung seed."""
+    rng = random.Random(f"bedrock-variation:{rung['id']}:{int(seed)}")
+    biomes = tuple(rung.get('biomes') or DEFAULT_BIOMES)
+    times = tuple(rung.get('times_of_day') or DEFAULT_TIMES)
+    weathers = tuple(rung.get('weathers') or DEFAULT_WEATHERS)
+    return {
+        'seed': int(seed),
+        'biome': rng.choice(biomes),
+        'time_of_day': rng.choice(times),
+        'weather': rng.choice(weathers),
+    }
+
+
+def _parked_state(rows, *, window=PARK_WINDOW, park_min=PARK_MIN_PASSES, unpark_max=UNPARK_MAX_PASSES):
+    """Hysteresis parking: park at >=8/10 passes, stay parked until <6/10."""
+    parked = False
+    for end in range(window, len(rows) + 1):
+        passes = sum(row['outcome'] == 'pass' for row in rows[end - window:end])
+        if not parked and passes >= park_min:
+            parked = True
+        elif parked and passes <= unpark_max:
+            parked = False
+    return parked
 
 
 def _load_helper(name, path):
@@ -60,24 +98,31 @@ def _load_helper(name, path):
 
 def rung_history(home, revision, ladder):
     """Read terminal Bedrock rung results for the exact revision from bench/results."""
+    platform = ladder.get('platform', PLATFORM)
     results_dir = home / 'bench/results' / revision
     by_rung = {rung['id']: [] for rung in ladder['rungs']}
+    alias = {}
+    for rung in ladder['rungs']:
+        alias[rung['id']] = rung['id']
+        if rung.get('scenario_id'):
+            alias[rung['scenario_id']] = rung['id']
     if not results_dir.is_dir():
         return by_rung
-    for path in sorted(results_dir.glob('bedrock-linux-bedrock-*.json')):
+    for path in sorted(results_dir.glob(f'bedrock-{platform}-*.json')):
         try:
             packet = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if packet.get('scope') != 'bedrock' or packet.get('platform') != PLATFORM:
+        if packet.get('scope') != 'bedrock' or packet.get('platform') != platform:
             continue
         for segment, summary in (packet.get('segments') or {}).items():
-            if segment not in by_rung:
+            target = alias.get(segment)
+            if target is None:
                 continue
             for run in summary.get('runs') or []:
                 outcome = run.get('outcome')
                 if outcome in ('pass', 'fail-mushroom', 'fail-bot', 'fail-harness', 'timeout'):
-                    by_rung[segment].append({
+                    by_rung[target].append({
                         'outcome': outcome,
                         'finished_at': packet.get('finished_at', ''),
                         'category': run.get('category'),
@@ -90,17 +135,21 @@ def rung_history(home, revision, ladder):
 def scoreboard(home, revision, ladder=None):
     ladder = ladder or load_ladder()
     history = rung_history(home, revision, ladder)
+    window = int(ladder.get('park_window', PARK_WINDOW))
+    park_min = int(ladder.get('park_min_passes', PARK_MIN_PASSES))
+    unpark_max = int(ladder.get('unpark_max_passes', UNPARK_MAX_PASSES))
     board = []
     for rung in ladder['rungs']:
         rows = history[rung['id']]
-        recent = rows[-PARK_WINDOW:]
+        recent = rows[-window:]
         passes = sum(row['outcome'] == 'pass' for row in recent)
         total = len(recent)
         rate = (passes / total) if total else 0.0
-        parked = total >= PARK_WINDOW and passes >= PARK_MIN_PASSES
+        parked = _parked_state(rows, window=window, park_min=park_min, unpark_max=unpark_max)
         weight = 0.05 if parked else max(0.1, 1.0 - rate)
         board.append({
             'id': rung['id'],
+            'scenario_id': rung.get('scenario_id', rung['id']),
             'parent': rung['parent'],
             'level': rung['level'],
             'label': rung['label'],
@@ -115,10 +164,15 @@ def scoreboard(home, revision, ladder=None):
     return board
 
 
-def select_next_rung(home, revision, ladder=None, *, rng=None):
+def select_next_rung(home, revision, ladder=None, *, rng=None, allowed_scenarios=None):
     ladder = ladder or load_ladder()
     board = scoreboard(home, revision, ladder)
     by_id = {rung['id']: rung for rung in ladder['rungs']}
+    if allowed_scenarios is not None:
+        allowed = set(allowed_scenarios)
+        board = [row for row in board if row['id'] in allowed or row['scenario_id'] in allowed]
+        if not board:
+            return None
     active = [row for row in board if not row['parked']]
     candidates = active or board
     untested = [row for row in candidates if row['recent_total'] == 0]
@@ -268,16 +322,23 @@ def run_rung(home, rung, *, revision=None, seed=None, execute_fn=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
-    parser.add_argument('--revision', help='Target 40-char revision (defaults to live background-bedrock pin)')
+    parser.add_argument('--platform', choices=tuple(LADDER_BY_PLATFORM), default=PLATFORM)
+    parser.add_argument('--revision', help='Target 40-char revision (defaults to live pin)')
     parser.add_argument('--rung', help='Specific Bedrock rung id to run (defaults to weighted selection)')
     parser.add_argument('--seed', type=int, help='Explicit gameplay seed')
     parser.add_argument('--scoreboard', action='store_true', help='Print current per-rung scoreboard and exit')
+    parser.add_argument('--select', action='store_true', help='Print the next weighted rung and variation as JSON')
     args = parser.parse_args(argv)
 
-    ladder = load_ladder()
-    lane = args.qa_home / 'background-bedrock'
-    config = json.loads((lane / 'config.json').read_text(encoding='utf-8')) if (lane / 'config.json').is_file() else {}
-    revision = args.revision or (config.get('linux_gameplay') or {}).get('revision', '')
+    ladder = load_ladder(platform=args.platform)
+    if args.platform == 'switch':
+        manifest = args.qa_home / 'switch-supervisor/source/bench-source.json'
+        switch_meta = json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
+        revision = args.revision or switch_meta.get('revision', '')
+    else:
+        lane = args.qa_home / 'background-bedrock'
+        config = json.loads((lane / 'config.json').read_text(encoding='utf-8')) if (lane / 'config.json').is_file() else {}
+        revision = args.revision or (config.get('linux_gameplay') or {}).get('revision', '')
     if args.scoreboard:
         print(json.dumps(scoreboard(args.qa_home, revision, ladder), indent=2))
         return
@@ -287,6 +348,11 @@ def main(argv=None):
             parser.error(f"Unknown Bedrock rung: {args.rung}")
     else:
         rung = select_next_rung(args.qa_home, revision, ladder)
+    if args.select or args.platform == 'switch':
+        seed = args.seed if args.seed is not None else (int(time.time_ns()) % 900_000_000 + 1000)
+        print(json.dumps({'platform': args.platform, 'revision': revision,
+                          'rung': rung, 'variation': generate_variation(rung, seed)}, indent=2))
+        return
     receipt, files = run_rung(args.qa_home, rung, revision=revision, seed=args.seed)
     print(json.dumps({'receipt': receipt, 'published': [str(p) for p in files]}, indent=2))
 

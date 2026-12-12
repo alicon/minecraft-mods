@@ -9,7 +9,7 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
   scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -594,7 +594,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/.test(id);
   // Gravel and sand fall in when dug: a player keeps digging until the column is clear, not walks away from them.
   const falling = id => /:(?:sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (quarryBlock(id) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
+  const terrain = id => (quarryBlock(id) || (masonry && CHAMBER_MASONRY.test(id)) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/.test(id))
     && !hazard(id);
   const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
@@ -632,7 +632,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // A player keeps lava and fire at arm's length, but water only matters where it can flow into what they open or
     // stand on, through a face rather than across a corner (qfP8YL: a deepslate tunnel stood 2.5 minutes because water
     // diagonally above the next cut ruled out every way forward).
-    const hazardCells = volume.cells.filter(cell => /:water$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
+    // Fluids can also enter through the takeoff ceiling, behind a safe landing.
+    const hazardCells = volume.cells.filter(cell => /:(?:water|lava)$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
     const burning = volume.cells.filter(cell => hazard(cell.b) && !/:water$/.test(cell.b));
     const touchesHazard = ([tx, ty, tz], repair, [fx, fy, fz]) => {
       if (burning.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
@@ -1315,9 +1316,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (threat.distance > (creeper ? creeperWarning : surveyRange)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
-    const surveyGroup = pursuit || warning > 7;
-    const nearby = await action('get_entities', surveyGroup || couldBeMounted
-      ? { radius: surveyRange + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
+    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted;
+    const nearby = await action('get_entities', surveyGroup
+      ? { radius: (creeper ? creeperWarning : surveyRange) + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
@@ -1326,9 +1327,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
     danger = { ...candidate, type: threat.type };
     exposedToArcher = ranged && woundedUnderFire && threat.lineOfSight === true;
-    hazards = surveyGroup
-      ? nearby.entities.filter(entity => isHazard(entity) && (entity.distance ?? 0) <= warning).map(entity => entity.pos)
-      : danger.pos;
+    // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
+    hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
     break;
   }
   if (!danger) return false;
@@ -4284,6 +4284,13 @@ export async function adoptAtNight(action, camp, craft,
             }
             continue;
           }
+        }
+        // 3K7scS: eat a spare cooked meal during a safe daylight wait, keeping Mushroom's portion.
+        if (player.food <= 16 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
+            && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
+          idleJobs.add('meal');
+          const meal = spareExpeditionMeal(await action('get_inventory'));
+          if (COOKED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
         }
         action.reportStationary?.('before-bed', player.gameTime);
       }
