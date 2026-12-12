@@ -294,10 +294,10 @@ test('stronghold recovery can walk back up an existing cobblestone staircase', a
 });
 
 test('stronghold recovery gains one supported step when the room is directly above', async () => {
-  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const { recoverWalkRoute, walkNeedsStair } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
   const goal = [0, 30, 0];
-  for (const condition of ['stone', 'lava', 'lava beside the takeoff ceiling', 'unsupported']) {
+  for (const condition of ['stone', 'missed jump', 'lava', 'lava beside the takeoff ceiling', 'unsupported']) {
     const floor = [1, 22, 0];
     const takeoffClearance = [0, 24, 0];
     const landing = [1, 23, 0];
@@ -328,6 +328,7 @@ test('stronghold recovery gains one supported step when the room is directly abo
       }
       if (name === 'go_to') {
         walks.push(args.pos);
+        if (condition === 'missed jump') return { arrived: false };
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
         return { arrived: true };
@@ -335,9 +336,12 @@ test('stronghold recovery gains one supported step when the room is directly abo
       assert.fail(name);
     };
     const success = condition === 'stone';
-    assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
-    assert.deepEqual(cuts, success ? [takeoffClearance, head, landing] : [], condition);
-    assert.deepEqual(walks, success ? [landing] : [], condition);
+    const attempted = success || condition === 'missed jump';
+    const rejected = new Set();
+    assert.equal(await recoverWalkRoute(action, [goal], [], rejected, 'stronghold'), success, condition);
+    assert.equal(walkNeedsStair(rejected, landing), success, 'continue the climb only from a confirmed landing');
+    assert.deepEqual(cuts, attempted ? [takeoffClearance, head, landing] : [], condition);
+    assert.deepEqual(walks, attempted ? [landing] : [], condition);
     if (success) assert.ok(cells.some(({ x, y, z }) => String([x, y, z]) === String(floor)));
   }
 });

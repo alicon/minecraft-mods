@@ -700,7 +700,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       rejected.add(walkStair(from));
       rejected.add(walkStair(landing));
     });
-    if (walked && landing[1] < from[1]) rejected.add(walkStair(landing));
+    // Wna2z0: keep going from a new stair landing before doubling back into the old corridor.
+    if (walked && landing[1] !== from[1]) rejected.add(walkStair(landing));
     return walked;
   };
   const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
