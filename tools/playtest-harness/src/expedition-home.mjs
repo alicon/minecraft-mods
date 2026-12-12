@@ -4826,7 +4826,9 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   }
   const [x, y, z] = pos;
   const overhang = String(hit?.pos) === `${x},${y + 1},${z}`;
-  if ((overhang || hit?.type === 'entity') && String(aim.at) === String(pos)) {
+  // RWFOUU: a branch between us and the work surface can hide the center but leave its lower face clear.
+  const canopy = clearNearbyLeaves && hit?.pos?.[1] > y && /_leaves$/.test(hit.block);
+  if ((overhang || canopy || hit?.type === 'entity') && String(aim.at) === String(pos)) {
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || !player.position) return null;
     const dx = x + 0.5 - player.position.x;

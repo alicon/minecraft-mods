@@ -10818,6 +10818,45 @@ test('the player clears the spruce leaf block that hides the camp furnace', asyn
   assert.ok(pickedUp);
 });
 
+test('RWFOUU: aim under the canopy to pack a furnace from the bank where we just used it', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-88, 66, 59];
+  const position = { x: -83.34393, y: 66, z: 58.49817 };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  let hit, packed = false;
+  const broken = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: packed ? [pick, { id: 'minecraft:furnace', count: 1 }] : [pick], mainHand: pick };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair: hit };
+      case 'look': {
+        // The initial ray enters the canopy at z=59. A lower ray must still hit the east face of the furnace.
+        const yaw = (args.yaw ?? 76.44724) * Math.PI / 180;
+        const pitch = (args.pitch ?? 14.68049) * Math.PI / 180;
+        const leafDistance = (59 - position.z) / Math.cos(yaw);
+        const faceDistance = (position.x + 87) / Math.sin(yaw);
+        const faceHeight = position.y + 1.62 - faceDistance * Math.tan(pitch);
+        const faceZ = position.z + faceDistance * Math.cos(yaw);
+        hit = position.y + 1.62 - leafDistance * Math.tan(pitch) >= 67
+          ? { type: 'block', block: 'minecraft:oak_leaves', pos: [-86, 67, 59] }
+          : faceHeight >= 66 && faceHeight < 67 && faceZ >= 59 && faceZ < 60
+            ? { type: 'block', block: 'minecraft:furnace', pos: furnace } : { type: 'miss' };
+        return {};
+      }
+      case 'get_blocks': return { cells: [] };
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, furnace);
+        assert.deepEqual(broken, [furnace]);
+        packed = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await recoverPlacedFurnace(action, furnace));
+  assert.ok(packed);
+});
+
 test('the player shovels the supported grass beside a furnace screened by leaves', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [-9, 75, 144];
