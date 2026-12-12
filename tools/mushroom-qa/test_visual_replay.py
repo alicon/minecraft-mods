@@ -1,0 +1,146 @@
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import native_replay
+from supervisor import read_json, write_json
+import visual_replay as replay
+from visual_review import opportunity
+
+
+BASE, LIVE, FIX = 'a' * 40, 'b' * 40, 'c' * 40
+NOW = 1800000000
+
+
+class VisualReplay(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.meta = self.home / 'meta-supervisor'
+        self.records = self.meta / 'native-evaluations/visual'
+        self.runs = self.home / 'bench/runs'
+        self.path = self.meta / 'visual-classes/pacing.json'
+        self.path.parent.mkdir(parents=True)
+        self.pause = self.home / 'dads-beast/paused'
+        self.pause.parent.mkdir()
+        self.pause.write_text('ordinary dispatch off')
+        lane = self.home / 'noelle-lane'
+        lane.mkdir()
+        write_json(lane / 'status.json', dict(standing_pid=3, observed_at=datetime.fromtimestamp(
+            NOW, timezone.utc).isoformat()))
+        self.reference = self.natural(BASE, 1)
+        self.request = dict(side='before', revision=BASE, requested=NOW, since=NOW - 500, seeds=['-3', '4'])
+        self.case = dict(slug='pacing', replay=self.request, anchor=opportunity(self.runs, self.reference))
+        write_json(self.path, self.case)
+
+    def natural(self, rev, seed):
+        path = self.runs / rev / 'S1-stone' / f'seed-{seed}' / 'start' / 'expedition-survival.example'
+        path.mkdir(parents=True)
+        for name, text in [('status', 'failed'), ('start', ''), ('source-build.txt', f'Revision {rev}'),
+                           ('campaign-launch', 'mode=fresh\nstage=stone\nwalk_driver=baritone\n'),
+                           ('playtest.log', 'Started the Survival controller. Stage stone, policy rules.')]:
+            (path / name).write_text(text)
+            os.utime(path / name, (NOW, NOW))
+        return path
+
+    def test_existing_work_and_private_sources_are_never_replayed(self):
+        self.assertEqual(replay.missing(self.home, self.path, NOW)['seed'], '-3')
+        self.natural(BASE, -3)
+        self.assertEqual(replay.missing(self.home, self.path, NOW)['seed'], '4')
+        (self.reference / '.mushroom-private-benchmark').touch()
+        self.assertIsNone(replay.missing(self.home, self.path, NOW))
+        (self.reference / '.mushroom-private-benchmark').unlink()
+        self.natural(BASE, 10)
+        self.assertIsNone(replay.next_job(self.home, self.records, NOW))
+
+    def test_requires_recent_request_and_matching_source(self):
+        self.assertIsNone(replay.missing(self.home, self.path, NOW + 3601))
+        self.request.update(revision=LIVE)
+        write_json(self.path, self.case)
+        self.assertIsNone(replay.missing(self.home, self.path, NOW))
+        self.request.update(side='after')
+        self.case.update(verified_pin=dict(fix=FIX), collecting={'old': dict(pin=dict(revision=LIVE, fix=BASE))})
+        write_json(self.path, self.case)
+        self.assertIsNone(replay.missing(self.home, self.path, NOW))
+        self.case['collecting']['old']['pin']['fix'] = FIX
+        write_json(self.path, self.case)
+        self.assertEqual(replay.missing(self.home, self.path, NOW)['revision'], LIVE)
+
+    def test_respects_application_pause_standing_drain_and_ordinary_dispatch(self):
+        self.assertTrue(replay.enabled(self.home, NOW))
+        self.assertFalse(replay.enabled(self.home, NOW + 181))
+        pause = self.home / replay.APPLICATION_PAUSE
+        pause.touch()
+        self.assertFalse(replay.enabled(self.home, NOW))
+        pause.unlink()
+        lane = self.home / 'noelle-lane/status.json'
+        write_json(lane, dict(read_json(lane), draining=True))
+        self.assertFalse(replay.enabled(self.home, NOW))
+        write_json(lane, dict(read_json(lane), draining=False))
+        self.pause.unlink()
+        self.assertFalse(replay.enabled(self.home, NOW))
+
+    def test_reserved_seat_yields_to_release_rechecks_demand_and_throttles_failed_starts(self):
+        mix, pressure, worker = Mock(), Mock(), Mock()
+        mix.request_work.return_value = nullcontext()
+        modules = dict(bench_mix=mix, review_backpressure=pressure, worker=worker)
+        previous = sys.path.copy()
+        self.addCleanup(setattr, sys, 'path', previous)
+        with patch.dict(sys.modules, modules), patch.object(replay.time, 'time', return_value=NOW), \
+                patch.object(replay, 'run', side_effect=ValueError('missing profile')) as run:
+            pressure.ReviewBackpressure.return_value.allows_admission.return_value = False
+            native_replay.tick(self.home, NOW)
+            worker.admit_workers.assert_not_called()
+            pressure.ReviewBackpressure.return_value.allows_admission.return_value = True
+            worker.admit_workers.side_effect = TimeoutError()
+            native_replay.tick(self.home, NOW)
+            self.assertTrue(worker.admit_workers.call_args.kwargs['defer_to_gate'])
+            run.assert_not_called()
+
+            def concurrent_trial(*args, **kwargs):
+                self.natural(BASE, -3)
+                return [(2, nullcontext())]
+
+            worker.admit_workers.side_effect = concurrent_trial
+            native_replay.tick(self.home, NOW)
+            run.assert_not_called()
+            worker.admit_workers.side_effect = None
+            worker.admit_workers.return_value = [(3, nullcontext())]
+            native_replay.tick(self.home, NOW)
+            run.assert_called_once()
+            receipt = read_json(self.records / self.path.name)
+            self.assertEqual((receipt['seed'], receipt['slot'], receipt['error']), ('4', 3, 'missing profile'))
+            self.assertIsNone(replay.next_job(self.home, self.records, NOW + 1799))
+            self.assertTrue(replay.next_job(self.home, self.records, NOW + 1800))
+            self.assertEqual(read_json(self.path), self.case)
+            self.assertEqual(self.pause.read_text(), 'ordinary dispatch off')
+
+    def test_fresh_replay_uses_exact_source_and_records_the_failed_trial_without_a_judgment(self):
+        bench, worker, fixtures, variety = Mock(), Mock(), Mock(), Mock()
+        bench.installed_walk_profile.return_value = dict(baritone_sha256='a' * 64, bridge_sha256='a' * 64)
+        fixtures.sha256.return_value = 'a' * 64
+        fixtures.read_json.return_value = [dict(id='S1-stone', stage='stone', start=dict(kind='fresh'))]
+        variety.seed_case.return_value = ('seed--3', -3, None)
+        worker.snapshot.return_value = ('source.zip', 'checksum')
+        worker.launch_trial.side_effect = lambda *args: dict(report=str(self.natural(BASE, -3)))
+        self.records.mkdir(parents=True)
+        job = replay.missing(self.home, self.path, NOW)
+        receipt = self.records / self.path.name
+        modules = dict(bench=bench, worker=worker, fixtures=fixtures, world_variety=variety)
+        with patch.dict(sys.modules, modules), patch.object(replay.time, 'time', return_value=NOW), \
+                patch.object(replay.subprocess, 'run'), patch.object(replay.tempfile, 'TemporaryDirectory',
+                                                                      return_value=nullcontext(str(self.home))):
+            row = replay.run(self.home, job, 1, None, replay.Event(), receipt, {})
+        worker.snapshot.assert_called_once_with(BASE, self.home / 'bench/snapshots')
+        args = worker.launch_trial.call_args.args
+        self.assertEqual((args[2], args[6], args[7]), (BASE, ('seed--3', -3, None), 1))
+        self.assertEqual(args[5]['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '1')
+        self.assertEqual(row['seed'], '-3')
+        self.assertEqual(read_json(receipt)['snapshot_sha256'], 'checksum')
+        self.assertEqual(read_json(self.path), self.case)

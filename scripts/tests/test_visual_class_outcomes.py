@@ -134,6 +134,53 @@ class OutcomesTest(unittest.TestCase):
         self.assertEqual(opportunity(self.runs, natural)['seed'], '-42')
         self.assertIsNone(opportunity(self.runs, unsuffixed(42, 'restore')))
 
+    def natural(self, rev, number, at):
+        trial = self.trial(rev, number, at, stage='stone', rung='S1-stone')
+        (trial / 'campaign-launch').write_text('mode=fresh\nstage=stone\nwalk_driver=baritone\n')
+        return trial
+
+    def test_request_only_missing_natural_starts_then_match_baseline_on_verified_source(self):
+        anchor = self.natural(BASE, 1, 120)
+        other = [self.natural(NEWER, n, 100 + n) for n in (2, 3)]
+        self.assertNotIn('replay', self.check(200, self.incident([*other, anchor])))
+        self.pin()
+        pending = self.check(500)['replay']
+        self.assertEqual((pending['side'], pending['revision']), ('before', BASE))
+        first, second = pending['seeds']
+        self.assertEqual(len({'1', first, second}), 3)
+        self.natural(BASE, first, 510)
+        self.assertEqual(self.check(800)['replay']['seeds'], [second])
+        self.natural(BASE, second, 810)
+        self.github.compare = 'diverged'
+        self.assertNotIn('replay', self.check(1100))
+        self.github.compare = 'ahead'
+        after = self.check(1400)['replay']
+        self.assertEqual((after['side'], after['revision']), ('after', LIVE))
+        self.assertEqual(set(after['seeds']), {'1', first, second})
+        self.natural(LIVE, first, 1410)
+        self.pin(NEWER, '1970-01-01T00:25:00Z')
+        remaining = self.check(1700)['replay']
+        self.assertEqual(remaining['revision'], LIVE)
+        self.assertEqual(set(remaining['seeds']), {'1', second})
+        self.natural(LIVE, second, 1710)
+        self.natural(LIVE, 1, 1720)
+        case = self.check(2000)
+        self.assertNotIn('replay', case)
+        self.assertEqual(case['status'], 'waiting for explicit frame reviews')
+        self.assertEqual(self.github.writes, [])
+
+    def test_cannot_replay_an_anchor_newer_than_its_linked_fix_as_a_baseline(self):
+        other = [self.natural(NEWER, n, 300 + n) for n in (2, 3)]
+        anchor = self.natural(BASE, 1, 320)
+        self.pin()
+        self.assertNotIn('replay', self.check(500, self.incident([*other, anchor])))
+
+    def test_prepared_starts_are_never_filled_with_fresh_worlds(self):
+        anchor = self.trial(BASE, 1, 120)
+        other = [self.trial(NEWER, n, 100 + n) for n in (2, 3)]
+        self.pin()
+        self.assertNotIn('replay', self.check(500, self.incident([*other, anchor])))
+
     def test_files_three_public_proofs_once_and_recovers_after_local_acknowledgment_loss(self):
         trials = [self.trial(BASE, n, 100 + n) for n in range(4)]
         (trials[0] / '.mushroom-private-benchmark').touch()
