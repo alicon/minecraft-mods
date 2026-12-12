@@ -17826,3 +17826,59 @@ test('VlIOzc: pause a safe food walk for the original dog to catch up', async ()
     assert.equal(stocked, returning);
   }
 });
+
+function snowyDrop(depth = 5, width = 5) {
+  const ridge = [cell(-1, 72, 0), cell(0, 72, 0), cell(0, 71, 0, 'dirt'),
+    cell(0, 70, 0, 'dirt'), cell(0, 73, 0, 'snow')];
+  for (let x = 1; x <= width; x++) ridge.push(cell(x, 72 - depth, 0), cell(x, 73 - depth, 0, 'snow'));
+  return ridge;
+}
+
+test('2tVu3B: a flock beyond a five-block drop is reachable by lowering the lip from beside it', async () => {
+  const { scoutingDescent } = await import('./expedition-navigation.mjs');
+  const plan = (cells, goal = [61, 70, 0]) => scoutingDescent(cells, [0, 73, 0], goal);
+  assert.deepEqual(plan(snowyDrop()), {
+    stand: [-1, 73, 0], step: [0, 71, 0], landing: [1, 68, 0],
+    clear: [[0, 73, 0], [0, 72, 0], [0, 71, 0]],
+  });
+  assert.deepEqual(plan(snowyDrop(4)).step, [0, 72, 0]);
+  assert.equal(plan(snowyDrop(3)), undefined, 'walk a passable drop without digging');
+  assert.equal(plan(snowyDrop(6)), undefined, 'do not dig out of reach');
+  assert.equal(plan(snowyDrop(5, 2)), undefined, 'the landing needs a dry exit');
+  assert.equal(plan(snowyDrop(), [-60, 70, 0]), undefined, 'never dig away from the flock');
+  for (const block of ['water', 'lava', 'powder_snow', 'gravel']) {
+    assert.equal(plan([...snowyDrop(), cell(0, 71, 1, block)]), undefined, block);
+  }
+});
+
+test('the scout steps back before breaking the edge and checks both landings separately', async () => {
+  const { descendScoutingLedge } = await import('./expedition-home.mjs');
+  let cells = snowyDrop();
+  const walked = [];
+  const player = { inWorld: true, health: 20, onGround: true, position: { x: 0.5, y: 73, z: 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') {
+      walked.push(args.pos);
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look') {
+      const block = cells.find(b => String([b.x, b.y, b.z]) === String(args.at));
+      player.crosshair = { pos: args.at, block: block.b };
+      return;
+    }
+    if (name === 'break_block') {
+      assert.equal(player.position.x, -0.5);
+      cells = cells.filter(b => String([b.x, b.y, b.z]) !== String(args.pos));
+      return { broken: true };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await descendScoutingLedge(action, player, [61, 70, 0], new Set()));
+  assert.deepEqual(walked, [[-1, 73, 0], [0, 71, 0], [1, 68, 0]]);
+});

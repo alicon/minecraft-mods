@@ -11,7 +11,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
-  scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
+  scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1920,6 +1920,31 @@ export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   return detour?.anchor ? detour : null;
 }
 
+export async function descendScoutingLedge(action, player, toward, rejected) {
+  const safe = p => p?.inWorld && !p.dead && p.health >= 14 && p.onGround && !p.inWater && !p.onFire
+    && !p.threats?.some(t => t.distance <= 12);
+  if (!safe(player)) return false;
+  const rim = feet(player);
+  const survey = async () => {
+    const view = await action('get_blocks', { center: rim, size: [13, 15, 13], format: 'json' });
+    return view?.cells && !view.stats?.unloadedChunks && scoutingDescent(view.cells, rim, toward, rejected);
+  };
+  const plan = await survey();
+  if (!plan) return false;
+  const { stand, step, landing, clear } = plan;
+  if (!await reachQuarryLanding(action, stand, 0)) return false;
+  const current = await action('observe');
+  if (!safe(current) || String(feet(current)) !== String(stand) || JSON.stringify(await survey()) !== JSON.stringify(plan)) return false;
+  const dogs = (await action('get_entities', { type: DOG, radius: 8 }))?.entities;
+  if (!dogs || dogs.length) return false;
+  rejected.add(String(step));
+  for (const pos of clear) {
+    if (!(await breakVisible(action, pos))?.broken) return false;
+  }
+  return await reachQuarryLanding(action, step, stand[1] - step[1])
+    && await reachQuarryLanding(action, landing, step[1] - landing[1]);
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
@@ -2566,6 +2591,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
         if (detour) {
           pursuit = undefined;
+          // 2tVu3B: lower the edge of a surveyed drop before giving up on the flock.
+          if (target && target.pos[1] < tile[1] - 1
+              && await descendScoutingLedge(action, here, target.pos, rejectedClimbs)) {
+            detour = undefined;
+            scoutingTrail.length = 0;
+            stalls = 0;
+            await reportScouting?.('Dug a safe step down toward the animal below.');
+            continue;
+          }
           // Ezmvml, LST70E: when an uphill chase loops, cut a supported step closer before retracing.
           if (target?.pos[1] > tile[1] + 1
               && await cutScoutingFoothold(action, here, {
