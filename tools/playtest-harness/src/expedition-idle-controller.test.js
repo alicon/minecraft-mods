@@ -116,6 +116,35 @@ test('WSjEbF: an empty daylight camp survey keeps the player within reach of the
   assert.equal(turns, 1);
 });
 
+test('n9KANp: clear the bedside grass that would intercept feeding and recall before sleep', async () => {
+  const { createIdleController } = await import('./expedition-idle-controller.mjs');
+  const player = pose(5271, { timeOfDay: 5271, yaw: 179.07509, pitch: 4,
+    position: { x: -29.496, y: 66, z: 130.485 } });
+  const cells = [-31, -30, -27].map(x => ({ x, y: 66, z: 131, b: 'minecraft:short_grass' }));
+  const cleared = [];
+  let view;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'look': view = args; return;
+      case 'observe': return { ...player, crosshair: { pos: view.at, block: 'minecraft:short_grass' } };
+      case 'break_block': cleared.push(args.pos); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const idle = createIdleController(action, { notice: async () => undefined });
+  idle.restart({ ...player, gameTime: 5177 });
+  const options = { anchor: [-28.5, 66, 130.5], due: 11500, leash: 4, tried: new Set() };
+  await idle.pulse('before-bed', player, options);
+  assert.equal(cleared.length, 1);
+  await idle.pulse('before-bed', { ...player, gameTime: 5371 }, options);
+  assert.deepEqual(cleared, [[-31, 66, 131], [-30, 66, 131]]);
+  assert.deepEqual(view, { yaw: player.yaw, pitch: player.pitch });
+  await idle.pulse('before-bed', { ...player, gameTime: 5471 }, options);
+  assert.equal(cleared.length, 2, 'leave distant grass and already tried tiles alone');
+});
+
 test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leaves', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(2502, { timeOfDay: 2502, food: 20, yaw: 95.56977, pitch: 4,

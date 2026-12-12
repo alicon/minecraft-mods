@@ -128,7 +128,7 @@ export function createIdleController(action, { report, enabled = () => process.e
         };
         input.idleCompanion = action.idleCompanion;
         const job = await doIdleWork(input, pose, {
-          anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly,
+          activity, anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly,
           surveyFirst: hint && hint.kind !== 'idle' && hint.kind !== 'long_idle',
         });
         if (job) await action.reportIdleWork?.(activity, { ...job, ...(hint && { noticed: hint.kind }) }, pose.gameTime);

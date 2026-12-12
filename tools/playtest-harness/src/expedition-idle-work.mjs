@@ -16,7 +16,7 @@ export function safeIdleWork(pose) {
 }
 
 /** One job inside a known work area. The caller owns the main task and its deadline. */
-export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, lookOnly = false, surveyFirst = false }) {
+export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3, lookOnly = false, surveyFirst = false }) {
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async () => {
     if (tried.has('look')) return;
@@ -112,6 +112,24 @@ export async function doIdleWork(action, pose, { anchor, due, tried, leash = 3, 
     if (safeIdleWork(aimed) && aimed.gameTime + 60 < due && String(aimed.crosshair?.pos) === String(tile)) {
       const broken = await action('break_block', { pos: tile, maxTicks: 60 });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
+    }
+  }
+  // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
+  if (activity === 'before-bed' && !dog && !surveyFirst && pose.gameTime + 30 < due) {
+    const grass = area.cells.find(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
+      && y === origin[1] && Math.abs(x - origin[0]) <= 1 && Math.abs(z - origin[2]) <= 1
+      && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])));
+    if (grass) {
+      const tile = [grass.x, grass.y, grass.z];
+      tried.add(String(tile));
+      await action('look', { at: tile });
+      const aimed = await action('observe');
+      if (!safeIdleWork(aimed)) return;
+      const hit = aimed.crosshair;
+      const broken = aimed.gameTime + 8 < due && hit?.block === grass.b && String(hit.pos) === String(tile)
+        && await action('break_block', { pos: tile, maxTicks: 8 });
+      await action('look', { yaw: pose.yaw, pitch: pose.pitch });
+      return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
     }
   }
   // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
