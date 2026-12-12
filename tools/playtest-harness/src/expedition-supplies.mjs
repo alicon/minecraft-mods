@@ -187,6 +187,7 @@ const runAvatarSkill = watchRun ? await openSkillMailbox(dirname(statusFile), re
 const avatarSkillContext = new AsyncLocalStorage();
 let actionCalls = 0;
 let avatarSkillBoundary;
+let lastRulesArrival = 0;
 const walkBridge = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? baritoneClient('Codex Expedition Survival') : null;
 const recoverBlockedWalk = walkBridge
@@ -390,7 +391,7 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
       && !lastPlayer.dead && !lastPlayer.screen) {
-    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action));
+    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action, lastRulesArrival));
     try {
       await avatarSkillBoundary;
     } finally {
@@ -524,7 +525,10 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
     result = await followScent(result, companion);
   }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
-  if (name === 'go_to' && result?.arrived) await lightAtWaypoint();
+  if (name === 'go_to' && result?.arrived) {
+    if (!avatarSkillContext.getStore()) lastRulesArrival = Date.now();
+    await lightAtWaypoint();
+  }
   return result;
 }
 
