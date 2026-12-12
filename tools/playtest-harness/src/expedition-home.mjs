@@ -2056,7 +2056,7 @@ export async function cutScoutingFoothold(action, player, detour) {
 }
 
 async function escapeScoutingLedge(action, player, rejectedClimbs, {
-  bed, table, protectedGround, survey: observed, allowHandRock = false, searched,
+  bed, table, protectedGround, survey: observed, allowHandRock = false, searched, followExit = false,
 } = {}) {
   const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
     && !observed.inWater && !observed.onFire && observed.health >= 14
@@ -2076,11 +2076,14 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   if (!dogs) return false;
   const dog = dogs.find(entity => entity.health > 0);
   const options = { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched };
+  let walkRoute;
   let canopyRoute;
-  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos, options)
+  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+    { ...options, onWalkExit: followExit ? route => { walkRoute = route; } : undefined })
     ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
-  if (!stairs) return false;
+  // On level ground keep the original backtrack. Follow a dry escape when it climbs out of the hollow.
+  if (!stairs || (walkRoute && walkRoute.at(-1)[1] <= start[1])) return false;
 
   let expected = start;
   for (const { landing } of stairs) {
@@ -2094,15 +2097,15 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     })) break;
     expected = landing;
   }
-  if (canopyRoute && expected === stairs.at(-1).landing) {
-    for (const tile of canopyRoute) {
+  if (walkRoute || (canopyRoute && expected === stairs.at(-1).landing)) {
+    for (const tile of walkRoute ?? canopyRoute) {
       const current = await action('observe');
       if (!safeToCut(current) || String(feet(current)) !== String(expected)
           || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
             { exactTargets: [tile], longDryRoute: true })) break;
       expected = tile;
     }
-    if (expected === canopyRoute.at(-1)) {
+    if (canopyRoute && expected === canopyRoute.at(-1)) {
       const current = await action('observe');
       if (safeToCut(current) && String(feet(current)) === String(expected)) {
         await descendExpeditionCanopy(action, current);
@@ -2423,8 +2426,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (player.onGround && !surveyedLedges.has(footing)) {
         surveyedLedges.add(footing);
         // K1JYcG: a walk back into the searched ravine does not count as an exit from the loop.
-        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs, { searched: visited })) {
-          await reportScouting?.('Cut supported steps out of the ledge. Continuing the wool search.');
+        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs, { searched: visited, followExit: true })) {
+          await reportScouting?.('Took a route off the ledge. Continuing the wool search.');
           detour = undefined;
           scoutingTrail.length = 0;
           stalls = 0;

@@ -548,7 +548,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 }
 
 export function scoutingStairExit(cells, start, rejected, protectedDog,
-  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit } = {}) {
+  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit, onWalkExit } = {}) {
   const reachesGround = tile => {
     // The fallback must end at a descent the scout can take at its current health.
     const landing = canopyLanding(cells, tile, canopyHealth);
@@ -565,7 +565,8 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
   if (!destinations.length) return;
   const routeOut = (terrain, from, plannedRoute) => dryWaypoint(terrain, from, [], undefined,
     onCanopyExit ? undefined : 'surface', new Set(), undefined, destinations, { longDryRoute: true, survey, plannedRoute });
-  if (onlyIfTrapped && routeOut(cells, start)) return;
+  // KLJ7bi: a scout breaking a loop can take the route that proved no digging was needed.
+  if (onlyIfTrapped && routeOut(cells, start, onWalkExit)) return onWalkExit ? [] : undefined;
   const dogTile = protectedDog?.map(Math.floor);
   const queue = [{ cells, pos: start, steps: [] }];
   for (const [surveyed, entry] of queue.entries()) {
