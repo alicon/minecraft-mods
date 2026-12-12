@@ -3597,6 +3597,42 @@ test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', asyn
   assert.ok(decisions.some(message => message.startsWith('Saw a sheep about 7 blocks away')));
 });
 
+test('a stalled ravine approach defers the distant flock together (XJrGFT)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[30, 81, 20], [32, 81, 20], [32, 81, 21], [31, 81, 21],
+    [32, 81, 21], [32, 81, 20], [33, 81, 20]];
+  const flock = [
+    { id: 141, pos: [36.49, 95, 76.73], distance: 57.98 },
+    { id: 140, pos: [36.06, 94, 78.74], distance: 59.70 },
+    { id: 142, pos: [36, 94, 81], distance: 61.90 },
+    { id: 139, pos: [40.28, 94, 82.5], distance: 63.63 },
+  ];
+  const nextDistances = [60.36, 61.96, 64.11, 66.51];
+  const beganNewSearch = new Error('Started the next search');
+  let backedAway = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 18, food: 17,
+        position: { x: backedAway ? 23.340 : 34.394, y: 81, z: backedAway ? 19.508 : 20.500 } };
+      case 'get_entities': return { entities: args.type !== 'sheep' ? [] : backedAway
+        ? flock.map((sheep, index) => ({ ...sheep, distance: nextDistances[index] })) : flock };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    if (backedAway) {
+      assert.match(message, /^No sheep nearby/);
+      throw beganNewSearch;
+    }
+    assert.match(message, /^The route keeps returning/);
+    backedAway = true;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail),
+    error => error === beganNewSearch || assert.fail(error.message));
+});
+
 test('a wool scout notices repeated footing across a small island before another lap', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const trail = [

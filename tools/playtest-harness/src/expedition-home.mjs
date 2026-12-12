@@ -72,6 +72,7 @@ const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const LIVESTOCK_HUNT_RANGE = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
+const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
@@ -2198,7 +2199,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       // 82i1VU: a much closer approach earns a retry even when the whole original gap was under twelve blocks.
       return !deferred || deferred.distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, deferred.distance / 3)
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
-        || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
+        || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
     const sheep = nearby.entities.find(entity => canPursue(entity, 8));
@@ -2348,7 +2349,17 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
               continue;
             }
           }
-          if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+          // XJrGFT: nearby sheep in a distant flock share the stalled approach.
+          if (flock) {
+            for (const animal of nearby.entities) {
+              if (animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
+                  && Math.hypot(...animal.pos.map((value, axis) => value - flock.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
+                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance });
+              }
+            }
+          } else if (target) {
+            deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+          }
           sheepSighting = undefined;
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
