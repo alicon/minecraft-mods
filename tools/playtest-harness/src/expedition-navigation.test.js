@@ -3882,29 +3882,6 @@ test('the wool scout takes the climb when a nearby flock is above the hollow (yi
   assert.equal(await gatherWool(action, async () => false), 'black');
 });
 
-test('the wool scout continues a climb while the sheep is still above it (7Q3K0L)', async () => {
-  const { gatherWool } = await import('./expedition-home.mjs');
-  const trail = [[-46, 63, 228]];
-  const cells = Array.from({ length: 7 }, (_, i) => cell(-50 - i, 65 + i, 228, i === 3 ? 'coal_ore' : 'stone'));
-  const sheep = { id: 2193, type: 'minecraft:sheep', pos: [-26.28, 74, 230.53], distance: 26.74 };
-  const walked = new Error('Chose the next ledge');
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 1 }] };
-      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
-        position: { x: -52.55, y: 69, z: 228.5 } };
-      case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
-      case 'get_blocks': return { cells, origin: [-61, 65, 220], size: [17, 9, 17] };
-      case 'look': return {};
-      case 'go_to':
-        assert.deepEqual(args.pos, [-56, 72, 228]);
-        throw walked;
-      default: assert.fail(name);
-    }
-  };
-  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail), walked);
-});
-
 test('the wool scout keeps following short steps that gain ground on the flock (SMI6pb)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [[351, 66, 100], [355, 66, 105], [356, 66, 105], [356, 66, 106],
@@ -15660,6 +15637,17 @@ test('Ahr2ek: returning to the same footholds on a slope triggers scouting recov
     [-542, 109, -2], [-542, 110, 2], [-542, 111, -2], [-542, 112, 2],
   ]);
   assert.equal(scoutingDetour(switchback), null);
+});
+
+test('7Q3K0L: a second pass one block over on the same slope counts as pacing', async () => {
+  const { scoutingDetour, scoutApproachStalled } = await import('./expedition-home.mjs');
+  const trail = [
+    [-45, 63, 225], [-45, 63, 227], [-52, 68, 227], [-50, 66, 227],
+    [-46, 63, 227], [-46, 63, 228], [-53, 69, 228], [-50, 66, 228],
+  ];
+  const player = { x: -49.124, y: 66, z: 228.502 };
+  assert.ok(scoutApproachStalled(trail, [-26.28, 74, 230.53], player));
+  assert.deepEqual(scoutingDetour(trail)?.origin, trail.at(-1));
 });
 
 test('an uphill timber backtrack chooses the observed higher ground beyond the loop', async () => {

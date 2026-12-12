@@ -1823,9 +1823,10 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const recent = trail.slice(-8);
   if (recent.length < 8) return null;
   const origin = recent.at(-1);
-  // Ahr2ek: a scout that keeps retracing the same footholds is stuck even on a slope.
-  const earlier = new Set(recent.slice(0, 4).map(String));
-  const retraced = recent.slice(4).every(tile => earlier.has(String(tile)));
+  // Ahr2ek, 7Q3K0L: retracing a slope one block over is still pacing. Compare height too so switchbacks can climb.
+  const earlier = recent.slice(0, 4);
+  const retraced = recent.slice(4).every(([x, y, z]) => earlier.some(([px, py, pz]) =>
+    Math.abs(x - px) <= 1 && Math.abs(y - py) <= 1 && Math.abs(z - pz) <= 1));
   if (!retraced && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);
@@ -2574,9 +2575,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (target) {
       const heightGap = Math.abs(target.pos[1] - here.position.y);
       terrain = undefined;
-      // 7Q3K0L: keep favoring height after a climb while the animal is still above us.
-      const climbing = scoutingTrail.at(-2)?.[1] < tile[1] && tile[1] < target.pos[1];
-      if (target === dyeSource || climbing) terrain = 'elevation';
+      if (target === dyeSource) terrain = 'elevation';
       // yi7Yhq: favor the climb when it dominates the approach and the short survey cannot see the target's headroom.
       else if (heightGap * 3 >= target.distance && (heightGap > 8 || target.pos[1] >= tile[1] + 4)) terrain = 'elevation';
       // D8Xfyh: keep the wider survey for distant targets without steering uphill.
