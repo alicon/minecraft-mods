@@ -1038,6 +1038,19 @@ test('the timber scout descends a dry bank toward a distant tree on higher groun
   assert.deepEqual(step, [-2, 67, 32]);
 });
 
+test('a scout pacing below a nearby spruce cuts a stair before giving up (bKsrh9)', { timeout: 25_000 }, async t => {
+  const bank = [[-55, 65, 35, 'dirt'], [-56, 66, 35, 'dirt'], [-56, 67, 34, 'dirt'],
+    [-56, 68, 34, 'grass_block'], [-56, 69, 34, 'snow']];
+  const cut = await firstStarterScoutStep(t, {
+    position: { x: -54.5, y: 66, z: 35.5 }, yaw: 0, food: 20, stage: 'stone',
+    replayedLandings: Array.from({ length: 7 }, (_, i) => i % 2 ? [-55, 66, 35] : [-56, 67, 35]),
+    cells: bank.map(([x, y, z, name]) => ({ x, y, z, b: `minecraft:${name}` })),
+    timber: [{ name: 'minecraft:spruce_log', positions: [[-51, 71, 30], [-51, 72, 30], [-51, 73, 30]] }],
+    recordCut: true,
+  });
+  assert.deepEqual(cut, { break: [-56, 69, 34] });
+});
+
 test('the solo timber scout drops toward lower birches only with a dry way onward (k1gA0n)', { timeout: 25_000 }, async t => {
   // Survey 258. The walk to [-6,93,-16] passed this turn on the way uphill.
   const ridge = [[-6, 91, -18], [-6, 92, -17], [-6, 93, -16], [-7, 92, -16]];
@@ -1082,7 +1095,7 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
 
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision, airborneSamples = 0, threats = [] }) {
+  expectedDecision, airborneSamples = 0, threats = [], recordCut = false }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1100,6 +1113,10 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     const { id, method, params } = JSON.parse(body);
     const { name, arguments: args } = params;
     let result = {};
+    if (recordCut && name === 'look' && args.at) {
+      const block = cells.find(({ x, y, z }) => String([x, y, z]) === String(args.at));
+      player.crosshair = block && { type: 'block', pos: args.at, block: block.b };
+    }
     if (name === 'observe') {
       player.onGround = airborneSamples <= 0;
       if (!player.onGround) airborneSamples--;
@@ -1131,8 +1148,8 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
-    } else if (name === 'go_to' || (name === 'move' && args.forward)) {
-      firstStep = args.pos ?? args;
+    } else if (name === 'go_to' || (name === 'move' && args.forward) || (recordCut && name === 'break_block')) {
+      firstStep = name === 'break_block' ? { break: args.pos } : args.pos ?? args;
       delete reply.result;
       reply.error = { code: -32603, message: 'Recorded the first timber scouting step' };
     }
