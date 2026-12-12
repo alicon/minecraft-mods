@@ -344,7 +344,7 @@ Find the ONE shared root cause. Fix it at the root if you can. Otherwise file on
 def bug_priority(issue):
     """Lower first: Mushroom deaths to the dragon, then other deaths, then by how often it was seen."""
     title, body = issue.get('title', ''), issue.get('body') or ''
-    sightings = body.count('<!-- mushroom-evidence:')
+    sightings = issue.get('sightings', body.count('<!-- mushroom-evidence:'))
     return (0 if 'M0-death' in title and 'Dragon' in title else 1 if 'M0-death' in title else 2, -sightings,
             issue['number'])
 
@@ -415,7 +415,12 @@ def worker_prompt(item, worktree: Path, harness='codex'):
         return bedrock_worker_prompt(item, worktree, harness=harness)
     trial = item['trial']
     if item.get('bug'):
-        return worker_prompt({**item, 'bug': None}, worktree, harness=harness) + BUG.format(**item['bug'])
+        budget = item.get('timeout_s', WORKER_TIMEOUT_S)
+        scope = item.get('assignment') or 'Reproduce the reported trigger'
+        return (worker_prompt({**item, 'bug': None}, worktree, harness=harness) + BUG.format(**item['bug'])
+                + f"\nOne issue only. Next check: {scope}. Target build: {item.get('replay_build') or 'check current pin'}. "
+                + f"Budget {budget} seconds. Stop after one hypothesis and its test, or sooner on a duplicate or blocker. "
+                + "Return hypothesis, change, tests, artifact references and remaining uncertainty. Leave closure to QA.")
     identity = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
     if item.get('why') == 'jittery':
         deep_hint = ('\nThis trial is JITTERY: the camera swung 120+ degrees within 1.5 s many times (review line jit = '
@@ -737,6 +742,8 @@ class Loop:
                 continue
             if paused or len(active) >= limit:
                 break
+            if item.get('bug') and not self.can_run_bug(item, time.time()):
+                continue
             if any(j['rung'] == item['rung'] for j in active):
                 continue
             item = self.put(item, state='claimed', public_only=(item['why'] in {'class measurement', 'sampled pass'}
@@ -744,34 +751,70 @@ class Loop:
             active.append(item)
             self.launch(item, allowed=True)
 
+    def bug_inventory(self, now):
+        import backlog
+        directory = STATE / 'backlog'
+        config = read_strategy_config(directory / 'settings.json')
+        if config.get('mode') not in ('pilot', 'active'):
+            return {}, {}
+        snapshot = read_strategy_config(directory / 'snapshot.json')
+        if not 0 <= now - snapshot.get('observed_at', 0) <= 2 * backlog.INTERVAL:
+            return {}, {}
+        if read_strategy_config(directory / 'status.json').get('failures'):
+            return {}, {}
+        issues = {r['number']: r for r in snapshot['items']
+                  if BUG_LABEL in r['labels'] and (config['mode'] == 'active' or r['number'] in config.get('issues', []))
+                  and r['state'] in ('triage', 'needs-replay', 'working', 'awaiting-replay') and not r['prs']
+                  and not r['checkouts'] and not r.get('blocker') and not r.get('visual')}
+        return config, issues
+
+    def can_run_bug(self, job, now):
+        config, issues = self.bug_inventory(now)
+        if job['bug']['number'] not in issues:
+            return False
+        attempts = sum(t > now - 86400 for j in self.jobs.values() if j.get('bug')
+                       for t in j.get('attempt_times', []))
+        limit = config.get('daily_attempts', 4)
+        return type(limit) is int and attempts < limit
+
     def scan_bugs(self, now=None, issues=None):
         """One active claim per issue. The service lock serializes scans and dispatch."""
         now = time.time() if now is None else now
+        config = {}
         if issues is None:
-            if now - getattr(self, 'bugs_at', 0) < BUG_EVERY_S:
-                return
-            self.bugs_at = now
-            try:
-                issues = json.loads(gh('issue', 'list', '-R', PROJECT, '--label', BUG_LABEL, '--state', 'open',
-                                       '--limit', '200', '--json', 'number,title,body'))
-            except (subprocess.SubprocessError, OSError, ValueError):
-                return
+            config, rows = self.bug_inventory(now)
+            issues = list(rows.values())
         for rank, issue in enumerate(sorted(issues, key=bug_priority)):
             number = issue['number']
-            report = bug_report(issue)
-            if not report:
+            report = issue.get('report') or bug_report(issue)
+            if not report or not Path(report).is_dir() or not public_trial(root_of(Path(report)), Path(report)):
                 continue
             history = [j for j in self.jobs.values() if (j.get('bug') or {}).get('number') == number]
-            if any(j['state'] in ('claimed', 'pending') or j['trial'] == report for j in history):
+            if any(j['state'] in ('claimed', 'pending') and
+                   ((j.get('bug') or {}).get('number') == number or j.get('trial') == report)
+                   for j in self.jobs.values()):
                 continue
-            # Preserve old issue-only claims and their receipts. Each new public report gets its own marker.
-            claim = claim_id(f'bug:{number}:{report}')
+            build = issue.get('replay_build')
+            deadline = issue.get('review_at', 0)
+            due = deadline if 0 < deadline <= now else None
+            same = [j for j in history if j['trial'] == report and j.get('replay_build') == build]
+            if same and (not due or any(j.get('review_due') == due or j['state'] == 'escalated' for j in same)):
+                continue
+            key = f'bug:{number}:{report}'
+            if build or due:
+                key += f':{build}:{due}'
+            claim = claim_id(key)
+            if claim in self.jobs:
+                continue
             revision, _, ident = trial_parts(Path(report))
             self.put(dict(claim=claim, state='pending', trial=report, id=ident, rung='mushroom-bug', revision=revision,
-                          why='mushroom-bug', bug=dict(number=issue['number'], title=issue['title']),
-                          review_line=f'mushroom-bug #{issue["number"]}: {issue["title"]}',
-                          sheet=str(Path(report) / 'contact-sheet.png'), queued=now - 86400 + rank))
-            self.log(event='bug-queued', issue=issue['number'], trial=report)
+                          why='mushroom-bug', bug=dict(number=number, title=issue['title']),
+                          review_line=f'mushroom-bug #{number}: {issue["title"]}',
+                          model=config.get('model', 'gpt-6.2-sol'), effort=config.get('effort', 'medium'),
+                          timeout_s=max(60, min(WORKER_TIMEOUT_S, config.get('timeout_s', 2400))),
+                          assignment=issue.get('next_action'), replay_build=build, review_due=due,
+                          created_at=now, sheet=str(Path(report) / 'contact-sheet.png'), queued=now - 86400 + rank))
+            self.log(event='bug-queued', issue=number, trial=report, build=build, review_due=due)
 
     def plateau_check(self):
         """Track plateaus in plateaus.json; queue one deep investigation per plateau episode."""
@@ -856,7 +899,7 @@ class Loop:
                             pr=fix.get('pr'),
                             summary=f"Merged rung fix for {fix.get('rung')}",
                         )
-                self.put(job, state='done', **result)
+                self.put(job, state='done', lease_until=None, finished_at=time.time(), **result)
                 self.log(event='worker', id=job['id'], rung=job['rung'], claim=job['claim'], **result)
                 if live_telemetry is not None:
                     live_telemetry.record_handoff(
@@ -874,9 +917,23 @@ class Loop:
                 return
             if not allowed or time.time() < job.get('retry_after', 0):
                 return
+            now = time.time()
+            if job.get('bug'):
+                if job.get('attempts', 0) >= 2:
+                    reason = 'Two attempts ended without a receipt for the same evidence'
+                    self.put(job, state='escalated', reason=reason, owner='Chief of staff', lease_until=None)
+                    self.log(event='bug-escalated', claim=job['claim'], issue=job['bug']['number'], reason=reason)
+                    return
+                if not self.can_run_bug(job, now):
+                    self.put(job, state='pending', lease_until=None)
+                    return
             attempts = job.get('attempts', 0) + 1
             delay = min(3600, RETRY_S * 2 ** min(attempts - 1, 6))
-            job = self.put(job, retry_after=time.time() + delay, attempts=attempts)
+            fields = {}
+            if job.get('bug'):
+                fields.update(attempt_times=job.get('attempt_times', []) + [now],
+                              lease_until=now + job.get('timeout_s', WORKER_TIMEOUT_S))
+            job = self.put(job, retry_after=now + delay, attempts=attempts, **fields)
             if live_telemetry is not None:
                 live_telemetry.record_handoff(
                     QA,
@@ -963,7 +1020,10 @@ class Loop:
         self.dispatch()
         self.file_violations()
         self.post_digest()
-        self.scan_bugs()
+        try:
+            self.scan_bugs()
+        except (TypeError, KeyError, ValueError, OSError) as error:
+            self.log(event='backlog-unavailable', error=type(error).__name__)
         if sys.argv[1:] != ['tick']:
             try:
                 self.observe_backlog()
@@ -978,6 +1038,7 @@ class Loop:
 
 
 def worker(job, folder, lock_fd):
+    timeout_s = job.get('timeout_s', WORKER_TIMEOUT_S)
     trial = Path(job['trial'])
     if not trial_allowed(job):
         return
@@ -1052,6 +1113,8 @@ def worker(job, folder, lock_fd):
         tmp.unlink(missing_ok=True)
         args = [CODEX, 'exec', '-s', 'read-only' if job['public_only'] else 'danger-full-access',
                 '-o', str(tmp)]
+        if job.get('bug') and job.get('model'):
+            args.extend(['--model', job['model'], '-c', 'model_reasoning_effort=' + json.dumps(job['effort'])])
         sheet = trial / 'contact-sheet.png'
         if not sheet.is_file():
             # Older public runs can have only the sheet produced by review_trial.sh.
@@ -1108,18 +1171,18 @@ def worker(job, folder, lock_fd):
                         lane=lane_name,
                         rung=job.get('rung'),
                         stage='reviewing' if job['public_only'] else 'fixing',
-                        timeout_s=WORKER_TIMEOUT_S,
+                        timeout_s=timeout_s,
                         extra={'claim': job['claim'], 'why': job.get('why')},
                     ):
                         text, _, _, error = agy_harness.run_agy(
-                            prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
+                            prompt, tree, timeout_s, binary=binary, model=model, effort=effort,
                             access='read-only' if job['public_only'] else 'full-access',
                             output_format='json', json_schema=schema_path,
                             images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
                         )
                 else:
                     text, _, _, error = agy_harness.run_agy(
-                        prompt, tree, WORKER_TIMEOUT_S, binary=binary, model=model, effort=effort,
+                        prompt, tree, timeout_s, binary=binary, model=model, effort=effort,
                         access='read-only' if job['public_only'] else 'full-access',
                         output_format='json', json_schema=schema_path,
                         images=attached_images, add_dirs=[str(trial)], env=env, pass_fds=(lock_fd,),
@@ -1134,19 +1197,19 @@ def worker(job, folder, lock_fd):
                         subsystem='tight-loop',
                         role=role_name,
                         harness='codex',
-                        model='codex-default',
+                        model=job.get('model', 'codex-default'),
                         target_id=job['id'],
                         lane=lane_name,
                         rung=job.get('rung'),
                         stage='reviewing' if job['public_only'] else 'fixing',
-                        timeout_s=WORKER_TIMEOUT_S,
+                        timeout_s=timeout_s,
                         extra={'claim': job['claim'], 'why': job.get('why')},
                     ):
                         subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
-                                       pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+                                       pass_fds=(lock_fd,), timeout=timeout_s)
                 else:
                     subprocess.run(args + ['--', '-'], input=prompt, text=True, cwd=tree, env=env, check=True,
-                                   pass_fds=(lock_fd,), timeout=WORKER_TIMEOUT_S)
+                                   pass_fds=(lock_fd,), timeout=timeout_s)
                 if not tmp.read_text().strip():
                     raise ValueError('Codex returned an empty review')
             os.replace(tmp, answer)
