@@ -3511,6 +3511,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           target = horizonTimber;
         }
       }
+      const highTree = target && target[1] >= y + 4;
       const recent = visited.slice(-8);
       // cDF6XT: a complete path to chopping range beats a closer ledge, even when it starts away from the oak.
       if (trunk?.base && !ascent && !lookElsewhere && !lastRetreat
@@ -3561,7 +3562,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           && recent.length === 8 && (!target || timberApproach.trail.length >= recent.length)
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
-          && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {
+          && (higherTrail || target && ((!trunk && highTree) || await underRock(x, y, z)))) {
         // Leave hand-cut stone to the surveyed escape planner when no walkable route remains.
         ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
@@ -3603,7 +3604,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
         // dCSfaw, uPafd0: climb toward surveyed trees. Cross the valley first for trees beyond that survey.
         const distantTree = !companion && target && trunkRange(target, positionAtStart.position) > widerRadius;
-        const terrain = !distantTree && target?.[1] > y ? 'elevation' : descendingRidge ? 'downhill'
+        // Kg9M3b: favor a climb toward a tree far above us even beyond the local survey.
+        const terrain = highTree || (!distantTree && target?.[1] > y) ? 'elevation' : descendingRidge ? 'downhill'
           : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
