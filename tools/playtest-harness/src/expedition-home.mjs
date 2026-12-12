@@ -1564,8 +1564,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   if (!danger) return false;
   if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
   const here = feet(player);
-  const away = [here[0] + 8 * Math.sign(player.position.x - danger.pos[0]), here[1],
-    here[2] + 8 * Math.sign(player.position.z - danger.pos[2])];
+  // ei9Zqh: a pursuer just off the path shouldn't turn a straight escape into a diagonal.
+  const dx = player.position.x - danger.pos[0];
+  const dz = player.position.z - danger.pos[2];
+  // Aim as far as a corner of the surveyed square, on the actual escape bearing.
+  const scale = Math.hypot(8, 8) / (Math.hypot(dx, dz) || 1);
+  const away = [here[0] + dx * scale, here[1], here[2] + dz * scale];
   visited.push(here);
   // A blow or ranged commitment reflex while running should not leave the player standing next to the pursuer (#842).
   const reflexes = await action('set_reflexes').catch(() => null);

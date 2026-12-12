@@ -5380,6 +5380,27 @@ test('an observed closer approach makes a previously deferred stationary sheep e
   assert.equal(color, 'white');
 });
 
+test('ei9Zqh: run straight away from a pursuer just off the path instead of turning toward the group', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const player = { position: { x: 0.5, y: 85, z: 22.46 }, timeOfDay: 800, health: 13.2,
+    threats: [{ id: 282, type: 'minecraft:pillager', distance: 11.9, lineOfSight: true }] };
+  const entities = [[2.97, 87, 10.99], [-15.59, 84.14, 19.66], [-10.7, 79.28, 33.51]]
+    .map((pos, i) => ({ type: 'minecraft:pillager', hostile: true, id: 282 + i, pos }));
+  const cells = [cell(0, 84, 22), cell(0, 84, 23), cell(0, 84, 24), cell(0, 84, 25),
+    cell(-1, 84, 22), cell(-2, 84, 22), cell(-3, 83, 22), cell(-3, 83, 23), cell(1, 84, 25)];
+  let step;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(step, [0, 85, 25]);
+});
+
 test('an unarmored scout runs away from a close skeleton along native dry waypoints', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 15_000, health: 20,
