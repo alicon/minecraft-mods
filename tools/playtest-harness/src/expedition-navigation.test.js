@@ -2485,6 +2485,56 @@ test('gjUrAO: the wool scout heads toward food on the surface instead of a chick
   await assert.rejects(gatherWool(action, async () => false), error => error === walked);
 });
 
+test('eKICcJ: take one exposed coal beside the wool route for a shelter torch', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  async function scout({ torch, hazard, sheep, noPick } = {}) {
+    const stock = [{ id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59 },
+      { id: 'minecraft:stick', slot: 7, count: 1 }, { id: 'minecraft:spruce_planks', slot: 8, count: 5 }];
+    if (noPick) stock.shift();
+    if (torch) stock.push({ id: 'minecraft:torch', slot: 4, count: 1 });
+    const floor = Array.from({ length: 9 }, (_, i) => cell(-122 - i, 90, -122, 'coal_ore'));
+    const ore = cell(-122, 91, -122, 'coal_ore');
+    if (hazard) floor.push(cell(-122, 91, -123, hazard));
+    let aim, hand;
+    const cuts = [];
+    const walked = new Error('Resumed scouting');
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', health: 20, food: 19,
+          timeOfDay: 2045, onGround: true, position: { x: -122.43, y: 91, z: -121.5 },
+          crosshair: aim && { type: 'block', pos: aim, block: ore.b } };
+        case 'get_inventory': return { slots: stock, mainHand: hand };
+        case 'get_blocks': return { cells: cuts.length ? floor : [...floor, ore] };
+        case 'get_entities':
+          if (args.type === 'item' && cuts.length && !stock.some(s => s.id === 'minecraft:coal')) {
+            return { entities: [{ id: 4, item: { id: 'minecraft:coal' }, pos: [-121.5, 91.15, -121.5] }] };
+          }
+          return { entities: sheep && args.type === 'sheep'
+            ? [{ id: 8, type: 'minecraft:sheep', pos: [-137, 91, -122], distance: 15 }] : [] };
+        case 'look': aim = args.at; return {};
+        case 'select_slot': hand = stock.find(slot => slot.slot === args.slot); return { mainHand: hand };
+        case 'break_block':
+          assert.equal(hand.id, 'minecraft:wooden_pickaxe');
+          cuts.push(args.pos);
+          return { broken: true };
+        case 'go_to':
+          if (args.entityId !== 4) throw walked;
+          stock.push({ id: 'minecraft:coal', slot: 2, count: 1 });
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(gatherWool(action, async () => false), error => error === walked);
+    assert.equal(stock.some(s => s.id === 'minecraft:coal'), cuts.length === 1);
+    return cuts;
+  }
+  assert.deepEqual(await scout(), [[-122, 91, -122]]);
+  assert.deepEqual(await scout({ noPick: true }), []);
+  assert.deepEqual(await scout({ torch: true }), []);
+  assert.deepEqual(await scout({ hazard: 'water' }), []);
+  assert.deepEqual(await scout({ sheep: true }), []);
+});
+
 test('7HcYml: a hungry wool scout harvests and eats reachable berries before walking farther', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bush = [-12, 64, -110];
