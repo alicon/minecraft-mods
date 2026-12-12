@@ -22,6 +22,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -46,6 +47,7 @@ final class ExpeditionForestFireClientScenario {
 				&& client.level.getEntity(fixture.dog().getId()) instanceof MushroomYorkieEntity);
 		var configuration = new JsonObject();
 		configuration.addProperty("pattern", pattern.id);
+		configuration.addProperty("dogId", fixture.dog().getId());
 		configuration.add("assembly", coordinates(fixture.assembly()));
 		configuration.add("rescue", coordinates(fixture.rescue()));
 		if (fixture.obstruction() != null) configuration.add("obstruction", coordinates(fixture.obstruction()));
@@ -150,7 +152,7 @@ final class ExpeditionForestFireClientScenario {
 			}
 			case CREEP -> {
 				ignitions.add(new Ignition(center.offset(3, 0, -2), "minecraft:lava_bucket"));
-				ignitions.add(new Ignition(center.offset(4, 0, -1), "minecraft:fire_charge"));
+				ignitions.add(new Ignition(center.east(4), "minecraft:fire_charge"));
 			}
 		}
 		for (var ignition : ignitions) buildFuel(level, ignition);
@@ -162,9 +164,14 @@ final class ExpeditionForestFireClientScenario {
 			level.setBlockAndUpdate(obstruction, Blocks.BIRCH_LOG.defaultBlockState());
 		}
 		if (pattern == Pattern.CREEP) {
+			// Connect the fire charge to the clearing with low brush. A raised canopy
+			// loses its first link when we clear the lookout and its leaves decay.
+			var brush = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
 			for (int x = 1; x <= 3; x++) {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
-				level.setBlockAndUpdate(center.offset(x, 1, 0), Blocks.OAK_LEAVES.defaultBlockState());
+				level.setBlockAndUpdate(center.offset(x, 0, 0), brush);
+				level.setBlockAndUpdate(center.offset(x, 0, 1), brush);
+				level.setBlockAndUpdate(center.offset(x, 1, 1), brush);
 			}
 			// Keep fuel away from the observer's feet and head while leaving the fire lane intact.
 			for (var occupied : BlockPos.betweenClosed(lookout, lookout.above())) {
@@ -181,6 +188,8 @@ final class ExpeditionForestFireClientScenario {
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(center));
+		// Aiming and fire spread take variable time. Stage the dog until the first measured exposure.
+		dog.setNoAi(true);
 		level.addFreshEntity(dog);
 		return new Fixture(center, lookout, assembly, rescue, obstruction, dog, ignitions);
 	}
@@ -203,7 +212,8 @@ final class ExpeditionForestFireClientScenario {
 			}
 			return;
 		}
-		level.setBlockAndUpdate(target.below(), Blocks.OAK_PLANKS.defaultBlockState());
+		// Keep every ignition burning while the player lights the remaining sites and the brush catches.
+		level.setBlockAndUpdate(target.below(), Blocks.NETHERRACK.defaultBlockState());
 		level.setBlockAndUpdate(target.above(2), Blocks.OAK_LEAVES.defaultBlockState());
 		level.setBlockAndUpdate(target.above(3), Blocks.OAK_LOG.defaultBlockState());
 	}
@@ -306,7 +316,8 @@ final class ExpeditionForestFireClientScenario {
 			}
 			litByExpectedTools |= sites.stream().allMatch(site -> hazards.contains(site.target()));
 			double nearest = nearFire(dog.position(), hazards);
-			if (ignitedAt >= 0 && threatAt < 0 && nearest <= 3.6) {
+			// tMZhBC: the first flame alone cannot start a ring trial. Rescue never counts as exposure.
+			if (!helpReleased && litByExpectedTools && threatAt < 0 && nearest <= 3.6) {
 				threatenedPosition = dog.position();
 				furthest = threatenedPosition;
 				initialHazard = hazards.stream().min(Comparator.comparingDouble(pos -> nearFire(threatenedPosition, List.of(pos))))
@@ -328,6 +339,8 @@ final class ExpeditionForestFireClientScenario {
 					if (safeTicks >= 15) escapeAt = tick;
 				}
 				helpReleased = readyForHelp(tick);
+				// Start the response and its clock together. An unexposed run still releases the dog for rescue.
+				if (dog.isNoAi() && (threatAt >= 0 || helpReleased)) dog.setNoAi(false);
 			}
 			burned |= dog.isOnFire();
 			waterExtinguished |= extinguishedInWater;
@@ -357,7 +370,7 @@ final class ExpeditionForestFireClientScenario {
 
 		private boolean readyForHelp(int tick) {
 			return escapeAt >= 0 || !alive || threatAt >= 0 && tick - threatAt >= pattern.window
-					|| ignitedAt >= 0 && tick - ignitedAt >= THREAT_TIMEOUT;
+					|| threatAt < 0 && ignitedAt >= 0 && tick - ignitedAt >= THREAT_TIMEOUT;
 		}
 
 		private JsonObject score(boolean controllerFinished) {
@@ -370,6 +383,8 @@ final class ExpeditionForestFireClientScenario {
 			score.addProperty("fire_spread_radius", SPREAD_RULE);
 			score.addProperty("tree_spacing", pattern.spacing);
 			score.addProperty("spread_fire_positions", secondaryFires);
+			score.addProperty("all_sites_lit", litByExpectedTools);
+			score.addProperty("threat_ticks_after_ignition", threatAt < 0 ? -1 : threatAt - ignitedAt);
 			score.addProperty("measurement_valid", valid);
 			score.addProperty("owner_moved_during_autonomous_check", ownerInterference);
 			score.addProperty("owner_died", ownerDied);

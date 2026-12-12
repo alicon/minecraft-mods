@@ -2441,6 +2441,20 @@ test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('w2P5cE: leave a trail crossed mid-walk for the fresh rise west', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-422, 72, 47];
+  const visited = [[-422, 72, 50], [-422, 72, 40], [-424, 73, 44], [-414, 70, 47], start];
+  const trail = Array.from({ length: 8 }, (_, i) => cell(-422, 71, 40 + i));
+  trail.push(cell(-421, 71, 43), cell(-422, 72, 42, 'fern'));
+  const rise = [cell(-423, 71, 47), cell(-424, 72, 47), cell(-425, 72, 47),
+    cell(-426, 73, 47), cell(-427, 74, 47), cell(-428, 74, 47, 'snow_block')];
+  const scout = cells => dryWaypoint(cells, start, visited, undefined, 'grass', undefined, undefined, undefined,
+    { minimumRange: 4, preferPasture: true });
+  assert.deepEqual(scout([...trail, ...rise]), [-428, 75, 47]);
+  assert.ok(scout(trail), 'The old trail remains usable when it is the only exit');
+});
+
 test('OIeBPs: take an equally short turn inland before doubling back along the shore', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [8, 63, -253];
@@ -16914,6 +16928,21 @@ test('only a healthy daylight scout reaching fresh ground continues the timber s
     { timeOfDay: 12_000 }, { threats: [{ distance: 8 }] }]) {
     assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
   }
+});
+
+test('OTabTi steps down onto the intact spawner to reach the portal landing', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [824, 0, 1299];
+  const stance = [824, -1, 1297];
+  const floor = [cell(824, -1, 1299, 'stone_bricks'), cell(824, -2, 1297, 'stone_bricks')];
+  let route;
+  const step = (...blocks) => dryWaypoint([...floor, ...blocks], here, [here], undefined,
+    'stronghold', new Set(), undefined, [stance], { plannedRoute: path => { route = path; } });
+  const spawner = cell(824, -2, 1298, 'spawner');
+  assert.deepEqual(step(spawner), stance);
+  assert.deepEqual(route, [[824, -1, 1298], stance]);
+  assert.equal(step(), null);
+  assert.equal(step(spawner, cell(824, -1, 1298, 'lava')), null);
 });
 
 test('IV7kng clears a vine blocking the exit cut without mining the floor or a wall', async () => {

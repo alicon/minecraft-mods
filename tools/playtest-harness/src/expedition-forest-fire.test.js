@@ -92,3 +92,48 @@ test('a bucket stays full when the containment wall blocks the intended floor', 
   await assert.rejects(runForestFire(action, report, () => {}, () => {}),
     /Could not aim the .* bucket at the floor/);
 });
+
+for (const interrupted of [false, true]) test(interrupted
+  ? 'zMdFzj resumes an interrupted walk to safety before asking Mushroom to regroup'
+  : 'the player watches the original dog during the escape and after walking to safety', async t => {
+  const { runForestFire } = await import('./expedition-forest-fire.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'forest-fire-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const assembly = [4, 72, -8];
+  const target = [10, 72, -8];
+  await writeFile(join(report, 'forest-fire-fixture.json'), JSON.stringify({
+    pattern: 'front', dogId: 217, assembly, ignitions: [{ item: 'minecraft:flint_and_steel', target }],
+  }));
+  const live = phase => writeFile(join(report, 'forest-fire-live.json'), JSON.stringify({
+    phase, burning: true, dog_state: 'Mushroom clear', health: 12, max_health: 12,
+  }));
+  const actions = [];
+  let walks = 0;
+  await live('watch');
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [{ b: 'minecraft:fire' }] };
+    actions.push([name, args]);
+    if (name === 'stop') return {};
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, assembly);
+      if (++walks === 1 && interrupted) return { arrived: false, reason: 'interrupted: escaping fire' };
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  await runForestFire(action, report, async () => {
+    if (actions.length === 1) await live('regroup');
+  }, async marker => {
+    assert.equal(marker, 'forest-fire-regroup');
+    assert.equal(walks, interrupted ? 2 : 1);
+    await live('finished');
+  });
+  const walk = actions.findIndex(([name]) => name === 'go_to');
+  assert.equal(actions[0][0], 'stop');
+  assert.ok(walk > 1 && walk < actions.length - 1);
+  assert.deepEqual(actions[walk][1].pos, assembly);
+  for (const [name, args] of actions.slice(1).filter(([name]) => name !== 'go_to')) {
+    assert.deepEqual([name, args], ['look', { entityId: 217 }]);
+  }
+});
