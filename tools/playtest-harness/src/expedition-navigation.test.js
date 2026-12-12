@@ -9347,6 +9347,19 @@ test('an aimed starter harvest cuts the oak log overhead before pickup (f0pQAw)'
   assert.deepEqual(actions, [aimed, below, above, 'collect']);
 });
 
+test('cd7h0O: defense on the first swing keeps the starter log for a safe retry', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [124, 125, 126].map(y => [-15, y, 32]);
+  const swings = [];
+  const action = async (name, args) => {
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return { broken: false, block: 'minecraft:oak_log', ticks: 29, reason: 'interrupted: defending against minecraft:spider' };
+  };
+  assert.deepEqual(await chopStarterTrunk(action, logs, [], new Set()), { interruptedLog: logs[0] });
+  assert.deepEqual(swings, [logs[0]]);
+});
+
 test('a timed out starter break keeps the active swing until the log is gone', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [68, 66, 129];
