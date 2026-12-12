@@ -5,6 +5,34 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('zZt6OW: take a clear gap through the group before resuming the harvest', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [[-364.42, 63, -366.84], [-372.17, 63, -365.18], [-369.06, 63, -360.03],
+    [-367.85, 63, -357.85], [-364.19, 63, -370.85], [-375.01, 63, -365.5], [-371.93, 62.48, -372.95]]
+    .map((pos, id) => ({ id, pos, type: 'minecraft:pillager', hostile: true, distance: [3.9, 4.7, 4.7, 6.6, 7.5, 7.7, 9.6][id] }));
+  const player = { position: { x: -367.53, y: 63, z: -364.49 }, health: 13.33, onGround: true,
+    timeOfDay: 394, threats: entities.slice(0, 6).map(({ id, type, distance }) => ({ id, type, distance, lineOfSight: true })) };
+  // Every first step loses clearance. One short step south leaves room to turn east.
+  const cells = [cell(-368, 62, -365), ...[-368, -367, -366].map(x => cell(x, 62, -364)),
+    ...[-366, -365, -364, -363, -362, -361, -360].map(x => cell(x, 62, -363))];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: args.size[0] === 17 ? cells : [] };
+    if (name === 'get_inventory') return { items: [] };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walks, [[-368, 63, -364]]);
+  // The escape must open up beyond that first step.
+  cells.splice(2);
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false);
+  assert.equal(walks.length, 1);
+});
+
 test('UZLpFJ: a surrounded scout can leave through the gap between pillagers', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   // The two walks from the outpost at [4,87,13]. All first steps lose some clearance.

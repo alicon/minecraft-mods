@@ -1158,7 +1158,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidVisibleMobs, needTorchCoal,
+    requireStoneFace, avoidVisibleMobs, allowRetreatGap, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1241,8 +1241,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
   // OH1mQd: prefer a scouting route that opens space from visible mobs before a long walk puts them in reach.
-  if (!pos && avoidVisibleMobs && !avoid) {
-    const hazards = await visibleScoutHazards(action, player);
+  if (!pos && (allowRetreatGap || (avoidVisibleMobs && !avoid))) {
+    const hazards = avoid ?? await visibleScoutHazards(action, player);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
@@ -1250,9 +1250,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
       // UZLpFJ: surrounded, take a gap that stays clear of every mob and opens more space beyond the first step.
       if (!pos && hazards.length > 1 && !exactTargets && !volume.stats?.unloadedChunks) {
         const middle = ([x, y, z]) => [x + 0.5, y, z + 0.5];
-        routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: 5,
+        // zZt6OW: when already trapped, take a clear exit from the group in any direction.
+        routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: allowRetreatGap ? 3.5 : 5,
           acceptEndpoint: step => saferHazardStep(hazards, middle(center), middle(step)) };
-        pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
+        pos = dryWaypoint(volume.cells, center, visited, allowRetreatGap ? undefined : destination, preferredGround, rejectedSteps, hazards,
           undefined, routeFooting);
       }
       if (pos) avoid = hazards;
@@ -1525,6 +1526,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let hazards;
   let mountedTarget;
   let exposedToRangedThreat;
+  let allowRetreatGap;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
   for (const threat of threats) {
@@ -1559,6 +1561,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
     hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
+    allowRetreatGap = hazards.length > 1 && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
     break;
   }
   if (!danger) return false;
@@ -1586,7 +1589,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // Take the escape step before regrouping with Mushroom (8gb7Pw).
     // ohSDdb: measure mob clearance at the block centers the player walks to.
     const moved = await stepOut(evade, player, visited, away, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, onBlocked: reason => {
+      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
           || reason === 'interrupted: retreating from a nearby threat';
