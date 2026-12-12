@@ -5743,15 +5743,15 @@ test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at 
 
 test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit or timeout', async () => {
   const reflexes = { evadeCreepers: true };
+  const distances = new Map([[23_569, 4], [24_021, 3.6], [24_423, 3.4]]);
   const hidden = tick => {
-    if (tick === 24_172) return [];
     assert.equal(reflexes.evadeCreepers, false, 'A sealed shaft has no room to flee');
-    return [{ id: 4578, type: 'minecraft:creeper', distance: tick < 24_000 ? 4 : 3.6, lineOfSight: false }];
+    return [{ id: 4578, type: 'minecraft:creeper', distance: distances.get(tick), lineOfSight: false }];
   };
-  await assert.rejects(verifyDugoutOpening([23_569, 24_021, 24_423], hidden, undefined, { reflexes }),
+  await assert.rejects(verifyDugoutOpening([...distances.keys()], hidden, undefined, { reflexes }),
     /exit stayed unsafe/);
   assert.equal(reflexes.evadeCreepers, true);
-  await verifyDugoutOpening([23_569, 24_021, 24_172], hidden, undefined, { reflexes });
+  await verifyDugoutOpening([23_569, 24_021, 24_172], tick => tick === 24_172 ? [] : hidden(tick), undefined, { reflexes });
 });
 
 async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { torches = 0, reflexes = {}, ...finalObservation } = {}) {
@@ -17341,6 +17341,10 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     let pickupChecks = 0;
     const cuts = [];
     const action = async (name, args) => {
+      if (name === 'set_reflexes') {
+        assert.equal(args, undefined, 'Leave disabled evasion alone');
+        return { evadeCreepers: false };
+      }
       if (name === 'get_blocks') return { cells: [...terrain.values()] };
       if (name === 'get_inventory') {
         if (cuts.length === 1 && ++pickupChecks === 3 && scenario === 'pickup') {
