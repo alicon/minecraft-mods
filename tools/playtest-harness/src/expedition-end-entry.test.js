@@ -1195,7 +1195,11 @@ test('FLOBBE keeps the lower tunnel block closed until the gravel above it settl
   await checkTunnelBatch(false, true);
 });
 
-async function checkTunnelBatch(waterAhead, gravel = false) {
+test('pvQOfg can cut through a solid tuff brick wall on the way to the portal', async () => {
+  await checkTunnelBatch(false, false, 'minecraft:tuff_bricks');
+});
+
+async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:stone_bricks') {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   let player = { x: 0.5, y: 64, z: 0.5 };
   let crosshair;
@@ -1212,9 +1216,9 @@ async function checkTunnelBatch(waterAhead, gravel = false) {
       }
     }
   }
-  // 3-block solid stone_brick tunnel ahead along +x
+  // Three solid blocks ahead along +x. A chamber can supply the lower course.
   for (let x = 1; x <= 3; x++) {
-    put(x, 64, 0, 'minecraft:stone_bricks');
+    put(x, 64, 0, wall);
     put(x, 65, 0, 'minecraft:stone_bricks');
   }
   let gameTime = 100;

@@ -89,6 +89,9 @@ export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
 export const DOORWAY_OBSTRUCTION = /^minecraft:(?:\w+_door|iron_bars)$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
+// A stronghold can open directly into a trial chamber. Only ordinary full
+// building blocks are footing or tunnel material, never a grate, bulb or vault.
+export const CHAMBER_MASONRY = /^minecraft:(?:(?:chiseled_|polished_)?tuff|(?:chiseled_)?tuff_bricks|(?:waxed_)?(?:copper_block|(?:exposed_|weathered_|oxidized_)(?:cut_|chiseled_)?copper|(?:cut_|chiseled_)copper))$/;
 const PARTIAL_SUPPORT = /^minecraft:[a-z0-9_]+_(?:stairs|slab)$/;
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;
 
@@ -97,7 +100,7 @@ function gap(id) {
 }
 
 export function hasDrySupport(id) {
-  return SUPPORT.test(id ?? '');
+  return SUPPORT.test(id ?? '') || CHAMBER_MASONRY.test(id ?? '');
 }
 
 export function hasStrongholdSupport(id) {
