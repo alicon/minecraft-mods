@@ -39,8 +39,8 @@ def bench_receipts(lane, path, source, at):
     provenance = {key: source[key] for key in (
         'addon_sha256', 'bundle_sha256', 'fixture_sha256', 'server_sha256', 'worker',
         'execution_platform', 'client', 'observed_client_version', 'input', 'route', 'world',
-        'scenario', 'failure_scope', 'host_platform', 'host_client_version', 'host_input', 'guest_platform',
-        'gameplay_evidence',
+        'scenario', 'rung_id', 'variation', 'failure_scope', 'host_platform', 'host_client_version',
+        'host_input', 'guest_platform', 'gameplay_evidence',
     ) if key in source}
     perspectives = [(host, platform, lane, source.get('input'))]
     if host == 'switch' and status == 'passed' and source.get('retail_host_verified') is True:

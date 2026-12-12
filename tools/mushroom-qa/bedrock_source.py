@@ -12,7 +12,10 @@ from tempfile import NamedTemporaryFile
 MANIFEST = 'bench-source.json'
 REVISION = re.compile(r'[0-9a-f]{40}')
 HELPER = 'tools/mushroom-qa/bedrock_source.py'
-SWITCH_BENCH_HELPERS = {'fixtures.py', 'idle_score.py', 'information_value.py', 'regression_guards.py', 'results.py'}
+SWITCH_BENCH_HELPERS = {
+    'bedrock_rungs.py', 'fixtures.py', 'idle_score.py', 'information_value.py',
+    'ladders-switch.json', 'regression_guards.py', 'results.py',
+}
 
 
 def git_bytes(repo, revision, relative):
@@ -50,7 +53,7 @@ def stamp_switch(root, repo, revision):
         raise ValueError('The Switch source is missing its scheduled or retail runner')
     compare = {name: f'tools/mushroom-bench/{name}' for name in SWITCH_BENCH_HELPERS}
     files = {}
-    for name in sorted((names - {'bedrock_source.py'}) | {'retail_windows.ps1'}):
+    for name in sorted((names - {'bedrock_source.py'}) | {'retail_windows.ps1'} | {n for n in SWITCH_BENCH_HELPERS if (root / n).is_file()}):
         exact = git_bytes(repo, revision, compare.get(name, f'tools/playtest-harness/switch/{name}'))
         installed = root / name
         if installed.is_symlink() or installed.read_bytes() != exact:

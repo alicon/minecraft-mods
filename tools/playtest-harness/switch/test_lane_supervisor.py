@@ -21,7 +21,7 @@ from lane_recovery import (
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
-from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, tick
+from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, select_switch_rung, tick
 from local_smoke import LocalSmoke, focused_world_crop, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 from retail_host import WINDOWS_QA_LEASE_WAIT
@@ -1567,6 +1567,32 @@ for item in sys.stdin:
             self.assertTrue(focused_world_crop(source, crop))
             with Image.open(crop) as image:
                 self.assertEqual(image.getpixel((10, 25)), (147, 187, 255))
+
+    def test_select_switch_rung_attaches_variation_and_skips_parked_rungs(self):
+        rev = "d" * 40
+        scenarios = [
+            {"id": "companion-feed", "kind": "companion"},
+            {"id": "companion-stay", "kind": "companion"},
+            {"id": "causeway", "kind": "causeway"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            results = home / "bench/results" / rev
+            results.mkdir(parents=True)
+            for i in range(10):
+                (results / f"bedrock-switch-feed-{i:02d}.json").write_text(json.dumps({
+                    "revision": rev, "platform": "switch", "scope": "bedrock",
+                    "finished_at": f"2026-12-11T00:00:{i:02d}+00:00",
+                    "segments": {"companion-feed": {"runs": [{"outcome": "pass"}]}},
+                }))
+            chosen, meta = select_switch_rung(scenarios, {"next": 0, "outcomes": {}}, 1000,
+                                              qa_home=home, revision=rev)
+            self.assertIsNotNone(chosen)
+            self.assertNotEqual(chosen[1]["id"], "companion-feed")
+            self.assertEqual(meta["rung_id"], "switch-stay-follow")
+            self.assertIn("biome", meta["variation"])
+            self.assertIn("time_of_day", meta["variation"])
+            self.assertIn("weather", meta["variation"])
 
     @patch("local_smoke.time.sleep")
     @patch("local_smoke.focused_world_crop")
