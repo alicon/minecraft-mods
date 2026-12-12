@@ -472,6 +472,39 @@ export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
     .map(({ x, y, z }) => [x, y + 1, z]);
 }
 
+// From a tile back, shave just enough off the lip to split a fall into
+// two safe drops. Prove the walk out on the far side before touching dirt.
+export function scoutingDescent(cells, [x, y, z], toward, rejected = new Set()) {
+  const blocks = new Map(cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const at = (x, y, z) => blocks.get(String([x, y, z]));
+  for (const [dx, dz] of CARDINAL) {
+    const stand = [x - dx, y, z - dz];
+    if (!hasDrySupport(at(stand[0], y - 1, stand[2])) || !gap(at(stand[0], y + 1, stand[2]))) continue;
+    const floor = at(stand[0], y, stand[2]);
+    if (!gap(floor) && floor !== 'minecraft:snow') continue;
+    if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y - 3
+        && QUARRY_HAZARD.test(c.b))) continue;
+    for (const depth of [1, 2]) {
+      const step = [x, y - depth, z];
+      const landing = [x + dx, y - depth - 3, z + dz];
+      if (rejected.has(String(step)) || !quarryBlock(at(x, step[1] - 1, z))
+          || !hasDrySupport(at(landing[0], landing[1] - 1, landing[2]))
+          || distance(landing, toward) >= distance([x, y, z], toward)) continue;
+      const clear = [];
+      if (at(x, y, z) === 'minecraft:snow') clear.push([x, y, z]);
+      for (let h = y - 1; h >= step[1]; h--) clear.push([x, h, z]);
+      if (!clear.every(pos => at(...pos) === 'minecraft:snow' || quarryBlock(at(...pos)))) continue;
+      const dug = cells.filter(c => !clear.some(([a, b, d]) => c.x === a && c.y === b && c.z === d));
+      let path;
+      dryWaypoint(dug, stand, [], undefined, 'surface', new Set(), undefined, [landing],
+        { maxDrop: 3, plannedRoute: route => { path = route; } });
+      if (path?.length === 2 && String(path[0]) === String(step)
+          && dryWaypoint(dug, landing, [], undefined, 'surface', new Set(), undefined, undefined,
+            { minimumRange: 3, searchSteps: 6, explorationSector: 0 })) return { stand, step, landing, clear };
+    }
+  }
+}
+
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
   { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
