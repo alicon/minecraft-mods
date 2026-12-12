@@ -2154,6 +2154,35 @@ test('a full-health starter can leave spruce leaves over a snowy forest floor', 
   assert.equal(canopyLanding([leaves, cell(0, 70, -1, 'powder_snow'), grass], start, 20), null);
 });
 
+test('2Iahrm: finish close combat before switching from the sword to the bed', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:white_bed';
+  const cells = [cell(25, 71, 97), cell(26, 71, 97)];
+  const distances = [2.9, 2.7, 3.5];
+  let fighting;
+  const action = async name => {
+    switch (name) {
+      case 'observe': {
+        const distance = distances.shift();
+        fighting = Boolean(distance);
+        return { position: { x: 23.52, y: 72, z: 98.64 }, onGround: true,
+          threats: fighting ? [{ id: 786, type: 'minecraft:zombie', distance, lineOfSight: true }] : [] };
+      }
+      case 'get_inventory': return { slots: [{ id: bed, slot: 4, count: 1 }] };
+      case 'select_slot':
+        assert.equal(fighting, false, 'keep the sword out while defending');
+        return { mainHand: { id: bed } };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'interact_block':
+        cells.push(cell(25, 72, 97, 'white_bed'), cell(26, 72, 97, 'white_bed'));
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, bed), [25, 72, 97]);
+});
+
 test('the starter bed can use two solid tiles covered in snow layers', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const bed = 'minecraft:black_bed';

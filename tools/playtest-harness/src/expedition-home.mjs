@@ -2825,9 +2825,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
 export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
-  // dRTMO1: lingering meal input placed the workbench as soon as it entered the player's hand.
-  if ((await action('observe'))?.agent?.useTicksLeft > 0) await action('stop');
-  await hold(action, item);
+  let defensePolls = 20;
+  const equipForPlacement = async () => {
+    let state = await action('observe');
+    // dRTMO1: lingering meal input placed the workbench as soon as it entered the player's hand.
+    if (state?.agent?.useTicksLeft > 0) await action('stop');
+    // 2Iahrm: give native defense time to finish a close fight before switching away from the sword.
+    while (defensePolls > 0 && state?.threats?.some(t => t.lineOfSight && t.distance <= 4)) {
+      defensePolls--;
+      await setTimeout(250);
+      state = await action('observe');
+    }
+    await hold(action, item);
+  };
+  await equipForPlacement();
   const before = gravel ? count(await action('get_inventory'), item) : 0;
   let player = await action('observe');
   if (table && player.inWater) {
@@ -2926,7 +2937,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       if (!required) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
-    await hold(action, item);
+    await equipForPlacement();
   }
   if (required) throw new Error(`No nearby supported position for ${item}`);
 }
