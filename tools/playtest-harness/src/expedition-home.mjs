@@ -11,7 +11,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
-  scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
+  saferHazardStep, scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1239,7 +1239,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
+      // UZLpFJ: surrounded, take a gap that stays clear of every mob and opens more space beyond the first step.
+      if (!pos && hazards.length > 1 && !exactTargets && !volume.stats?.unloadedChunks) {
+        const middle = ([x, y, z]) => [x + 0.5, y, z + 0.5];
+        routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: 5,
+          acceptEndpoint: step => saferHazardStep(hazards, middle(center), middle(step)) };
+        pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
+          undefined, routeFooting);
+      }
       if (pos) avoid = hazards;
+      else routeFooting = footing;
     }
   }
   if (!pos && avoidReversal) {
