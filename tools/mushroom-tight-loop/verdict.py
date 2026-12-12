@@ -193,7 +193,8 @@ def main():
     if not pr['merged'] or pr['base']['ref'] != 'main' or pr['merge_commit_sha'] != plan['merge']:
         raise SystemExit('Verify merged PR')
     pins = b.local_state(args.home, [])['pins']
-    print(deliver(out, plan, b.check_deployments(args.repo, pins, plan), packet, call, args.apply))
+    targets = b.check_deployments(args.repo, pins, plan, release_repo=args.home / 'release-autopilot/source')
+    print(deliver(out, plan, targets, packet, call, args.apply))
 
 
 if __name__ == '__main__':
