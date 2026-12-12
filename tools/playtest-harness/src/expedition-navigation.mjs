@@ -1039,7 +1039,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor finding lower ground once. Extra depth can lead straight into a ravine.
-            + (preferredGround === 'downhill' && ty < lowestScoutedY ? 2.4 : 0)
+            + (preferredGround === 'downhill' && ty < lowestScoutedY ? 6 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
