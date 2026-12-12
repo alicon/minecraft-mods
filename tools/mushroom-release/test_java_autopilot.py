@@ -1,3 +1,4 @@
+import fcntl
 import json
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from threading import Event
 from unittest.mock import MagicMock, Mock, patch
 
 import java_autopilot
+import main_qualification
 import release
 from bench_mix import waiting
 from worker import queue_gate_trials
@@ -223,6 +225,33 @@ class FollowLivePinTest(unittest.TestCase):
             with patch.object(release, 'git', return_value=b'different Git archive'):
                 java_autopilot.reclaim_superseded_archives(self.home)
             self.assertTrue(old.exists())
+
+    def test_ship_and_pin_refresh_lock_the_shared_refs_through_the_tip_read(self):
+        remote = self.repo.parent / 'origin'
+        linked = self.repo.parent / 'release'
+        git(self.repo, 'init', '-q', '-b', 'main', str(remote))
+        git(remote, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'remote')
+        tip = git(remote, 'rev-parse', 'HEAD')
+        git(self.repo, 'remote', 'add', 'origin', str(remote))
+        git(self.repo, 'worktree', 'add', '-q', '--detach', str(linked))
+        self.pin(tip, tip)
+        checked = []
+        run = subprocess.run
+
+        def probe(argv, **kwargs):
+            if argv[3] == 'fetch' or argv[-1] == 'origin/main^{commit}':
+                with (self.repo / '.git/mushroom-release-fetch.lock').open('a') as other:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                checked.append(argv[3])
+            return run(argv, **kwargs)
+
+        with patch.object(release, 'REPO', linked), patch.object(subprocess, 'run', side_effect=probe):
+            # The missing pin must be fetched, but the unrelated history cannot be deployed.
+            self.assertFalse(java_autopilot.follow_live_pin(self.home))
+            self.assertEqual(main_qualification.main_tip(), tip)
+        self.assertEqual(checked, ['fetch', 'fetch', 'rev-parse'])
+        self.assertEqual(git(linked, 'status', '--porcelain'), '')
 
     def test_moves_to_the_shared_live_pin(self):
         self.pin(self.second, self.second)

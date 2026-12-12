@@ -74,6 +74,12 @@ def lock(path):
         yield
 
 
+def fetch_lock():
+    """Java and Bedrock update the same remote refs, including across worktrees."""
+    common = git('rev-parse', '--git-common-dir', text=True).strip()
+    return lock(REPO / common / 'mushroom-release-fetch.lock')
+
+
 def sha(path):
     with path.open('rb') as stream:
         digest = hashlib.sha256()

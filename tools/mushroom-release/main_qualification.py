@@ -45,9 +45,10 @@ def ship_draining(home):
 
 
 def main_tip():
-    release.git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main',
-                stdin=subprocess.DEVNULL, timeout=30)
-    tip = release.git('rev-parse', '--verify', 'origin/main^{commit}', text=True).strip()
+    with release.fetch_lock():
+        release.git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main',
+                    stdin=subprocess.DEVNULL, timeout=30)
+        tip = release.git('rev-parse', '--verify', 'origin/main^{commit}', text=True).strip()
     if not REVISION.fullmatch(tip):
         raise ValueError('The main release needs a full Git commit')
     return tip
