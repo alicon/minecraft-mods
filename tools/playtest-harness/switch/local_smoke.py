@@ -36,15 +36,21 @@ def focused_world_crop(path, output, *, full_width=False):
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        width_samples = (28, 180, 400, 600, 800, 1000, 1132)
+        width_samples = (180, 400, 600, 800, 1000, 1132)
         if full_width:
             width_samples += (1230,)
         for top in range(135, 610):
             if all(min(rgb.getpixel((x, top))) > 235 for x in width_samples):
-                if all(min(rgb.getpixel((26, y))) > 215 for y in (top + 12, top + 45, top + 90)):
+                left = next((
+                    x for x in range(24, 38)
+                    if min(rgb.getpixel((x + 2, top))) > 235
+                    and all(min(rgb.getpixel((x, y))) > 215 for y in (top + 12, top + 45, top + 85))
+                ), None)
+                if left is not None:
                     # Network listings put the LAN badge on a third line below the host name.
+                    crop_left = 168 if left >= 30 else 198
                     bottom = top + (114 if full_width else 86)
-                    rgb.crop((198, top + 14, 1010, bottom)).save(output)
+                    rgb.crop((crop_left, top + 14, 1010, bottom)).save(output)
                     return True
     return False
 
@@ -74,7 +80,10 @@ def tab_underlined(path, positions):
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        return any(all(min(rgb.getpixel((x, y))) > 230 for x in positions) for y in (134, 135, 136))
+        return any(
+            all(min(rgb.getpixel((x, y))) > 230 for x in positions)
+            for y in (100, 101, 102, 103, 134, 135, 136)
+        )
 
 
 def realms_screen(screen, path):
@@ -107,7 +116,7 @@ class LocalSmoke(RigProbe):
             return False
         # Scrolling can hide both the Create button and the LAN heading.
         # The underline below the Worlds tab stays fixed while rows scroll.
-        return tab_underlined(self.current, (204, 222, 241, 260))
+        return tab_underlined(self.current, (216, 230, 244, 256))
 
     def select_worlds_tab(self, screen, check_pause=lambda: None):
         for _ in range(2):
