@@ -103,6 +103,28 @@ test('RQzFPX switches the decision from timber to scouting when the bed search s
   assert.equal(scouting.context.decision, 'No sheep nearby. Looking for open grassland.');
 });
 
+test('a fresh wait replaces an old scouting message until work resumes (QPnnrX)', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const log = ['[2026-12-12T09:47:36.984Z] Scouting | Following dry ground toward a sheep.'];
+  const at = '2026-12-12T09:55:04.256Z';
+  const run = { stage: 'S0-adopt' };
+  const actions = [
+    { at, action: 'observe', observation: { dimension: 'minecraft:overworld', timeOfDay: 19_935 } },
+    { at, action: 'stationary_activity', activity: 'shelter', ok: true },
+  ].map(JSON.stringify);
+  const show = (rows, age = 0, lines = log, previous = {}) =>
+    project(lines, rows, [], previous, run, null, null, Date.parse(at) + age);
+  const waiting = show(actions);
+  assert.equal(waiting.lines[1], 'Decision · Waiting under cover · 01:56 in game');
+  assert.equal(waiting.context.decision, 'Waiting under cover · 01:56 in game');
+  const original = 'Following dry ground toward a sheep.';
+  assert.equal(show(actions, 30_000, [], waiting).context.decision, original);
+  assert.equal(show([...actions, JSON.stringify({ action: 'break_block', ok: true })]).context.decision, original);
+  assert.equal(show(actions, 6000, [...log, '[2026-12-12T09:55:06.000Z] Decision | Climb out.']).context.decision, 'Climb out.');
+  assert.equal(show([JSON.stringify({ at, action: 'stationary_activity', activity: 'smelting', ok: true })])
+    .context.decision, 'Smelting ore');
+});
+
 test('shows the Avatar as driver with its intent while it holds the wheel', async () => {
   const { project } = await import('./expedition-debug-view.mjs');
   const run = { stage: 'S1-stone', label: 'opaque' };
