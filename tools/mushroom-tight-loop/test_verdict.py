@@ -126,6 +126,60 @@ class SupervisorInstall(unittest.TestCase):
             self.assertIsNone(check())
 
 
+    def test_independent_application_upgrade_requires_exact_merged_files_and_new_process(self):
+        import hashlib
+        import os
+        import subprocess
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / 'release-autopilot/source'
+            repo.mkdir(parents=True)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', repo, *args], text=True).strip()
+            def commit():
+                git('add', '.')
+                git('-c', 'user.email=qa@example.org', '-c', 'user.name=QA', 'commit', '-qm', 'release')
+                return git('rev-parse', 'HEAD')
+            git('init', '-q')
+            paths = {'tools/mushroom-tight-loop/tight_loop.py': 'tight-loop/app/tight_loop.py',
+                     'tools/mushroom-tight-loop/backlog.py': 'tight-loop/app/backlog.py',
+                     'tools/mushroom-qa/application.py': 'meta-supervisor/application.py',
+                     'tools/mushroom-qa/chief-of-staff/trial_wake.py': 'chief-of-staff/trial_wake.py'}
+            for k, path in paths.items():
+                for f in (repo / k, root / path):
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text('ok')
+            base = commit()
+            git('update-ref', 'refs/remotes/origin/main', base)
+            (root / 'tight-loop/heartbeat.json').touch()
+            receipt = root / 'tight-loop/backlog/installation.json'
+            receipt.parent.mkdir()
+            info = dict(revision=base, phase='trial_judgment', pid=1234567,
+                        files={k: hashlib.sha256(b'ok').hexdigest() for k in paths})
+            b.atomic(receipt, info)
+            app = 'tools/mushroom-qa/application.py'
+            (repo / app).write_text('updated')
+            (root / paths[app]).write_text('updated')
+            os.utime(root / paths[app], (100, 100))
+            new = commit()
+            now = datetime.now(timezone.utc).isoformat()
+            def check(start=now):
+                b.atomic(root / 'meta-supervisor/application-status.json',
+                         dict(pid=os.getpid(), state='running', started_at=start,
+                              last_exit=dict(trial_judgment=dict(code=0, at=now))))
+                return b.local_state(root, [])['pins']['mac-supervisor']['installed']
+            self.assertIsNone(check())  # Only on a local branch
+            git('update-ref', 'refs/remotes/origin/main', new)
+            self.assertEqual(new, check())
+            self.assertEqual(info, b.read(receipt))
+            self.assertIsNone(check('1970-01-01T00:00:01+00:00'))
+            b.atomic(receipt, dict(info, pid=os.getpid()))
+            self.assertIsNone(check())
+            b.atomic(receipt, info)
+            (root / 'tight-loop/app/backlog.py').write_text('changed')
+            self.assertIsNone(check())
+
     def test_dead_supervisor_changed_file_or_stale_heartbeat_revokes_install(self):
         import hashlib
         import os

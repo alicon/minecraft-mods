@@ -207,6 +207,33 @@ def modified(path):
         return None
 
 
+def application_upgrade(home, receipt, files, actual, status):
+    """Recognize a later app release without silently blessing arbitrary changes to the scheduler."""
+    app = 'tools/mushroom-qa/application.py'
+    if (status['pid'] == receipt['pid'] or set(actual) != set(receipt['files'])
+            or {k for k in actual if actual[k] != receipt['files'][k]} != {app}):
+        return None
+    started = datetime.fromisoformat(status['started_at']).timestamp()
+    completed = datetime.fromisoformat(status['last_exit']['trial_judgment']['at']).timestamp()
+    if not files[app].stat().st_mtime <= started <= completed:
+        return None
+    repo = home / 'release-autopilot/source'
+    def git(*args):
+        return subprocess.run(['git', '--no-replace-objects', '-C', str(repo), *args],
+                              capture_output=True, check=True, timeout=5).stdout
+
+    # Compare every monitored file at the same main merge. Never move the installation receipt.
+    revision = git('log', '--first-parent', '-1', '--format=%H', 'refs/remotes/origin/main',
+                   '--', app).decode().strip()
+    if (revision == receipt['revision'] or not re.fullmatch('[a-f0-9]{40}', revision)
+            or not re.fullmatch('[a-f0-9]{40}', receipt['revision'])):
+        return None
+    git('merge-base', '--is-ancestor', receipt['revision'], revision)
+    if any(hashlib.sha256(git('show', revision + ':' + k)).hexdigest() != v for k, v in actual.items()):
+        return None
+    return dict(receipt, revision=revision, at=status['started_at'], files=actual)
+
+
 def local_state(home, branches):
     meta = home / 'meta-supervisor'
     visual, claims, rigs, checkouts = {}, defaultdict(list), {}, Counter()
@@ -272,10 +299,12 @@ def local_state(home, branches):
             if type(pid) is not int or not 1 < pid < 2**31:
                 raise ValueError('Invalid supervisor PID')
             os.kill(pid, 0)
+            actual = {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in files.items()}
+            if receipt['files'] != actual and receipt.get('phase') == 'trial_judgment':
+                receipt = application_upgrade(home, receipt, files, actual, status) or receipt
             live = (0 <= time.time() - (state / 'heartbeat.json').stat().st_mtime <= 180
-                    and receipt.get('files') == {key: hashlib.sha256(path.read_bytes()).hexdigest()
-                                                for key, path in files.items()})
-        except (OSError, ValueError, KeyError, TypeError):
+                    and receipt['files'] == actual)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             pass
         pins['mac-supervisor'] = dict(revision=receipt['revision'], at=receipt.get('at'), pid=pid if live else None,
                                       installed=receipt['revision'] if live else None, files=receipt.get('files'))
@@ -480,10 +509,18 @@ def record_review(directory, number, key, action, evidence, hours, now=None, *, 
         atomic(path, reviews)
 
 
+QUEUE_DELAY = 'Review waiting for the chief queue to clear'
+
+
 def review_tickets(items, order, directory, settings, unavailable, now, home):
     reviews = read(directory / 'reviews.json')
     deliveries = read(home / 'chief-of-staff/trial-wake.json')
     counts = Counter(deliveries.get('reviews_sent', []))
+    try:
+        observed = datetime.fromisoformat(deliveries['observed_at'].replace('Z', '+00:00')).timestamp()
+        busy = deliveries.get('queue_blocked') is True and 0 <= now - observed <= INTERVAL
+    except (KeyError, AttributeError, ValueError, TypeError):
+        busy = False
     by_number = {r['number']: r for r in items}
     tickets = []
     for n in order:
@@ -500,6 +537,9 @@ def review_tickets(items, order, directory, settings, unavailable, now, home):
             # Keep the original key valid if a late disposition arrives. Do not dispatch a third time.
             tickets.append(dict(stamp, key=key))
             last = deliveries.get('review_sent_at', {}).get(key)
+            if busy and not counts[key] and now - row['review_at'] >= 1800:
+                # The review is delayed. Keep its original owner, action, state and delivery key.
+                row['blocker'] = QUEUE_DELAY
             if counts[key] >= 2 and last and now - last >= 7200:
                 row.update(review_state=row['state'], state='escalated', owner='Chief of staff',
                            blocker='No decision recorded after two review requests',
@@ -607,6 +647,7 @@ def reconcile(home, repo, call, old, now, directory):
     closures = closure_tickets(history, issues, adjudicated, directory, now)
     if settings.get('mode') == 'active' and not unavailable:
         tickets = closures + tickets
+    review_delays = sum(row.get('blocker') == QUEUE_DELAY for row in items)
     import digest
     as_of = datetime.fromtimestamp(now, timezone.utc).astimezone()
     play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
@@ -625,7 +666,7 @@ def reconcile(home, repo, call, old, now, directory):
                   unavailable=sorted(unavailable),
                   prior_failures=read(directory / 'status.json').get('failures', 0))
     samples = [v for v in old.get('samples', []) if now - 7 * 86400 < v['at'] < now]
-    return dict(version=1, handoffs=tickets, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+    return dict(version=1, handoffs=tickets, review_delays=review_delays, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 effort=effort_summary(local['claims'], verdicts),
                 history=history)
