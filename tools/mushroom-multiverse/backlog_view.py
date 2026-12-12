@@ -39,6 +39,10 @@ def backlog(home, now=None):
             rows.append(row)
         return dict(available=True, observed_at=observed, mode=data.get('mode', 'observe'),
                     stale=bool(status.get('failures')) or not 0 <= now - observed <= 1200,
+                    effort={route: {k: values.get(k) for k in (
+                        'issues', 'attempts', 'retries', 'escalated', 'reported_tokens', 'partial_usage',
+                        'worker_s', 'timed', 'jobs', 'verified', 'reopened', 'median_resolution_s')}
+                        for route, values in data.get('effort', {}).items()},
                     play=data.get('play'), items=rows)
     except (OSError, ValueError, KeyError, TypeError):
         return dict(available=False, stale=True, items=[])

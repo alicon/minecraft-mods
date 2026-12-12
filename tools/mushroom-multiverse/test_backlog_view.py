@@ -22,10 +22,12 @@ class BacklogTest(unittest.TestCase):
             snapshot.write_text(json.dumps(data))
             self.assertFalse(backlog(home)['available'])
             data['issues'] = 1
+            data['effort'] = {'mixed routes': dict(retries=2, raw='secret')}
             snapshot.write_text(json.dumps(data))
             result = backlog(home, now=50)
             self.assertTrue(result['available'])
             self.assertFalse(result['stale'])
+            self.assertEqual(2, result['effort']['mixed routes']['retries'])
             self.assertNotIn('secret', json.dumps(result))
             self.assertEqual(['overdue', 'unowned', 'replay', 'reopened'], result['items'][0]['filters'])
             self.assertTrue(backlog(home, now=1300)['stale'])

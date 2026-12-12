@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -153,6 +154,52 @@ def usage(log):
                 tokens=int(tokens[-1].replace(',', '')) if tokens and tokens[-1].strip(',') else None)
 
 
+def effort_summary(claims, verdicts):
+    """Compare public invariant cases over retained history. A worker receipt is never a resolution."""
+    groups = {}
+    for number, history in claims.items():
+        jobs = [j for j in history if j['attempts']]
+        if not jobs:
+            continue
+        routes = {f"{j.get('model') or 'unknown'} {j.get('effort') or 'unknown'}" for j in jobs}
+        route = next(iter(routes)) if len(routes) == 1 else 'mixed routes'
+        group = groups.setdefault(route, dict(issues=0, jobs=0, attempts=0, retries=0, reported_tokens=0,
+                                  partial_usage=0, timed=0, worker_s=0, escalated=0, verified=0,
+                                  reopened=0, resolution_s=[]))
+        group['issues'] += 1
+        group['escalated'] += any(j['state'] == 'escalated' for j in history)
+        for j in jobs:
+            group['jobs'] += 1
+            group['attempts'] += j['attempts']
+            group['retries'] += j['attempts'] - 1
+            # CLI logs expose the last call, not spend across a lost attempt.
+            group['reported_tokens'] += j.get('last_tokens') or 0
+            group['partial_usage'] += j.get('last_tokens') is None or j['attempts'] > 1
+            if j.get('started') and j.get('finished', 0) and j['finished'] >= j['started']:
+                group['worker_s'] += round(j['finished'] - j['started'])
+                group['timed'] += 1
+        starts = [j['started'] for j in jobs if j.get('started')]
+        if len(starts) != len(jobs):
+            continue
+        events = [e for e in verdicts if e.get('number') == number and e.get('sent', 0) >= min(starts)]
+        closures = [e['sent'] for e in events if e['state'] == 'closed']
+        if closures:
+            group['verified'] += 1
+            group['resolution_s'].append(round(min(closures) - min(starts)))
+            group['reopened'] += any(e['state'] == 'open' and e['sent'] > min(closures) for e in events)
+    for group in groups.values():
+        values = group.pop('resolution_s')
+        group['median_resolution_s'] = median(values) if values else None
+    return groups
+
+
+def modified(path):
+    try:
+        return path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
 def local_state(home, branches):
     meta = home / 'meta-supervisor'
     visual, claims, rigs, checkouts = {}, defaultdict(list), {}, Counter()
@@ -175,7 +222,8 @@ def local_state(home, branches):
         job = read(f)
         number = (job.get('bug') or {}).get('number')
         if number:
-            observed = usage(home / 'tight-loop/workers' / f.stem / 'worker.log')
+            folder = home / 'tight-loop/workers' / f.stem
+            observed = usage(folder / 'worker.log')
             claims[number].append(dict(claim=f.stem, state=job['state'], run=job['id'],
                                        revision=job.get('revision'), attempts=job.get('attempts', 0),
                                        checkout='tl/' + f.stem in running, queued=job['queued'],
@@ -183,6 +231,8 @@ def local_state(home, branches):
                                        retry_at=job.get('retry_after'), reason=job.get('reason'),
                                        model=observed.get('model') or job.get('model'), effort=observed.get('effort') or job.get('effort'),
                                        last_tokens=observed.get('tokens'), lease_until=job.get('lease_until'),
+                                       started=(job.get('attempt_times') or [modified(folder / 'attempted')])[0],
+                                       finished=modified(folder / 'receipt.json') or job.get('finished_at'),
                                        created_at=job.get('created_at'), finished_at=job.get('finished_at')))
     pins = {}
     for path in (home / 'releases').glob('production-*.json'):
@@ -366,8 +416,8 @@ def reconcile(home, repo, call, old, now, directory):
     issues = collect(call, 'issues')
     pulls = collect(call, 'pullRequests')
     changes = departed(call, old, issues)
-    adjudicated = {(v['node'], v.get('updated_at')) for p in (directory / 'verdicts').glob('*.json')
-                if (v := read(p)).get('sent') and v.get('state') == 'closed'}
+    verdicts = [read(p) for p in (directory / 'verdicts').glob('*.json')]
+    adjudicated = {(v['node'], v.get('updated_at')) for v in verdicts if v.get('sent') and v.get('state') == 'closed'}
     for change in changes:
         if change.get('check_pr') and (change['id'], change['at']) not in adjudicated:
             change.update(owner='Chief of staff', review_at=now,
@@ -444,6 +494,7 @@ def reconcile(home, repo, call, old, now, directory):
                   prior_failures=read(directory / 'status.json').get('failures', 0))
     samples = [v for v in old.get('samples', []) if now - 7 * 86400 < v['at'] < now]
     return dict(version=1, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+                effort=effort_summary(local['claims'], verdicts),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 history=old.get('history', []) + changes)
 
