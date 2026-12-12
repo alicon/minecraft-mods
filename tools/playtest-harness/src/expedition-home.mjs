@@ -6977,7 +6977,8 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     if (climb < 0 && missingStep) return null;
     await wallOffLavaDrops(action, volume, placed, here, next);
     const clear = [[...next], [next[0], next[1] + 1, next[2]]];
-    if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
+    const pillar = climb > 0 && !lean.some(Boolean);
+    if (climb > 0 && !pillar) clear.push([here[0], here[1] + 2, here[2]]);
     if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
     const bridge = climb >= 0 && !hasStrongholdSupport(footing());
     // Wfbcbn: a wall at the edge keeps the player from leaning out to see the side of the floor.
@@ -6988,6 +6989,15 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
         || !await cutTunnel(action, blockers, placed, true))) return null;
     if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
+      // xnVD5m: a pillar jump needs room above the player before the block can go underfoot.
+      if (pillar) {
+        const above = volume.cells.filter(cell => cell.x === here[0] && cell.z === here[2]);
+        const ceiling = above.find(cell => cell.y === here[1] + 2)?.b;
+        if (hasStrongholdSupport(ceiling)) {
+          if (above.some(cell => cell.y === here[1] + 3 && /:(?:red_sand|sand|gravel)$/.test(cell.b))
+              || !await cutTunnel(action, [clear[1]], placed, true)) return null;
+        }
+      }
       // Gn5SBC: clear the stair from solid footing. A wall hides the placement face and bars occupy it.
       if (climb > 0 && lean.some(Boolean)) {
         const obstructions = [];
@@ -7005,7 +7015,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
     }
-    if (!blockers.length) await cutTunnel(action, clear, placed);
+    if (!pillar && !blockers.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
     // The cut opened onto a room or shaft too deep to drop into (zY1Nuv refused 39 such drops in 14 minutes with a
     // stack of cobblestone): a player bridges a block under the step and walks on. Mushroom can follow a bridge.
