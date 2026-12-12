@@ -2,6 +2,8 @@
 
 Posted by the tight loop once a day after DIGEST_HOUR local time. GitHub notifies the owner; no new channel (#211).
 """
+import json
+import re
 from datetime import timedelta, timezone
 
 DIGEST_HOUR = 8
@@ -30,12 +32,54 @@ def github_activity(listing, now):
     return merged, opened, [row for row in closed if row.get('stateReason') == 'COMPLETED']
 
 
-def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now):
+def play_totals(rows):
+    """The review span measures first-to-last gameplay action. Never infer it from process uptime."""
+    totals = {name: dict(count=0, seconds=0, measured=0) for name in ('noelle', 'creative', 'other')}
+    seen = set()
+    for row in rows:
+        if row.get('event') != 'trial':
+            continue
+        path = row.get('trial', '')
+        if path and path in seen:
+            continue
+        seen.add(path)
+        if row.get('rung', '').startswith('noelle-'):
+            group = 'noelle'
+        else:
+            group = 'creative' if '/bench/creative/' in path else 'other'
+        item = totals[group]
+        item['count'] += 1
+        span = re.search(r'\bspan\s*(\d+)\b', (row.get('review') or '').split('|', 1)[0])
+        if span:
+            item['seconds'] += int(span[1])
+            item['measured'] += 1
+    return totals
+
+
+def recent_ledger(path, now):
+    start = cutoff_iso(now)
+    end = now.strftime('%Y-%m-%dT%H:%M:%S')
+    if path.exists():
+        with path.open() as ledger:
+            for line in ledger:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if start <= row.get('at', '') <= end:
+                    yield row
+
+
+def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None):
     """Markdown digest from the tight-loop ledger rows (last 24 h) and GitHub lists of {number,title}."""
     trials = [r for r in rows if r.get('event') == 'trial']
-    noelle = [r for r in trials if '/bench/creative/' in r.get('trial', '')]
+    snapshot = snapshot or {}
+    stale = now.timestamp() - snapshot.get('observed_at', 0) > 1200
+    play = play_totals(rows) if stale or not snapshot.get('play') else snapshot['play']
+    noelle, creative = play['noelle'], play['creative']
+    count = sum(item['count'] for item in play.values())
     failed = [r for r in trials if r.get('status') not in ('finished', 'passed')]
-    share = len(noelle) / len(trials) if trials else 0
+    share = noelle['count'] / count if count else 0
     passes = {}
     for r in trials:
         ok, total = passes.get(r['rung'], (0, 0))
@@ -43,13 +87,27 @@ def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now):
     worst = sorted((ok / total, rung, ok, total) for rung, (ok, total) in passes.items() if total >= 2)[:5]
     lines = [f'## Mushroom daily digest · {now:%a %b %d}',
              f'- **{len(trials)} trials**, {len(failed)} failed. Noelle scenarios **{share:.0%}** of trials (target {NOELLE_TARGET:.0%}).',
+             f"- Named Noelle play · {noelle['count']} trials · {noelle['seconds'] / 60:.1f} min measured in {noelle['measured']}. "
+             f"Other Creative · {creative['count']} trials · {creative['seconds'] / 60:.1f} min measured in {creative['measured']}.",
              f'- **{len(merged)} PRs merged**' + (': ' + ', '.join(f'#{p["number"]}' for p in merged[:15]) if merged else ''),
-             f'- Mushroom bugs: **{len(bugs_opened)} new**, **{len(bugs_closed)} fixed**'
+             f'- Mushroom bugs: **{len(bugs_opened)} new**, **{len(bugs_closed)} closed on GitHub**'
              + (' · new: ' + '; '.join(f'#{b["number"]} {b["title"].removeprefix("Mushroom ")}' for b in bugs_opened[:5])
                 if bugs_opened else ''),
              '- Plateaus (deep investigation, no small patches): ' + (', '.join(plateaus) if plateaus else 'none'),
              '- Weakest rungs: ' + (', '.join(f'{rung} {ok}/{total}' for _, rung, ok, total in worst) if worst else 'n/a'),
-             '- Needs you: nothing, unless something above looks wrong.']
+             ]
+    if stale:
+        lines.append('- Backlog inventory is stale or unavailable. Refresh before acting on the counts.')
+    else:
+        items = snapshot['items']
+        at = snapshot['observed_at']
+        overdue = [r for r in items if r['review_at'] <= at]
+        held = [r for r in items if r['state'] in ('held', 'blocked', 'escalated')]
+        replay = [r for r in items if r['state'] in ('awaiting-replay', 'needs-replay')]
+        lines.append(f'- Backlog · {len(items)} open · {len(overdue)} overdue · {len(held)} held or blocked · '
+                     f'{len(replay)} need replay. Inventory at {snapshot.get("as_of", "last scan")}.')
+        for row in (overdue or held or replay)[:3]:
+            lines.append(f"  - #{row['number']} · {row['owner']} · {row['next_action']}")
     return '\n'.join(lines) + '\n'
 
 

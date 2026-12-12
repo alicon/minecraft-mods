@@ -192,6 +192,11 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(len(tl_loop['active_calls']), 1)
             self.assertIsNone(architecture.loop_detail(qa, 'nonexistent'))
 
+    def test_disposable_home_never_reads_live_incidents(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(architecture, 'audit_connect') as connect:
+            architecture.snapshot(Path(tmp), now=1700001000.0)
+            connect.assert_not_called()
+
     def test_idle_edges_stay_spartan_and_stale_events_do_not_animate(self):
         now = 1700001000.0
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,7 +12,7 @@ class DigestTest(unittest.TestCase):
         text = digest.compose(rows, [{'number': 913, 'title': 'x'}], [{'number': 886, 'title': 'Mushroom M0-death · was slain by Ender Dragon'}],
                               [], ['defeat-ender-dragon'], datetime(2026, 12, 10, 8))
         self.assertIn('**3 trials**, 2 failed', text)
-        self.assertIn('Noelle scenarios **33%**', text)
+        self.assertIn('Noelle scenarios **0%**', text)
         self.assertIn('#886 M0-death · was slain by Ender Dragon', text)
         self.assertIn('defeat-ender-dragon', text)
         self.assertIn('craft-bed 1/2', text)
@@ -50,3 +50,21 @@ class DigestTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlayReceiptTest(unittest.TestCase):
+    def test_count_named_play_measure_trace_seconds_and_distinguish_missing_time(self):
+        row = dict(event='trial', trial='/q/bench/creative/a', rung='noelle-pet-marathon',
+                   review='REVIEW gFlbse noelle-pet-maratho finished span 41 trap 0 | no error')
+        data = digest.play_totals([row, row, dict(row, trial='/q/bench/creative/b', rung='companion-feed'),
+                                   dict(row, trial='/q/bench/creative/c', review='missing | span 64')])
+        self.assertEqual(data['noelle'], dict(count=2, measured=1, seconds=41))
+        self.assertEqual(data['creative'], dict(count=1, measured=1, seconds=41))
+        self.assertEqual(data['other']['count'], 0)
+
+    def test_digest_shares_inventory_cutoff_and_marks_old_data(self):
+        now = datetime.now()
+        report = dict(items=[dict(number=2, state='blocked', review_at=0, owner='QA', next_action='Confirm readiness')],
+                      observed_at=now.timestamp())
+        self.assertIn('1 overdue', digest.compose([], [], [], [], [], now, report))
+        self.assertIn('stale', digest.compose([], [], [], [], [], now + timedelta(hours=1), report))

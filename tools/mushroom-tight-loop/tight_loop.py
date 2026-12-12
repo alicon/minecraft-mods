@@ -976,21 +976,17 @@ class Loop:
         if not digest.due(last, now):
             return
         try:
-            cutoff = digest.cutoff_iso(now)
-            ledger = STATE / 'ledger.jsonl'
-            rows = []
-            for line in ledger.read_text().splitlines() if ledger.exists() else ():
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
+            snapshot = read_strategy_config(STATE / 'backlog/snapshot.json')
+            at = snapshot.get('observed_at', 0)
+            end = datetime.fromtimestamp(at) if 0 <= now.timestamp() - at <= 1200 else now
+            rows = list(digest.recent_ledger(STATE / 'ledger.jsonl', end))
             def listing(*args):
                 return json.loads(gh(*args, '-R', PROJECT, '--limit', '500'))
 
             merged, opened, closed = digest.github_activity(listing, now)
             plateaus = sorted(json.loads((STATE / 'plateaus.json').read_text())) if (STATE / 'plateaus.json').exists() else []
             body = STATE / 'digest.md'
-            body.write_text(digest.compose(digest.since(rows, cutoff), merged, opened, closed, plateaus, now))
+            body.write_text(digest.compose(rows, merged, opened, closed, plateaus, now, snapshot))
             gh('issue', 'comment', '699', '-R', PROJECT, '--body-file', str(body))
             marker.write_text(now.strftime('%Y-%m-%d'))
             self.log(event='digest', day=now.strftime('%Y-%m-%d'))

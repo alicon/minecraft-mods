@@ -1,4 +1,5 @@
 import approvals
+from backlog_view import backlog
 import mission
 import qa_team
 import argparse
@@ -33,7 +34,7 @@ from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
-STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
+STATIC = {"backlog.js":"backlog.js","": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
           "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js", "fleet.js":"fleet.js",
           "architecture.js":"architecture.js", "architecture.css":"architecture.css",
           "favicon.png":"favicon.png",
@@ -270,6 +271,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.wfile.write(pixels)
             else:
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
+        if route == "api/qa/backlog":
+            self.json(backlog(QA_HOME))
             return
         if route == "api/qa/dojo":
             self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
