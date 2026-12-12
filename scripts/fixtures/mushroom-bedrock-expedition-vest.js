@@ -27,25 +27,37 @@ function seesDog(player, dog) {
   return player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity.id === dog.id;
 }
 
-async function aim(player, dog, item) {
+async function aim(player, dog, item, obstruction) {
   player.stopInteracting();
   const offset = player.name === "VestOwner" ? -1.5 : 1.5;
   player.teleport({ ...dog.location, z: dog.location.z + offset });
   player.selectedSlotIndex = 0;
   inventory(player).setItem(0, typeof item === "string" ? new ItemStack(item) : item);
   await system.waitTicks(3);
-  for (let attempt = 0; attempt < 8; attempt++) {
-    if (attempt === 4) {
-      // Another actor can cross the first sightline while the dog is moving.
-      const current = dog.location;
-      player.teleport({ ...current, x: current.x + offset });
-      await system.waitTicks(1);
-    }
+  if (obstruction) {
+    // Reproduce #1621 during the solo repair, after testing both players' same-tick input.
+    const start = dog.location;
+    player.teleport({ ...start, z: start.z - 2 });
+    obstruction.teleport({ ...start, z: start.z - 1 });
     lookAtDog(player, dog);
-    await system.waitTicks(1);
-    if (seesDog(player, dog)) {
-      if (attempt >= 4) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
-      return;
+    const first = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity;
+    expect(first?.id === obstruction.id, "The guest did not block the repair sightline");
+    console.warn("MUSHROOM_EXPEDITION_VEST_BLOCKED " + JSON.stringify({
+      first: first.typeId, held: inventory(player).getItem(0)?.typeId, dog: dog.id,
+    }));
+  }
+  // Keep the eight-tick aim budget. Sample both sides of the dog on each axis.
+  const approaches = [[0, offset], [offset, 0], [0, -offset], [-offset, 0]];
+  for (const [dx, dz] of approaches) {
+    const current = dog.location;
+    player.teleport({ ...current, x: current.x + dx, z: current.z + dz });
+    for (let tick = 0; tick < 2; tick++) {
+      lookAtDog(player, dog);
+      await system.waitTicks(1);
+      if (seesDog(player, dog)) {
+        if (dx || dz !== offset) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
+        return;
+      }
     }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
@@ -54,8 +66,8 @@ async function aim(player, dog, item) {
   }));
 }
 
-async function use(player, dog, item) {
-  await aim(player, dog, item);
+async function use(player, dog, item, obstruction) {
+  await aim(player, dog, item, obstruction);
   const used = player.interact();
   await system.waitTicks(6);
   player.stopInteracting();
@@ -160,7 +172,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
       + JSON.stringify({ tick, guestUsed, ownerUsed, ownerHeld, guestHeld, vest }));
     await damage(dog, 10, EntityDamageCause.entityAttack, 7);
     await damage(dog, 5, EntityDamageCause.lava, 5);
-    await use(owner, dog, "minecraft:leather");
+    await use(owner, dog, "minecraft:leather", guest);
     expect(!inventory(owner).getItem(0), "Padded wear should use one leather for repair");
     await damage(dog, 10, EntityDamageCause.projectile, 7);
     await use(owner, dog, "minecraft:armadillo_scute");
