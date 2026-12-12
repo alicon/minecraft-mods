@@ -516,7 +516,6 @@ def reconcile(home, mode):
             print(f'Linux scorer sync: {error}', file=sys.stderr)
         if any(candidate['target'] == 'mac-java' for candidate, _, _ in qualified_jobs):
             sync_serial_mac(home)
-        publish_stage(home, mode, 'idle', step='reconcile-complete', started_at=started_at)
         return
     def live_pins():
         return {target: release.load(queue / f'production-{target}.json', {}).get('revision')
@@ -730,6 +729,8 @@ def register_and_promote(home, candidate, proof):
     register(home, candidate, proof)
     with release.lock(home / 'releases/java-promote.lock'):
         reconcile(home, 'promote')
+        # This callback finishes one host. Only the enclosing pass knows when both are done.
+        publish_stage(home, 'promote', 'qualifying-main', step='qualify_main')
 
 
 def main():
@@ -746,6 +747,8 @@ def main():
     queue = args.qa_home / 'releases'
     with release.lock(queue / f'java-{args.mode}.lock'):
         reconcile(args.qa_home, args.mode)
+        if args.mode == 'promote' and args.qualify:
+            publish_stage(args.qa_home, 'promote', 'idle', step='reconcile-complete')
     if args.mode == 'promote' and not args.qualify:
         try:
             with release.lock(queue / 'java-main.lock'):
