@@ -168,6 +168,29 @@ test('XZoSL4: two of three sticks cook one of six mutton', async () => {
   assert.ok(collected.includes('minecraft:cooked_mutton'));
 });
 
+test('Z3h2gu: cook three portions on two planks when daylight and Mushroom’s share allow', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  for (const [raw, daylightMeals, expected] of [[6, 22, 3], [6, 2, 2], [3, 22, 2]]) {
+    const loaded = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_container': return { type: 'minecraft:furnace', containerId: 4, slots: loaded.length
+          ? [{ id: 'minecraft:cooked_mutton', section: 'result', count: expected }]
+          : [{ id: 'minecraft:mutton', section: 'player', slot: 31, count: raw },
+            { id: 'minecraft:oak_planks', section: 'player', slot: 28, count: 4 }] };
+        case 'click_slot':
+          if (args.action === 'right') loaded.push(args.slot);
+          return {};
+        case 'transfer_items': return {};
+        default: assert.fail(name);
+      }
+    };
+    action.reportStationary = () => assert.fail('The batch should be complete');
+    await cookExpeditionMutton(action, undefined, daylightMeals);
+    assert.deepEqual(loaded, [...Array(expected).fill(0), 1, 1]);
+  }
+});
+
 test('camp cooking stays close enough to reopen the furnace under low branches', async () => {
   const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
   const { doIdleWork } = await import('./expedition-idle-work.mjs');

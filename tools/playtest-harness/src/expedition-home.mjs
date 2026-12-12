@@ -1639,8 +1639,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       progressing = true;
       continue;
     }
-    // kPY8bt: a defense interruption leaves a productive trunk worth finishing after retreat.
-    if (progressing && mined?.reason?.startsWith('interrupted: defending against ')) return { interruptedLog: pos };
+    // cd7h0O, kPY8bt: defense pauses the chop even on the first log. Recheck safety before resuming.
+    if (mined?.reason?.startsWith('interrupted: defending against ')) return { interruptedLog: pos };
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
       if (player?.inWorld && !player.dead) {
@@ -3056,7 +3056,9 @@ async function cookAtCamp(action, craft) {
   const makePlanks = (fuel?.meals ?? 0) < 2 && log;
   const meals = makePlanks ? 2 : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
-  if (!meals || !(player.timeOfDay + meals * FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS <= FIELD_CAMP_WORK_END)) return;
+  const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
+  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
+  if (!meals || !(meals <= daylightMeals)) return;
   if (makePlanks) {
     await craft(log.id.replace(/_log$/, '_planks'), 4);
   }
@@ -3070,7 +3072,7 @@ async function cookAtCamp(action, craft) {
   const canContinue = async () => safeCampCooking(await observeAfterLanding(action));
   try {
     if (await canContinue() && await openFurnace(action, furnace, canContinue)) {
-      await cookExpeditionMutton(action, furnace);
+      await cookExpeditionMutton(action, furnace, daylightMeals);
     }
   } finally {
     await action('stop', { closeScreen: true });

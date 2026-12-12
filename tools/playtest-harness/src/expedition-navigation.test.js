@@ -6775,7 +6775,7 @@ test('ICKf4A: land on the camp furnace before opening it and packing it for the 
         opened = tick;
         return { screenOpened: 'FurnaceScreen' };
       case 'get_container': return { type: item.id, slots: loaded.length
-        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 2 }]
+        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 3 }]
         : [food, fuel].map(stack => ({ ...stack, section: 'player' })) };
       case 'click_slot':
         if (args.action === 'right') loaded.push(args.slot);
@@ -6790,7 +6790,7 @@ test('ICKf4A: land on the camp furnace before opening it and packing it for the 
   };
   await assert.rejects(adoptAtNight(action, { bed }), error => error === waiting);
   assert.equal(opened, 5815);
-  assert.deepEqual(loaded, [0, 0, 1, 1]);
+  assert.deepEqual(loaded, [0, 0, 0, 1, 1]);
   assert.ok(collected.includes('minecraft:cooked_mutton'));
   assert.ok(packed);
 });
@@ -9385,6 +9385,19 @@ test('an aimed starter harvest cuts the oak log overhead before pickup (f0pQAw)'
 
   assert.equal(await harvestAimedStarterLog(action, player, [], new Set(), () => actions.push('collect')), true);
   assert.deepEqual(actions, [aimed, below, above, 'collect']);
+});
+
+test('cd7h0O: defense on the first swing keeps the starter log for a safe retry', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [124, 125, 126].map(y => [-15, y, 32]);
+  const swings = [];
+  const action = async (name, args) => {
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return { broken: false, block: 'minecraft:oak_log', ticks: 29, reason: 'interrupted: defending against minecraft:spider' };
+  };
+  assert.deepEqual(await chopStarterTrunk(action, logs, [], new Set()), { interruptedLog: logs[0] });
+  assert.deepEqual(swings, [logs[0]]);
 });
 
 test('a timed out starter break keeps the active swing until the log is gone', async () => {
