@@ -47,11 +47,31 @@ except ImportError:
     live_telemetry = None
 
 
+def linux_standing_verdict(report):
+    """Read the exact report's settled Linux score, including native failures."""
+    run = report.parent.parent
+    if report.parent.name != 'reports' or not run.name.endswith('-standing-linux') or len(run.parents) < 3:
+        return None
+    try:
+        record = json.loads((run / 'scored.json').read_text())
+        if (record['revision'] != run.parents[2].name or record['host'] != 'linux'
+                or record['report'] != report.relative_to(run).as_posix()):
+            return None
+        completed = datetime.fromisoformat(record['finished_at'])
+        outcome = record['outcome']
+        if outcome in bench_results.OUTCOMES and completed.utcoffset() is not None:
+            return outcome, completed, record.get('category')
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 def review_trial(report):
     result = subprocess.run([str(REVIEW), str(report)], capture_output=True, text=True,
                             check=True, timeout=120)
     line = result.stdout.strip()
-    if bench_results is not None and (verdict := bench_results.mac_standing_verdict(report)):
+    if bench_results is not None and (verdict := linux_standing_verdict(report)
+                                     or bench_results.mac_standing_verdict(report)):
         outcome, _, category = verdict
         return bench_results.review_with_verdict(line, outcome, category)
     stats, separator, summary = line.partition(' | ')
