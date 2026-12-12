@@ -591,7 +591,8 @@ def follow_live_pin(home):
     if run('status', '--porcelain').stdout.strip():
         return False
     if any(run('cat-file', '-e', f'{pin}^{{commit}}').returncode for pin in set(pins)):
-        run('fetch', '-q', 'origin')
+        with release.fetch_lock():
+            run('fetch', '-q', 'origin')
     revision = run('merge-base', *pins).stdout.strip()
     # The shared revision must itself be a qualified pin. Diverged lanes can share an unqualified merge base.
     if revision not in pins or run('rev-parse', 'HEAD').stdout.strip() == revision:
