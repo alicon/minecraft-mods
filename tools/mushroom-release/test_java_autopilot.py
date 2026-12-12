@@ -158,6 +158,81 @@ class ComparisonRuntimeTest(unittest.TestCase):
             self.assertFalse((work / 'recovery').exists())
 
 
+class ComparisonRetentionTest(unittest.TestCase):
+    def test_only_cold_failed_bot_copies_with_a_reproducible_paired_start_expire(self):
+        from fixtures import sha256, tar_digest
+        with TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            root = home / 'releases/java-comparisons'
+            old = java_autopilot.time() - 3 * 86400
+            stage = 'reach-portal-room'
+            name = 'seed-2-' + 'b' * 16
+
+            def trial(index, **overrides):
+                work = root / f'{index:064x}'
+                job = work / f'{stage}-{name}-candidate'
+                report = job / 'reports/expedition-survival.ABC123'
+                world = report / 'saved-world'
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_bytes(b'played')
+                (world / 'region').mkdir()
+                (world / 'region/r.0.0.mca').touch()
+                (report / 'status').write_text('failed')
+                (report / 'actions.jsonl').write_text('trace')
+                (report / 'contact-sheet.png').write_bytes(b'visual')
+                archive = work / 'fixtures' / stage / name
+                start = archive / 'world'
+                (start / 'region').mkdir(parents=True)
+                (start / 'level.dat').write_bytes(b'start')
+                (start / 'region/r.0.0.mca').touch()
+                release.save(archive / 'restore.json', {'source': 'world'})
+                digest = tar_digest(start)
+                restore = sha256(archive / 'restore.json')
+                release.save(archive / 'fixture.json', dict(seed=2, origin='assisted',
+                             sha256_of_tar=digest, restore_sha256=restore))
+                release.save(work / (stage + '-pairs.json'), [
+                    dict(fixture=name, fixture_sha256=digest, base='pass', candidate='fail-bot')])
+                score = dict(host='linux', fixture=name, fixture_sha256=digest, restore_sha256=restore,
+                             outcome='fail-bot', finished_at='2026-01-01', segment=stage, seed=2,
+                             report=str(report.relative_to(job)))
+                release.save(job / 'scored.json', {**score, **overrides})
+                for path in work.rglob('*'):
+                    os.utime(path, (old, old))
+                return world, archive
+
+            expired, archive = trial(1)
+            stamp = expired.parent.stat().st_mtime_ns
+            (expired / 'region').touch()
+            protected = [trial(2, outcome='fail-mushroom'), trial(3, fixture_sha256='f' * 64),
+                         trial(4, report='other'), trial(5, finished_at=None), trial(6), trial(7),
+                         trial(8), trial(9), trial(10), trial(11), trial(12), trial(13), trial(14)]
+            (protected[4][0] / 'level.dat').touch()
+            (protected[5][1] / 'world/level.dat').write_bytes(b'changed')
+            (protected[6][0].parent / 'saved-world.restore.json').touch()
+            (protected[7][0].parents[3] / (stage + '-pairs.json')).unlink()
+            (protected[8][1] / 'restore.json').write_text('{}')
+            (protected[9][0] / 'session.lock').touch()
+            (protected[11][0] / 'region/r.0.0.mca').touch()
+            (protected[12][0] / 'region/r.1.1.mca').symlink_to(archive / 'world/level.dat')
+            link = protected[10][0]
+            link.rename(home / 'keep')
+            link.symlink_to(home / 'keep', target_is_directory=True)
+            with patch.object(java_autopilot, 'volume_has_room', return_value=True):
+                java_autopilot.reclaim_comparison_worlds(home)
+                self.assertTrue(expired.exists())
+            with patch.object(java_autopilot, 'volume_has_room', return_value=False):
+                java_autopilot.reclaim_comparison_worlds(home)
+                java_autopilot.reclaim_comparison_worlds(home)
+            self.assertFalse(expired.exists())
+            self.assertEqual(expired.parent.stat().st_mtime_ns, stamp)
+            self.assertEqual((expired.parent / 'actions.jsonl').read_text(), 'trace')
+            self.assertTrue((expired.parent / 'contact-sheet.png').exists())
+            self.assertTrue((expired.parents[2] / 'scored.json').is_file())
+            self.assertEqual((archive / 'world/level.dat').read_bytes(), b'start')
+            for world, _ in protected:
+                self.assertTrue((world / 'level.dat').is_file(), world)
+
+
 class FollowLivePinTest(unittest.TestCase):
     def setUp(self):
         self.scratch = TemporaryDirectory()
