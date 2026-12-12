@@ -891,6 +891,18 @@ test('an icebound spawn can walk toward timber over the frozen river', async () 
   assert.deepEqual(dryWaypoint(floor, [16, 63, 0], [], [12, 63, 0], 'surface'), [13, 63, 0]);
 });
 
+test('67Nps1: leave room to slide before the ice path turns beside open water', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-158, 62, 416];
+  const corner = [-162, 63, 416];
+  const approach = [-159, -160, -161, -162].map(x => cell(x, 62, 416, 'ice'));
+  const north = [415, 414, 413, 412, 411].map(z => cell(-162, 62, z, 'ice'));
+  const scout = beyond => dryWaypoint([...approach, ...north, cell(-163, 62, 416, beyond)],
+    start, [start], undefined, 'grass');
+  assert.deepEqual(scout('water'), [-161, 63, 416]);
+  assert.deepEqual(scout('ice'), corner);
+});
+
 test('a badlands spawn can follow its solid colored terracotta shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const shelf = [

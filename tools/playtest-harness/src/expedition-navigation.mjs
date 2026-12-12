@@ -1024,6 +1024,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           && clearWalkingLine(block, start, target, smoothFrom, hazardMargins)) return target;
     }
   }
+  // 67Nps1: leave one block to slide before turning on ice with open water straight ahead.
+  if (length > 1 && length <= MAX_WALK_SEGMENT && length < best.length) {
+    const [x, y, z] = next;
+    if (/:(?:ice|packed_ice|blue_ice)$/.test(block(x, y - 1, z))
+        && isWaterColumnBlock(block(x + dx, y - 1, z + dz))) return best[length - 2];
+  }
   return next;
 }
 
