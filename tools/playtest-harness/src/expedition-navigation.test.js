@@ -6322,11 +6322,17 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
 });
 
 test('the dugout scout checks footing and resumes a stair cut interrupted by combat', async () => {
-  await verifyInterruptedDugoutExit(false);
+  await verifyInterruptedDugoutExit();
 });
 
 test('PSrzMN: finish defending the stair before retrying a cut through the opening', async () => {
-  await verifyInterruptedDugoutExit(true);
+  await verifyInterruptedDugoutExit(() => ({ type: 'minecraft:witch', distance: 1.3, lineOfSight: true }));
+});
+
+test('SjYfE2: zombie knockback at the dugout opening does not end the fight', async () => {
+  await verifyInterruptedDugoutExit(ms => ({
+    type: 'minecraft:zombie', distance: ms < 250 ? 3 : ms < 750 ? 3.3 : 3.4, lineOfSight: ms < 750,
+  }));
 });
 
 async function verifyInterruptedDugoutExit(obstruction) {
@@ -6370,18 +6376,18 @@ async function verifyInterruptedDugoutExit(obstruction) {
           player.position = { x: -107.7101336274139, y: 70.1212968405392, z: -95.30000001192093 };
         }
         const threats = obstruction && interruptedCut && waited < 1_000
-          ? [{ type: 'minecraft:witch', distance: 1.3, lineOfSight: true }] : [];
+          ? [obstruction(waited)] : [];
         return { ...player, threats, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
         if (walks.length === 1 && !interruptedCut) {
           interruptedCut = args.pos;
-          if (obstruction) return { broken: false, reason: 'interrupted: defending against minecraft:witch' };
+          if (obstruction) return { broken: false, reason: `interrupted: defending against ${obstruction(0).type}` };
           player.health = 16;
           return { broken: false, reason: 'interrupted: took damage from minecraft:skeleton #3570 (health 16.0)' };
         }
         if (walks.length === 1 && String(args.pos) === String(interruptedCut)) {
-          assert.ok(!obstruction || waited >= 1_000, 'The witch is still in the opening');
+          assert.ok(!obstruction || waited >= 1_000, 'The hostile is still at the opening');
           retriedCut = true;
         }
         assert.ok(terrain.delete(String(args.pos)));

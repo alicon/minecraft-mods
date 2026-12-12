@@ -6194,7 +6194,8 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
             const settled = await action('observe');
             if (!settled?.inWorld || !settled.onGround || settled.dead || settled.inWater || settled.onFire
                 || !(settled.health >= 8) || String(feet(settled)) !== String(footing)) break;
-            if (!settled.threats?.some(threat => threat.distance <= 3 && threat.lineOfSight !== false)) {
+            // SjYfE2: knockback can briefly hide a hostile still within a step of melee range.
+            if (!settled.threats?.some(threat => threat.distance <= 4)) {
               removed = await breakVisible(action, block);
               break;
             }
