@@ -657,6 +657,13 @@ export async function placeBridgeFloor(action, pos) {
   return placed;
 }
 
+// zA2tAS, IHvYAP: leave space for the dog at the edge or underfoot. Check again when he moves.
+async function dogOnFooting(action, x, y, z) {
+  const dogs = await action('get_entities', { type: DOG, radius: 3 });
+  return dogs?.entities.some(({ pos }) => pos && Math.abs(pos[1] - y) < 1
+    && Math.hypot(pos[0] - x, pos[2] - z) < 0.8);
+}
+
 /** Open one supported, inspected column (or a surveyed tunnel/stair run) toward the destination. */
 export function recoverWalkRoute(...args) {
   return withWalkRecovery(() => cutOrTraverseWalkRoute(...args));
@@ -852,14 +859,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         supportMaterial = buildingMaterial(stock);
         if (!supportMaterial) return null;
       }
-      // zA2tAS: a dog standing on the lip is a temporary obstruction. Don't
-      // push him over the edge or rule out this bridge for the whole run.
-      if (placement && fy === ty) {
-        const dogs = await action('get_entities', { type: DOG, radius: 3 });
-        const rimX = (fx + tx + 1) / 2, rimZ = (fz + tz + 1) / 2;
-        if (dogs?.entities.some(({ pos }) => pos && Math.abs(pos[1] - fy) < 1
-            && Math.hypot(pos[0] - rimX, pos[2] - rimZ) < 0.8)) return null;
-      }
+      if (placement && fy === ty && await dogOnFooting(action, (fx + tx + 1) / 2, fy, (fz + tz + 1) / 2)) return null;
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
@@ -5334,8 +5334,8 @@ export async function raiseQuarryStance(action, player, landing) {
       || ![y, y + 1, y + 2].every(height => empty(at(x, height, z)))
       || ![targetY, targetY + 1].every(height => empty(at(targetX, height, targetZ)))) return false;
   const stock = await action('get_inventory');
-  const material = buildingMaterial(stock);
-  if (!material) return false;
+  const material = buildingMaterial(stock, at(x, y - 1, z));
+  if (!material || await dogOnFooting(action, x + 0.5, y, z + 0.5)) return false;
   await hold(action, material);
   const placed = await action('place_block', { pos: here });
   if (placed?.blockAtPos !== material) return false;
@@ -7011,6 +7011,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       const floorAt = [next[0], next[1] - 1, next[2]];
       // xnVD5m: a pillar jump needs room above the player before the block can go underfoot.
       if (pillar) {
+        if (await dogOnFooting(action, here[0] + 0.5, here[1], here[2] + 0.5)) return null;
         const above = volume.cells.filter(cell => cell.x === here[0] && cell.z === here[2]);
         const ceiling = above.find(cell => cell.y === here[1] + 2)?.b;
         if (hasStrongholdSupport(ceiling)) {
