@@ -2215,6 +2215,31 @@ test('the wool scout keeps the flock bearing briefly when the next scan loses si
   assert.equal(walks, 3);
 });
 
+test('short steps that close on a lost flock keep its bearing at the next fork (ZQ8OI1)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 6005, type: 'minecraft:sheep', pos: [121.56, 69.84, 79.47], distance: 70.32 };
+  const trail = [[100, 12], [101, 12], [101, 15], [102, 15], [102, 16], [103, 16], [103, 17], [104, 17]];
+  const cells = [...trail, [101, 13], [101, 14], [104, 18], [104, 19], [104, 20], [104, 21]]
+    .map(([x, z]) => cell(x, 66, z, 'stone'));
+  for (let x = 105; x <= 114; x++) cells.push(cell(x, 66, 18));
+  let walk = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walk === trail.length ? [{ id: 'minecraft:brown_wool', count: 3 }] : [] };
+    const [x, z] = trail[walk];
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: x + 0.5, y: 67, z: z + 0.5 } };
+    if (name === 'get_entities') return { entities: args.type === 'sheep' && !walk ? [sheep] : [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      const [tx, tz] = trail[++walk] ?? [104, 21];
+      assert.deepEqual(args.pos, [tx, 67, tz]);
+      return { arrived: true, position: [tx + 0.5, 67, tz + 0.5], player: { onGround: true } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('Dry approach')), 'brown');
+});
+
 test('the wool scout switches flocks after an unsuccessful hunt below a ledge', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const lower = { id: 71, type: 'minecraft:sheep', pos: [4.5, 60, 0.5], distance: 5.66 };
