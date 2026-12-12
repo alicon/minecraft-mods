@@ -6126,6 +6126,11 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     if (!triedLight && !daylight && safeToLightShelter(hidden)) {
       triedLight = true;
       try {
+        // The inventory grid works down here. Keep three planks for the bed.
+        const stock = await action('get_inventory');
+        if (!count(stock, 'minecraft:torch') && (count(stock, 'minecraft:stick') || carriedWoodInPlanks(stock) >= 5)) {
+          await craftTorchBatch(action);
+        }
         if (await hold(action, 'minecraft:torch', { allowConsumed: true })) {
           const [x, y, z] = plan.floor;
           const support = [x, y - 1, z];

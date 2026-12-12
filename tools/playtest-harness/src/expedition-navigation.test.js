@@ -5886,6 +5886,17 @@ test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at 
   assert.deepEqual(lights, [{ tick: 17_536, pos: [53, 66, 1], face: 'up' }]);
 });
 
+test('a sealed scout makes a torch from pocket supplies without spending the bed planks', async () => {
+  const night = [17_486, 17_536, 17_586, 24_008];
+  const safe = () => [];
+  for (const fuel of ['coal', 'charcoal']) {
+    const lights = await verifyDugoutOpening(night, safe, undefined, { fuel, sticks: 1 });
+    assert.deepEqual(lights, [{ tick: 17_486, pos: [53, 66, 1], face: 'up' }]);
+  }
+  assert.deepEqual(await verifyDugoutOpening(night, safe, undefined, { fuel: 'coal', planks: 3 }), []);
+  assert.deepEqual(await verifyDugoutOpening(night, safe, undefined, { sticks: 1 }), []);
+});
+
 test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit or timeout', async () => {
   const reflexes = { evadeCreepers: true };
   const distances = new Map([[23_569, 4], [24_021, 3.6], [24_423, 3.4]]);
@@ -5899,7 +5910,9 @@ test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit o
   await verifyDugoutOpening([23_569, 24_021, 24_172], tick => tick === 24_172 ? [] : hidden(tick), undefined, { reflexes });
 });
 
-async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { torches = 0, reflexes = {}, ...finalObservation } = {}) {
+async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
+    torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, ...finalObservation
+  } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5909,8 +5922,10 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { to
     }
   }
   const cap = '53,69,1';
-  const plank = { id: 'minecraft:oak_planks', count: 5, slot: 8 };
+  const plank = { id: 'minecraft:oak_planks', count: planks, slot: 8 };
   const slots = [plank];
+  if (fuel) slots.push({ id: 'minecraft:' + fuel, count: 1, slot: 1 });
+  if (sticks) slots.push({ id: 'minecraft:stick', count: sticks, slot: 2 });
   if (torches) slots.push({ id: 'minecraft:torch', count: torches, slot: 4 });
   const lights = [];
   let mainHand = plank;
@@ -5928,6 +5943,11 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { to
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots, mainHand };
       case 'select_slot': mainHand = slots.find(item => item.slot === args.slot); return { mainHand };
+      case 'craft':
+        assert.ok(sealed && fuel && sticks > 0);
+        assert.deepEqual(args, { item: 'minecraft:torch', count: 4 });
+        slots.push({ id: args.item, count: args.count, slot: 4 });
+        return { success: true };
       case 'interact_block':
         assert.ok(sealed);
         assert.equal(mainHand.id, 'minecraft:torch');
