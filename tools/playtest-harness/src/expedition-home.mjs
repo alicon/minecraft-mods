@@ -572,6 +572,29 @@ const placedFootingFor = rejected => {
   return set;
 };
 
+// When the ray hits our own footing, crouch to its rim to expose the side face.
+// Keep the actual placement and collision checks with the native client.
+export async function placeBridgeFloor(action, pos) {
+  const placed = await action('place_block', { pos });
+  if (placed?.reason !== 'blocked' || !Array.isArray(placed.blockedAt)) return placed;
+  const [x, y, z] = placed.blockedAt;
+  const dx = pos[0] - x, dz = pos[2] - z;
+  if (pos[1] !== y || Math.abs(dx) + Math.abs(dz) !== 1) return placed;
+  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+  for (let n = 0; n <= 6; n++) {
+    const player = await action('observe');
+    if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire || player.health < 8
+        || player.threats?.some(threat => threat.distance <= 6)) return placed;
+    const { x: px, y: py, z: pz } = player.position;
+    const ahead = (px - x - 0.5) * dx + (pz - z - 0.5) * dz;
+    const across = (px - x - 0.5) * dz - (pz - z - 0.5) * dx;
+    if (py !== y + 1 || Math.abs(across) >= 0.5 || ahead < -0.5 || ahead >= 0.8) return placed;
+    if (ahead > 0.54) return action('place_block', { pos });
+    if (n < 6) await action('move', { forward: true, sneak: true, yaw, ticks: ahead < 0.3 ? 5 : 2 });
+  }
+  return placed;
+}
+
 /** Open one supported, inspected column (or a surveyed tunnel/stair run) toward the destination. */
 export function recoverWalkRoute(...args) {
   return withWalkRecovery(() => cutOrTraverseWalkRoute(...args));
@@ -792,7 +815,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
       if (placement) {
         if (!await hold(action, supportMaterial, { allowConsumed: true })) return null;
-        const placed = await action('place_block', { pos: placement });
+        const placed = await placeBridgeFloor(action, placement);
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_support',
           pos: placement, placed: placed?.placed === true, reason: placed?.reason }));
         if (!placed?.placed || placed.blockAtPos !== supportMaterial) return null;
@@ -4876,7 +4899,7 @@ async function rebuildQuarryExit(action, player, pos) {
     await hold(action, material);
     let supported = true;
     for (const block of repair.blocksToPlace) {
-      const placed = await action('place_block', { pos: block });
+      const placed = await placeBridgeFloor(action, block);
       if (placed?.blockAtPos === material) continue;
       // A companion can occupy the lower cell. Keep that tile clear and
       // find a neighboring stair with a solid foundation.
@@ -5793,7 +5816,7 @@ async function extendDryCausewayTowardSwimmer(action, shore, dog) {
   await hold(action, material);
   for (const pos of chosen.fill) {
     await action('look', { at: pos });
-    const placed = await action('place_block', { pos });
+    const placed = await placeBridgeFloor(action, pos);
     if (!placed?.placed && placed?.blockAtPos !== material) return false;
   }
   const advanced = await action('go_to', { pos: chosen.step, stopDistance: 0.3, maxTicks: 35 });
@@ -6426,8 +6449,8 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
       // blocks into the portal room and burned to death in its lava).
-      const laid = await action('place_block', { pos: floorAt }).catch(() => null);
-      if (!laid || laid.error || laid.placed === false) return null;
+      const laid = await placeBridgeFloor(action, floorAt).catch(() => null);
+      if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
     }
     const clear = [[...next], [next[0], next[1] + 1, next[2]]];
@@ -6446,8 +6469,9 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     if (!moved?.arrived && moved?.reason?.includes('drop of more than 3 blocks')
         && await holdBuildingBlock(action)) {
       const bridgePos = [next[0], next[1] - 1, next[2]];
-      const bridged = await action('place_block', { pos: bridgePos }).catch(() => null);
-      if (bridged && !bridged.error && bridged.placed !== false) placed.add(String(bridgePos));
+      const bridged = await placeBridgeFloor(action, bridgePos).catch(() => null);
+      if (!bridged || bridged.error || bridged.ok === false || bridged.placed === false) return null;
+      placed.add(String(bridgePos));
       moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
     }
     failures = moved?.arrived ? 0 : failures + 1;
