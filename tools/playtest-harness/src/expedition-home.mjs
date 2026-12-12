@@ -1119,6 +1119,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
+  // NbJZyL: get out of powder snow before choosing the next walking direction.
+  if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
+      && (cell.y === y || cell.y === y + 1))) return escapePowderSnow(action, player);
   // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
@@ -1944,7 +1947,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   const options = { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched };
   let canopyRoute;
   const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos, options)
-    ?? (allowHandRock && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+    ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
   if (!stairs) return false;
 
@@ -1955,6 +1958,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
       anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
+      canopyStep: Boolean(canopyRoute),
       protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
     })) break;
     expected = landing;
@@ -2552,12 +2556,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
               continue;
             }
           }
-          // XJrGFT: nearby sheep in a distant flock share the stalled approach.
+          // XJrGFT, xCRnrj: follow neighbor links so the far end of the same flock shares the stalled approach.
           if (flock) {
-            for (const animal of nearby.entities) {
-              if (animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
-                  && Math.hypot(...animal.pos.map((value, axis) => value - flock.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
-                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance, from: here.position });
+            const connected = new Set([flock]);
+            for (const member of connected) {
+              deferredAnimals.set(member.id, { pos: member.pos, distance: member.distance, from: here.position });
+              for (const animal of nearby.entities) {
+                if (!connected.has(animal) && animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
+                    && Math.hypot(...animal.pos.map((value, axis) => value - member.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
+                  connected.add(animal);
+                }
               }
             }
           } else if (target) {
@@ -3601,12 +3609,16 @@ export async function forageExpeditionMeal(action, {
     return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
       && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
-  const keepCompanion = companionUuid && (async (owner = undefined) => {
+  const keepCompanion = companionUuid && (async (owner = undefined, betweenWalks = false) => {
     owner ??= await action('observe');
     if (!owner?.inWorld || owner.dead || owner.inWater || owner.health < 8) return false;
-    const dogs = await action('get_entities', { type: DOG, radius: 12 });
-    return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health > 0
-      && dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4));
+    // VlIOzc: between walks, give a trailing Mushroom time to catch up on safe ground.
+    const canWait = betweenWalks && !isBedtime(owner) && safeCompanionWait(owner);
+    const dogs = await action('get_entities', { type: DOG, radius: canWait ? 18 : 12 });
+    const dog = dogs?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
+    if (!dog) return false;
+    if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4) return true;
+    return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog);
   });
   const attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
@@ -3644,7 +3656,7 @@ export async function forageExpeditionMeal(action, {
       }
       continue;
     }
-    if (!regroup && keepCompanion && !await keepCompanion(player)) return false;
+    if (!regroup && keepCompanion && !await keepCompanion(player, true)) return false;
     if (returning) {
       const here = feet(player);
       returning = Math.hypot(...here.map((coordinate, axis) => coordinate - camp[axis])) > 6;

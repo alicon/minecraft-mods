@@ -234,6 +234,33 @@ def application_upgrade(home, receipt, files, actual, status):
     return dict(receipt, revision=revision, at=status['started_at'], files=actual)
 
 
+def background_pin(home, receipt):
+    """The server lane installs a bundle and local readers, with its own native smoke receipt."""
+    result = dict(revision=receipt.get('revision'), at=receipt.get('at'), installed=None, files={})
+    lane = home / 'background-bedrock'
+    try:
+        config = read(lane / 'config.json')
+        runtime = config['linux_gameplay']
+        native = receipt['native']
+        bundle = receipt['bundle_sha256']
+        if (native['verified'] is not True or runtime['revision'] != receipt['revision']
+                or not re.fullmatch('[a-f0-9]{64}', bundle) or config['bundle_sha256'] != bundle
+                or not re.fullmatch('[a-f0-9]{64}', receipt['addon_sha256'])
+                or runtime['addon_sha256'] != receipt['addon_sha256']):
+            return result
+        log = Path(native['log']).resolve()
+        if (not log.is_relative_to((home / 'releases').resolve()) or not log.is_file()
+                or hashlib.sha256(log.read_bytes()).hexdigest() != native['evidence_sha256']
+                or hashlib.sha256((lane / f'bundle-{bundle}.zip').read_bytes()).hexdigest() != bundle):
+            return result
+        files = {'tools/mushroom-qa/background-bedrock/' + name: hashlib.sha256((lane / name).read_bytes()).hexdigest()
+                 for name in ('runner.py', 'gameplay.py', 'rejoin.py')}
+        result.update(installed=receipt['revision'], files=files)
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return result
+
+
 def local_state(home, branches):
     meta = home / 'meta-supervisor'
     visual, claims, rigs, checkouts = {}, defaultdict(list), {}, Counter()
@@ -272,6 +299,9 @@ def local_state(home, branches):
     pins = {}
     for path in (home / 'releases').glob('production-*.json'):
         receipt = read(path)
+        if path.name == 'production-background-bedrock.json':
+            pins['background-bedrock'] = background_pin(home, receipt)
+            continue
         pins[path.stem.removeprefix('production-')] = dict(revision=receipt.get('revision'),
                                                           at=receipt.get('at'),
                                                           installed=(receipt.get('pin') or {}).get('exact_revision'))
@@ -443,7 +473,7 @@ def check_deployments(repo, pins, fix, *, release_repo=None):
                 for name, fragment in fix['checks'].items():
                     content = git('show', rev + ':' + name)
                     found = fragment in content
-                    if host == 'mac-supervisor':
+                    if host in ('mac-supervisor', 'background-bedrock'):
                         expected = subprocess.run(['git', '--no-replace-objects', '-C', str(checkout), 'show', rev + ':' + name],
                                                   check=True, capture_output=True, timeout=10).stdout
                         found = found and pin['files'].get(name) == hashlib.sha256(expected).hexdigest()

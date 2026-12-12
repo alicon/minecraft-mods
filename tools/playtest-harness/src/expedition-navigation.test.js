@@ -456,9 +456,11 @@ const timberCanopyExits = [
   ['uses the existing four-block descent at full health (Q6hTl8)', 4, 20, 'grass_block', true],
   ['skips a four-block drop when hurt', 4, 16, 'grass_block', false],
   ['skips a canopy exit over water', 3, 20, 'water', false],
+  ['cuts steps into leaves when there is a dry way down (gv68pq)', 3, 20, 'grass_block', true, 'mangrove_leaves'],
+  ['does not climb the leaves above an unsafe landing (gv68pq)', 3, 20, 'water', false, 'mangrove_leaves'],
 ];
 
-for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) test(`a timber scout ${name}`, async () => {
+for (const [name, drop, health, landingBlock, escapes, wall = 'stone'] of timberCanopyExits) test(`a timber scout ${name}`, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [0, 64, 0];
   const landingY = 67 - drop;
@@ -467,7 +469,7 @@ for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) tes
   let cells = [];
   for (let z = 0; z <= 2; z++) {
     cells.push(cell(0, 63, z, 'stone'));
-    for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, 'stone'));
+    for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, y < 66 ? 'stone' : wall));
   }
   for (let x = 2; x <= 7; x++) {
     cells.push(cell(x, 66, 2, 'oak_leaves'), cell(x, landingY - 1, 2, landingBlock));
@@ -476,7 +478,7 @@ for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) tes
   const state = () => ({
     inWorld: true, onGround: true, health,
     position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
-    crosshair: aim && { pos: aim, block: 'minecraft:stone' },
+    crosshair: aim && { pos: aim, block: cells.find(c => String([c.x, c.y, c.z]) === String(aim))?.b },
   });
   const action = async (name, args) => {
     switch (name) {
@@ -3074,6 +3076,37 @@ test('bxXWGo: check fresh dry ground before handing off the wool search', async 
   }
 });
 
+test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
+    const advancing = dx + dz > 0;
+    let rounds = 0;
+    let walks = 0;
+    const sheep = { id: 7013, type: 'minecraft:sheep', pos: [194, 64, 122], distance: 20 };
+    const position = { x: 189.54, y: 63, z: 103.48 };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'observe': return { inWorld: true, health: 20, food: 10, onGround: true, position: { ...position }, threats: [] };
+        case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
+        case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189 + dx, 62, 104 - dx)] };
+        case 'go_to':
+          assert.deepEqual(args.pos, [189 + dx, 63, 104 - dx]);
+          walks++;
+          position.z += dz * 0.83;
+          position.x += dx * 0.82;
+          return { arrived: advancing, position: Object.values(position), player: { onGround: true } };
+        default: assert.fail(name);
+      }
+    };
+    const result = gatherWool(action, async () => false, undefined, undefined, undefined, [],
+      { tendSupplies: async () => ++rounds < 400 });
+    if (advancing) assert.equal(await result, 'white');
+    else await assert.rejects(result, /Sheep search ended/);
+    assert.equal(walks, 1);
+  }
+});
+
 test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t => {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');
@@ -4208,6 +4241,40 @@ test('a stalled ravine approach defers the distant flock together (XJrGFT)', asy
   };
   await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail),
     error => error === beganNewSearch || assert.fail(error.message));
+});
+
+test('the wool scout switches flocks instead of retrying the far end of the same flock (xCRnrj)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[116, 73, 111], [123, 73, 115], [123, 73, 116], [124, 73, 116],
+    [124, 73, 117], [125, 73, 117], [125, 73, 118], [125, 73, 117]];
+  const sheep = [
+    { id: 865, pos: [150.83, 77, 98.24] },
+    { id: 864, pos: [157.19, 78, 98.2] },
+    { id: 863, pos: [156.68, 78, 95.92] },
+    { id: 862, pos: [160.22, 77, 95.47] },
+    { id: 1020, pos: [93.55, 64, 181.49] },
+  ];
+  const decisions = [];
+  const action = async (name, args) => {
+    const backedAway = decisions.length > 0;
+    const distances = backedAway ? [37.84, 43.82, 44.2, 47.52, 72.3] : [32.87, 38.29, 39.08, 42.16, 71.64];
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 1 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        position: backedAway ? { x: 116.62, y: 73, z: 113.5 } : { x: 124.41, y: 73, z: 117.52 } };
+      case 'get_entities': return { entities: args.type !== 'sheep' ? [] :
+        sheep.map((animal, index) => ({ ...animal, distance: distances[index] })) };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    decisions.push(message);
+    if (decisions.length === 2) throw new Error('Chose a flock');
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail), /Chose a flock/);
+  assert.match(decisions[0], /^The route keeps returning/);
+  assert.match(decisions[1], /^Saw a sheep about 72 blocks away/);
 });
 
 test('a nearer flank outside the stalled survey reopens the wool chase (pp95NN)', async () => {
@@ -17183,33 +17250,32 @@ test('De2whK clears the leaf in front of a workbench site before clicking throug
   }
 });
 
-test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
-  const { gatherWool } = await import('./expedition-home.mjs');
-  for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
-    const advancing = dx + dz > 0;
-    let rounds = 0;
-    let walks = 0;
-    const sheep = { id: 7013, type: 'minecraft:sheep', pos: [194, 64, 122], distance: 20 };
-    const position = { x: 189.54, y: 63, z: 103.48 };
+test('VlIOzc: pause a safe food walk for the original dog to catch up', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', distance: 12.97, pos: [-125.73, 65, -299.06], health: 12 };
+  const close = { ...dog, distance: 3, pos: [-116, 64, -295] };
+  const drop = { id: 81, distance: 2, pos: [-111.8, 64, -294.4], item: { id: 'minecraft:beef' } };
+  for (const returning of [true, false]) {
+    let checks = 0;
+    let stocked = false;
     const action = async (name, args) => {
       switch (name) {
-        case 'get_inventory': return { slots: walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
-        case 'observe': return { inWorld: true, health: 20, food: 10, onGround: true, position: { ...position }, threats: [] };
-        case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
-        case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189 + dx, 62, 104 - dx)] };
+        case 'get_inventory': return { slots: stocked ? [{ id: drop.item.id, count: 1 }] : [] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 520,
+          dimension: 'minecraft:overworld', position: { x: -113.8, y: 64, z: -294.4 }, threats: [] };
+        case 'get_entities':
+          if (!args.type) return { entities: [drop] };
+          if (++checks === 1) return { entities: args.radius >= dog.distance ? [dog] : [] };
+          return { entities: [{ ...close, uuid: returning ? dog.uuid : 'other' }] };
         case 'go_to':
-          assert.deepEqual(args.pos, [189 + dx, 63, 104 - dx]);
-          walks++;
-          position.z += dz * 0.83;
-          position.x += dx * 0.82;
-          return { arrived: advancing, position: Object.values(position), player: { onGround: true } };
+          assert.ok(returning && checks >= 2);
+          assert.equal(args.entityId, drop.id);
+          stocked = true;
+          return { arrived: true };
         default: assert.fail(name);
       }
     };
-    const result = gatherWool(action, async () => false, undefined, undefined, undefined, [],
-      { tendSupplies: async () => ++rounds < 400 });
-    if (advancing) assert.equal(await result, 'white');
-    else await assert.rejects(result, /Sheep search ended/);
-    assert.equal(walks, 1);
+    assert.equal(await forageExpeditionMeal(action, { companionUuid: dog.uuid }), returning);
+    assert.equal(stocked, returning);
   }
 });

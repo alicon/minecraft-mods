@@ -321,6 +321,26 @@ class OwnerMeasureTest(unittest.TestCase):
         self.app_report(other, pid=702, started_at='2026-12-12T08:25:00Z')
         self.assertEqual(measure.reconcile(self.home)['startup']['first_start'], now['first_start'])
 
+    def test_menu_confirmation_is_bound_to_the_visible_running_app_session(self):
+        app = self.app_report()
+        folder = self.home / 'menu-bar'
+        folder.mkdir()
+        path = folder / 'qa-running.json'
+        ready = dict(app_started_at=app['started_at'], enabled=True, available=True, status_label='Running')
+
+        def confirmed():
+            return measure.reconcile(self.home)['startup'].get('menu_confirmed')
+
+        self.assertIsNone(confirmed())
+        for change in (dict(enabled=False), dict(available=False), dict(enabled=1),
+                       dict(status_label='Starting'), dict(app_started_at='previous')):
+            measure.write_json(path, {**ready, **change})
+            self.assertIsNone(confirmed())
+        measure.write_json(path, ready)
+        self.assertIs(confirmed(), True)
+        self.app_report(started_at='2026-12-12T08:10:00Z')
+        self.assertIsNone(confirmed())
+
     def test_startup_reports_only_successful_work_and_matching_new_main_pins(self):
         app = self.app_report()
         phases = app['last_exit']
