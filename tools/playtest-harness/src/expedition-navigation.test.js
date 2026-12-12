@@ -12821,6 +12821,36 @@ test('log pickup checks a dry side route when the direct approach ends at a gap'
   }
 });
 
+test('WCnzwB: leave a blocked tree when trouble arrives instead of cutting through more leaves', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [[-312, 68, -350], [-312, 69, -350]];
+  const leaves = [-313, 69, -348];
+  const mob = { id: 159, type: 'minecraft:pillager', distance: 7.6, lineOfSight: true };
+  const attempted = [];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'break_block') {
+      attempted.push(args.pos);
+      return attempted.length === 2 ? { status: 'blocked', blockedAt: leaves } : { broken: true };
+    }
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 10.33,
+      position: { x: -314.5, y: 68, z: -346.5 }, threats: [mob] };
+    if (name === 'get_entities') return { entities: [{ ...mob, hostile: true, pos: [-322.1, 68, -346.5] }] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? [cell(...leaves, 'spruce_leaves')] : Array.from({ length: 9 }, (_, i) => cell(-315 + i, 67, -347)) };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: true, position: [args.pos[0] + 0.5, 68, -346.5] };
+    }
+    assert.fail(name);
+  };
+  const harvested = await chopStarterTrunk(action, logs, [], new Set());
+  assert.deepEqual(attempted, logs);
+  assert.ok(walks[0]?.[0] > -315);
+  assert.equal(harvested, false);
+});
+
 test('a hit while chopping starter wood abandons the trunk and retreats from the distant attacker', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const pillager = { id: 17, type: 'minecraft:pillager', pos: [13.5, 64, 0.5], distance: 13, hostile: true };
