@@ -145,6 +145,35 @@ test('n9KANp: clear the bedside grass that would intercept feeding and recall be
   assert.equal(cleared.length, 2, 'leave distant grass and already tried tiles alone');
 });
 
+test('9JGbCu: a watcher survey leaves the bedside work for the next safe pulse', async () => {
+  const { createIdleController } = await import('./expedition-idle-controller.mjs');
+  const player = tick => pose(tick, { timeOfDay: tick, yaw: 266.20673, pitch: 4,
+    position: { x: 202.9723, y: 68, z: -60.3987 } });
+  const grass = { x: 203, y: 68, z: -62, b: 'minecraft:short_grass' };
+  let aim;
+  let scans = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': scans++; return { cells: [grass] };
+      case 'look': aim = args.at; return;
+      case 'observe': return { ...player(3143), crosshair: { pos: aim, block: grass.b } };
+      case 'break_block': assert.deepEqual(args.pos, [203, 68, -62]); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const idle = createIdleController(action, { enabled: () => true,
+    notice: async () => ({ kind: 'standing_over_single_block' }) });
+  idle.restart(player(2964));
+  const options = { anchor: [204.5, 68, -60.5], due: 11500, leash: 4, tried: new Set(), gatherSupplies: false };
+  const pulse = tick => idle.pulse('before-bed', player(tick), options);
+  assert.deepEqual(await pulse(3049), { job: 'survey' });
+  assert.deepEqual(await pulse(3143), { job: 'clear-grass', block: grass.b, broken: true });
+  assert.equal(await pulse(3230), undefined);
+  const finished = scans;
+  assert.equal(await pulse(3320), undefined);
+  assert.equal(scans, finished, 'stop scanning after checking all reachable work');
+});
+
 test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
