@@ -18376,6 +18376,18 @@ test('WOj3WP: gather the oak eleven blocks from bed without chasing timber beyon
   assert.equal(await harvestReachableLog(action, bed), undefined);
 });
 
+test('WCnzwB: defer the camp wood run when a pillager has a clear shot', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const player = { position: { x: -365, y: 63, z: -357.5 }, health: 17.3, onGround: true,
+    threats: [{ type: 'minecraft:pillager', distance: 7.5, lineOfSight: true }] };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:spruce_planks', count: 1 }] };
+    if (name === 'observe') return player;
+    assert.fail(`Started a wood run under fire: ${name}`);
+  };
+  assert.equal(await ensurePlanks(action, assert.fail, 3, undefined, { camp: [-365, 63, -358] }), false);
+});
+
 test('X7OFtt: clear the vine from the camp log and collect the wood', async () => {
   const { harvestReachableLog } = await import('./expedition-home.mjs');
   const bed = [552, 68, -145];
