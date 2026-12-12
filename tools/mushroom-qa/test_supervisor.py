@@ -126,6 +126,9 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'cooldown')
             self.assertEqual(result['lanes']['Mac · Bedrock']['state'], 'unmanaged')
             self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
+            stale = supervisor.reconcile(root, {}, {}, NOW + 200, act=True)
+            self.assertEqual(stale['lanes']['Switch · Bedrock']['state'], 'stale')
+            self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
             (switch / 'paused').touch()
             result = supervisor.reconcile(root, {}, {}, NOW + 200, act=True)
             self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'paused')
@@ -138,7 +141,7 @@ class SupervisorTest(unittest.TestCase):
             result = supervisor.reconcile(root, {}, config, NOW, act=True)
             self.assertEqual(result['lanes']['Bedrock · Server']['state'], 'awaiting_driver')
             self.assertEqual({call.args[0] for call in dispatch.call_args_list},
-                             {supervisor.JAVA_JOB, supervisor.SWITCH_JOB, 'example.bds'})
+                             {supervisor.JAVA_JOB, 'example.bds'})
 
     def test_request_respects_running_service_and_persisted_retry_limit(self):
         state = {'example.qa': {'at': NOW, 'result': 'requested'}}

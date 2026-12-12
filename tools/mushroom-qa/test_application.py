@@ -1,4 +1,5 @@
 from pathlib import Path
+import fcntl
 import plistlib
 import subprocess
 import tempfile
@@ -275,6 +276,81 @@ class ApplicationTest(unittest.TestCase):
         self.assertTrue(ctl.call_args_list[0].args[0][-1].endswith('/' + label))
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
+
+    def test_switch_experiment_requests_one_interactive_invocation_on_app_cadence(self):
+        from supervisor import SWITCH_JOB, job_target
+        lane = self.home / 'switch-supervisor'
+        (lane / 'source').mkdir(parents=True)
+        (lane / 'source/lane_supervisor.py').touch()
+        (lane / 'config.json').write_text('{}')
+        requests = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                requests.append(command)
+            return Child(20 + len(requests))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        self.assertEqual(requests, [])
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        app.tick(115)
+        self.assertEqual(requests, [['/bin/launchctl', 'kickstart', job_target(SWITCH_JOB)]])
+        app.children['switch_experiment'].code = 0
+        set_enabled(self.home, False)
+        app.tick(116)
+        self.assertEqual(len(requests), 1)
+        set_enabled(self.home, True)
+        app.tick(118)
+        app.children['switch_experiment'].code = 0
+        app.tick(128)
+        self.assertEqual(len(requests), 2)
+        app.tick(130)
+        self.assertEqual(len(requests), 3)
+
+    def test_switch_timer_retires_only_between_games_and_preserves_interactive_controller(self):
+        from install import fold_switch_timer
+        from supervisor import SWITCH_JOB
+        agents, meta, lane = self.home / 'LaunchAgents', self.home / 'meta-supervisor', self.home / 'switch-supervisor'
+        for directory in (agents, meta, lane):
+            directory.mkdir()
+        plist = agents / (SWITCH_JOB + '.plist')
+        original = dict(Label=SWITCH_JOB, RunAtLoad=True, StartInterval=12, ProcessType='Interactive',
+                        ProgramArguments=['/usr/bin/python3', str(lane / 'source/lane_supervisor.py')],
+                        EnvironmentVariables={'PYTHONPATH': str(lane / 'vendor')})
+        plist.write_bytes(plistlib.dumps(original))
+        (lane / 'paused').write_text('operator-pause')
+        with (patch('install.inspect_job', return_value=False), patch('install.subprocess.run') as ctl):
+            with (lane / 'supervisor.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with self.assertRaises(RuntimeError):
+                    fold_switch_timer(agents, meta)
+                ctl.assert_not_called()
+                self.assertEqual(plistlib.loads(plist.read_bytes()), original)
+            fold_switch_timer(agents, meta)
+            fold_switch_timer(agents, meta)
+            self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertEqual(plistlib.loads((meta / 'standalone-switch.plist').read_bytes()), original)
+        self.assertEqual(plistlib.loads(plist.read_bytes()), {
+            key: value for key, value in original.items() if key not in ('StartInterval', 'RunAtLoad')})
+        self.assertEqual((lane / 'paused').read_text(), 'operator-pause')
+
+    def test_failed_switch_reload_restores_the_timer(self):
+        from install import fold_switch_timer
+        from supervisor import SWITCH_JOB
+        agents, meta = self.home / 'LaunchAgents', self.home / 'meta-supervisor'
+        for directory in (agents, meta, self.home / 'switch-supervisor'):
+            directory.mkdir()
+        plist = agents / (SWITCH_JOB + '.plist')
+        prior = plistlib.dumps(dict(Label=SWITCH_JOB, StartInterval=12, RunAtLoad=True, ProcessType='Interactive'))
+        plist.write_bytes(prior)
+        with (patch('install.inspect_job', return_value=False), patch('install.subprocess.run'),
+              patch('install.bootstrap_job', side_effect=[RuntimeError('bootstrap failed'), None]) as boot):
+            with self.assertRaisesRegex(RuntimeError, 'bootstrap failed'):
+                fold_switch_timer(agents, meta)
+        self.assertEqual(plist.read_bytes(), prior)
+        self.assertEqual(boot.call_count, 2)
 
     def test_measure_runs_on_healthy_application_cadence_and_respects_pause(self):
         meta = self.home / 'meta-supervisor'

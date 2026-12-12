@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install the Minecraft QA supervisor under the current Mac login."""
 
+import fcntl
 import os
 from pathlib import Path
 import plistlib
@@ -10,7 +11,7 @@ import tempfile
 import time
 
 from application import LABEL
-from supervisor import QA_HOME, inspect_job, write_json
+from supervisor import QA_HOME, SWITCH_JOB, inspect_job, write_json
 from incident_candidates import stage_sources
 
 LEGACY_JOBS = {
@@ -92,6 +93,43 @@ def install_job(agents, home):
             os.replace(legacy, home / backup)
 
 
+def fold_switch_timer(agents, home):
+    """Keep the interactive, on-demand launcher. The QA application owns its schedule."""
+    plist = agents / f'{SWITCH_JOB}.plist'
+    if not plist.is_file():
+        return
+    prior = plist.read_bytes()
+    config = plistlib.loads(prior)
+    if config.get('Label') != SWITCH_JOB or config.get('ProcessType') != 'Interactive':
+        raise RuntimeError('Expected the interactive Switch runner.')
+    domain = f'gui/{os.getuid()}'
+    if not any(key in config for key in ('StartInterval', 'RunAtLoad', 'KeepAlive')):
+        if inspect_job(SWITCH_JOB) is None:
+            bootstrap_job(domain, plist)
+        return
+    for key in ('StartInterval', 'RunAtLoad', 'KeepAlive'):
+        config.pop(key, None)
+    with (home.parent / 'switch-supervisor/supervisor.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('Switch is still finishing its game.') from error
+        loaded = inspect_job(SWITCH_JOB)
+        if loaded:
+            raise RuntimeError('Switch is still finishing its game.')
+        install_file(home / 'standalone-switch.plist', prior)
+        if loaded is not None:
+            subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{SWITCH_JOB}'], timeout=15, check=True)
+        try:
+            install_file(plist, plistlib.dumps(config))
+            bootstrap_job(domain, plist)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            install_file(plist, prior)
+            if loaded is not None:
+                bootstrap_job(domain, plist)
+            raise
+
+
 def main():
     home = QA_HOME / 'meta-supervisor'
     home.mkdir(parents=True, exist_ok=True)
@@ -129,6 +167,7 @@ def main():
     agents = Path.home() / 'Library/LaunchAgents'
     agents.mkdir(parents=True, exist_ok=True)
     install_job(agents, home)
+    fold_switch_timer(agents, home)
     print(home)
 
 

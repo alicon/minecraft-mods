@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from supervisor import QA_HOME, read_json, write_json
+from supervisor import QA_HOME, SWITCH_JOB, job_target, read_json, write_json
 from mission import MISSION, expire
 from approvals import execute_approved_budgets
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
@@ -27,6 +27,7 @@ PHASES = {
     'agent': 'incident_worker.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
+    'switch_experiment': 'lane_supervisor.py',
     'switch_comparison': 'lane_trial.py',
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
@@ -41,7 +42,7 @@ PHASES = {
 INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
-                   'ship': 45, 'release_compare': 60, 'bedrock_ship': 60}
+                   'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12}
 
 
 def boot_session():
@@ -94,6 +95,10 @@ class Application:
 
     def start_phase(self, phase, script, arguments):
         options = {'cwd': self.meta, 'stdin': subprocess.DEVNULL}
+        if phase == 'switch_experiment':
+            # Launchd gives only the controller its measured Interactive scheduling.
+            # A plain kickstart leaves an in-flight native game alone.
+            return self.spawn(['/bin/launchctl', 'kickstart', job_target(SWITCH_JOB)], **options)
         mode = JAVA_RELEASE_MODES.get(phase)
         if mode:
             command = [sys.executable, '-uB', str(script), *arguments]
@@ -135,6 +140,11 @@ class Application:
                         continue
                     script = self.meta / module
                     arguments = ['--qa-home', str(self.home)]
+                    if phase == 'switch_experiment':
+                        lane = self.home / 'switch-supervisor'
+                        script = lane / 'source' / module
+                        if not (lane / 'config.json').is_file():
+                            continue
                     if phase in JAVA_RELEASE_MODES:
                         script = self.home / 'release-autopilot/source/tools/mushroom-release' / module
                         arguments.extend(['--mode', JAVA_RELEASE_MODES[phase]])
