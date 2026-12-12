@@ -1150,6 +1150,19 @@ class SwitchSupervisor(unittest.TestCase):
             runner.control.press.assert_called_once_with("a", duration=.30)
             handshake.assert_called_once_with(runner.args.controller_host, stable_samples=3)
 
+    @patch("lane_scenarios.time.sleep")
+    def test_idle_recovers_when_home_appears_after_initial_wake(self, _sleep):
+        home = "Minecraft for Nintendo Switch\nClose Software"
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock()
+            runner.args.recovery_profile = Path(folder) / "profile.png"
+            runner.observable_console.return_value = ""
+            runner.recover.side_effect = ["", MENU]
+            runner.screen.return_value = home
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            self.assertEqual(assert_idle(runner), MENU)
+            self.assertEqual(runner.recover.call_args_list, [call(""), call(home)])
+
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.launch_minecraft", return_value=MENU)
     def test_picker_resume_requires_recent_recorded_avatar(self, launch, handshake):

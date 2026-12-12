@@ -56,6 +56,24 @@ class DockRecovery(unittest.TestCase):
             handshake.assert_called_once_with("esp.local")
 
     @patch("rig_probe.wait_for_controller")
+    def test_focused_switch_home_waits_for_controller_before_continuing(self, handshake):
+        focused = "Minecraft for Nintendo Switch\nClose Software"
+        worlds = "Play\nWorlds\nCreate new world"
+        events = []
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.record = Mock()
+            handshake.side_effect = lambda host, stable_samples=1: events.append(("wait", host, stable_samples))
+            probe.control.press.side_effect = lambda *args, **_kwargs: events.append(("press", args))
+            probe.screen = Mock(return_value=worlds)
+            self.assertEqual(probe.recover(focused), worlds)
+            self.assertEqual(events, [
+                ("wait", "esp.local", 3),
+                ("press", ("a",)),
+            ])
+
+    @patch("rig_probe.wait_for_controller")
     def test_home_recovery_does_not_open_another_game(self, _handshake):
         unfocused = "Nintendo Switch Online\nSystem Settings\n19:04"
         with tempfile.TemporaryDirectory() as folder:

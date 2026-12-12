@@ -81,6 +81,7 @@ def assert_idle(runner, *, stopped_lan_join=False):
         screen = runner.recover(screen)
     deadline = time.monotonic() + 9
     reassigned = False
+    recovered_home = False
     dismissed_disconnect = False
     retried_nethernet = False
     waited_for_loading = False
@@ -141,6 +142,11 @@ def assert_idle(runner, *, stopped_lan_join=False):
         if not reassigned and phase == "controller":
             screen = runner.recover_controller(screen)
             reassigned = True
+            continue
+        if not recovered_home and phase in {"home", "home_browse"}:
+            screen = runner.recover(screen)
+            recovered_home = True
+            deadline = time.monotonic() + 12
             continue
         if phase == "joining" and not waited_for_loading:
             runner.record("waiting-for-minecraft-loading", screen)
