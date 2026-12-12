@@ -915,12 +915,30 @@ test('starter scouting skips the entire dark oak support below the badlands', as
   assert.equal(surveys.length, 2);
 });
 
-test('starter timber above lava is approached along surveyed dry ground', async () => {
+test('hDpIHZ: a nearby oak across a stream needs reachable chopping ground', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { position: { x: -42.43, y: 62, z: -48.5 }, onGround: true };
+  const logs = [63, 64, 65].map(y => [-48, y, -51]);
+  const cells = [
+    cell(-43, 61, -49), cell(-44, 60, -49), cell(-45, 59, -49),
+    cell(-46, 59, -49, 'water'), cell(-47, 56, -49, 'water'),
+    cell(-47, 62, -52), cell(-48, 62, -51),
+    ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
+  ];
+  const action = async name => {
+    assert.equal(name, 'get_blocks');
+    return { cells, stats: { unloadedChunks: 0 } };
+  };
+  const walk = () => assert.fail('A direct walk to the oak drops the scout into the stream');
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'unreachable');
+});
+
+for (const fluid of ['lava', 'water']) test(`starter timber above ${fluid} is approached along surveyed dry ground`, async () => {
   const { approachStarterTrunk } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 74, z: 21.5 }, onGround: true };
   const logs = [72, 73, 74].map(y => [4, y, 17]);
   const cells = [
-    cell(2, 70, 20, 'lava'),
+    cell(2, 70, 20, fluid),
     ...[[0, 21], [0, 20], [0, 19], [0, 18], [1, 18], [2, 18]].map(([x, z]) => cell(x, 73, z)),
     ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
   ];
@@ -931,7 +949,7 @@ test('starter timber above lava is approached along surveyed dry ground', async 
     moves.push(pos);
     return { arrived: true, position: pos };
   };
-  const walk = () => assert.fail('The direct walk to the trunk crosses the lava drop');
+  const walk = () => assert.fail('The direct walk to the trunk crosses the drop');
   assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'routed');
   assert.deepEqual(moves, [[0, 74, 18]]);
 
