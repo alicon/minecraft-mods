@@ -613,7 +613,7 @@ export async function placeBridgeFloor(action, pos) {
   const dx = pos[0] - x, dz = pos[2] - z;
   if (pos[1] !== y || Math.abs(dx) + Math.abs(dz) !== 1) return placed;
   const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-  for (let n = 0; n <= 6; n++) {
+  for (let n = 0; n <= 10; n++) {
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire || player.health < 8
         || player.threats?.some(threat => threat.distance <= 6)) return placed;
@@ -621,8 +621,11 @@ export async function placeBridgeFloor(action, pos) {
     const ahead = (px - x - 0.5) * dx + (pz - z - 0.5) * dz;
     const across = (px - x - 0.5) * dz - (pz - z - 0.5) * dx;
     if (py !== y + 1 || Math.abs(across) >= 0.5 || ahead < -0.5 || ahead >= 0.8) return placed;
-    if (ahead > 0.54) return action('place_block', { pos });
-    if (n < 6) await action('move', { forward: true, sneak: true, yaw, ticks: ahead < 0.3 ? 5 : 2 });
+    // Stop as soon as we can see the side. Releasing sneak after a long
+    // push at the edge can carry us the last 0.3 blocks off the support.
+    if (ahead > 0.5) return action('place_block', { pos });
+    const ticks = Math.max(1, Math.min(5, Math.floor((0.5 - ahead) / 0.14)));
+    if (n < 10) await action('move', { forward: true, sneak: true, yaw, ticks });
   }
   return placed;
 }

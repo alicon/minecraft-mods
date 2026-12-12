@@ -779,3 +779,28 @@ test('XBJjiX keeps a completed step when the drop warning is for the gap beyond 
     if (crossed) assert.ok(samples >= 2, 'Confirm the player stayed on the supported block');
   }
 });
+
+test('as soon as the side face is exposed, place the bridge block without another shove', async () => {
+  const { placeBridgeFloor } = await import('./expedition-home.mjs');
+  // sgjyFN was already 3 cm past the face. Two more crouched ticks carried
+  // the player beyond the last sliver of support when the keys released.
+  for (const start of [1301.9675, 1302.04, 1302.18, 1302.71]) {
+    let z = start;
+    let attempts = 0;
+    const place = await placeBridgeFloor(async (name, args) => {
+      if (name === 'place_block') {
+        attempts++;
+        return attempts === 1 ? { reason: 'blocked', blockedAt: [825, -1, 1302] } : { placed: z < 1302 };
+      }
+      if (name === 'observe') return { position: { x: 825.57, y: 0, z }, health: 20, onGround: true, inWorld: true };
+      assert.equal(name, 'move');
+      assert.ok(args.forward && args.sneak && Math.abs(args.yaw) === 180);
+      assert.ok(z >= 1302, 'the placement face is already visible');
+      z -= args.ticks * 0.135;
+      assert.ok(z > 1301.7, 'leave enough footing to stop');
+      return {};
+    }, [825, -1, 1301]);
+    assert.equal(place.placed, true);
+    assert.equal(attempts, 2);
+  }
+});
