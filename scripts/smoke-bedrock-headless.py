@@ -96,7 +96,41 @@ def verify_portal_owner(server_dir, settings, artifacts):
     (artifacts / "portal-owner-rejoin.json").write_text(json.dumps(observations, indent=2) + "\n")
 
 
-def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None):
+def verify_pair(server_dir, settings, artifacts):
+    visits = []
+    for visit in range(2):
+        port = configure_loopback_port(server_dir, settings)
+        client = [os.environ["BEDROCK_VISIT_BIN"], "-bds-port", str(port), "-walk-forward"]
+        with running_server(server_dir) as lines:
+            expect_line(lines, "PAIR_READY", startup_timeout=45)
+            with subprocess.Popen([*client, "-hold-open", "16s"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as owner:
+                try:
+                    first = json.loads(expect_line(lines, "PAIR_OWNER ", startup_timeout=35).split("PAIR_OWNER ", 1)[1])
+                    guest = subprocess.run([*client, "-guest", "-hold-open", "3s"], text=True,
+                                           capture_output=True, timeout=35, check=True)
+                    second = json.loads(expect_line(lines, "PAIR_GUEST ", startup_timeout=10).split("PAIR_GUEST ", 1)[1])
+                    output, error = owner.communicate(timeout=40)
+                    if owner.returncode:
+                        raise RuntimeError("Bedrock owner exited: " + error[:250])
+                finally:
+                    if owner.poll() is None:
+                        owner.kill()
+                        owner.wait()
+            observation = dict(owner=json.loads(output), guest=json.loads(guest.stdout),
+                               owner_walk=first, guest_walk=second)
+            visits.append(observation)
+            (artifacts / "paired-rejoin.json").write_text(json.dumps(visits, indent=2) + "\n")
+            if (first["owner"] == second["guest"] or second["players"] != 2
+                    or any(first[key] != second[key] for key in ("owner", "dog"))
+                    or any(walk["end"]["z"] - walk["start"]["z"] < 2 or walk["health"] <= 0
+                           or walk["rejoined"] != bool(visit) for walk in (first, second))):
+                raise RuntimeError("Missing distinct walks with the original dog")
+    if any(visits[0]["guest_walk"][k] != visits[1]["guest_walk"][k] for k in ("owner", "dog", "guest")):
+        raise RuntimeError("Changed shared identity after dedicated server restart")
+
+
+def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False):
     root = Path(__file__).resolve().parents[1]
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bedrock-rejoin-") as temporary:
@@ -112,6 +146,10 @@ def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None):
             settings += "level-type=FLAT\n"
         if companion_travel_addon:
             install_addon(companion_travel_addon, server_dir, world)
+            if paired:
+                install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-guest-rejoin.js")
+                verify_pair(server_dir, settings + "level-type=FLAT\n", artifacts)
+                return
             install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-owner-portal-rejoin.js")
             verify_portal_owner(server_dir, settings, artifacts)
             return
@@ -135,6 +173,7 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--avatar-walk", action="store_true")
     modes.add_argument("--companion-travel-addon", type=Path, help="cross a native portal and rejoin with the same dog")
+    modes.add_argument("--paired-addon", type=Path, help="two independent local clients rejoin the original dog")
     args = parser.parse_args()
     smoke(args.archive, args.artifacts_dir.resolve(), walk=args.avatar_walk,
-          companion_travel_addon=args.companion_travel_addon)
+          companion_travel_addon=args.companion_travel_addon or args.paired_addon, paired=bool(args.paired_addon))
