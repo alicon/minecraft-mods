@@ -1325,6 +1325,15 @@ class SwitchSupervisor(unittest.TestCase):
             frame.save(path)
             self.assertEqual(focused_previous_user(path, previous), 865)
 
+    def test_equipment_grid_keeps_its_controls_when_ocr_drops_the_crafting_title(self):
+        screen = "ZR\nEquipment\nL\nFecipe Book\nTake Half A Take\nQuick Move\nExit"
+        self.assertTrue(inventory_open(screen))
+        self.assertEqual(classify_screen(screen), "in_game")
+        for label in ("Equipment", "Take Half", "Quick Move", "Exit"):
+            with self.subTest(missing=label):
+                self.assertFalse(inventory_open(screen.replace(label, "")))
+        self.assertFalse(inventory_open(screen.replace("Equipment", "Inventory")))
+
     def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
         runner = Mock(report={})
         runner.wait.return_value = MISREAD_INVENTORY

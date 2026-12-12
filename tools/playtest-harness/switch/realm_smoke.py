@@ -116,16 +116,22 @@ def has_hud(screen):
 
 
 def inventory_open(screen):
+    # The small Crafting title can disappear from retail HDMI text. The
+    # equipment tab and the full item controls also identify the player grid.
+    if contains(screen, "Equipment") and item_controls(screen):
+        return True
     return contains(screen, "Crafting") and (
         any(contains(screen, label) for label in ("Recipe Book", "All recipes"))
         or all(contains(screen, label) for label in ("Equipment", "Exit"))
     )
 
 
+def item_controls(screen):
+    return all(contains(screen, label) for label in ("Take Half", "Quick Move", "Exit"))
+
+
 def container_inventory_open(screen):
-    return all(contains(screen, label) for label in (
-        "Inventory", "Take Half", "Quick Move", "Exit",
-    ))
+    return contains(screen, "Inventory") and item_controls(screen)
 
 
 def player_died(screen):
