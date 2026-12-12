@@ -888,9 +888,19 @@ test('the starter scout approaches the same spruce from closer footing after a d
   assert.deepEqual(next, [152, 69, 71]);
 });
 
+test('the scout waits for the village to load before leaving the landing (SQMPuP)', { timeout: 25_000 }, async t => {
+  const position = { x: -154.5, y: 93, z: -251.5 };
+  const next = await firstStarterScoutStep(t, {
+    position, yaw: 0, food: 20, stage: 'stone', airborneSamples: 12,
+    cells: Array.from({ length: 12 }, (_, i) => ({ x: -155, y: 92, z: -252 + i, b: 'minecraft:grass_block' })),
+  });
+  assert.equal(next[0], -155);
+  assert.ok(next[2] > -252);
+});
+
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision }) {
+  expectedDecision, airborneSamples = 0 }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -908,7 +918,11 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     const { id, method, params } = JSON.parse(body);
     const { name, arguments: args } = params;
     let result = {};
-    if (name === 'observe') result = player;
+    if (name === 'observe') {
+      player.onGround = airborneSamples <= 0;
+      if (!player.onGround) airborneSamples--;
+      result = player;
+    }
     if (name === 'get_inventory') result = { slots: [] };
     if (name === 'get_blocks') {
       const { x, y, z } = player.position;
@@ -924,7 +938,10 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
         .filter(({ positions }) => positions.length) };
     }
     const reply = { jsonrpc: '2.0', id, result: method === 'initialize' ? {} : { structuredContent: result } };
-    if (name === 'go_to' && landings.length) {
+    if (!player.onGround && (name === 'go_to' || name === 'scan_blocks')) {
+      reply.error = { code: -32603, message: 'Scouted before landing' };
+      delete reply.result;
+    } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,

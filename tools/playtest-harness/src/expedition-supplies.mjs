@@ -3289,9 +3289,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       positionAtStart = await action('observe');
       continue;
     }
-    // The walker can reach the horizontal target before stepping down lands.
+    // Wait for footing before scouting. Terrain can take several seconds to
+    // arrive after a teleport, even though the player is already in-world.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
-      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
+      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 40; settle++) {
       // A timed-out walk can still hold jump and keep the scout airborne (kiCox5).
       if (settle === 0 && positionAtStart.agent?.goTo) await action('stop');
       await setTimeout(125);
