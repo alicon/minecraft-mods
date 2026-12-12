@@ -1026,6 +1026,18 @@ test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)'
   assert.deepEqual(next, [32, 81, -42]);
 });
 
+test('the timber scout descends a dry bank toward a distant tree on higher ground (uPafd0)', { timeout: 25_000 }, async t => {
+  // Surveyed snow above the ice. The west step leads downhill, the east step climbs away from the spruce.
+  const bank = [[-1, 69, 32], [-2, 67, 32], [-2, 67, 33], [-2, 66, 34], [-2, 65, 35],
+    [0, 70, 32], [0, 70, 33], [-1, 71, 33]];
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -0.5, y: 69, z: 32.5 }, yaw: 90, food: 20, stage: 'stone',
+    cells: bank.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:snow_block' })),
+    timber: [{ name: 'minecraft:spruce_log', positions: [[-51, 71, 30]] }],
+  });
+  assert.deepEqual(step, [-2, 67, 32]);
+});
+
 test('the solo timber scout drops toward lower birches only with a dry way onward (k1gA0n)', { timeout: 25_000 }, async t => {
   // Survey 258. The walk to [-6,93,-16] passed this turn on the way uphill.
   const ridge = [[-6, 91, -18], [-6, 92, -17], [-6, 93, -16], [-7, 92, -16]];
