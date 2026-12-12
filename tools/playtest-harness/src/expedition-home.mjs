@@ -1394,6 +1394,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
   if (needsLanding && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
+  // 5vGgVh: missing the final landing after walking several blocks doesn't invalidate the first step.
+  if (needsLanding && result.arrived && Math.max(Math.abs(pos[0] - x), Math.abs(pos[2] - z)) > 1
+      && Math.floor(result.position[0]) === pos[0] && Math.floor(result.position[2]) === pos[2]) return false;
   // hjGb9g: movement up to a refused drop leaves that approach blocked.
   const moved = !stoppedAtDrop && !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
   if (onDryArrival && !needsLanding && moved && result?.arrived && result.player?.onGround && !result.player.inWater
