@@ -1799,7 +1799,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   let canopyRoute;
   const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos, options)
     ?? (allowHandRock && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
-      { ...options, onCanopyExit: route => { canopyRoute = route; } }));
+      { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
   if (!stairs) return false;
 
   let expected = start;
@@ -1824,7 +1824,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     if (expected === canopyRoute.at(-1)) {
       const current = await action('observe');
       if (safeToCut(current) && String(feet(current)) === String(expected)) {
-        await descendExpeditionCanopy(action, current, { maxDrop: 3 });
+        await descendExpeditionCanopy(action, current);
       }
     }
   }

@@ -377,11 +377,17 @@ for (const searchedSpur of [false, true]) test(searchedSpur
   assert.ok(cuts.length > 0);
 });
 
-for (const dryLanding of [true, false]) test(dryLanding
-  ? 'a timber scout climbs out through a canopy with a checked drop (VZf46V)'
-  : 'a timber scout skips a canopy exit over water', async () => {
+const timberCanopyExits = [
+  ['climbs through a canopy to a checked three-block drop', 3, 20, 'grass_block', true],
+  ['uses the existing four-block descent at full health (Q6hTl8)', 4, 20, 'grass_block', true],
+  ['skips a four-block drop when hurt', 4, 16, 'grass_block', false],
+  ['skips a canopy exit over water', 3, 20, 'water', false],
+];
+
+for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) test(`a timber scout ${name}`, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [0, 64, 0];
+  const landingY = 67 - drop;
   let position = start;
   let aim;
   let cells = [];
@@ -390,11 +396,11 @@ for (const dryLanding of [true, false]) test(dryLanding
     for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, 'stone'));
   }
   for (let x = 2; x <= 7; x++) {
-    cells.push(cell(x, 66, 2, 'oak_leaves'), cell(x, 63, 2, dryLanding ? 'grass_block' : 'water'));
+    cells.push(cell(x, 66, 2, 'oak_leaves'), cell(x, landingY - 1, 2, landingBlock));
   }
   const cuts = [];
   const state = () => ({
-    inWorld: true, onGround: true, health: 20,
+    inWorld: true, onGround: true, health,
     position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
     crosshair: aim && { pos: aim, block: 'minecraft:stone' },
   });
@@ -407,7 +413,7 @@ for (const dryLanding of [true, false]) test(dryLanding
       case 'break_block':
         cuts.push(args.pos);
         cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
-        if (String(args.pos) === String([position[0], position[1] - 1, position[2]])) position = [position[0], 64, 2];
+        if (String(args.pos) === String([position[0], position[1] - 1, position[2]])) position = [position[0], landingY, 2];
         return { broken: true };
       case 'go_to': position = args.pos; return { arrived: true, position };
       default: assert.fail(name);
@@ -416,7 +422,7 @@ for (const dryLanding of [true, false]) test(dryLanding
   const visited = [start, [0, 64, 1], start, [0, 64, 2], start];
   assert.equal(await stepOut(action, state(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
     { rejectedClimbs: new Set() }), true);
-  if (dryLanding) assert.deepEqual(position, [6, 64, 2]);
+  if (escapes) assert.deepEqual(position, [6, landingY, 2]);
   else {
     assert.equal(position[0], 0);
     assert.deepEqual(cuts, []);
