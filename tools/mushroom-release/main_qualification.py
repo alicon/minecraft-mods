@@ -1,7 +1,7 @@
 """Qualify recent first-parent main revisions on the existing Java release queue."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager, suppress
 import json
 import os
@@ -214,7 +214,8 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
             'baritone_sha256': {'candidate': baritone}}
     with native_slot(home, lane):
         report = exact_java_canary(home, directory / 'run', lane, revision, gate, definition,
-                                   jar, case=case, release_smoke=True, slot_wait=900)  # a deep-dive trial holds the Mac seat up to ~15 min
+                                   jar, case=case, release_smoke=True, slot_wait=900,
+                                   cancelled=lambda: ship_draining(home) or application_paused(home))
     log = report / 'playtest.log'
     text = log.read_text(errors='replace')
     marker = next((marker for marker in definition['pass']['log_markers'] if marker in text), None)
@@ -296,6 +297,9 @@ def qualify_lane(home, register, lane, revision, directory, checks):
         proof = Path(attempt) / 'qualification.json'
         release.save(proof, evidence)
         register(home, candidate_id, proof)
+    except CancelledError as error:
+        # Only queued requests can withdraw. Keep prior failures and allow immediate retry.
+        print(f'{candidate_id}: {error}', flush=True)
     except ForwardCheckFailed as error:
         # Retry once before final failure. A native canary can fail in setup before the player acts.
         failures = (state.get('failures', 0) if state.get('base') == base else 0) + 1

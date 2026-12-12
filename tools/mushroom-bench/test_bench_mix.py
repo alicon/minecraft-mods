@@ -1,4 +1,5 @@
 from collections import Counter
+from concurrent.futures import CancelledError
 import fcntl
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,6 +36,42 @@ class WorkMixTest(unittest.TestCase):
                 with lease:
                     self.assertEqual(slot, 0)
                 wait.assert_called_once()
+
+    def test_withdraw_queued_canary_releases_demand_before_taking_a_slot(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            pool = home / 'dads-beast'
+            pool.mkdir()
+            bridge = home / 'mac-runtime/mc-agent-mcp-test.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            gate = {'bridge_sha256': sha256(bridge)}
+            slots = {'mac': 1}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots, 'mac_target_active': 1})
+            state = {'at_utc': now(), 'bench_slots': slots, 'mac': {'active_count': 1}}
+            write_json(pool / 'pool-state.json', state)
+            stopping = []
+
+            def drain(_seconds):
+                self.assertTrue(waiting(pool, 'mac', 'release'))
+                self.assertFalse(stopping)
+                stopping.append(True)
+                write_json(pool / 'pool-state.json', {**state, 'mac': {'active_count': 0}})
+
+            with (patch('bet_selection.snapshot', return_value=(home / 'source.zip', 'digest')),
+                  patch('bet_selection.launch_trial') as launch,
+                  patch('worker.time.sleep', side_effect=drain),
+                  patch('worker.make_room_for_mac_trial', return_value=True),
+                  patch('worker.mac_trial_disk_has_room', return_value=True),
+                  patch('worker.mac_available_memory_gib', return_value=(64, 0))):
+                with self.assertRaises(CancelledError):
+                    exact_java_canary(home, home / 'run', 'mac', 'candidate', gate, {},
+                                      case=('public-start',), release_smoke=True, cancelled=lambda: bool(stopping))
+                launch.assert_not_called()
+                self.assertFalse(waiting(pool, 'mac', 'release'))
+                self.assertFalse(waiting(pool, 'mac', 'exploration'))
+                (_, lease), = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)
+                lease.close()
 
     def test_waiting_mac_release_gets_next_seat_ahead_of_background_trials(self):
         with TemporaryDirectory() as folder:
