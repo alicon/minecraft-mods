@@ -232,6 +232,18 @@ class SwitchSupervisor(unittest.TestCase):
             runner.control.press.assert_called_once_with("a")
             self.assertEqual(runner.gameplay_screen.call_count, 3)
 
+    @patch("local_smoke.time.sleep")
+    @patch("local_smoke.play_focused", side_effect=[True, False, True])
+    def test_play_backs_out_of_settings_and_rechecks_focus(self, _focus, _sleep):
+        runner = LocalSmoke(Mock(report_dir=Path(".")), Mock(), Mock(), Mock(), {})
+        runner.record = Mock()
+        title = "Play\nSettings\nDressing Room"
+        settings = "Accessibility\nController\nSETTINGS\nTEXT TO SPEECH\nBack"
+        runner.gameplay_screen = Mock(side_effect=["", settings, settings, title, title, MENU])
+        self.assertEqual(runner.select_worlds_tab(title), MENU)
+        self.assertEqual(runner.control.press.call_args_list,
+                         [call("a"), call("b"), call("up"), call("a")])
+
     def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self):
         runner = Mock()
         runner.worlds_screen.return_value = False
