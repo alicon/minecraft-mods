@@ -158,7 +158,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
     // HtPCO2: clear nearer grass first so it cannot block the next bedside target.
     const grass = area.cells.filter(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
-      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
+      // qnxvQu: use full Survival block reach for grass. The crosshair confirms a clear hit.
+      && eyeDistance({ x, y, z }) <= 4.5 && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
       .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
