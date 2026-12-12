@@ -3600,12 +3600,16 @@ export async function forageExpeditionMeal(action, {
     return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
       && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
-  const keepCompanion = companionUuid && (async (owner = undefined) => {
+  const keepCompanion = companionUuid && (async (owner = undefined, betweenWalks = false) => {
     owner ??= await action('observe');
     if (!owner?.inWorld || owner.dead || owner.inWater || owner.health < 8) return false;
-    const dogs = await action('get_entities', { type: DOG, radius: 12 });
-    return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health > 0
-      && dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4));
+    // VlIOzc: between walks, give a trailing Mushroom time to catch up on safe ground.
+    const canWait = betweenWalks && !isBedtime(owner) && safeCompanionWait(owner);
+    const dogs = await action('get_entities', { type: DOG, radius: canWait ? 18 : 12 });
+    const dog = dogs?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
+    if (!dog) return false;
+    if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4) return true;
+    return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog);
   });
   const attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
@@ -3643,7 +3647,7 @@ export async function forageExpeditionMeal(action, {
       }
       continue;
     }
-    if (!regroup && keepCompanion && !await keepCompanion(player)) return false;
+    if (!regroup && keepCompanion && !await keepCompanion(player, true)) return false;
     if (returning) {
       const here = feet(player);
       returning = Math.hypot(...here.map((coordinate, axis) => coordinate - camp[axis])) > 6;
