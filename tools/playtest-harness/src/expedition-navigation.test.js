@@ -6156,12 +6156,13 @@ test('7a7A5Q: check the reachable cabin chest for a first meal before leaving to
   assert.equal(screen, undefined);
 });
 
-test('LYu2O0: scout from an empty camp food scan before returning to the bed', async () => {
+async function scoutForMeal(visible, { scoutGrass = false, threats = [] } = {}) {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-92, 74, 47], door: [-95, 74, 47], entrance: [-96, 74, 47] };
   const inside = [-94, 74, 47];
   const floor = [cell(-95, 73, 47, 'acacia_wood'),
-    ...Array.from({ length: 11 }, (_, index) => cell(-96 - index, 73, 47, 'grass_block'))];
+    ...Array.from({ length: 11 }, (_, index) => cell(-96 - index, 73, 47, 'grass_block')),
+    ...Array.from({ length: 9 }, (_, index) => cell(-96, 73, 48 + index, 'dirt'))];
   const slots = ['crafting_table', 'wooden_sword', 'wooden_pickaxe', 'stick', 'acacia_planks']
     .map((item, index) => ({ id: `minecraft:${item}`, slot: [0, 5, 6, 7, 8][index], count: index === 4 ? 5 : 1 }));
   let position = [-93.42033609435154, 74, 47.50814408019511];
@@ -6176,12 +6177,14 @@ test('LYu2O0: scout from an empty camp food scan before returning to the bed', a
           timeOfDay, position: { x: position[0], y: position[1], z: position[2] }, crosshair: { pos: crosshair } };
       case 'get_inventory': return { slots };
       case 'get_blocks': return { cells: floor };
-      // The native first scan saw no food. Give the fixture a meal only after reaching new ground.
-      case 'get_entities':
+      case 'get_entities': {
         mealScans++;
-        return { entities: position[0] < -97 ? [{
-          id: 21, distance: 1, pos: [position[0] - 1, 74, 47.5], item: { id: 'minecraft:apple', count: 2 },
-        }] : [] };
+        // After a fresh look, a dropped meal can be picked up without pursuing the animal.
+        if (visible && !scoutGrass ? position[2] > 49 : position[0] < -97) return { entities: [{
+          id: 21, distance: 1, pos: [position[0] - 1, 74, position[2]], item: { id: 'minecraft:apple', count: 2 },
+        }] };
+        return { entities: visible ? [{ id: 181, distance: 8.43, pos: [-95.5, 74, 55.93], ...visible }, ...threats] : [] };
+      }
       case 'go_to':
         walked.push(args.pos ?? args.entityId);
         if (args.entityId === 21) slots.push({ id: 'minecraft:apple', count: 2 });
@@ -6202,6 +6205,32 @@ test('LYu2O0: scout from an empty camp food scan before returning to the bed', a
   assert.ok(scoutingSteps.every(([x, y, z]) => Math.hypot(x + 0.5 + 96, y - 74, z + 0.5 - 47) <= 16));
   assert.ok(slots.some(stack => stack.id === 'minecraft:apple'));
   assert.deepEqual(walked.at(-1), inside);
+  return scoutingSteps;
+}
+
+test('LYu2O0: scout from an empty camp food scan before returning to the bed', async () => {
+  await scoutForMeal();
+});
+
+test('Ou1fIq: approach visible livestock inside the shelter radius before wandering onto grass', async () => {
+  const [first] = await scoutForMeal({ type: 'minecraft:chicken' });
+  assert.ok(first[2] > 47, 'Turn toward the chicken before following the empty grass trail');
+});
+
+test('walk toward a dropped camp meal beyond pickup range', async () => {
+  const [first] = await scoutForMeal({ item: { id: 'minecraft:apple', count: 2 },
+    distance: 19.5, pos: [-95.5, 74, 67] });
+  assert.ok(first[2] > 47);
+});
+
+test('stay near the shelter and avoid guarded food while scouting', async () => {
+  const chicken = { type: 'minecraft:chicken' };
+  const [outside] = await scoutForMeal({ ...chicken, distance: 25.5, pos: [-95.5, 74, 73] }, { scoutGrass: true });
+  const [guarded] = await scoutForMeal(chicken, {
+    scoutGrass: true, threats: [{ hostile: true, pos: [-95.5, 74, 61], distance: 13.5 }],
+  });
+  assert.equal(outside[2], 47);
+  assert.equal(guarded[2], 47);
 });
 
 for (const { title, distance, rise = 0, tablePacked = true, sheepNearby = false } of [
