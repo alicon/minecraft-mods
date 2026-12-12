@@ -2740,11 +2740,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           // a4DwBy: with no flock in sight, try a surveyed crossing to fresh ground before retracing the loop.
           if (flock || !target && (!sheepSighting || sheepSighting.expires < round)) {
             const searched = [...visited, ...scoutingTrail];
-            // a8eUa3: a new, walkable bank can advance the chase even on a narrow river.
+            // FNj3F8: when following sheep, even a narrow stream can lead to new ground.
+            // Require a wider gap from the trail only when exploring without a target.
+            const clearance = flock ? 1 : 8;
             if (await crossScoutingShore(here, flock?.pos, ([x, y, z]) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
                 < flock.distance)
-              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
+              && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= clearance))) {
               // hsxCok: a dry landing closer to the flock counts as progress through a crossing.
               const landed = flock && await action('observe');
               if (landed?.onGround && !landed.inWater && landed.position) {
