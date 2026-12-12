@@ -58,7 +58,7 @@ export function campCookingFuel(slots) {
     for (const { accepts, ticks } of fuels) {
       const items = Math.ceil(meals * FURNACE_COOK_TICKS / ticks);
       const stack = slots.find(item => item.count >= items && accepts(item.id));
-      if (stack) return { stack, items, meals };
+      if (stack) return { stack, items, meals, capacity: Math.floor(items * ticks / FURNACE_COOK_TICKS) };
     }
   }
 }
@@ -82,26 +82,29 @@ export async function openFurnace(action, pos, canContinue) {
   return false;
 }
 
-export async function cookExpeditionMutton(action, pos) {
+export async function cookExpeditionMutton(action, pos, daylightMeals = 2) {
   if (pos && !safeCampCooking(await action('observe'))) return;
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
   if (menu.slots.some(stack => stack.section !== 'player')) return;
   const meat = menu.slots.find(stack => stack.id === 'minecraft:mutton' && stack.count >= 3);
   const fuel = campCookingFuel(menu.slots);
-  if (!meat || !fuel) return;
-  await putInSlot(action, meat, 0, fuel.meals);
+  if (!meat || !fuel || !(daylightMeals >= fuel.meals)) return;
+  // Z3h2gu: use the remaining heat before dusk, saving a raw meal for Mushroom.
+  const meals = Math.min(fuel.capacity, daylightMeals, meat.count - 1);
+  await putInSlot(action, meat, 0, meals);
   await putInSlot(action, fuel.stack, 1, fuel.items);
   const batch = await scheduleFurnace(action, menu, pos, {
-    input: meat.id, output: 'minecraft:cooked_mutton', amount: fuel.meals, activity: 'cooking',
+    input: meat.id, output: 'minecraft:cooked_mutton', amount: meals, activity: 'cooking',
   });
   if (!batch) return;
-  for (let poll = 0; poll < 36; poll++) {
+  // With idle work disabled the menu stays open for the full cook, about 16 polls per serving.
+  for (let poll = 0; poll < Math.max(36, 18 * meals); poll++) {
     if (pos && !safeCampCooking(await action('observe'))) return;
     const current = await action('get_container');
     if (current?.containerId !== batch.containerId) return;
     if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton'
-        && stack.count >= fuel.meals)) break;
+        && stack.count >= meals)) break;
     action.reportStationary?.('cooking');
     await setTimeout(650);
   }

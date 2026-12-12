@@ -3044,7 +3044,9 @@ async function cookAtCamp(action, craft) {
   const makePlanks = (fuel?.meals ?? 0) < 2 && log;
   const meals = makePlanks ? 2 : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
-  if (!meals || !(player.timeOfDay + meals * FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS <= FIELD_CAMP_WORK_END)) return;
+  const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
+  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
+  if (!meals || !(meals <= daylightMeals)) return;
   if (makePlanks) {
     await craft(log.id.replace(/_log$/, '_planks'), 4);
   }
@@ -3058,7 +3060,7 @@ async function cookAtCamp(action, craft) {
   const canContinue = async () => safeCampCooking(await observeAfterLanding(action));
   try {
     if (await canContinue() && await openFurnace(action, furnace, canContinue)) {
-      await cookExpeditionMutton(action, furnace);
+      await cookExpeditionMutton(action, furnace, daylightMeals);
     }
   } finally {
     await action('stop', { closeScreen: true });
