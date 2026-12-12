@@ -39,9 +39,14 @@ async function aim(player, dog, item, obstruction) {
     const start = dog.location;
     player.teleport({ ...start, z: start.z - 2 });
     obstruction.teleport({ ...start, z: start.z - 1 });
+    // Give the teleports and aim a tick to settle before relying on the crosshair, as for the repair below.
     lookAtDog(player, dog);
+    await system.waitTicks(1);
     const first = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity;
-    expect(first?.id === obstruction.id, "The guest did not block the repair sightline");
+    expect(first?.id === obstruction.id, "The guest did not block the repair sightline: " + JSON.stringify({
+      first: first?.id ?? null, type: first?.typeId ?? null,
+      owner: player.location, guest: obstruction.location, dog: dog.location,
+    }));
     console.warn("MUSHROOM_EXPEDITION_VEST_BLOCKED " + JSON.stringify({
       first: first.typeId, held: inventory(player).getItem(0)?.typeId, dog: dog.id,
     }));
