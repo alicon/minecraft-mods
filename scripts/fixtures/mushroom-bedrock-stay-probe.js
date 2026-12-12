@@ -3,6 +3,7 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const SITTING = "mushroom_yorkie:ordered_sit";
+const SAVED = "mushroom_carry_probe";
 const WALKING = "mushroom_yorkie:walking_after_stay";
 
 function expect(condition, failure) {
@@ -14,9 +15,22 @@ function expect(condition, failure) {
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
-    const from = { x: 25, y: 230, z: 5 };
+    const from = { x: 25, y: 222, z: 5 };
     const to = { x: 79, y: 236, z: 15 };
     await world.tickingAreaManager.createTickingArea("mushroom_stay_test", { dimension, from, to });
+    const saved = world.getDynamicProperty(SAVED);
+    if (saved) {
+      const { dog, health } = JSON.parse(saved);
+      await system.waitTicks(20);
+      const dogs = dimension.getEntities({ type: YORKIE, location: { x: 73, y: 231, z: 10 }, maxDistance: 8 });
+      expect(dogs.length === 1 && dogs[0].id === dog && dogs[0].getProperty(SITTING)
+        // Simulated owners have a new id each server boot. The old owner is offline.
+        && dogs[0].getComponent("minecraft:is_tamed")
+        && dogs[0].getComponent("minecraft:health").currentValue === health && dogs[0].isOnGround,
+        "The carried dog was lost, duplicated or changed on reopen");
+      console.warn("MUSHROOM_CARRY_REOPENED");
+      return;
+    }
     const fill = (x1, y1, z1, x2, y2, z2, type) =>
       dimension.fillBlocks(new BlockVolume({ x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }), type);
     fill(25, 231, 5, 79, 236, 15, "minecraft:air");
@@ -94,8 +108,87 @@ world.afterEvents.worldLoad.subscribe(async () => {
     owner.interactWithEntity(pet);
     await system.waitTicks(6);
     expect(pet.getProperty(SITTING), "Owner could not use the native sit interaction again");
-    console.warn("MUSHROOM_STAY_WALK_PASS");
+    // Carry the same dog over an edge too steep for a walking step.
+    fill(64, 231, 7, 69, 234, 13, "minecraft:stone");
+    const top = { x: 67.5, y: 235, z: 10.5 };
+    pet.teleport(top);
+    moveOwner(66.5, top.y);
+    const guest = spawnSimulatedPlayer({ dimension, x: 67.5, y: top.y, z: 12 }, "MushroomCarryGuest", GameMode.Survival);
+    await system.waitTicks(6);
+    guest.isSneaking = true;
+    guest.interactWithEntity(pet);
+    await system.waitTicks(6);
+    expect(pet.getProperty(SITTING) && Math.abs(pet.location.y - top.y) < 0.1,
+      "A guest took the owner's Yorkie");
+    guest.disconnect();
+    const dogId = pet.id;
+    const health = pet.getComponent("minecraft:health").currentValue;
+    const inArms = () => pet.id === dogId && pet.getProperty(SITTING)
+      && pet.location.y - owner.location.y > 0.45 && pet.location.y - owner.location.y < 1.65
+      && Math.hypot(pet.location.x - owner.location.x, pet.location.z - owner.location.z) < 1.1;
+    owner.isSneaking = true;
+    await system.waitTicks(2);
+    owner.interactWithEntity(pet);
+    await system.waitTicks(6);
+    expect(inArms(), "Crouch and Use did not lift the sitting Yorkie");
+    owner.isSneaking = false;
+    await system.waitTicks(3);
+    // A dog cannot be dropped into thin air. A failed set-down can be retried after walking.
+    fill(64, 234, 7, 69, 234, 13, "minecraft:air");
+    fill(66, 234, 10, 66, 234, 10, "minecraft:stone");
+    owner.isSneaking = true;
+    await system.waitTicks(5);
+    expect(inArms(), "Mushroom was set down on an unsupported edge");
+    owner.isSneaking = false;
+    fill(64, 234, 7, 69, 234, 13, "minecraft:stone");
+    await system.waitTicks(3);
+    owner.moveToLocation({ x: 74.5, y: 231, z: 10.5 });
+    let airborne = false;
+    for (let step = 0; step < 100; step++) {
+      await system.waitTicks(1);
+      if (!owner.isOnGround && owner.location.y < 234.9) {
+        airborne = true;
+        expect(inArms(), "Mushroom fell out of the owner's arms");
+      }
+      if (owner.isOnGround && owner.location.y < 232 && owner.location.x > 73) break;
+    }
+    owner.stopMoving();
+    await system.waitTicks(4);
+    expect(airborne && owner.location.y < 232 && inArms(), "Mushroom was left behind at the edge");
+    owner.isSneaking = true;
+    await system.waitTicks(8);
+    expect(pet.location.y === 231 && pet.isOnGround && pet.getProperty(SITTING),
+      "Crouching on the lower path did not set Mushroom down safely");
+    owner.isSneaking = false;
+    expect(pet.id === dogId && pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id
+      && pet.getComponent("minecraft:health").currentValue === health, "Carrying changed the dog, owner or health");
+    await system.waitTicks(3);
+    owner.interactWithEntity(pet);
+    await system.waitTicks(6);
+    expect(!pet.getProperty(SITTING), "Set-down broke the ordinary follow command");
+    owner.interactWithEntity(pet);
+    await system.waitTicks(6);
+    owner.isSneaking = true;
+    await system.waitTicks(2);
+    owner.interactWithEntity(pet);
+    await system.waitTicks(4);
+    expect(inArms(), "Could not pick the same dog up again");
+    expect(pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id, "Owner changed on pickup");
+    // Leave halfway off the next cliff. He must wait on the last safe tile, not fall onto the lower path.
+    fill(76, 225, 5, 79, 230, 15, "minecraft:air");
+    fill(76, 224, 5, 79, 224, 15, "minecraft:stone");
+    owner.isSneaking = false;
+    owner.moveToLocation({ x: 78.5, y: 225, z: 10.5 });
+    for (let i = 0; i < 60 && owner.location.y > 230; i++) await system.waitTicks(1);
+    expect(!owner.isOnGround && owner.location.y <= 230 && inArms(), "Disconnect test never left the cliff");
     owner.disconnect();
+    await system.waitTicks(20);
+    expect(pet.getProperty(SITTING) && pet.isOnGround && pet.location.y === 231 && pet.location.x < 76,
+      "Mushroom was stranded when his owner disconnected");
+    world.setDynamicProperty(SAVED, JSON.stringify({ dog: dogId, health }));
+    world.tickingAreaManager.removeTickingArea("mushroom_stay_test");
+    console.warn("MUSHROOM_CARRY_PASS");
+    console.warn("MUSHROOM_STAY_WALK_PASS");
   } catch (error) {
     console.warn("MUSHROOM_TEST_FAIL " + String(error) + "\n" + (error.stack ?? ""));
   }

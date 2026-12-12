@@ -37,6 +37,8 @@ When Mushroom is following beside you at a clear dock, he can join you in the fr
 
 If Mushroom is riding in a minecart, use an empty hand on him or the cart. He steps onto clear, dry ground nearby and keeps his sit or follow order. He stays out of that cart until he walks clear of it.
 
+At a steep ledge, use an empty hand on Mushroom to have him sit. As his owner, crouch and use an empty hand on him again to pick him up. Stand up, walk down and crouch once more on dry ground with an open spot beside you. He sits where you set him down. Stand up and use an empty hand to have him follow again. Remove any lead first.
+
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
 ## The Field Guide and squirrels
@@ -122,7 +124,7 @@ Add `--verify-adoption` to check that two Survival players can sleep in ordinary
 
 Add `--verify-egg-adoption` to check Creative and Survival egg use with two players. Repeated uses preserve both owned dogs, Creative keeps its original egg, and Survival spends an egg only on successful adoption.
 
-Add `--verify-stay-walk` to test a closed daycare door, a leashed dog, an owner within 32 blocks, and an open route to a distant owner. The test checks that Mushroom walks out, keeps the same owner, and can sit again.
+Add `--verify-stay-walk` to test a closed daycare door, a leashed dog, an owner within 32 blocks, and an open route to a distant owner. The test checks that Mushroom walks out, keeps the same owner, and can sit again. It also checks owner-only carrying, a four-block descent, safe set-down, a disconnect over a cliff and the saved dog on server restart.
 
 Add `--verify-woodland` for the squirrel and Field Guide scenario. Two
 simulated players check a non-damaging chase, return to normal following,

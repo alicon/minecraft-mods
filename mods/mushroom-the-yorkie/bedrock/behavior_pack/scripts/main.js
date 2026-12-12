@@ -1,3 +1,4 @@
+import { installCarry } from "./carry.js";
 import { world } from "@minecraft/server";
 import { startBoatFollow } from "./boat-follow.js";
 import { startDomesticCare } from "./domestic-care.js";
@@ -23,6 +24,7 @@ installFieldGuide();
 installToyEvents();
 installFoodHealing();
 installMinecartExit();
+installCarry();
 world.afterEvents.worldLoad.subscribe(startCreativeFlight);
 world.afterEvents.worldLoad.subscribe(startBoatFollow);
 world.afterEvents.worldLoad.subscribe(startExpeditionTrail);
