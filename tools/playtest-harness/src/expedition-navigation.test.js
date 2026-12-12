@@ -16915,3 +16915,28 @@ test('only a healthy daylight scout reaching fresh ground continues the timber s
     assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
   }
 });
+
+test('IV7kng clears a vine blocking the exit cut without mining the floor or a wall', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-5, 63, -19];
+  const leaf = [-4, 64, -19];
+  const vine = [-5, 64, -19];
+  const floor = [-5, 62, -19];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -4.3, y: 63.0625, z: -18.7 } };
+  const cells = [cell(...floor, 'mangrove_leaves'), cell(-4, 62, -19, 'mangrove_leaves'),
+    cell(...leaf, 'mangrove_leaves'), cell(...vine, 'vine'), cell(-5, 63, -19, 'moss_carpet'),
+    cell(-6, 64, -19, 'stone')];
+  for (const blocker of [vine, floor, [-6, 64, -19], leaf]) {
+    const cuts = [];
+    const action = async (name, { pos }) => {
+      assert.equal(name, 'break_block');
+      cuts.push(pos);
+      return String(pos) === String(leaf)
+        ? { status: 'blocked', reason: 'blocked', blockedAt: blocker } : { broken: true };
+    };
+    const moved = await stepOut(action, player, [here, here, here], undefined, 'timber',
+      new Set(), undefined, undefined, 90, { volume: { cells } });
+    assert.equal(moved, blocker === vine);
+    assert.deepEqual(cuts, blocker === vine ? [leaf, vine] : [leaf]);
+  }
+});
