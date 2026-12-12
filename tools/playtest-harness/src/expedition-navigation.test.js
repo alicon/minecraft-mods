@@ -4212,6 +4212,40 @@ test('a stalled ravine approach defers the distant flock together (XJrGFT)', asy
     error => error === beganNewSearch || assert.fail(error.message));
 });
 
+test('the wool scout switches flocks instead of retrying the far end of the same flock (xCRnrj)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[116, 73, 111], [123, 73, 115], [123, 73, 116], [124, 73, 116],
+    [124, 73, 117], [125, 73, 117], [125, 73, 118], [125, 73, 117]];
+  const sheep = [
+    { id: 865, pos: [150.83, 77, 98.24] },
+    { id: 864, pos: [157.19, 78, 98.2] },
+    { id: 863, pos: [156.68, 78, 95.92] },
+    { id: 862, pos: [160.22, 77, 95.47] },
+    { id: 1020, pos: [93.55, 64, 181.49] },
+  ];
+  const decisions = [];
+  const action = async (name, args) => {
+    const backedAway = decisions.length > 0;
+    const distances = backedAway ? [37.84, 43.82, 44.2, 47.52, 72.3] : [32.87, 38.29, 39.08, 42.16, 71.64];
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 1 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        position: backedAway ? { x: 116.62, y: 73, z: 113.5 } : { x: 124.41, y: 73, z: 117.52 } };
+      case 'get_entities': return { entities: args.type !== 'sheep' ? [] :
+        sheep.map((animal, index) => ({ ...animal, distance: distances[index] })) };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    decisions.push(message);
+    if (decisions.length === 2) throw new Error('Chose a flock');
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail), /Chose a flock/);
+  assert.match(decisions[0], /^The route keeps returning/);
+  assert.match(decisions[1], /^Saw a sheep about 72 blocks away/);
+});
+
 test('a nearer flank outside the stalled survey reopens the wool chase (pp95NN)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [[10, 74, -65], [9, 75, -65], [8, 76, -65], [10, 74, -65],
