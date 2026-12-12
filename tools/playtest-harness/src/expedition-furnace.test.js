@@ -145,7 +145,10 @@ test('a daylight batch uses its native deadline outside the menu and collects fr
   assert.ok(taken);
 });
 
-test('XZoSL4: two of three sticks cook one of six mutton', async () => {
+for (const [scenario, meat, sticks] of [
+  ['XZoSL4: two of three sticks cook one of six mutton', 6, 3],
+  ['DmaFZQ: cook only the spare portion with two of five sticks', 2, 5],
+]) test(scenario, async () => {
   const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
   const inputs = [];
   const collected = [];
@@ -153,8 +156,8 @@ test('XZoSL4: two of three sticks cook one of six mutton', async () => {
     switch (name) {
       case 'get_container': return { type: 'minecraft:furnace', containerId: 1, slots: inputs.length
         ? [{ id: 'minecraft:cooked_mutton', section: 'result', count: 1 }]
-        : [{ id: 'minecraft:mutton', section: 'player', slot: 3, count: 6 },
-          { id: 'minecraft:stick', section: 'player', slot: 7, count: 3 }] };
+        : [{ id: 'minecraft:mutton', section: 'player', slot: 3, count: meat },
+          { id: 'minecraft:stick', section: 'player', slot: 7, count: sticks }] };
       case 'click_slot':
         if (args.action === 'right') inputs.push(args.slot);
         return {};

@@ -3450,11 +3450,13 @@ async function cookAtCamp(action, craft) {
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
   const supplies = await action('get_inventory');
-  if (count(supplies, MUTTON) < 3 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
-  const fuel = campCookingFuel(supplies.slots);
+  // DmaFZQ: keep one raw portion for Mushroom and size the fuel to the spare portions.
+  const batch = Math.min(2, count(supplies, MUTTON) - 1);
+  if (batch < 1 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
+  const fuel = campCookingFuel(supplies.slots, batch);
   const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
-  const makePlanks = (fuel?.meals ?? 0) < 2 && log;
-  const meals = makePlanks ? 2 : (fuel?.meals ?? 0);
+  const makePlanks = (fuel?.meals ?? 0) < batch && log;
+  const meals = makePlanks ? batch : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
   const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
   const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
@@ -3508,7 +3510,7 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
     // iuftYb, 5U7NoP: with a morning to spare, use the tools at camp to cook
     // before adoption. Keep Mushroom's first portion and leave timber trips for later.
     if (!prepareStoneKit && dogMealCount(inventory) >= 2) {
-      if (rawMeals >= 3 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
+      if (rawMeals > 1 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
           && !player.raining && player.timeOfDay < 6_000) {
         if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
         await cookAtCamp(action, craft);

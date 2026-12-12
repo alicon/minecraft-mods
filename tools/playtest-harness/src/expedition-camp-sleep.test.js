@@ -97,6 +97,7 @@ test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushr
   const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
   const table = [28, 90, -108];
   for (const [reason, changes, meat, expected, sticks = 5, planks = 2, tool = pick, logs = 0] of [
+    ['DmaFZQ: one spare portion', {}, 2, 'get_blocks', 5, 0, pick, 10],
     ['clear morning', {}, 6, 'get_blocks'],
     ['F63KDn: two planks make both the handle and fuel', {}, 5, 'get_blocks', 1],
     ['no sticks yet', {}, 5, 'get_blocks', 0],

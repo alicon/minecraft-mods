@@ -50,13 +50,14 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
 }
 
 // XZoSL4: cook as many complete portions as the fuel on hand can finish.
-export function campCookingFuel(slots) {
+export function campCookingFuel(slots, spareMeals = 2) {
   const fuels = [
     { accepts: id => id.endsWith('_planks') && !/^minecraft:(crimson|warped)_planks$/.test(id), ticks: 300 },
     { accepts: id => id === 'minecraft:stick', ticks: 100 },
     { accepts: id => id === COAL || id === CHARCOAL, ticks: 1600 },
   ];
   for (const meals of [2, 1]) {
+    if (meals > spareMeals) continue;
     for (const { accepts, ticks } of fuels) {
       const items = Math.ceil(meals * FURNACE_COOK_TICKS / ticks);
       const stack = slots.find(item => item.count >= items && accepts(item.id));
@@ -89,9 +90,10 @@ export async function cookExpeditionMutton(action, pos, daylightMeals = 2) {
   const menu = await action('get_container');
   assert.equal(menu?.type, 'minecraft:furnace');
   if (menu.slots.some(stack => stack.section !== 'player')) return;
-  const meat = menu.slots.find(stack => stack.id === 'minecraft:mutton' && stack.count >= 3);
-  const fuel = campCookingFuel(menu.slots);
-  if (!meat || !fuel || !(daylightMeals >= fuel.meals)) return;
+  const meat = menu.slots.find(stack => stack.id === 'minecraft:mutton' && stack.count > 1);
+  if (!meat) return;
+  const fuel = campCookingFuel(menu.slots, meat.count - 1);
+  if (!fuel || !(daylightMeals >= fuel.meals)) return;
   // Z3h2gu: use the remaining heat before dusk, saving a raw meal for Mushroom.
   const meals = Math.min(fuel.capacity, daylightMeals, meat.count - 1);
   await putInSlot(action, meat, 0, meals);
