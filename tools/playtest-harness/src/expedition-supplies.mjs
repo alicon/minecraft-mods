@@ -29,7 +29,7 @@ import {
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, verifyAndStockCamp,
-  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
@@ -2758,11 +2758,13 @@ async function playExpedition(start, stage, continued, takeover, kit) {
   }
   if (checkpoint.fedDog === false) {
     await narrate('Objective', 'Find a meal for the original Mushroom.');
-    assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village }),
-      'Could not earn a meal for the original dog');
-    const player = await action('observe');
-    const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-    assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
+    await withCompanionMealReserved(action, async () => {
+      assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village }),
+        'Could not earn a meal for the original dog');
+      const player = await action('observe');
+      const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+      assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
+    });
     checkpoint.fedDog = true;
     checkpoint.lastDogMealAt = (await action('observe')).gameTime;
     if (saveProgress) await writeCheckpoint(checkpoint);

@@ -3429,10 +3429,18 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
-export async function feedFieldCompanion(action, { uuid, pos }) {
+export async function withCompanionMealReserved(action, offerMeal) {
   const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
   try {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
+    return await offerMeal();
+  } finally {
+    if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
+  }
+}
+
+export function feedFieldCompanion(action, { uuid, pos }) {
+  return withCompanionMealReserved(action, async () => {
     if (!dogMealCount(await action('get_inventory'))) {
       const regroup = async player => {
         const nearby = await action('get_entities', { type: DOG, radius: 24 });
@@ -3449,9 +3457,7 @@ export async function feedFieldCompanion(action, { uuid, pos }) {
       return { outcome: 'feeding-unconfirmed' };
     }
     return { outcome: 'fed', from: feet(player) };
-  } finally {
-    if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
-  }
+  });
 }
 
 export async function packCampChestMeals(action, camp, { allowReentry = true } = {}) {

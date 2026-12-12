@@ -11622,6 +11622,34 @@ test('golden carrots from a Nether expedition can feed the original Mushroom', a
   assert.equal(spareExpeditionMeal(stock), undefined);
 });
 
+test('the last companion meal stays reserved from pickup through the offer (yeVwbv)', async () => {
+  const { withCompanionMealReserved } = await import('./expedition-home.mjs');
+  let autoEat = true;
+  let mutton = 0;
+  const action = async (name, settings) => {
+    assert.equal(name, 'set_reflexes');
+    if (settings) autoEat = settings.autoEat;
+    return { autoEat };
+  };
+
+  await withCompanionMealReserved(action, async () => {
+    mutton = 1;
+    await Promise.resolve();
+    if (autoEat) mutton--;
+    assert.equal(mutton, 1);
+    mutton--;
+    assert.equal(autoEat, false);
+  });
+  assert.equal(mutton, 0);
+  assert.equal(autoEat, true);
+
+  await assert.rejects(withCompanionMealReserved(action, async () => {
+    assert.equal(autoEat, false);
+    throw new Error('Could not reach Mushroom');
+  }), /Could not reach Mushroom/);
+  assert.equal(autoEat, true);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };
