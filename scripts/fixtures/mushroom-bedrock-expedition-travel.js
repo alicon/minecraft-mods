@@ -50,10 +50,15 @@ async function travel(player, { dimension, location }) {
   // when resetting its position after a crossing. Settle on the fixture's
   // prepared surface without issuing another dimension change.
   if (!landed() && distance(player.location, location) < 3) {
+    // A teleport exactly onto the floor can leave isOnGround stale. Take a small step on the platform.
     player.teleport(location, { checkForBlocks: true });
+    player.moveRelative(0, 1, 0.05);
+    await system.waitTicks(2);
+    player.stopMoving();
+    console.warn("MUSHROOM_EXPEDITION_LANDING_CORRECTED " + dimension.id);
   }
   await waitFor(landed,
-    () => "The simulated player did not land at " + dimension.id + ": " + JSON.stringify(player.location));
+    () => "The simulated player did not land at " + dimension.id + ": " + JSON.stringify({ at: player.location, grounded: player.isOnGround }));
 }
 
 async function use(actor, target, tool) {
@@ -62,9 +67,10 @@ async function use(actor, target, tool) {
   if (tool) actor.setItem(new ItemStack(tool), 0, true);
   else actor.getComponent("minecraft:inventory").container.setItem(0, undefined);
   await system.waitTicks(3);
-  actor.interactWithEntity(target);
+  const used = actor.interactWithEntity(target);
   await system.waitTicks(1);
   actor.stopInteracting();
+  return used;
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -126,13 +132,14 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await system.waitTicks(60);
     if (!sameDogIn(home) || !pup.getProperty(ORDERED_SIT)) throw new Error("The seated Yorkie did not stay behind");
     console.warn("MUSHROOM_EXPEDITION_SEATED_STAY");
-    await travel(player, home);
-    player.teleport({ ...yard.location, z: yard.location.z - 1.5 });
+    // Land where the owner will interact. A second teleport on the landing tick can reject the use.
+    await travel(player, { ...yard, location: { ...yard.location, z: yard.location.z - 1.5 } });
     pup.teleport(yard.location);
     await waitFor(() => distance(pup.location, yard.location) < 3 && distance(player.location, pup.location) < 3,
       () => "The owner and dog should reach the yard: " + JSON.stringify({ player: player.location, dog: pup.location }));
-    await use(player, pup);
-    await waitFor(() => !pup.getProperty(ORDERED_SIT), "The owner should be able to release the stay");
+    const used = await use(player, pup);
+    await waitFor(() => !pup.getProperty(ORDERED_SIT), () =>
+      "The owner should be able to release the stay: " + JSON.stringify({ used, owner: player.location, dog: pup.location }));
 
     const [x, y, z] = [nether.location.x, nether.location.y, nether.location.z].map(Math.floor);
     nether.dimension.fillBlocks(new BlockVolume({ x: x - 5, y: y - 1, z: z - 5 },
