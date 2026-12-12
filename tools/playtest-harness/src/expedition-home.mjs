@@ -4845,7 +4845,9 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   }
   const [x, y, z] = pos;
   const overhang = String(hit?.pos) === `${x},${y + 1},${z}`;
-  if ((overhang || hit?.type === 'entity') && String(aim.at) === String(pos)) {
+  // RWFOUU: a branch between us and the work surface can hide the center but leave its lower face clear.
+  const canopy = clearNearbyLeaves && hit?.pos?.[1] > y && /_leaves$/.test(hit.block);
+  if ((overhang || canopy || hit?.type === 'entity') && String(aim.at) === String(pos)) {
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || !player.position) return null;
     const dx = x + 0.5 - player.position.x;
@@ -4966,6 +4968,7 @@ export async function collectCampFurnace(action, furnace, before) {
   const visited = [];
   const rejected = new Set();
   const triedLeaves = new Set();
+  let underCanopy = false;
   await setTimeout(350);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (count(await action('get_inventory'), FURNACE) > before) return true;
@@ -4973,8 +4976,9 @@ export async function collectCampFurnace(action, furnace, before) {
     const drop = drops?.entities?.find(entity => entity.item?.id === FURNACE && entity.pos
       && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - furnace[axis] - 0.5)) <= 5);
     if (drop) {
-      const pickup = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
-      if (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? '')) {
+      // Stay on the way around instead of turning straight back into the trunk.
+      const pickup = !underCanopy && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+      if (underCanopy || (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? ''))) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
@@ -4989,7 +4993,21 @@ export async function collectCampFurnace(action, furnace, before) {
           && Math.abs(x + 0.5 - dx) <= 1.3 && Math.abs(z + 0.5 - dz) <= 1.3)
           .map(({ x, y, z }) => [x, y + 1, z]).filter(tile => String(tile) !== String(here));
         if (!await stepOut(action, player, visited, drop.pos, 'elevation', rejected, undefined, undefined, 45,
-          { volume, exactTargets })) break;
+          { volume, exactTargets })) {
+          // RWFOUU: if the trunk blocks pickup, check for a level route under the leaves beside it.
+          const open = volume.cells.filter(c => c.y !== here[1] + 1 || !/_leaves$/.test(c.b));
+          let step;
+          dryWaypoint(open, here, visited, drop.pos, 'elevation', rejected, undefined, exactTargets, {
+            searchSteps: 3 - attempt, plannedRoute: route => { step = route[0]; },
+          });
+          if (!step || step[1] !== here[1]) break;
+          const head = [step[0], step[1] + 1, step[2]];
+          const leaf = volume.cells.find(c => c.x === head[0] && c.y === head[1] && c.z === head[2] && /_leaves$/.test(c.b));
+          if (leaf && !(await action('break_block', { pos: head, maxTicks: 30 }))?.broken) break;
+          if (!await stepOut(action, player, visited, step, 'elevation', rejected, undefined, undefined, 45,
+            { exactTargets: [step] })) break;
+          underCanopy = true;
+        }
       }
     }
     await setTimeout(350);
