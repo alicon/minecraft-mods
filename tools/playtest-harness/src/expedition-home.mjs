@@ -1132,10 +1132,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
     requireStoneFace, avoidVisibleMobs,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
+  const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
   const width = preferredGround || chooseRoute ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
   const height = checkDropExit && maxDrop === 3 ? 19
-    : ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
+    // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
+    : (rejectedClimbs && repeatedAt(origin))
+      || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
   // PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
@@ -1258,7 +1261,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
-  const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
+  const repeated = repeatedAt(center);
   // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
     { survey: volume, allowHandRock: true, searched: visited })) return true;
