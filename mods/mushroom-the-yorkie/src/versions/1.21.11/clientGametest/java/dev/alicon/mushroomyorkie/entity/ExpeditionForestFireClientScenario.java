@@ -181,6 +181,8 @@ final class ExpeditionForestFireClientScenario {
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(center));
+		// The controller may spend several ticks aiming. Start the dog and the clock together on real ignition.
+		dog.setNoAi(true);
 		level.addFreshEntity(dog);
 		return new Fixture(center, lookout, assembly, rescue, obstruction, dog, ignitions);
 	}
@@ -301,6 +303,7 @@ final class ExpeditionForestFireClientScenario {
 			secondaryFires = Math.max(secondaryFires, spread);
 			boolean siteLit = sites.stream().anyMatch(site -> hazards.contains(site.target()));
 			if (ignitedAt < 0 && siteLit) {
+				dog.setNoAi(false);
 				ignitedAt = tick;
 				lookoutPosition = owner.position();
 			}
