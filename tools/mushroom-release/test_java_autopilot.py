@@ -96,6 +96,46 @@ class ComparisonRuntimeTest(unittest.TestCase):
             prepare.assert_not_called()
             self.assertEqual(release.load(work / 'summary.json'), expected)
 
+    def test_current_pair_reserves_exam_seats_only_while_waiting_for_a_lease(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            pool = home / 'dads-beast'
+            pool.mkdir()
+            release.save(release.pool_config(home), dict(bench_work_mix=dict(dojo=1, exam=34, exploration=65)))
+            from bench_mix import partition, seat_order
+            seats = partition(10, dict(dojo=1, exam=34, exploration=65))
+            worker = Mock()
+            worker.worker.return_value = dict(archive_sha256='source', bridge_sha256='bridge')
+            result = dict(outcome='pass', fixture_sha256='start')
+            def admit(location, wanted, timeout, host, **options):
+                self.assertEqual((location, wanted, host), (pool, 1, 'linux'))
+                self.assertEqual(options, dict(defer_to_gate=True, work_type='exam', gate_priority=True))
+                self.assertTrue(0 < timeout <= 90)
+                self.assertTrue(waiting(pool, host, 'exam'))
+                self.assertNotIn(0, seat_order(pool, host, seats, 'exploration'))
+                return [(2, MagicMock())]
+
+            def launch(*args, **kwargs):
+                self.assertFalse(waiting(pool, 'linux', 'exam'))
+                return result
+
+            def arm(key):
+                return java_autopilot.launch_match_arm(home, home / 'comparison', key, {'id': 'iron'},
+                    ('fixture', 5, Path('frozen-world')), 'candidate', {}, worker, priority=True)
+
+            with patch.object(java_autopilot, 'admit_workers', side_effect=admit) as seat, \
+                    patch.object(java_autopilot, 'launch_linux_trial', side_effect=launch):
+                with queue_gate_trials(pool, 'linux', 0, Event()):
+                    self.assertIsNone(arm('queued'))
+                    seat.assert_not_called()
+                self.assertEqual(arm('current'), result)
+                self.assertIn(0, seat_order(pool, 'linux', seats, 'exploration'))
+                seat.side_effect = TimeoutError('Release smoke has priority')
+                self.assertIsNone(arm('busy'))
+                self.assertFalse(waiting(pool, 'linux', 'exam'))
+                self.assertEqual(arm('current'), result)
+                self.assertEqual(seat.call_count, 2)
+
     def test_restarts_a_missing_arm_and_keeps_the_previous_local_record(self):
         with TemporaryDirectory() as directory, \
                 patch.object(java_autopilot, 'admit_workers') as admit, \
