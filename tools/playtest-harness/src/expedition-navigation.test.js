@@ -3392,6 +3392,30 @@ test('the wool scout leaves a ledge after the first return from a dead end (bD2q
   await assert.rejects(gatherWool(action, async () => false), error => error === reachedExit);
 });
 
+test('a48TEI: a wool scout turns off a slope after retracing it past the starting tile', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[-72, 64, -105], [-79, 65, -105]];
+  const cells = [64, 64, 64, 63, 63, 63, 63, 63, 63, 62].map((y, i) => cell(-79 + i, y, -105));
+  for (const z of [-106, -107, -108]) cells.push(cell(-70, 62, z));
+  const turned = new Error('Took the north exit');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: -69.101, y: 63, z: -104.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        assert.deepEqual(args.pos, [-70, 63, -108]);
+        throw turned;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+    error => error === turned);
+});
+
 test('the wool scout clears the blocked step before repeating a ledge (9TUUOL)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [26, 84, -5];
