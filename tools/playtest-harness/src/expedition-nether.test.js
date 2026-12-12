@@ -1215,13 +1215,17 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     let recoveredFromOvershoot = false;
     let crossedHome = false;
     let settledAtHome = false;
+    let reunionChecks = 0;
     const arrivalScans = new Map();
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
           gameTime += 400;
           return { inWorld: true, onGround: true, health: 20, dimension, gameTime, position };
-        case 'get_entities': return { entities: [{ uuid: 'mushroom', health: 12 }] };
+        case 'get_entities': {
+          const distance = settledAtHome && ++reunionChecks === 1 ? 9.83 : 2;
+          return { entities: [{ uuid: 'mushroom', health: 12, distance }] };
+        }
         case 'move':
           assert.ok(args.sneak && args.forward);
           recoveredFromOvershoot = true;
@@ -1265,6 +1269,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
     assert.equal(arrivalScans.get(NETHER), 2);
     if (!interrupted) assert.equal(arrivalScans.get(OVERWORLD), 2);
+    if (!interrupted) assert.equal(reunionChecks, 2, 'Wait for the original dog within six blocks after the crossing');
     assert.equal(settledAtHome, !interrupted, 'Leave the portal before the caller crafts with the earned rod');
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }
@@ -1414,3 +1419,59 @@ test('portal search with allowClearable mines netherrack and leaves obstructing 
   assert.deepEqual(placed, [[-1, 2, 0]]);
   assert.equal(lit, true);
 });
+
+for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant lava']) {
+  test(`portal return checks the original bank after cooldown with ${fault}`, async () => {
+    const { NETHER, OVERWORLD, netherRoundTrip } = await import('./expedition-nether.mjs');
+    const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+    const opening = [12, 38, -5];
+    const cells = [...portalCells('z'), ...[0, 1].flatMap(z => [0, 1, 2].map(y =>
+      ({ x: 0, y, z, b: 'minecraft:nether_portal' })))]
+      .map(c => ({ ...c, x: c.x + 12, y: c.y + 38, z: c.z - 5 }));
+    let gameTime = 0;
+    let dimension = NETHER;
+    let landed = false;
+    let surveyed = false;
+    const dog = { uuid: 'original', health: 12, pos: [15.5, 38, -10.5], sitting: false, sleeping: false };
+    const follow = createScentFollower({
+      action: async () => ({ entities: [dog] }),
+      readNotice: async () => ({ at: gameTime, target: 'minecraft:nether_fossil' }),
+      followMoving: () => assert.fail('Fossil scent diverted the portal crossing'),
+      report() {}, now: () => gameTime,
+    });
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': {
+          gameTime += 1000;
+          const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 200, gameTime, dimension,
+            position: { x: 15.5, y: 38, z: -4.5 } };
+          return fault === 'fossil scent' ? follow(player, dog.uuid) : player;
+        }
+        case 'get_entities': return { entities: [dog] };
+        case 'set_reflexes': return {};
+        case 'get_blocks':
+          if (!landed) return { cells };
+          surveyed = true;
+          return { cells: [...cells, { x: 14, y: 38, z: fault === 'spreading lava' ? -5 : -8,
+            b: 'minecraft:lava' }], stats: { unloadedChunks: fault === 'unloaded bank' ? 1 : 0 } };
+        case 'go_to':
+          if (String(args.pos) === String(opening)) dimension = OVERWORLD;
+          else {
+            assert.deepEqual(args.pos, [15, 38, -5]);
+            landed = true;
+          }
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const trip = netherRoundTrip(action, dog.uuid, undefined, undefined, NETHER);
+    if (fault === 'spreading lava' || fault === 'unloaded bank') {
+      await assert.rejects(trip, /return corridor/);
+      assert.equal(dimension, NETHER);
+    } else {
+      await trip;
+      assert.equal(dimension, OVERWORLD);
+    }
+    assert.ok(surveyed);
+  });
+}
