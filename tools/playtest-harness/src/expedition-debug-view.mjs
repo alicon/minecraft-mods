@@ -11,6 +11,20 @@ const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
 import { dojoIdentity } from './dojo-identity.mjs';
 
+const waits = {
+  shelter: 'Waiting under cover', daylight: 'Waiting for daylight', healing: 'Recovering health',
+  companion: 'Waiting for Mushroom', 'before-bed': 'Waiting for bedtime',
+  cooking: 'Cooking food', charcoal: 'Making charcoal', smelting: 'Smelting ore',
+};
+
+function waitLabel(activity, timeOfDay) {
+  const label = waits[activity];
+  if (!Number.isFinite(timeOfDay)) return label;
+  const minutes = Math.floor((timeOfDay + 6000) % 24000 * 60 / 1000);
+  const clock = [Math.floor(minutes / 60), minutes % 60].map(part => String(part).padStart(2, '0')).join(':');
+  return `${label} · ${clock} in game`;
+}
+
 const dojoGoals = {
   walk: 'Reach the drill target',
   log: 'Collect a log',
@@ -130,6 +144,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     }
     if (kind === 'Progress') progress = clean(value);
   }
+  let waiting, timeOfDay;
   for (const row of records(actions)) {
     if (identity.stage === 'dojo' && row.action === 'dojo_say' && typeof row.text === 'string') {
       decision = clean(row.text);
@@ -152,8 +167,15 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
           || row.ok && playerActions.has(row.action)) driver = 'Rules';
     }
     if (row.action === 'controller_restored_save' && typeof row.dog === 'string') companion = row.dog;
-    if (row.ok && playerActions.has(row.action)) acted = row.action.replaceAll('_', ' ');
+    if (row.ok && playerActions.has(row.action)) {
+      acted = row.action.replaceAll('_', ' ');
+      waiting = undefined;
+    }
+    // QPnnrX: a throttled scouting message outlasted a whole night in the dugout.
+    if (row.action === 'stationary_activity' && row.ok && Object.hasOwn(waits, row.activity)
+        && (!decisionAt || row.at >= decisionAt) && now - Date.parse(row.at) <= 15_000) waiting = row;
     const actor = row.observation?.player ?? row.observation;
+    if (actor?.dimension) timeOfDay = actor.dimension === 'minecraft:overworld' ? actor.timeOfDay : undefined;
     if (Number.isFinite(actor?.health) && Number.isFinite(actor?.food)) {
       player = { health: actor.health, maxHealth: Number.isFinite(actor.maxHealth) ? actor.maxHealth : 20, food: actor.food };
     }
@@ -182,14 +204,16 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
       advice = { goal, reason: result, status: wasDropped ? 'dropped' : 'acted', at: row.at };
     }
   }
-  const thinking = advice && (!decisionAt || advice.at && advice.at >= decisionAt)
+  const current = waiting ? waitLabel(waiting.activity, timeOfDay) : decision;
+  const since = waiting?.at ?? decisionAt;
+  const thinking = advice && (!since || advice.at && advice.at >= since)
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
-    : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
+    : current || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
   const goal = dojo?.strategy ? clean(`Trying: ${dojo.strategy}`) : objective || dojoGoals[identity.drill] || 'Starting';
   const voice = caption(narration, now, clean);
   const voiced = voice?.line;
   const voiceLine = voiced ? `${voice.source === 'Avatar' ? 'Avatar' : 'Mushroom'} · ${voiced}` : null;
-  const context = { ...identity, objective: goal, progress, decision, advice, thinking,
+  const context = { ...identity, objective: goal, progress, decision: current, advice, thinking,
     acted, discarded, player, mushroom, driver, wheel,
     ...(voiced ? { narration: voice, thinking: voiced } : {}) };
   if (identity.stage === 'dojo' && dojo?.drill === identity.drill) {
