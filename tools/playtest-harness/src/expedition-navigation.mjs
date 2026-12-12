@@ -901,7 +901,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     if (!dropExits.has(key)) {
       // VLJ50Q: a supported landing can still strand the scout beneath a ridge.
       const onward = dryWaypoint(cells, step, [], undefined, 'surface', rejectedSteps, avoid, undefined,
-        { survey, minimumRange: 3, searchSteps: 6, explorationSector: 0 });
+        { survey, maxDrop: longDryRoute ? maxDrop : 1, minimumRange: 3, searchSteps: 6, explorationSector: 0 });
       dropExits.set(key, Boolean(onward));
     }
     return dropExits.get(key);

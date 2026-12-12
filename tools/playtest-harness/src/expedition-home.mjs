@@ -1133,7 +1133,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
-  const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
+  // fkqggT: survey the supports through the valley, not just the first landing.
+  const height = checkDropExit && longDryRoute ? 19
+    : ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
   // PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
@@ -2714,7 +2716,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
     // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
-    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
+    // fkqggT: the route to an animal beyond the survey can dip below its elevation.
+    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && (liveTarget.pos[1] < tile[1] - 1
+      || Math.max(Math.abs(liveTarget.pos[0] - tile[0]), Math.abs(liveTarget.pos[2] - tile[2])) > 11));
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
