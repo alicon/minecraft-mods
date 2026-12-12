@@ -541,6 +541,31 @@ for (const startY of [86, 87]) test(`Noelle surveys steps from Y=${startY} to a 
   assert.equal(state.player[1], 88);
 });
 
+test('look back at the original Mushroom while waiting for him to cross the pond (CyjDYH)', async () => {
+  const { cameAlong } = await load();
+  const crossing = [
+    { id: 1, distance: 12, lineOfSight: false },
+    { id: 2, distance: 6, pos: [21, 63, 0] },
+    { id: 2, distance: 4, pos: [23, 63, 0] },
+    { id: 2, distance: 2, pos: [26, 64, 0] },
+  ];
+  const looks = [];
+  const action = async (name, args) => {
+    if (name === 'look') {
+      looks.push(args.entityId);
+      return null; // A missed glance cannot confirm arrival.
+    }
+    assert.equal(name, 'get_entities');
+    return { entities: [{ uuid: 'another', id: 8, health: 12, distance: 1, pos: [28, 64, 0] },
+      { uuid: UUID, health: 12, ...crossing.shift() }] };
+  };
+  assert.ok(await cameAlong(action, UUID, {
+    seconds: 4, wait: async () => {}, atDestination: ([x]) => x >= 25,
+  }));
+  assert.deepEqual(looks, [2, 2, 2]);
+  assert.equal(crossing.length, 0);
+});
+
 test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   const { playLikeNoelle } = await load();
   const pond = world();
