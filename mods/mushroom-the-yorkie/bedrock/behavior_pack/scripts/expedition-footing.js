@@ -2,9 +2,11 @@ import { blockAt, distanceSquared, hasSafeExpeditionSupport, isExpeditionHazard 
 
 export const CAMP_MAT = "mushroom_yorkie:camp_mat";
 const CAMP_RANGE = 24;
-const ESCAPE_RANGE = 5;
+// #1640: real Dragon magic killed a dog 5.95 blocks from the cloud.
+// Leave another block of clearance and search far enough to escape from the center.
+const CLOUD_RADIUS = 7;
+const ESCAPE_RANGE = CLOUD_RADIUS + 1;
 const SEARCH_LIMIT = 512;
-const CLOUD_RADIUS = 4;
 const HOSTILE_RADIUS = 5;
 const HOSTILE_REFUGE_RADIUS = 6;
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
