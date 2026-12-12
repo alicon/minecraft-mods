@@ -243,6 +243,46 @@ class BedrockAutopilotTests(unittest.TestCase):
                 res_links = json.loads(z.read('world_resource_packs.json'))
                 self.assertEqual(res_links[0]['version'], [0, 1, 16])
 
+    def test_runner_only_promotions_keep_the_installed_pack_and_world_hashes(self):
+        old, new = 'b' * 40, 'c' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            switch, mac = home / 'switch-supervisor', home / 'mac-bedrock'
+            (switch / 'source').mkdir(parents=True)
+            (switch / 'addons').mkdir()
+            mac.mkdir()
+            addon = home / 'pack.mcaddon'
+            addon.write_bytes(b'pack on main')
+            digest = release.sha(addon)
+            installed = switch / 'addons' / f'mushroom-{digest}.mcaddon'
+            installed.write_bytes(addon.read_bytes())
+            release.save(switch / 'config.json', {'scenarios': [
+                {'lan': {'addon_sha256': digest, 'candidate': {'addon_sha256': 'd' * 64}}}]})
+            release.save(home / 'releases/production-switch-bedrock.json', {'revision': old, 'addon_sha256': None})
+            world = mac / 'base.mcworld'
+            world.write_bytes(b'base world')
+            release.save(mac / 'config.json', dict(fixture=str(world), fixture_sha256=release.sha(world)))
+            release.save(home / 'releases/production-mac-bedrock.json', dict(
+                revision=old, addon_sha256=digest, fixtures={'fixture': release.sha(world)}))
+
+            def fake_git(*args, **kwargs):
+                if args[0] == 'ls-tree':
+                    return 'tools/playtest-harness/switch/lane_supervisor.py\n'
+                if args[0] == 'show':
+                    return b'pass\n'
+                raise AssertionError(args)
+
+            with (patch.object(release, 'require_main_ancestry'), patch.object(release, 'git', side_effect=fake_git),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(autopilot, 'build_addon_from_revision', return_value=(addon, digest))):
+                sw = autopilot.promote_switch_bedrock(home, new, ['tools/playtest-harness/switch/lane_lan.py'], {})
+                desktop = autopilot.promote_mac_bedrock(home, new, ['tools/mushroom-qa/mac-bedrock/runner.py'], {})
+            self.assertEqual(sw['addon_sha256'], release.sha(installed))
+            lan = release.load(switch / 'config.json')['scenarios'][0]['lan']
+            self.assertEqual(lan['candidate']['addon_sha256'], 'd' * 64)
+            self.assertEqual(desktop['addon_sha256'], digest)
+            self.assertEqual(desktop['fixtures'], {'fixture': release.sha(world)})
+
     def test_promote_mac_and_switch_bedrock_stamp_sources_and_preserve_switch_pause(self):
         base, rev = 'a' * 40, 'b' * 40
         with tempfile.TemporaryDirectory() as scratch:
