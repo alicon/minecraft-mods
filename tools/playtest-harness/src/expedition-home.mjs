@@ -4972,7 +4972,20 @@ export async function collectCampFurnace(action, furnace, before) {
           && Math.abs(x + 0.5 - dx) <= 1.3 && Math.abs(z + 0.5 - dz) <= 1.3)
           .map(({ x, y, z }) => [x, y + 1, z]).filter(tile => String(tile) !== String(here));
         if (!await stepOut(action, player, visited, drop.pos, 'elevation', rejected, undefined, undefined, 45,
-          { volume, exactTargets })) break;
+          { volume, exactTargets })) {
+          // RWFOUU: if the trunk blocks pickup, check for a level route under the leaves beside it.
+          const open = volume.cells.filter(c => c.y !== here[1] + 1 || !/_leaves$/.test(c.b));
+          let step;
+          dryWaypoint(open, here, visited, drop.pos, 'elevation', rejected, undefined, exactTargets, {
+            plannedRoute: route => { step = route[0]; },
+          });
+          if (!step || step[1] !== here[1]) break;
+          const head = [step[0], step[1] + 1, step[2]];
+          const leaf = volume.cells.find(c => c.x === head[0] && c.y === head[1] && c.z === head[2] && /_leaves$/.test(c.b));
+          if (!leaf || !(await action('break_block', { pos: head, maxTicks: 30 }))?.broken) break;
+          if (!await stepOut(action, player, visited, step, 'elevation', rejected, undefined, undefined, 45,
+            { exactTargets: [step] })) break;
+        }
       }
     }
     await setTimeout(350);
