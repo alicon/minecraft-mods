@@ -4871,6 +4871,35 @@ test('a wounded scout retreats from a witch before entering melee range', async 
   assert.ok(steps[0][0] < player.position.x);
 });
 
+test('rq48Lm: leave a visible witch’s range before scouting or stopping for food', async () => {
+  const { retreatFromNearbyMob, canPauseForHealingMeal } = await import('./expedition-home.mjs');
+  const witch = { id: 1590, type: 'minecraft:witch', hostile: true, distance: 9.3, pos: [-91.2, 119, 197.5] };
+  const threat = { id: witch.id, type: witch.type, distance: witch.distance, lineOfSight: true };
+  const player = { position: { x: -100.5, y: 119, z: 197.5 }, inWorld: true, onGround: true,
+    timeOfDay: 6814, health: 20, food: 18, threats: [threat] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.radius >= witch.distance ? [witch] : [] };
+      case 'get_blocks': return { cells: Array.from({ length: 15 }, (_, i) => cell(-108 + i, 118, 197)) };
+      case 'look': case 'set_reflexes': return {};
+      case 'go_to':
+        steps.push(args.pos);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.ok(steps[0][0] < Math.floor(player.position.x));
+  const hurt = { ...player, health: 10, food: 17 };
+  assert.equal(canPauseForHealingMeal(hurt), false);
+  const hidden = [{ ...threat, lineOfSight: false }];
+  assert.equal(canPauseForHealingMeal({ ...hurt, threats: hidden }), true);
+  assert.equal(await retreatFromNearbyMob(action, { ...player, threats: hidden }, [], new Set()), false);
+  const protectedScout = { ...player, offhand: { id: 'minecraft:shield' } };
+  assert.equal(await retreatFromNearbyMob(action, protectedScout, [], new Set(), 7, 16, 7), true);
+});
+
 test('a scout lowers the movement camera for an observed Enderman in daylight', async () => {
   const { lookAlongWalk } = await import('./expedition-home.mjs');
   const player = { dimension: 'minecraft:overworld', timeOfDay: 3361,
