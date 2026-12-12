@@ -3,6 +3,7 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const SIT = "mushroom_yorkie:ordered_sit";
+const HOME = "mushroom_yorkie:home_goal";
 const at = (x, y = 241, z = 9.5) => ({ x: 560 + x, y, z });
 const volume = (x1, y1, z1, x2, y2, z2) => new BlockVolume(at(x1, y1, z1), at(x2, y2, z2));
 const dock = at(10.5);
@@ -52,7 +53,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     boat.setRotation({ x: 0, y: 0 });
     const seats = boat.getComponent("minecraft:rideable");
     const state = () => JSON.stringify({
-      dog: dog.location, sit: dog.getProperty(SIT), wet: dog.isInWater, owner: owner.location,
+      dog: dog.location, sit: dog.getProperty(SIT), goal: dog.getProperty(HOME), wet: dog.isInWater, owner: owner.location,
       boat: boat.location, yaw: boat.getRotation().y, seatCount: seats.seatCount,
       seats: seats.getSeats().map(seat => ({ position: seat.position, min: seat.minRiderCount, max: seat.maxRiderCount })),
       riderTypes: seats.getRiders().map((rider) => rider.typeId),
@@ -90,6 +91,15 @@ world.afterEvents.worldLoad.subscribe(async () => {
     if (riding(dog, boat)) throw new Error("Mushroom boarded through a low solid overhang " + state());
     console.warn("MUSHROOM_BOAT_SIT_GUEST_AND_OVERHANG_RESPECTED");
 
+    // Reproduce a dock approach that the trail guard stopped at deep water.
+    // Leave the boat out of reach until the normal warning has fired.
+    dog.teleport(at(10.4, 241, 12.5));
+    dog.clearVelocity();
+    await system.waitTicks(2);
+    dog.applyImpulse({ x: -0.16, y: 0, z: 0 });
+    await waitFor(() => dog.getProperty(HOME) === "trail", () => "No trail warning at the dock " + state(), 20);
+    console.warn("MUSHROOM_BOAT_TRAIL_HOLD");
+
     dimension.fillBlocks(obstruction, "minecraft:air");
     // Start on the dry bank within three blocks of the hull. The far seat
     // extends beyond that radius because its offset is measured from the boat.
@@ -97,6 +107,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     dog.clearVelocity();
     await waitFor(() => riding(dog, boat), () => "Mushroom did not join the owner's clear boat " + state());
     await system.waitTicks(12);
+    if (dog.getProperty(HOME) !== "idle") throw new Error("The trail warning persisted on board " + state());
     if (dog.isInWater || !riding(owner, boat)) throw new Error("Mushroom was wet in the floating boat " + state());
     console.warn("MUSHROOM_BOAT_OWNER_JOINED");
 

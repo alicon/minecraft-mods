@@ -77,9 +77,12 @@ function leaveAtBank(pup, boat, owner) {
 
 function followByBoat(pup) {
   const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  // Waiting at a dangerous edge stops walking. A clear seat in the
+  // owner's boat is still safe, and the trail guard releases once riding.
+  const goal = pup.getProperty(storage("home_goal"));
   if (!owner?.isValid || owner.dimension.id !== pup.dimension.id || owner.isFlying
     || owner.getGameMode() === GameMode.Spectator || pup.getProperty(storage("ordered_sit"))
-    || pup.getProperty(WALKING_AFTER_STAY) || pup.getProperty(storage("home_goal")) !== "idle"
+    || pup.getProperty(WALKING_AFTER_STAY) || (goal !== "idle" && goal !== "trail")
     || pup.getProperty(storage("fetch_busy")) || pup.getProperty(storage("woodland_chase"))
     || pup.getProperty(FLIGHT_MODE) !== "ground" || pup.getComponent("minecraft:leashable")?.isLeashed) return;
   const ownerBoat = owner.getComponent("minecraft:riding")?.entityRidingOn;
