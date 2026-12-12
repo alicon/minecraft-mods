@@ -2396,6 +2396,18 @@ test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('OIeBPs: take an equally short turn inland before doubling back along the shore', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [8, 63, -253];
+  const visited = [[18, 63, -253], start];
+  const shore = [8, 9, 10, 11, 12, 13].map(x => cell(x, 62, -253));
+  const inland = [8, 9, 10, 11, 12, 13].map(x => cell(x, 62, -252));
+  const scout = cells => dryWaypoint(cells, start, visited, undefined, 'grass', undefined, undefined, undefined,
+    { preferPasture: true, minimumRange: 4 });
+  assert.deepEqual(scout([...shore, ...inland]), [8, 63, -252]);
+  assert.deepEqual(scout(shore), [13, 63, -253]);
+});
+
 test('fTYU45: the wool scout remembers a dry landing across an avatar walk', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const cells = [75, 76, 76, 76, 77, 77, 77, 77, 77].map((y, i) => cell(118, y, 138 - i));

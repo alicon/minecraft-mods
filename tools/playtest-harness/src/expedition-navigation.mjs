@@ -760,7 +760,17 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
-  const retreatDirections = (x, y, z) => {
+  const walkDirections = pos => {
+    const [x, y, z] = pos;
+    // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
+    if (pos === start && !destination && !exactTargets && !hazards.length) {
+      const previous = visited.findLast(([vx, , vz]) => vx !== x || vz !== z);
+      if (previous) {
+        const back = dryStepKey(start, previous);
+        const retraces = ([dx, dz]) => dryStepKey(start, [x + dx, y, z + dz]) === back;
+        return [...CARDINAL].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
+      }
+    }
     if (!hazards.length || stayOutsideHazards || escapeHazards) return CARDINAL;
     // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
     // Explore the direction that opens the most space from the nearest threat first.
@@ -833,7 +843,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
     const heights = [y, y + 1, ...drops.map(drop => y + drop)];
-    for (const [dx, dz] of retreatDirections(x, y, z)) {
+    for (const [dx, dz] of walkDirections(pos)) {
       const tx = x + dx;
       const tz = z + dz;
       for (const ty of heights) {
