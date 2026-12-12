@@ -1191,7 +1191,11 @@ for (const waterAhead of [false, true]) {
   () => checkTunnelBatch(waterAhead));
 }
 
-async function checkTunnelBatch(waterAhead) {
+test('FLOBBE keeps the lower tunnel block closed until the gravel above it settles', async () => {
+  await checkTunnelBatch(false, true);
+});
+
+async function checkTunnelBatch(waterAhead, gravel = false) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   let player = { x: 0.5, y: 64, z: 0.5 };
   let crosshair;
@@ -1213,14 +1217,25 @@ async function checkTunnelBatch(waterAhead) {
     put(x, 64, 0, 'minecraft:stone_bricks');
     put(x, 65, 0, 'minecraft:stone_bricks');
   }
+  let gameTime = 100;
+  let fallingAt;
+  if (gravel) {
+    for (const y of [64, 65, 66]) put(1, y, 0, 'minecraft:gravel');
+    put(2, 66, 0, 'minecraft:sand');
+  }
   if (waterAhead) put(4, 65, 0, 'minecraft:water');
   const action = async (name, args) => {
     switch (name) {
       case 'observe':
-        return { inWorld: true, dead: false, onGround: true, inWater: false, onFire: false,
+        gameTime += 3;
+        if (fallingAt && gameTime >= fallingAt.time) {
+          put(fallingAt.x, 65, 0, fallingAt.block);
+          fallingAt = undefined;
+        }
+        return { gameTime, inWorld: true, dead: false, onGround: true, inWater: false, onFire: false,
           health: 20, dimension: 'minecraft:overworld', position: { ...player }, threats: [], crosshair };
       case 'get_blocks': {
-        if (args.size[0] >= 7) surveys++;
+        if (String(args.size) === '9,9,9') surveys++; // Exclude the separate light check under a ceiling.
         const [cx, cy, cz] = args.center;
         const [sx, sy, sz] = args.size;
         const cells = [];
@@ -1239,6 +1254,16 @@ async function checkTunnelBatch(waterAhead) {
         crosshair = args.at && { pos: args.at, block: terrain.get(String(args.at))?.b };
         return { crosshair };
       case 'break_block':
+        if (gravel) {
+          const [x, y] = args.pos;
+          const above = terrain.get(String([x, y + 1, 0]));
+          if (y === 64) {
+            assert.ok(!fallingAt && !above, 'Mushroom can walk into the falling column');
+          } else if (above) {
+            terrain.delete(String([x, y + 1, 0]));
+            fallingAt = { x, time: gameTime + 9, block: above.b };
+          }
+        }
         broken.push(args.pos);
         terrain.delete(String(args.pos));
         return { broken: true };
@@ -1253,7 +1278,10 @@ async function checkTunnelBatch(waterAhead) {
   assert.equal(ok, true);
   assert.equal(surveys, 1, 'Expected one area survey for the tunnel batch');
   assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
-  assert.equal(broken.length, waterAhead ? 4 : 6);
+  if (gravel) assert.deepEqual(broken.slice(0, 6), [
+    [1, 65, 0], [1, 65, 0], [1, 64, 0], [2, 65, 0], [2, 65, 0], [2, 64, 0],
+  ]);
+  assert.equal(broken.length, waterAhead ? 4 : gravel ? 8 : 6);
 }
 
 test('recoverWalkRoute does not dig out footing it previously placed (#644)', async () => {

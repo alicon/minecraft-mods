@@ -764,7 +764,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         strategy, from, toward: landing, goal: destination, ...(placement && { support: placement }) }));
       for (const pos of clear) {
         for (let dig = 0; dig < 8; dig++) {
-          const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+          const observed = await action('get_blocks', { center: pos, size: [1, 3, 1], format: 'json' });
           if (!observed?.cells || observed.stats?.unloadedChunks) return null;
           const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
           if (air(block)) break;
@@ -772,8 +772,21 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
           if (!terrain(block) || !(await breakVisible(action, pos, undefined,
             { requirePickaxe: !WOODEN_DOOR.test(block) && !falling(block) }))?.broken) return null;
           blocks.delete(String(pos));
-          if (!falling(block)) break;
-          await setTimeout(250); // let the next gravel or sand block land before looking again
+          // FLOBBE: the gap is briefly air while the gravel above is an entity.
+          // Keep the bottom block in place until the next block has landed.
+          const [x, y, z] = pos;
+          const above = observed.cells.find(cell => cell.x === x && cell.z === z && cell.y === y + 1);
+          if (!falling(above?.b)) break;
+          if (dig === 7) return null;
+          const start = (await action('observe'))?.gameTime;
+          if (!Number.isFinite(start)) return null;
+          for (let poll = 0; ; poll++) {
+            await setTimeout(100);
+            const now = await action('observe');
+            if (!now?.inWorld || now.dead) return null;
+            if (now.gameTime - start >= 12) break;
+            if (poll >= 24) return null;
+          }
         }
       }
       if (placement) {
