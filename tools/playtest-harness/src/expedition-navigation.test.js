@@ -6735,7 +6735,7 @@ test('ICKf4A: land on the camp furnace before opening it and packing it for the 
         opened = tick;
         return { screenOpened: 'FurnaceScreen' };
       case 'get_container': return { type: item.id, slots: loaded.length
-        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 2 }]
+        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 3 }]
         : [food, fuel].map(stack => ({ ...stack, section: 'player' })) };
       case 'click_slot':
         if (args.action === 'right') loaded.push(args.slot);
@@ -6750,7 +6750,7 @@ test('ICKf4A: land on the camp furnace before opening it and packing it for the 
   };
   await assert.rejects(adoptAtNight(action, { bed }), error => error === waiting);
   assert.equal(opened, 5815);
-  assert.deepEqual(loaded, [0, 0, 1, 1]);
+  assert.deepEqual(loaded, [0, 0, 0, 1, 1]);
   assert.ok(collected.includes('minecraft:cooked_mutton'));
   assert.ok(packed);
 });
