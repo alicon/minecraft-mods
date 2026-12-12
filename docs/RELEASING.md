@@ -22,6 +22,8 @@ Release issues hold the device results for [Mushroom the Yorkie](https://github.
 
 ## Create the Modrinth projects
 
+Use a Git checkout or the **Sync Modrinth Metadata** workflow for gallery images. Git source archives omit the PNGs in `docs/media/` to keep each QA worker download small.
+
 Create a Modrinth **Mod** project for NARwhal Together with these values:
 
 - Name: `NARwhal Together`
