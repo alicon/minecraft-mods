@@ -37,6 +37,12 @@ GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256
                    'baritone_overlay', 'watcher_enabled')
 DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True,
                       'baritone_overlay': BARITONE_OVERLAY, 'watcher_enabled': False}
+BEDROCK_PLATFORMS = frozenset({'linux-bedrock', 'mac-bedrock', 'windows-bedrock', 'switch'})
+BEDROCK_HOSTS = frozenset({'linux', 'mac', 'windows', 'switch'})
+
+
+def is_bedrock_arm(arm):
+    return arm.get('scope') == 'bedrock' or arm.get('platform') in BEDROCK_PLATFORMS
 
 
 def gate_conditions(result):
@@ -178,20 +184,36 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         raise ValueError('Promotion requires evidence without observer intervention')
     if any(arm.get('watcher_enabled') is True for arm in (base, candidate)):
         raise ValueError('Promotion requires evidence with the watcher disabled')
-    for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
-        if not base.get(key) or base[key] != candidate.get(key):
-            raise ValueError(f'Benchmark evidence differs in {key}')
-    if base['hosts'] not in (['mac'], ['windows'], ['linux']):
-        raise ValueError('A benchmark gate requires evidence from one Java host')
-    host = base['hosts'][0]
-    if base.get('chat_debug', False) != candidate.get('chat_debug', False):
-        raise ValueError('Benchmark evidence differs in chat_debug')
-    if base.get('hud_debug', False) != candidate.get('hud_debug', False):
-        raise ValueError('Benchmark evidence differs in hud_debug')
-    if base.get('live_view', True) != candidate.get('live_view', True):
-        raise ValueError('Benchmark evidence differs in live_view')
-    if gate_conditions(base)['baritone_overlay'] != gate_conditions(candidate)['baritone_overlay']:
-        raise ValueError('Benchmark evidence differs in baritone_overlay')
+    bedrock = is_bedrock_arm(base) or is_bedrock_arm(candidate)
+    if bedrock:
+        if not (is_bedrock_arm(base) and is_bedrock_arm(candidate)):
+            raise ValueError('Benchmark evidence mixes Java and Bedrock arms')
+        platform = base.get('platform')
+        if platform not in BEDROCK_PLATFORMS or platform != candidate.get('platform'):
+            raise ValueError('Benchmark evidence differs in platform')
+        if base.get('lane') != candidate.get('lane'):
+            raise ValueError('Benchmark evidence differs in lane')
+        if (not base.get('hosts') or base['hosts'] != candidate.get('hosts')
+                or len(base['hosts']) != 1 or base['hosts'][0] not in BEDROCK_HOSTS):
+            raise ValueError('A Bedrock benchmark gate requires evidence from one Bedrock host')
+        if base.get('suite_sha256') != candidate.get('suite_sha256'):
+            raise ValueError('Benchmark evidence differs in suite_sha256')
+        host = base['hosts'][0]
+    else:
+        for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
+            if not base.get(key) or base[key] != candidate.get(key):
+                raise ValueError(f'Benchmark evidence differs in {key}')
+        if base['hosts'] not in (['mac'], ['windows'], ['linux']):
+            raise ValueError('A benchmark gate requires evidence from one Java host')
+        host = base['hosts'][0]
+        if base.get('chat_debug', False) != candidate.get('chat_debug', False):
+            raise ValueError('Benchmark evidence differs in chat_debug')
+        if base.get('hud_debug', False) != candidate.get('hud_debug', False):
+            raise ValueError('Benchmark evidence differs in hud_debug')
+        if base.get('live_view', True) != candidate.get('live_view', True):
+            raise ValueError('Benchmark evidence differs in live_view')
+        if gate_conditions(base)['baritone_overlay'] != gate_conditions(candidate)['baritone_overlay']:
+            raise ValueError('Benchmark evidence differs in baritone_overlay')
 
     rows = {}
     rosters = {}
@@ -215,7 +237,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
         rosters[name] = roster
-        if host == 'linux':
+        if host == 'linux' and not bedrock:
             def runtime_conditions(runs):
                 return {row['fixture']: (row.get('display'), row.get('fps_cap'), row.get('heap_mib')) for row in runs}
 
@@ -228,11 +250,12 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
-        mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
-                      for side, runs in (('base', before), ('candidate', after))}
-        if any(mismatches.values()):
-            row['tick_rate_mismatches'] = ({side: len(fixtures) for side, fixtures in mismatches.items()}
-                                          if private else mismatches)
+        if not bedrock:
+            mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
+                          for side, runs in (('base', before), ('candidate', after))}
+            if any(mismatches.values()):
+                row['tick_rate_mismatches'] = ({side: len(fixtures) for side, fixtures in mismatches.items()}
+                                              if private else mismatches)
         if ('tick_rate_mismatches' in row or a['invalid'] or b['invalid']
                 or a['pass_rate'] is None or b['pass_rate'] is None):
             invalid.append(name)
@@ -344,12 +367,20 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         verdict, reason = 'PASS', 'no measurable effect'
     else:
         verdict, reason = 'PASS', 'Declared improvement measured'
-    return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
-            'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
-            'category_trial_totals': dict(zip(('base', 'candidate'), totals)), 'metric_effects': metric_effects,
-            'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
-            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed,
-            'adverse_claims': adverse}
+    decision = {
+        'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
+        'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
+        'category_trial_totals': dict(zip(('base', 'candidate'), totals)), 'metric_effects': metric_effects,
+        'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
+        'suite_sha256': base.get('suite_sha256'), 'bridge_sha256': base.get('bridge_sha256'),
+        'unmet_claims': missed, 'adverse_claims': adverse,
+    }
+    if bedrock:
+        decision['scope'] = 'bedrock'
+        decision['platform'] = base['platform']
+        if base.get('lane') is not None:
+            decision['lane'] = base['lane']
+    return decision
 
 
 def validate_held_out(visible, held_out, segments):
