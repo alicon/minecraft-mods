@@ -74,6 +74,31 @@ class TrialWakeTest(unittest.TestCase):
                 wake.tick()
                 self.assertEqual(run.call_count, 4)
 
+    def test_failed_queue_preserves_escalation_and_delivery_is_batched_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'tight-loop/escalations'
+            folder.mkdir(parents=True)
+            claim = 'a' * 24
+            (folder / (claim + '.json')).write_text('{"id":"trial"}')
+            (root / 'active-profile.json').write_text('{"Harness":"Codex"}')
+            (root / 'wake-thread').write_text('thread')
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / 'state', Queue=None), \
+                    patch.object(wake.subprocess, 'run') as run:
+                wake.save(dict(seen=[], last_wake=0))
+                run.side_effect = subprocess.TimeoutExpired('queue', 30)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    wake.tick()
+                state = json.loads(wake.STATE.read_text())
+                self.assertNotIn('escalations_sent', state)
+                wake.save(dict(state, backoff_until=0))
+                run.side_effect = None
+                wake.tick()
+                self.assertIn(claim, run.call_args.args[0][-2])
+                wake.save(dict(json.loads(wake.STATE.read_text()), last_wake=0))
+                wake.tick()
+                self.assertNotIn(claim, run.call_args.args[0][-2])
+
     def test_standing_trial_wakes_once_and_leaves_a_partial_record_for_the_next_tick(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

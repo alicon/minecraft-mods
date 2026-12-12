@@ -531,3 +531,59 @@ class BedrockTightLoopTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CheckoutRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / 'repo'
+        tl.command(['git', 'init', '--initial-branch=main', str(self.repo)])
+        tl.git(self.repo, 'config', 'user.email', 'qa@example.invalid')
+        tl.git(self.repo, 'config', 'user.name', 'Mushroom QA')
+        tl.git(self.repo, 'commit', '--allow-empty', '-m', 'Base')
+        tl.git(self.repo, 'remote', 'add', 'origin', str(self.repo))
+        self.job = dict(claim='sheep', public_only=False, state='claimed', attempts=14,
+                        rung='noelle-sheep-chase', id='nzpBpz', queued=1, retry_after=time.time()+300)
+        self.tree = self.root / 'worktrees/sheep'
+        patcher = patch.multiple(tl, STATE=self.root, REPO=self.repo, WORKTREES=self.tree.parent,
+                                 trial_allowed=lambda job: True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_resume_unique_branch_after_checkout_loss(self):
+        tree = tl.worker_checkout(self.job)
+        tl.git(tree, 'commit', '--allow-empty', '-m', 'Unique unpublished change')
+        expected = tl.git(tree, 'rev-parse', 'HEAD')
+        tl.git(self.repo, 'worktree', 'remove', str(tree))
+        resumed = tl.worker_checkout(self.job)
+        self.assertEqual(expected, tl.git(resumed, 'rev-parse', 'HEAD'))
+        self.assertEqual('tl/sheep', tl.git(resumed, 'branch', '--show-current'))
+        (resumed/'draft').write_text('preserve')
+        tl.worker_checkout(self.job)
+        self.assertEqual('preserve', (resumed/'draft').read_text())
+
+    def test_leave_occupied_branch_and_detached_reviews_alone(self):
+        occupied = self.root / 'another'
+        tl.git(self.repo, 'worktree', 'add', '-b', 'tl/sheep', str(occupied))
+        (occupied/'new').write_text('keep')
+        with self.assertRaises(subprocess.CalledProcessError):
+            tl.worker_checkout(self.job)
+        self.assertEqual('keep', (occupied/'new').read_text())
+        tree = tl.worker_checkout(dict(self.job, public_only=True, claim='other'))
+        self.assertEqual('', tl.git(tree, 'branch', '--show-current'))
+
+    def test_legacy_slot_gets_one_new_recovery_then_yields_to_chief(self):
+        tl.git(self.repo, 'branch', 'tl/sheep')
+        loop = tl.Loop()
+        loop.put(self.job)
+        with patch.object(tl, 'git', return_value='tl/sheep'), patch.object(tl.subprocess, 'Popen') as run, \
+                patch.object(tl, 'live_telemetry', None):
+            loop.launch(self.job, allowed=True)
+            resumed = loop.jobs['sheep']
+            self.assertEqual((15,14), (resumed['attempts'],resumed['checkout_recovery_after']))
+            tl.Loop().launch(resumed, allowed=True)
+            self.assertEqual('escalated', tl.Loop().jobs['sheep']['state'])
+            run.assert_called_once()
+            self.assertEqual('nzpBpz', json.loads((self.root/'escalations/sheep.json').read_text())['id'])
