@@ -68,6 +68,20 @@ export function safeCampCooking(player) {
     && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 10);
 }
 
+export async function openFurnace(action, pos, canContinue) {
+  const clicked = await action('interact_block', { pos });
+  if (clicked?.screenOpened === 'FurnaceScreen') return true;
+  if (!clicked?.success || clicked.blockAtPos !== 'minecraft:furnace') return false;
+
+  // 3SyJst: after a successful click, wait for the furnace menu to replace any stale screen.
+  for (let poll = 0; poll < 16; poll++) {
+    await setTimeout(250);
+    if (!await canContinue()) return false;
+    if ((await action('get_container'))?.type === 'minecraft:furnace') return true;
+  }
+  return false;
+}
+
 export async function cookExpeditionMutton(action, pos) {
   if (pos && !safeCampCooking(await action('observe'))) return;
   const menu = await action('get_container');
