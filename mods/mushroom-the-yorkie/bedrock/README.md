@@ -35,7 +35,7 @@ In Creative, take off while Mushroom is following and nearby. He trails behind y
 
 When Mushroom is following beside you at a clear dock, he can join you in the free seat of a vanilla boat. Step onto a nearby dry bank and he can follow you out. If you told him to sit, give him the follow cue before leaving him behind.
 
-If Mushroom is riding in a minecart, use an empty hand on him or the cart. He steps onto clear, dry ground nearby and keeps his sit or follow order.
+If Mushroom is riding in a minecart, use an empty hand on him or the cart. He steps onto clear, dry ground nearby and keeps his sit or follow order. He stays out of that cart until he walks clear of it.
 
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
