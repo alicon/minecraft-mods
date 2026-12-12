@@ -9504,6 +9504,33 @@ test('a loose furnace is picked up after clearing the leaf that blocks headroom 
   assert.equal(await collectCampFurnace(action, [4, 64, 23], 0), true);
 });
 
+test('a furnace under leaves can be picked up from the gap beside a log (NEVmEH)', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 1574, item: { id: 'minecraft:furnace', count: 1 }, pos: [-66.96, 74, -73.64] };
+  const cells = [-68, -67].flatMap(x => [cell(x, 73, -72), cell(x, 73, -73, 'dirt'),
+    cell(x, 73, -74), cell(x, 75, -74, 'oak_leaves')]);
+  cells.push(cell(-67, 74, -73, 'oak_log'));
+  let position = { x: -66.997, y: 74, z: -71.7 };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: position.x === -67.5 && position.z === -72.5 ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (args.entityId === drop.id) return { arrived: false, reason: 'blocked by minecraft:oak_log at -67,74,-73 (feet)' };
+        steps.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: [position.x, y, position.z] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [-68, 74, -73], 0), true);
+  assert.deepEqual(steps, [[-68, 74, -72], [-68, 74, -73]]);
+});
+
 test('a dropped furnace on a shelf is collected by taking the dry route around an obstructed climb', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = { id: 3419, item: { id: 'minecraft:furnace', count: 1 }, pos: [2.2, 65, 0.35] };

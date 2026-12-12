@@ -4488,8 +4488,13 @@ export async function collectCampFurnace(action, furnace, before) {
         visited.push(here);
         const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
         if (!volume || volume.stats?.unloadedChunks) break;
+        // NEVmEH: dry footing beside a drop works too. Pickup reaches one block beyond the player's 0.3 half-width.
+        const [dx, dy, dz] = drop.pos;
+        const exactTargets = volume.cells.filter(({ x, y, z }) => y + 1 === Math.floor(dy)
+          && Math.abs(x + 0.5 - dx) <= 1.3 && Math.abs(z + 0.5 - dz) <= 1.3)
+          .map(({ x, y, z }) => [x, y + 1, z]).filter(tile => String(tile) !== String(here));
         if (!await stepOut(action, player, visited, drop.pos, 'elevation', rejected, undefined, undefined, 45,
-          { volume, exactTargets: [drop.pos.map(Math.floor)] })) break;
+          { volume, exactTargets })) break;
       }
     }
     await setTimeout(350);
