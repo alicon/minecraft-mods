@@ -20,6 +20,7 @@ const NEARBY_CREEPER_RANGE = 10;
 const PLAY_SURVEY_RADIUS = [8, 4, 8];
 const NEXT_PLAY_DISTANCE = 12;
 const PLAY_TRAIL_SEGMENT = 8;
+const POINTS_PER_LAP = 8;
 
 export async function findMushroom(action, uuid, radius = 48) {
   return (await action('get_entities', { type: DOG, radius }))?.entities?.find(dog => dog.uuid === uuid);
@@ -28,7 +29,7 @@ export async function findMushroom(action, uuid, radius = 48) {
 const offset = ([x, y, z], [dx, dy, dz]) => [x + dx, y + dy, z + dz];
 
 // Run around Mushroom in a loop, the way kids do when they want him to chase them.
-export function circlePoints([x, y, z], radius = 6, points = 8, laps = 2) {
+export function circlePoints([x, y, z], radius = 6, points = POINTS_PER_LAP, laps = 2) {
   return Array.from({ length: points * laps + 1 }, (_, i) => {
     const angle = 2 * Math.PI * i / points;
     return [Math.round(x + radius * Math.cos(angle)) + 0, y, Math.round(z + radius * Math.sin(angle)) + 0];
@@ -448,10 +449,14 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   } else if (profile === 'circle-run') {
     const waypoints = circlePoints(home);
     let waypointsReached = 0;
-    for (const pos of waypoints) {
+    for (const [index, pos] of waypoints.entries()) {
       if (await reachPlayDestination(action, uuid, pos, wait, { exact: true })) {
         waypointsReached++;
         action.reportObjectiveProgress?.(profile, waypointsReached);
+        // pwiM9x: look back for Mushroom at the finish line before running off again.
+        if (index > 0 && index % POINTS_PER_LAP === 0) {
+          await cameAlong(action, uuid, { wait, seconds: 3, near: 4, confirmations: 2 });
+        }
       }
     }
     if (waypointsReached === 0) throw new Error('Reached no circle waypoint while running around Mushroom');
