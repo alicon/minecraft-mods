@@ -2,7 +2,7 @@
 
 Mushroom QA owns a persistent Mac LaunchAgent that checks the Java pool and native device runners every 30 seconds. It also starts the evidence-driven incident worker when the coordinator is healthy. Java worker lifecycles, checkpoint retries, and memory limits belong to `mushroom-pool`. The Switch runner owns its hardware lease, scenario rotation, recovery, and device evidence.
 
-The application requests a Java pool check every 90 seconds and a Switch check every 12 seconds. Both jobs are available on demand through launchd. The installer removes their timers between runs and keeps the original property lists in the supervisor directory. A Java dispatch hold still allows pool health observations. Pausing the entire application stops both schedules. The application records the launch request in `last_exit`. Verify the work in `dads-beast/pool-state.json` or `switch-supervisor/status.json`.
+The application requests a Java pool check every 90 seconds, a background Bedrock server check every 15 seconds and a Switch check every 12 seconds. All three jobs are available on demand through launchd. The installer removes their timers between runs and keeps the original property lists in the supervisor directory. A Java dispatch hold still allows pool health observations. Pausing the entire application stops all three schedules. The application records the launch request in `last_exit`. Verify the work in `dads-beast/pool-state.json`, `background-bedrock/status.json` or `switch-supervisor/status.json`.
 
 Run `python3 tools/mushroom-qa/install.py` on the Mac. The service records its heartbeat and worker processes in `~/Library/Application Support/MushroomQA/meta-supervisor/application-status.json`. Read `status.json` for capacity, blockers, dispatch attempts, native observations, and time since the Java frontier advanced. Use `supervisor.py --preview` for a read-only dispatch check.
 
@@ -38,8 +38,8 @@ require a changed client and a verified menu before the runner tries again.
 
 The **Windows · Bedrock server** runner exercises the Mushroom add-on using
 simulated players on Dad's Beast WSL. It uses fresh disposable worlds and
-rotates companion follow, guest interference, feeding, and fetch. The Mac
-LaunchAgent can dispatch while its desktop is being used. Runner Control
+rotates companion follow, guest interference, feeding, and fetch. The QA application
+requests a run when the coordinator is healthy, even while the desktop is in use. Runner Control
 shows the latest state and supports pause, resume, and safe restart. Exact
 case, seed, pinned bundle digest, and console output are kept under
 `MushroomQA/background-bedrock/evidence`.

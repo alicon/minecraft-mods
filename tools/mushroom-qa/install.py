@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from application import LABEL
-from supervisor import JAVA_JOB, QA_HOME, SWITCH_JOB, inspect_job, write_json
+from supervisor import JAVA_JOB, QA_HOME, SERVER_JOB, SWITCH_JOB, inspect_job, write_json
 from incident_candidates import stage_sources
 
 LEGACY_JOBS = {
@@ -103,6 +103,12 @@ def fold_java_timer(agents, home):
                           'standalone-java.plist', {'AbandonProcessGroup': True})
 
 
+def fold_server_timer(agents, home):
+    runner = home.parent / 'background-bedrock/runner.py'
+    fold_experiment_timer(agents, home, SERVER_JOB, 'background-bedrock/runner.lock',
+                          'standalone-server.plist', {'ProgramArguments': ['/usr/bin/python3', str(runner)]})
+
+
 def fold_experiment_timer(agents, home, label, lease, backup, required):
     """Keep the native job available on demand. Only the app owns its schedule."""
     plist = agents / f'{label}.plist'
@@ -179,6 +185,7 @@ def main():
     install_job(agents, home)
     fold_switch_timer(agents, home)
     fold_java_timer(agents, home)
+    fold_server_timer(agents, home)
     print(home)
 
 

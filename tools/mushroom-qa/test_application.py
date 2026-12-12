@@ -277,6 +277,65 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
+    def test_server_experiments_need_configuration_and_follow_one_clock(self):
+        from supervisor import job_target
+        from incident_worker import NATIVE_JOBS
+        label = 'com.alicon.mushroom-background-bedrock'
+        lane = self.home / 'background-bedrock'
+        lane.mkdir()
+        (lane / 'runner.py').touch()
+        starts = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                starts.append(command)
+            return Child(20 + len(starts))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        self.assertEqual(starts, [])
+        (lane / 'config.json').write_text('{}')
+        app.tick(104)
+        app.tick(120)
+        self.assertEqual(starts, [['/bin/launchctl', 'kickstart', job_target(label)]])
+        self.assertNotIn(label, NATIVE_JOBS.values())
+        app.children['server_experiment'].code = 0
+        app.tick(121)
+        app.children['server_experiment'].code = 0
+        app.tick(135)
+        self.assertEqual(len(starts), 2)
+        app.tick(136)
+        self.assertEqual(len(starts), 3)
+        set_enabled(self.home, False)
+        app.children['server_experiment'].code = 0
+        app.tick(155)
+        self.assertEqual(len(starts), 3)
+
+    def test_server_timer_migration_waits_for_the_world_and_preserves_runner_control(self):
+        from install import fold_server_timer
+        agents, meta, lane = self.home / 'LaunchAgents', self.home / 'meta-supervisor', self.home / 'background-bedrock'
+        for folder in (agents, meta, lane):
+            folder.mkdir()
+        label = 'com.alicon.mushroom-background-bedrock'
+        on_demand = dict(Label=label, ProgramArguments=['/usr/bin/python3', str(lane / 'runner.py')],
+                         StandardOutPath=str(lane / 'runner.log'), StandardErrorPath=str(lane / 'runner.err'))
+        original = dict(on_demand, RunAtLoad=True, StartInterval=15)
+        plist = agents / (label + '.plist')
+        plist.write_bytes(plistlib.dumps(original))
+        with patch('install.inspect_job', return_value=False), patch('install.subprocess.run') as ctl:
+            with (lane / 'runner.lock').open('a') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                with self.assertRaises(RuntimeError):
+                    fold_server_timer(agents, meta)
+            ctl.assert_not_called()
+            fold_server_timer(agents, meta)
+            fold_server_timer(agents, meta)
+            self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertEqual(plistlib.loads(plist.read_bytes()), on_demand)
+        self.assertEqual(plistlib.loads((meta / 'standalone-server.plist').read_bytes()), original)
+
     def test_pool_health_checks_respect_app_pause_and_keep_the_operator_hold(self):
         from supervisor import JAVA_JOB, job_target
         from incident_worker import NATIVE_JOBS

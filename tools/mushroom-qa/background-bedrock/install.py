@@ -176,15 +176,15 @@ def install(addon, *, linux_gameplay=False):
         write_json(config, settings)
         plist = Path.home() / "Library/LaunchAgents" / f"{JOB}.plist"
         plist.write_bytes(plistlib.dumps({
-            "Label": JOB, "RunAtLoad": True, "StartInterval": 15,
+            "Label": JOB,
             "ProgramArguments": ["/usr/bin/python3", str(home / "runner.py")],
             "StandardOutPath": str(home / "runner.log"), "StandardErrorPath": str(home / "runner.err"),
         }))
     domain = f"gui/{os.getuid()}"
     label = f"{domain}/{JOB}"
     existing = subprocess.run(["/bin/launchctl", "print", label], capture_output=True, timeout=8)
-    command = ["kickstart", label] if existing.returncode == 0 else ["bootstrap", domain, str(plist)]
-    subprocess.run(["/bin/launchctl", *command], check=True, timeout=10)
+    if existing.returncode != 0:
+        subprocess.run(["/bin/launchctl", "bootstrap", domain, str(plist)], check=True, timeout=10)
     print(home)
 
 
