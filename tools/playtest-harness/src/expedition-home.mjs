@@ -15,7 +15,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
@@ -1081,9 +1081,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
-  // 9BYFJr: when scouting keeps circling an enclosure, cut supported steps to open ground.
+  // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
-    { survey: volume, allowHandRock: true })) return true;
+    { survey: volume, allowHandRock: true, searched: visited })) return true;
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd)) {
@@ -2910,14 +2910,14 @@ async function cookAtCamp(action, craft) {
     assert.ok(count(await action('get_inventory'), FURNACE), 'Could not retain the camp furnace after attempting placement');
     return;
   }
+  const canContinue = async () => safeCampCooking(await action('observe'));
   try {
-    if (safeCampCooking(await action('observe'))
-        && (await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
+    if (await canContinue() && await openFurnace(action, furnace, canContinue)) {
       await cookExpeditionMutton(action, furnace);
     }
   } finally {
     await action('stop', { closeScreen: true });
-    if (safeCampCooking(await action('observe'))) {
+    if (await canContinue()) {
       await hold(action, STONE_PICKAXE);
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
     }
@@ -5349,11 +5349,10 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
       const furnace = await placeBeside(action, FURNACE, { required: false });
       if (!furnace) return;
       let smelted = false;
+      const canContinue = async () => safe({ ...await action('observe'), screen: undefined });
       try {
-        if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-          smelted = await makeExpeditionCharcoal(action, { pos: furnace,
-            canContinue: async () => safe({ ...await action('observe'), screen: undefined }),
-          });
+        if (await openFurnace(action, furnace, canContinue)) {
+          smelted = await makeExpeditionCharcoal(action, { pos: furnace, canContinue });
         }
       } finally {
         await action('stop', { closeScreen: true });

@@ -330,7 +330,9 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
-test('a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
+for (const searchedSpur of [false, true]) test(searchedSpur
+  ? 'a timber scout cuts an exit when the only walk leads to searched ground'
+  : 'a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [63, 62, -64];
   let position = start;
@@ -361,7 +363,14 @@ test('a timber scout revisiting the stone pit cuts steps to reachable ground', a
       default: assert.fail(name);
     }
   };
-  const visited = [start, [64, 62, -64], start, [63, 62, -63], start];
+  const visited = [];
+  if (searchedSpur) {
+    for (let x = 66; x <= 70; x++) {
+      cells.push(cell(x, 61, -64, 'stone'), cell(x, 61, -63, 'stone'));
+      visited.push([x, 62, -64]);
+    }
+  }
+  visited.push(start, [64, 62, -64], start, [63, 62, -63], start);
   await stepOut(action, state(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
     { rejectedClimbs: new Set() });
   assert.deepEqual(position, [62, 64, -63], 'climb both steps in the west wall');
@@ -6176,6 +6185,69 @@ test('XZoSL4: start dinner with carried sticks when there are no logs near the b
   };
   await assert.rejects(adoptAtNight(action, { bed }, () => assert.fail('No planks to craft')),
     error => error === startedCooking);
+});
+
+test('3SyJst: let the native furnace menu replace a stale crafting screen before cooking', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-163, 67, 21];
+  const furnace = [-162, 67, 21];
+  const position = { x: -161.9307107144064, y: 68, z: 20.34017545315873 };
+  const mutton = { id: 'minecraft:mutton', count: 6, slot: 0 };
+  const sticks = { id: 'minecraft:stick', count: 3, slot: 6 };
+  const pickaxe = { id: 'minecraft:stone_pickaxe', count: 1, slot: 7, damage: 0, maxDamage: 131 };
+  const furnaceItem = { id: 'minecraft:furnace', count: 1, slot: 35 };
+  const staged = new Error('Started waiting beside the bed');
+  const loaded = [];
+  const collected = [];
+  let clicked = false;
+  let packed = true;
+  let menuReads = 0;
+  let gameTime = 5977;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 17, threats: [], position, timeOfDay: gameTime, gameTime,
+        crosshair: { type: 'block', pos: furnace, block: furnaceItem.id } };
+      case 'get_inventory': return { selectedSlot: 0, slots: [mutton, sticks, pickaxe, ...(packed ? [furnaceItem] : [])] };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_blocks': return { cells: args.size[0] === 1
+        ? [cell(...furnace, 'furnace')] : [cell(-162, 66, 21)] };
+      case 'get_container':
+        if (!clicked) return { type: 'inventory', slots: [{ section: 'player', invSlot: 35, slot: 35 }] };
+        if (++menuReads <= 12) return { type: 'minecraft:crafting', open: true, slots: [] };
+        return { type: furnaceItem.id, open: true, containerId: 2, slots: loaded.length === 3
+          ? [{ id: 'minecraft:cooked_mutton', count: 1, section: 'result' }]
+          : [mutton, sticks].map(stack => ({ ...stack, section: 'player' })) };
+      case 'click_slot':
+        if (args.action === 'right') loaded.push(args.slot);
+        return {};
+      case 'select_slot': return { mainHand: args.slot === 7 ? pickaxe : furnaceItem };
+      case 'place_block':
+        assert.deepEqual(args.pos, furnace);
+        packed = false;
+        return { placed: true, blockAtPos: furnaceItem.id, screenOpened: 'CraftingScreen' };
+      case 'interact_block':
+        assert.deepEqual(args.pos, furnace);
+        clicked = true;
+        return { success: true, blockAtPos: furnaceItem.id, screenOpened: 'CraftingScreen' };
+      case 'stop':
+        if (loaded.length === 3) gameTime += 200;
+        return {};
+      case 'transfer_items': collected.push(args.item); return { moved: 1 };
+      case 'break_block': return { broken: true };
+      case 'go_to': packed = true; return { arrived: true };
+      case 'look':
+        if (args.pitch !== 4) return {};
+        throw staged;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, () => assert.fail('The sticks are enough fuel')),
+    error => error === staged);
+  assert.deepEqual(loaded, [0, 1, 1], 'Cook one of six mutton with two of the three sticks');
+  assert.ok(collected.includes('minecraft:cooked_mutton'));
+  assert.ok(packed);
 });
 
 test('QocMey: start dinner only when the batch fits before the camp work deadline', async () => {
