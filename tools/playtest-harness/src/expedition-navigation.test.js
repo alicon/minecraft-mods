@@ -18089,3 +18089,34 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
       JSON.stringify({ wool, distance, timeOfDay, health, planks }));
   }
 });
+
+test('fkqggT: follow dry terraces through a valley toward a distant sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 1439, type: 'minecraft:sheep', pos: [-59, 69, 245] };
+  const cells = [cell(-23, 72, 214), cell(-24, 71, 214), cell(-24, 68, 215),
+    cell(-24, 66, 216), cell(-24, 64, 217), ...[-24, -25, -26, -27, -28, -29].map(x => cell(x, 63, 218))];
+  let position = { x: -23.836, y: 72, z: 214.494 };
+  const steps = [[-24, 69, 215], [-24, 67, 216], [-24, 65, 217]];
+  const descended = new Error('Reached the valley floor approach');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 12, position, threats: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args.type === 'sheep'
+        ? [{ ...sheep, distance: Math.hypot(position.x + 59, position.y - 69, position.z - 245) }] : [] };
+      case 'get_blocks': {
+        const bottom = args.center[1] - Math.floor(args.size[1] / 2);
+        return { cells: cells.filter(c => c.y >= bottom), stats: { unloadedChunks: 0 } };
+      }
+      case 'go_to': {
+        assert.deepEqual(args.pos, steps.shift());
+        if (!steps.length) throw descended;
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(position), player: { onGround: true } };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), descended);
+});
