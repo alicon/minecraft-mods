@@ -89,9 +89,10 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
     { trial: 'f0AnHA', start: 4673, planks: 2, sticks: 3, lit: true },
     { trial: 'f0AnHA', start: 11101, planks: 2, sticks: 3, lit: false },
     { trial: 'AjZ2cf', start: 8417, sticks: 3, lit: true },
-    { trial: 'AjZ2cf with one stick missing', start: 8417, sticks: 2, lit: false },
+    { trial: 'AjZ2cf with no spare log', start: 8417, sticks: 2, logs: 1, lit: false },
+    { trial: 'U1wwKF', start: 8252, sticks: 0, logs: 5, oak: 3, lit: true },
   ];
-  for (const { trial, start, planks, sticks, lit } of cases) await t.test(`${trial} at tick ${start}`, async () => {
+  for (const { trial, start, planks, sticks, logs, oak, lit } of cases) await t.test(`${trial} at tick ${start}`, async () => {
     const ravine = trial.startsWith('AjZ2cf');
     const bed = ravine ? [-496, 80, 431] : [5, 87, 50];
     const placement = ravine ? [-496, 80, 432] : [6, 87, 51];
@@ -104,7 +105,9 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
       { id: ravine ? 'minecraft:oak_log' : 'minecraft:acacia_log', count: ravine ? 10 : 5, slot: 2 },
       { id: 'minecraft:stick', count: sticks, slot: 7 }];
     if (planks) slots.push({ id: 'minecraft:acacia_planks', count: planks, slot: 3 });
-    if (ravine) slots.push({ id: 'minecraft:birch_log', count: 4, slot: 12 });
+    if (logs) slots[3] = { id: 'minecraft:birch_log', count: logs, slot: 10 };
+    else if (ravine) slots.push({ id: 'minecraft:birch_log', count: 4, slot: 12 });
+    if (oak) slots.push({ id: 'minecraft:oak_log', count: oak, slot: 11 });
     const [bedX, bedY, bedZ] = bed;
     const cells = [bedX, bedX + 1].map(x => ({ x, y: bedY, z: bedZ,
       b: ravine ? 'minecraft:red_bed' : 'minecraft:brown_bed' }));
@@ -152,6 +155,18 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
         case 'break_block': cells.pop(); return { broken: true };
         case 'go_to': furnace.count++; return { arrived: true };
         case 'craft': {
+          if (args.item === 'minecraft:birch_planks') {
+            slots.find(stack => stack.id === 'minecraft:birch_log').count--;
+            slots.push({ id: args.item, count: 4, slot: 3 });
+            return { success: true };
+          }
+          if (args.item === 'minecraft:stick') {
+            const wood = slots.find(stack => stack.id === 'minecraft:birch_planks');
+            assert(wood.count >= 2);
+            wood.count -= 2;
+            slots.find(stack => stack.id === args.item).count += 4;
+            return { success: true };
+          }
           assert.deepEqual(args, { item: 'minecraft:torch', count: 4 });
           const stick = slots.find(stack => stack.id === 'minecraft:stick');
           assert(stick.count >= 1);
@@ -164,7 +179,7 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
     };
     action.idlePulse = async () => {
       assert.deepEqual(placed, lit ? [[furnace.id, placement], ['minecraft:torch', torchSpot]] : []);
-      assert.deepEqual(burned, !lit ? [] : planks ? ['minecraft:acacia_planks'] : ['minecraft:stick', 'minecraft:stick']);
+      assert.deepEqual(burned, !lit ? [] : oak ? ['minecraft:birch_planks'] : planks ? ['minecraft:acacia_planks'] : ['minecraft:stick', 'minecraft:stick']);
       assert.equal(furnace.count, 1);
       time = ravine ? 12604 : 12597;
       return { job: 'survey' };
