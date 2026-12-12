@@ -9,6 +9,7 @@ The scenario scout (meta-supervisor config information_value_standing) is pointe
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -181,7 +182,13 @@ def main():
     if args.print_plan:
         print(json.dumps(plan_for(args.print_plan), indent=2))
         return 0
-    return run()
+    LANE.mkdir(parents=True, exist_ok=True)
+    with (LANE / 'runner.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return run()
 
 
 if __name__ == '__main__':

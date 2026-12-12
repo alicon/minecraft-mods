@@ -378,6 +378,34 @@ class ApplicationTest(unittest.TestCase):
         app.tick(164)
         self.assertEqual(len(launches), 2)
 
+    def test_noelle_migration_keeps_the_worker_on_demand_after_idle(self):
+        from install import fold_noelle_timer
+        from supervisor import NOELLE_JOB
+        lane = self.home / 'noelle-lane/source/tools/mushroom-bench'
+        meta = self.home / 'meta-supervisor'
+        agents = self.home / 'LaunchAgents'
+        for folder in (lane, meta, agents):
+            folder.mkdir(parents=True, exist_ok=True)
+        plist = agents / (NOELLE_JOB + '.plist')
+        demand = dict(Label=NOELLE_JOB, ThrottleInterval=120, WorkingDirectory=str(lane),
+                      ProgramArguments=['/usr/bin/python3', '-uB', str(lane / 'noelle_lane.py')])
+        original = dict(demand, KeepAlive=True, RunAtLoad=True)
+        plist.write_bytes(plistlib.dumps(original))
+        with patch('install.inspect_job', return_value=True) as active, patch('install.subprocess.run') as ctl:
+            with self.assertRaisesRegex(RuntimeError, 'still running'):
+                fold_noelle_timer(agents, meta)
+            active.return_value = False
+            with (self.home / 'noelle-lane/runner.lock').open('a') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(RuntimeError, 'still running'):
+                    fold_noelle_timer(agents, meta)
+            ctl.assert_not_called()
+            fold_noelle_timer(agents, meta)
+            fold_noelle_timer(agents, meta)
+            self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertEqual(plistlib.loads(plist.read_bytes()), demand)
+        self.assertEqual(plistlib.loads((meta / 'standalone-noelle.plist').read_bytes()), original)
+
     def test_server_timer_migration_waits_for_the_world_and_preserves_runner_control(self):
         from install import fold_server_timer
         self.check_runner_migration('background-bedrock', 'com.alicon.mushroom-background-bedrock',
