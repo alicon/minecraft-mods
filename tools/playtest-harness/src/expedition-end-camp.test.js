@@ -196,3 +196,36 @@ test('the generated dragon arena puts the mat beside Mushroom under the existing
   assert.ok(cells.some(block => block.x === x && block.z === z && block.y === y + 2));
   assert.ok(camp.placements.some(pos => pos[1] === 63));
 });
+
+test('Kv0kdv checks the occupied camp below the surface before trying to build another one', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  const saved = { shelter: [57, 52, 7], mat: [58, 52, 7] };
+  const original = { uuid: 'original', sitting: true, health: 12, pos: [57.5, 52, 7.5], distance: 8.19 };
+  const terrain = [57, 58].flatMap(x => [51, 55].map(y => ({ x, y, z: 7, b: 'minecraft:end_stone' })));
+  const mat = { x: 58, y: 52, z: 7, b: 'mushroom_yorkie:camp_mat' };
+  const cells = [...terrain, mat];
+  const build = new Error('normal camp construction');
+  const play = (dog, blocks, unloadedChunks = 0) => shelterAtEndArrival(async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20,
+        position: { x: 64.57, y: 56, z: 6.5 } };
+      case 'get_entities': return { entities: [{ ...original, uuid: 'another' }, dog] };
+      case 'set_reflexes': return {};
+      case 'get_blocks':
+        if (String(args.center) !== String(saved.shelter)) throw build;
+        return { cells: blocks, stats: { unloadedChunks } };
+      default: assert.fail('An intact camp needs no movement or interaction: ' + name);
+    }
+  }, original.uuid, () => {}, saved);
+
+  assert.deepEqual(await play(original, cells), saved);
+  for (const [dog, blocks, unloaded] of [
+    [original, [...cells, { x: 57, y: 52, z: 7, b: 'minecraft:water' }]],
+    [original, [...cells, { x: 58, y: 53, z: 7, b: 'minecraft:end_stone' }]],
+    [original, terrain], [original, cells.filter(c => c.x !== 57 || c.y !== 55)],
+    [original, cells.filter(c => c.x !== 58 || c.y !== 51)], [original, cells, 1],
+    [{ ...original, sitting: false }, cells], [{ ...original, pos: [60, 52, 7] }, cells],
+  ]) {
+    await assert.rejects(play(dog, blocks, unloaded), error => error === build);
+  }
+});
