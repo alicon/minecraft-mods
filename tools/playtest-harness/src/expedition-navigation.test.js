@@ -929,8 +929,7 @@ test('hDpIHZ: a nearby oak across a stream needs reachable chopping ground', asy
     assert.equal(name, 'get_blocks');
     return { cells, stats: { unloadedChunks: 0 } };
   };
-  const walk = () => assert.fail('A direct walk to the oak drops the scout into the stream');
-  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'unreachable');
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true }), 'unreachable');
 });
 
 for (const fluid of ['lava', 'water']) test(`starter timber above ${fluid} is approached along surveyed dry ground`, async () => {
@@ -949,13 +948,67 @@ for (const fluid of ['lava', 'water']) test(`starter timber above ${fluid} is ap
     moves.push(pos);
     return { arrived: true, position: pos };
   };
-  const walk = () => assert.fail('The direct walk to the trunk crosses the drop');
-  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'routed');
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true }), 'routed');
   assert.deepEqual(moves, [[0, 74, 18]]);
 
   player.position = { x: 2.5, y: 74, z: 18.5 };
-  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'in-reach');
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true }), 'in-reach');
   assert.equal(moves.length, 1);
+});
+
+test('hDpIHZ: approach a nearby oak on solid ground around the cut in the bank', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { position: { x: -42.43, y: 62, z: -48.5 }, onGround: true };
+  const logs = [63, 64, 65].map(y => [-48, y, -51]);
+  const cells = [
+    ...[-49, -50, -51, -52, -53].map(z => cell(-43, 61, z)),
+    ...[-44, -45, -46, -47].map(x => cell(x, 62, -53)),
+    ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
+    cell(-46, 56, -50), cell(-47, 56, -50),
+  ];
+  const moves = [];
+  const action = async (name, { pos }) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    assert.equal(name, 'go_to');
+    moves.push(pos);
+    return { arrived: true, position: pos };
+  };
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true }), 'routed');
+  assert.deepEqual(moves, [[-43, 62, -53]]);
+});
+
+test('hDpIHZ: use the brook that reaches chopping ground instead of the lower ravine', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [63, 64, 65].map(y => [-48, y, -51]);
+  const cells = [
+    cell(-43, 61, -49), cell(-44, 60, -49), cell(-45, 59, -49), cell(-46, 59, -49, 'water'),
+    cell(-43, 61, -50), cell(-44, 61, -50, 'water'), cell(-45, 61, -50, 'water'),
+    cell(-46, 61, -50), cell(-46, 61, -51), cell(-47, 61, -51),
+    ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
+  ];
+  const player = { inWorld: true, position: { x: -42.43, y: 62, z: -48.5 },
+    air: 300, onGround: true, health: 20, food: 20 };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: args.pos };
+    }
+    assert.equal(name, 'move');
+    assert.deepEqual(moves, [[-43, 62, -50]]);
+    assert.equal(args.forward, true);
+    assert.equal(args.yaw, 90);
+    player.position = { x: -45.5, y: 62, z: -49.5 };
+  };
+  const approach = canCross => approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true, canCross });
+  assert.equal(await approach(() => false), 'unreachable');
+  assert.deepEqual(moves, []);
+  assert.equal(await approach(fresh => fresh.onGround), 'routed');
+  assert.equal(await approach(() => false), 'in-reach');
 });
 
 test('eating at camp closes the crafting screen and checks that the food was actually consumed', async () => {
