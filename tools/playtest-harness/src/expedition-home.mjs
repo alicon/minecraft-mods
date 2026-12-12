@@ -1184,8 +1184,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
       .map(([dx, dz]) => [x + dx, y, z + dz])
       .filter(([tx, , tz]) => touchesFeet(player.position, tx, tz));
+    // RCHW1T: center on the block already supporting us before applying onward terrain preferences.
     const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
-      preferredGround, rejectedSteps, avoid, adjacentSupport, footing);
+      undefined, rejectedSteps, avoid, adjacentSupport, footing);
     if (support && adjacentSupport.some(tile => String(tile) === String(support))) {
       const dx = support[0] + 0.5 - player.position.x;
       const dz = support[2] + 0.5 - player.position.z;
