@@ -2988,6 +2988,36 @@ test('a wool scout takes the route toward open grass above the beach (2k5TDT)', 
     error => error === firstStep);
 });
 
+test('YI071W: search outside the cave for sheep, but follow a real sighting under the roof', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
+    position: { x: -129.5, y: 101, z: 27.5 } };
+  const sheep = { id: 15, type: 'minecraft:sheep', distance: 8, pos: [-121.5, 100, 27.5] };
+  const floor = [-133, -132, -131, -130, -129, -128, -127, -126, -125]
+    .map(x => cell(x, x <= -130 ? 100 : 99, 27, 'terracotta'));
+  for (const [roof, flock, expected, covered = false] of [
+    ['stone', [], [-133, 101, 27]],
+    ['stone', [], [-125, 100, 27], true],
+    ['oak_leaves', [], [-125, 100, 27]],
+    ['stone', [sheep], [-125, 100, 27]],
+  ]) {
+    const cells = [...floor, ...floor.filter(c => covered || c.x > -130).map(c => cell(c.x, 104, 27, roof))];
+    const walked = new Error('First walk');
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities: args.type === 'sheep' ? flock : [] };
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, expected);
+        throw walked;
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(gatherWool(action, () => assert.fail('The ridge is walkable')), error => error === walked);
+  }
+});
+
 test('a wool scout takes dry footing toward a distant sheep uphill', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // bvL9ud, 16:30:49 UTC. Keep the surveyed footholds south of the scout.
