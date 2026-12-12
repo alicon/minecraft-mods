@@ -5410,7 +5410,20 @@ test('a visible hazard moving away does not buy another dawn wait', async () => 
     tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
 });
 
-async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
+test('2oTkK3: wait for a hidden creeper to clear the exit stairs even when the shaft is safe', async () => {
+  const creeper = { id: 984, type: 'minecraft:creeper', distance: 7.9, lineOfSight: false };
+  const offset = Math.sqrt(creeper.distance ** 2 - 3 ** 2);
+  // The fixture climbs east. Keep the same range from the floor on both sides.
+  await verifyDugoutOpening([23_977, 24_027, 24_327], () => [creeper],
+    tick => [{ ...creeper, pos: [53.5 + (tick === 24_027 ? offset : -offset), 70, 1.5] }]);
+});
+
+function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
+  return verifyDugoutOpening(ticks, tick => tick < ticks.at(-1)
+    ? [{ type: 'minecraft:skeleton', distance: distance(tick), lineOfSight }] : []);
+}
+
+async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => []) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5428,6 +5441,7 @@ async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
   let poll = 0;
   const action = async (name, args) => {
     switch (name) {
+      case 'get_entities': return { entities: entitiesAt(ticks[poll]) };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots: [plank], mainHand: plank };
       case 'select_slot': return { mainHand: plank };
@@ -5436,8 +5450,7 @@ async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
         const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
-          threats: sealed && gameTime >= 24_000 && gameTime < ticks.at(-1)
-            ? [{ type: 'minecraft:skeleton', distance: distance(gameTime), lineOfSight }] : [],
+          threats: sealed && gameTime >= 24_000 ? threatsAt(gameTime) : [],
           crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
