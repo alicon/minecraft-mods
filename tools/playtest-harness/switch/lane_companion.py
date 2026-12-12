@@ -3,14 +3,13 @@
 import math
 import time
 
-from lane_lan import joined_lan, lan_state_sampler
+from lane_lan import (LOOK_PITCH_DEGREES_PER_SECOND, LOOK_YAW_DEGREES_PER_SECOND, adjust_companion_view,
+                      frame_companion, joined_lan, lan_state_sampler, mushroom_angles, turn_horizontally)
 from lane_scenarios import gameplay_receipt, leave_owned
 from lane_trial import RESCUE_TIMEOUT, SETTLE_TICKS
 from realm_smoke import Blocked
 
 
-LOOK_YAW_DEGREES_PER_SECOND = 175
-LOOK_PITCH_DEGREES_PER_SECOND = 160
 AIM_RANGE = 3
 AIM_RANGE_WAIT_SECONDS = 12
 
@@ -24,11 +23,6 @@ def east_turn(state):
     return (-90 - state["rotation"]["y"] + 180) % 360 - 180
 
 
-def turn_horizontally(runner, degrees):
-    runner.control.press("look-right" if degrees > 0 else "look-left",
-                         duration=max(.06, min(.40, abs(degrees) / LOOK_YAW_DEGREES_PER_SECOND)))
-
-
 def check_feed(before, after):
     expected = min(before["maxHealth"], before["dogHealth"] + 4)
     if (after["dogHealth"] != expected or after["food"] != before["food"] - 1
@@ -37,14 +31,6 @@ def check_feed(before, after):
             f"Feeding changed health {before['dogHealth']} to {after['dogHealth']} and beef "
             f"{before['food']} to {after['food']}. Expected {expected} health, one piece used, and the same stay order."
         )
-
-
-def mushroom_angles(state):
-    us, dog = state["head"], state["dogPosition"]
-    dx, dz = dog["x"] - us["x"], dog["z"] - us["z"]
-    yaw = math.degrees(math.atan2(-dx, dz))
-    pitch = math.degrees(math.atan2(us["y"] - dog["y"] - .22, math.hypot(dx, dz)))
-    return yaw, pitch
 
 
 def within_aim_range(state):
@@ -78,11 +64,7 @@ def aim_at_mushroom(runner, state, sample, check_pause):
         yaw, pitch = mushroom_angles(state)
         turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
         tilt = pitch - state["rotation"]["x"]
-        if abs(turn) > abs(tilt):
-            turn_horizontally(runner, turn)
-        else:
-            runner.control.press("look-down" if tilt > 0 else "look-up",
-                                 duration=max(.06, min(.40, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
+        adjust_companion_view(runner, turn, tilt)
         # The probe logs every five ticks. Let the pulse settle before using its ray.
         time.sleep(.12)
         state = sample(state["tick"])
@@ -353,6 +335,7 @@ def bring_rescue_supplies_home(runner, origin, sample, check_pause):
         dog_x = state["dogPosition"]["x"]
         if abs(dog_x - target_x) < 3 and abs(dog_x - recovered["dogPosition"]["x"]) >= 2:
             runner.report["rescue_return"] = state
+            frame_companion(runner, state, sample_return, check_pause)
             gameplay_receipt(runner, "original-mushroom-and-supplies-back-at-camp", runner.gameplay_screen())
             return "The Switch player fed Mushroom, recovered the supplies, and brought both the supplies and the original dog back to camp."
         state = sample_return(state["tick"])

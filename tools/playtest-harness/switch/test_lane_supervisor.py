@@ -12,10 +12,10 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
+from lane_companion import bring_rescue_supplies_home, aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
                       companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan,
-                      lan_state_sampler, sample_causeway_start, select_causeway, starting_bank)
+                      lan_state_sampler, sample_causeway_start, select_causeway, starting_bank, wait_for_dog)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
@@ -364,6 +364,48 @@ class SwitchSupervisor(unittest.TestCase):
         check_feed(before, after)
         with self.assertRaisesRegex(AssertionError, "one piece used"):
             check_feed(before, {**after, "food": 1})
+
+    @patch("lane_lan.time.sleep")
+    def test_only_the_final_bank_turns_to_frame_the_dog(self, _settle):
+        bank = {"tick": 100, "dog": "original", "dogDry": True, "dogHealth": 20,
+                "playerInWater": False, "dogInWater": False,
+                "rotation": {"x": 10, "y": -90}, "position": {"x": 15.3, "y": 111, "z": 268.5},
+                "dogPosition": {"x": 16.97, "y": 111, "z": 268.5}}
+        final = {**bank, "rotation": {"x": 38, "y": -90}, "tick": 105}
+        runner = Mock(report={"direction_outcomes": []})
+        sample = Mock(side_effect=[bank, bank, final])
+        wait_for_dog(runner, bank, "west", lambda x: x < 18, sample)
+        runner.control.press.assert_not_called()
+        observed = wait_for_dog(runner, bank, "west", lambda x: x < 18, sample, final_view=Mock())
+        self.assertEqual(observed, final)
+        self.assertEqual(runner.control.press.call_args.args, ("look-down",))
+        self.assertTrue(runner.report["companion_view"]["centered"])
+        sample = Mock(side_effect=[bank, {**final, "dog": "replacement"}])
+        with self.assertRaisesRegex(AssertionError, "Dry follow failed"):
+            wait_for_dog(runner, bank, "west", lambda x: x < 18, sample, final_view=Mock())
+
+    @patch("lane_lan.time.sleep")
+    @patch("lane_companion.walk")
+    def test_supply_return_looks_back_at_mushroom_before_recording(self, walk_home, _settle):
+        # The original return frame showed an empty pen. Mushroom was off to the left.
+        home = {"tick": 9051, "seed": 564914861, "dog": "original", "supplies": True, "dogHealth": 10,
+                "rotation": {"x": 33, "y": -90}, "position": {"x": 16.09, "y": 105, "z": 268.28},
+                "head": {"x": 16.09, "y": 106.52, "z": 268.28},
+                "dogPosition": {"x": 18.67, "y": 105, "z": 265.76}}
+        arrival = {**home, "position": {**home["position"], "x": 28},
+                   "dogPosition": {**home["dogPosition"], "x": 26}}
+        walk_home.return_value = home
+        runner = Mock(report={"arrival": arrival})
+        sample = Mock(side_effect=[
+            {**home, "tick": 9056, "rotation": {"x": 33, "y": -134}},
+            {**home, "tick": 9061, "rotation": {"x": 19, "y": -134}},
+        ])
+        bring_rescue_supplies_home(runner, home, sample, Mock())
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list], ["look-left", "look-up"])
+        self.assertEqual(runner.report["rescue_return"]["tick"], 9051)
+        self.assertTrue(runner.report["companion_view"]["centered"])
+        self.assertEqual(runner.report["companion_view"]["tick"], 9061)
+        runner.record.assert_called_once()
 
     def test_aim_accepts_the_original_dog_after_the_last_turn(self):
         start = {"tick": 8551, "dog": "original", "aim": None,
