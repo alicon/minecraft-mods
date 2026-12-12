@@ -6190,17 +6190,22 @@ test('LYu2O0: scout from an empty camp food scan before returning to the bed', a
   assert.deepEqual(walked.at(-1), inside);
 });
 
-for (const tablePacked of [false, true]) {
-  test(tablePacked
-    ? 'a sheltered adoption camp gathers hay with a packed workbench even when sheep pass nearby'
-    : 'a desert shelter turns harvested hay into bread at its nearby workbench', async () => {
+for (const { title, distance, rise = 0, tablePacked = true, sheepNearby = false } of [
+  { title: 'a desert shelter turns harvested hay into bread at its nearby workbench', distance: 4, tablePacked: false },
+  { title: 'a sheltered adoption camp gathers hay with a packed workbench even when sheep pass nearby',
+    distance: 14, sheepNearby: true },
+  // Porch [16,70,11] to bale [-4,72,11], rotated onto the fixture path.
+  { title: 'vs4zYS: follow village hay beyond the scouting radius and return with bread', distance: 20, rise: 2 },
+]) {
+  test(title, async () => {
     const { prepareShelteredCamp } = await import('./expedition-home.mjs');
     const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0], table: tablePacked ? undefined : [4, 64, 1] };
-    const hay = [tablePacked ? 16 : 6, 64, 0];
+    const hay = [2 + distance, 64 + rise, 0];
     const sheep = { id: 20, type: 'minecraft:sheep', pos: [1.5, 64, 1.5], distance: 2 };
-    const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [hay[0] + 0.5, 64, 0.5], distance: 2 };
-    const floor = Array.from({ length: tablePacked ? 19 : 9 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
-      .map(z => cell(x, 63, z, 'sandstone'))).flat();
+    const drop = { id: 21, item: { id: 'minecraft:hay_block' }, pos: [hay[0] + 0.5, hay[1], 0.5], distance: 2 };
+    const pathHeight = x => 64 + Math.min(rise, Math.floor(x / 7));
+    const floor = Array.from({ length: hay[0] + 3 }, (_, x) => (tablePacked && x >= 3 ? [-1, 0, 1] : [0])
+      .map(z => cell(x, pathHeight(x) - 1, z, 'sandstone'))).flat();
     let at = [0, 64, 0];
     let open = false;
     let aimed;
@@ -6215,12 +6220,13 @@ for (const tablePacked of [false, true]) {
           food: 10, timeOfDay: 6000, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
           crosshair: aimed && { pos: aimed, block: 'minecraft:hay_block' } };
         case 'get_inventory': return { slots: stock };
-        case 'get_blocks': return { cells: [...floor, ...(!harvested ? [cell(...hay, 'hay_block')] : []),
+        case 'get_blocks': return { cells: [...floor, ...(!harvested && Math.abs(hay[0] - args.center[0]) < args.size[0] / 2
+          ? [cell(...hay, 'hay_block')] : []),
           ...(placed ? [cell(...placed, 'crafting_table')] : [])] };
         case 'get_entities':
           assert.notEqual(args.type, sheep.type, 'Keep collecting the reachable hay before trying a hunt');
           if (harvested && !stock.some(item => item.id === drop.item.id)) return { entities: [drop] };
-          return { entities: tablePacked && !harvested ? [sheep] : [] };
+          return { entities: sheepNearby && !harvested ? [sheep] : [] };
         case 'select_slot': return { mainHand: stock.find(item => item.slot === args.slot) };
         case 'place_block':
           assert.ok(harvested, 'Place the packed workbench after finding hay');
@@ -6238,6 +6244,11 @@ for (const tablePacked of [false, true]) {
           if (args.entityId === drop.id) {
             at = hay;
             stock.push({ id: drop.item.id, count: 1 });
+          } else if (args.maxTicks === 22 && args.pos[0] > at[0] + 3) {
+            // Short walks on the rising path can time out before the requested landing.
+            const x = at[0] + 3;
+            at = [x, pathHeight(x), 0];
+            return { arrived: false, position: at };
           } else at = args.pos;
           return { arrived: true, position: at };
         case 'interact_block':
