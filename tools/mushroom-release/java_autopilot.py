@@ -223,7 +223,9 @@ def fresh_cases(stage, work, home, revision, count, *, paired=None, priority=Fal
             collect_batch(home, root, stage, directory / f'batch-{index:04d}', requested, cases)
         if len(cases) > previous or len(cases) >= count or (home / MAC_STOP).exists():
             return sorted(cases.values())
-        seed_count = min(4, count - len(cases))
+        # A live pin can change before four worlds finish. Release the Mac
+        # for smoke tests and score the first pair as soon as one start is ready.
+        seed_count = 1 if priority and not cases else min(4, count - len(cases))
         used = set(cases).union(*batches)
         seeds = {randbelow(1 << 62) for _ in range(seed_count)}
         if len(seeds) != seed_count or seeds & used:

@@ -30,8 +30,8 @@ class FixtureRecoveryTest(unittest.TestCase):
                 entry.chmod(0o700)
         shutil.rmtree(self.home)
 
-    def manifest(self, name, seed, *, reopened=True):
-        start = self.pool / 'batch-0000' / 'generated' / self.stage['id'] / name
+    def manifest(self, name, seed, *, reopened=True, batch=None):
+        start = (batch or self.pool / 'batch-0000') / 'generated' / self.stage['id'] / name
         region = start / 'world' / 'region'
         region.mkdir(parents=True)
         (region / 'r.0.0.mca').write_bytes(b'fixture chunks')
@@ -63,6 +63,29 @@ class FixtureRecoveryTest(unittest.TestCase):
         self.assertFalse((raw / 'seed-2').exists())
         self.assertEqual(release.load(ledger), [[1, 2, 3, 4]])
         self.assertEqual(list(self.pool.glob('batch-*')), [self.pool / 'batch-0000'])
+
+    def test_live_comparison_can_play_its_first_start_before_bulk_generation(self):
+        def build(source, env, log, seat):
+            seeds = list(map(int, env['MUSHROOM_BENCH_FIXTURE_SEEDS'].split(',')))
+            for seed in seeds:
+                self.manifest(f'seed-{seed}', seed, batch=Path(env['MUSHROOM_BENCH_FIXTURE_OUTPUT']).parent)
+            return 'exit 0'
+
+        def live(paired):
+            return java_autopilot.fresh_cases(self.stage, self.work, self.home, 'abc', 8,
+                                              paired=paired, priority=True)
+
+        with (patch.object(java_autopilot, 'snapshot', return_value=('archive', 'digest')),
+              patch.object(java_autopilot, 'unpack'),
+              patch.object(java_autopilot, 'randbelow', side_effect=range(1, 9)),
+              patch.object(java_autopilot, 'run_builder', side_effect=build) as builder):
+            first = live(set())
+            self.assertEqual([case[1] for case in first], [1])
+            self.assertEqual(live(set()), first)  # A crash before scoring reuses that same start.
+            digest = release.load(first[0][2] / 'fixture.json')['sha256_of_tar']
+            self.assertEqual(sorted(case[1] for case in live({digest})), [1, 2, 3, 4, 5])
+            self.assertEqual(builder.call_count, 2)
+            self.assertEqual(release.load(self.pool / 'builder-seeds.json'), [[1], [2, 3, 4, 5]])
 
     def test_fixture_builder_uses_loom_ci_mode_for_the_disposable_client(self):
         with patch.object(fixture_runner.subprocess, 'Popen') as spawn, patch.object(fixture_runner, 'drain'):
