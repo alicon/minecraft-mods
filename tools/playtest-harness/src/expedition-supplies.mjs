@@ -383,8 +383,9 @@ async function lightAtWaypoint() {
   }
 }
 
-async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar } = {}) {
-  const options = { nativeWalkOnly, allowPillar };
+async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar,
+  retryOutOfRange = true } = {}) {
+  const options = { nativeWalkOnly, allowPillar, retryOutOfRange };
   if (avatarSkillContext.getStore()) return runAction(name, args, options);
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
@@ -411,7 +412,7 @@ let eating = false;
 const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
 
-async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar } = {}) {
+async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true } = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
   if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
@@ -499,7 +500,9 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar 
       eating = false;
     }
   }
-  result = await retryTargetedAction(playerAction, name, args, result, { allowPillar });
+  if (retryOutOfRange || result?.status !== 'out_of_range') {
+    result = await retryTargetedAction(playerAction, name, args, result, { allowPillar });
+  }
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
