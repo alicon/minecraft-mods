@@ -3,15 +3,19 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 
-test("the retreat probe accepts a fresh perched breath cloud without a fireball", async () => {
+async function exercise(loss) {
   const stale = { id: "stale", location: { x: 8.5, y: 63, z: 0 } };
   const breath = { id: "breath", location: { ...stale.location } };
   const emitted = [];
   const event = { subscribe() {} };
+  const on = {};
+  const hook = key => ({ subscribe(fn) { on[key] = fn; } });
   let runProbe;
   let ticks = 0;
   let retreatTick = Infinity;
+  let count = 0;
   const owner = {
+    id: "originalOwner",
     teleport(location, options) {
       this.location = location;
       if (options?.dimension) this.dimension = options.dimension;
@@ -22,6 +26,7 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     id: "original",
     isValid: true,
     get location() {
+      assert.ok(this.isValid, "read the location of a lost dog");
       return ticks >= retreatTick ? { x: 13.5, y: 63, z: 0 } : this.position;
     },
     teleport(location) {
@@ -37,6 +42,7 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     id: "minecraft:the_end",
     fillBlocks() {},
     spawnEntity(_type, position) {
+      count++;
       dog.position = position;
       return dog;
     },
@@ -53,6 +59,7 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     afterEvents: {
       worldLoad: { subscribe(callback) { runProbe = callback; } },
       entitySpawn: event,
+      entityHurt: hook("hurt"), entityDie: hook("die"), entityRemove: hook("remove"),
       projectileHitBlock: event,
       projectileHitEntity: event,
     },
@@ -65,7 +72,22 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     "@minecraft/server": {
       BlockVolume: class {},
       GameMode: { Survival: "survival" },
-      system: { async waitTicks(amount) { ticks += amount; } },
+      system: {
+        get currentTick() { return ticks; },
+        async waitTicks(amount) {
+          ticks += amount;
+          if (loss === "before" && ticks === 10) {
+            on.remove?.({ removedEntityId: dog.id });
+            dog.isValid = false;
+          }
+          if (loss === "during" && ticks === retreatTick) {
+            const damageSource = { cause: "magic", damagingEntity: { typeId: "minecraft:ender_dragon" } };
+            on.hurt?.({ hurtEntity: dog, damage: 3, damageSource });
+            on.die?.({ deadEntity: dog, damageSource });
+            dog.isValid = false;
+          }
+        },
+      },
       world,
     },
     "@minecraft/server-gametest": { spawnSimulatedPlayer: () => owner },
@@ -80,6 +102,12 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     const space = line.indexOf(" ");
     return [line.slice(0, space), line.slice(space + 1)];
   }));
+  assert.equal(count, 1);
+  return { reports, breath, dog };
+}
+
+test("the retreat probe accepts a fresh perched breath cloud without a fireball", async () => {
+  const { reports, breath, dog } = await exercise();
   assert.equal(reports.MUSHROOM_TEST_FAIL, undefined);
   assert.deepEqual(JSON.parse(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_OBSERVED), {
     clouds: [[breath.id, breath.location]],
@@ -87,4 +115,25 @@ test("the retreat probe accepts a fresh perched breath cloud without a fireball"
     impacts: 0,
   });
   assert.equal(JSON.parse(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT).originalId, dog.id);
+});
+
+test("report the original Mushroom's removal while waiting for a cloud", async () => {
+  const { reports } = await exercise("before");
+  assert.match(reports.MUSHROOM_TEST_FAIL, /Lost original Mushroom before breath/);
+  assert.match(reports.MUSHROOM_TEST_FAIL, /"removed":true/);
+  assert.doesNotMatch(reports.MUSHROOM_TEST_FAIL, /"death":/);
+  assert.equal(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT, undefined);
+});
+
+test("a death during escape keeps the last living observation and damage cause", async () => {
+  const { reports } = await exercise("during");
+  assert.match(reports.MUSHROOM_TEST_FAIL, /Lost original Mushroom during retreat/);
+  const evidence = JSON.parse(reports.MUSHROOM_TEST_FAIL.split("during retreat ")[1].split("\n")[0]);
+  assert.equal(evidence.originalId, "original");
+  assert.equal(evidence.ownerId, "originalOwner");
+  assert.equal(evidence.lastAlive.health, 14);
+  assert.equal(evidence.lastAlive.position.x, 10.75);
+  assert.equal(evidence.damage.amount, 3);
+  assert.deepEqual(evidence.death, { cause: "magic", by: "minecraft:ender_dragon" });
+  assert.equal(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT, undefined);
 });
