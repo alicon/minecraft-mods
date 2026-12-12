@@ -1355,6 +1355,19 @@ test('standing on a boat over water does not count as reaching a dry bank', asyn
   ]);
 });
 
+test('T7cl7u: climb onto a dry log if trapped in a water pocket', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-32, 62, -39];
+  const pool = [cell(...start, 'water'), cell(-33, 62, -39, 'mangrove_log'),
+    cell(-31, 62, -39, 'mangrove_leaves'), cell(-31, 64, -39, 'mangrove_leaves')];
+  const exit = (cells, options) => waterExitWaypoint(cells, start, 68, options);
+  assert.deepEqual(exit(pool), { surface: 62, waypoint: [-33, -39] });
+  assert.equal(exit(pool, { requireContinuation: true }).waypoint, null);
+  assert.equal(exit([...pool, cell(-33, 64, -39, 'mangrove_leaves')]).waypoint, null);
+  const bank = [cell(-32, 62, -38), cell(-32, 62, -37), cell(-32, 62, -36)];
+  assert.deepEqual(exit([...pool, ...bank]).waypoint, [-32, -38]);
+});
+
 test('a wool scout stranded on a shelf swims past isolated blocks to find a walkable bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const at = (x, y, inWater) => ({ inWorld: true, health: 10, onGround: !inWater, air: 300, inWater,

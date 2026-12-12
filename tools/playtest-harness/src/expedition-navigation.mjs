@@ -140,7 +140,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       visited.add(key);
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
-      if ((!fromShore || path.length) && hasDrySupport(support) && !/_(?:leaves|log)$/.test(support)
+      if ((!fromShore || path.length) && hasDrySupport(support) && !support.endsWith('_leaves')
           && gap(at(tx, surface + 1, tz)) && gap(at(tx, surface + 2, tz))) {
         // Recheck the route on the next swim pulse instead of cutting a corner.
         const [firstX, firstZ] = next[0];
