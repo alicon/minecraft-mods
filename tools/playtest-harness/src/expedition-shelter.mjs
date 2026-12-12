@@ -143,17 +143,18 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
     const reason = result?.reason ?? '';
-    const lowHeader = reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
-    blockedByThisDoor = reason.includes(`_door at ${x},${y},${z} (`)
-      || reason.includes(`_door at ${x},${y + 1},${z} (`) || lowHeader;
-    const couldBeDoorway = reason.includes('_door at') || reason.startsWith('timed out')
-      || lowHeader;
+    // SpUjt9: from a path just below floor level the walker reports the sill instead of the door.
+    const frame = reason.includes(` at ${x},${y - 1},${z} (feet)`)
+      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
+    blockedByThisDoor = frame || reason.includes(`_door at ${x},${y},${z} (`)
+      || reason.includes(`_door at ${x},${y + 1},${z} (`);
+    const couldBeDoorway = frame || reason.includes('_door at') || reason.startsWith('timed out');
     return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
   if (await walk()) return true;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await useShelterDoor(action, door) && await walk()) return true;
-    // A low header can mask the same threshold while a villager uses its door.
+    // The frame can mask the same threshold while a villager uses its door.
     if (!blockedByThisDoor) break;
   }
   return false;
