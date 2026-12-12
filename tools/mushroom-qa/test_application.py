@@ -277,6 +277,44 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
+    def test_noelle_needs_the_native_reservation_and_a_pin_and_respects_pause(self):
+        from supervisor import job_target
+        script = self.home / 'noelle-lane/source/tools/mushroom-bench/noelle_lane.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        starts = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                starts.append(command)
+            return Child(20 + len(starts))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(101)
+        self.assertFalse(starts)
+        (self.home / 'releases').mkdir(exist_ok=True)
+        write_json(self.home / 'releases/production-mac-java.json', {'revision': 'e' * 40})
+        app.tick(102)
+        self.assertFalse(starts)
+        reservation = self.home / 'dads-beast/paused'
+        reservation.parent.mkdir(exist_ok=True)
+        reservation.write_text('reserved by the owner')
+        app.tick(103)
+        app.tick(104)
+        self.assertEqual(starts, [['/bin/launchctl', 'kickstart', job_target('com.alicon.mushroom-noelle-lane')]])
+        app.children['noelle_experiment'].code = 0
+        app.tick(162)
+        self.assertEqual(len(starts), 1)
+        app.tick(163)
+        self.assertEqual(len(starts), 2)
+        set_enabled(self.home, False)
+        app.children['noelle_experiment'].code = 0
+        app.tick(225)
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(reservation.read_text(), 'reserved by the owner')
+
     def test_server_experiments_need_configuration_and_follow_one_clock(self):
         from supervisor import job_target
         label = 'com.alicon.mushroom-background-bedrock'

@@ -29,7 +29,10 @@ JAVA_JOB = 'com.alicon.mushroom-qa-pool'
 SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
 SERVER_JOB = 'com.alicon.mushroom-background-bedrock'
 RETAIL_JOB = 'com.alicon.mushroom-mac-bedrock'
+NOELLE_JOB = 'com.alicon.mushroom-noelle-lane'
 EXPERIMENT_JOBS = {
+    'noelle_experiment': (NOELLE_JOB, 'noelle-lane/source/tools/mushroom-bench/noelle_lane.py',
+                          'releases/production-mac-java.json'),
     'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),
     'java_experiment': (JAVA_JOB, 'dads-beast/pool_supervisor.py', 'dads-beast/pool-config.json'),
     'retail_experiment': (RETAIL_JOB, 'mac-bedrock/runner.py', 'mac-bedrock/config.json'),

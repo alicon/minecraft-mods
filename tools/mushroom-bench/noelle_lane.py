@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Keep the Noelle (creative scenario) lane running on the live release pins (#875).
 
-launchd runs this supervisor. It starts standing.py on a plan built from the live Mac pin
+The QA app requests this worker on demand. It runs a standing roster on the live Mac pin
 (releases/production-mac-java.json). Mac and Linux both run creative scenarios. A standing roster
-can't change in place, so a pin move drains the old run (stop-standing) and starts a new state dir.
+can't change in place. A pin move drains outstanding trials before the app starts the next roster.
 The scenario scout (meta-supervisor config information_value_standing) is pointed at the current plan.
 """
 
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,6 @@ try:
 except ImportError:
     live_telemetry = None
 SEGMENTS = ['S0-adopt', 'S1-stone', 'S6-end-entry']
-CHECK_S = 60
 CREATIVE_SHARE = 75
 # The ship loop promotes every merge, often minutes apart. Switching pins drains the lane, so stay on a pin at least
 # this long; otherwise the lane restarts before any trial finishes.
@@ -88,14 +88,6 @@ def sync_catalog(revision, qa=QA, checkout=HERE.parents[1]):
     return True
 
 
-def start(folder):
-    log = (folder / 'standing.log').open('a')
-    return subprocess.Popen([sys.executable, '-uB', str(HERE / 'standing.py'), '--plan', str(folder / 'plan.json'),
-                             '--state-dir', str(folder), '--creative-share', str(CREATIVE_SHARE),
-                             '--trial-mix-file', str(QA / 'strategy.json')],
-                            cwd=str(HERE), stdout=log, stderr=subprocess.STDOUT)
-
-
 def update_checkout(checkout=HERE.parents[1]):
     """Move the lane's own checkout to origin/main; re-exec if the code changed."""
     if os.environ.get('NOELLE_LANE_UPDATED') or not (checkout / '.git').exists():
@@ -110,7 +102,7 @@ def update_checkout(checkout=HERE.parents[1]):
                   {**os.environ, 'NOELLE_LANE_UPDATED': '1'})
 
 
-def publish_status(lane, *, active_revision, live_pin_revision, folder, child=None, draining=False, started=None):
+def publish_status(lane, *, active_revision, live_pin_revision, folder, standing_pid=None, draining=False, started=None):
     """Atomically write $QA_HOME/noelle-lane/status.json for live observability."""
     try:
         now_ts = time.time()
@@ -118,7 +110,7 @@ def publish_status(lane, *, active_revision, live_pin_revision, folder, child=No
                   else lambda ts=None: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_ts if ts is None else ts)))
         payload = {
             'pid': os.getpid(),
-            'standing_pid': getattr(child, 'pid', None) if (child is not None and child.poll() is None) else None,
+            'standing_pid': standing_pid,
             'active_revision': active_revision,
             'live_pin_revision': live_pin_revision,
             'draining': bool(draining or (Path(folder) / 'stop-standing').exists()),
@@ -142,48 +134,44 @@ def should_switch(revision, current, started, now, min_pin_s=MIN_PIN_S):
     return current != revision and now - started >= min_pin_s
 
 
+def follow_pin(qa, revision, folder, started):
+    """Publish the worker's own heartbeat, including while old trials drain."""
+    def heartbeat(draining):
+        try:
+            current = live_pin(qa)
+        except (OSError, ValueError, KeyError):
+            current = None
+        if current and not draining.is_set() and should_switch(revision, current, started, time.time()):
+            print(f'Pin moved {revision[:12]} -> {current[:12]}. Draining.', flush=True)
+            draining.set()
+            if live_telemetry is not None:
+                live_telemetry.record_handoff(
+                    qa, entity_type='release_pin', entity_id=current[:12], from_node='release-pipeline',
+                    to_node='noelle-lane', status='draining', revision=current,
+                    summary=f'Draining {revision[:12]} to switch to {current[:12]}',
+                )
+        publish_status(qa / 'noelle-lane', active_revision=revision, live_pin_revision=current, folder=folder,
+                       standing_pid=os.getpid(), draining=draining.is_set(), started=started)
+    return heartbeat
+
+
 def run():
     update_checkout()
+    import standing
+
     started = time.time()
     revision = live_pin()
     folder = prepare(revision)
-    child = start(folder)
-    publish_status(LANE, active_revision=revision, live_pin_revision=revision, folder=folder,
-                   child=child, draining=False, started=started)
     print(f'{time.strftime("%FT%T")} Noelle lane on {revision[:12]} ({folder.name})', flush=True)
-    while True:
-        time.sleep(CHECK_S)
-        if child.poll() is not None:
-            publish_status(LANE, active_revision=revision, live_pin_revision=revision, folder=folder,
-                           child=child, draining=False, started=started)
-            print(f'{time.strftime("%FT%T")} standing exited {child.returncode}', flush=True)
-            return child.returncode or 1  # launchd restarts us on the then-live pin
-        try:
-            current = live_pin()
-        except (OSError, ValueError, KeyError):
-            publish_status(LANE, active_revision=revision, live_pin_revision=None, folder=folder,
-                           child=child, draining=False, started=started)
-            continue
-        if should_switch(revision, current, started, time.time()):
-            print(f'{time.strftime("%FT%T")} pin moved {revision[:12]} -> {current[:12]}; draining', flush=True)
-            (folder / 'stop-standing').write_text(f'Noelle lane follows the live pin {current}\n')
-            publish_status(LANE, active_revision=revision, live_pin_revision=current, folder=folder,
-                           child=child, draining=True, started=started)
-            if live_telemetry is not None:
-                live_telemetry.record_handoff(
-                    QA,
-                    entity_type='release_pin',
-                    entity_id=current[:12],
-                    from_node='release-pipeline',
-                    to_node='noelle-lane',
-                    status='draining',
-                    revision=current,
-                    summary=f'Draining {revision[:12]} to switch to {current[:12]}',
-                )
-            child.wait()
-            return 1  # launchd relaunches; the next run starts on the new pin
-        publish_status(LANE, active_revision=revision, live_pin_revision=current, folder=folder,
-                       child=child, draining=False, started=started)
+    try:
+        with (folder / 'standing.log').open('a', buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
+            standing.main(['--plan', str(folder / 'plan.json'), '--state-dir', str(folder),
+                           '--qa-home', str(QA), '--creative-share', str(CREATIVE_SHARE),
+                           '--trial-mix-file', str(QA / 'strategy.json')],
+                          heartbeat=follow_pin(QA, revision, folder, started))
+    finally:
+        publish_status(LANE, active_revision=revision, live_pin_revision=None, folder=folder, started=started)
+    return 0
 
 
 def main():
