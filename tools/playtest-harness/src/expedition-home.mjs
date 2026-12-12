@@ -3204,6 +3204,17 @@ async function reachQuarryWorkbench(action, bed, table, maxCampDistance = CAMP_S
   return false;
 }
 
+// 8oDWcg: craft the missing furnace at camp even when the pickaxe still needs more stone.
+async function craftCampFurnace(action, craft, table, inventory) {
+  if (count(inventory, FURNACE) || count(inventory, COBBLESTONE) < 8 || !await openWorkbench(action, table)) return false;
+  try {
+    await craft(FURNACE, 1);
+    return true;
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
+}
+
 async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
   const checked = new Set();
   const wanted = /:(?:stone|coal_ore|\w+_log)$/;
@@ -3221,10 +3232,7 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
       continue;
     }
     if (!prepareStoneKit) break;
-    if (!madeFurnace && count(inventory, 'minecraft:cobblestone') >= 8
-        && await openWorkbench(action, table)) {
-      await craft('minecraft:furnace', 1);
-      await action('stop', { closeScreen: true });
+    if (!madeFurnace && await craftCampFurnace(action, craft, table, inventory)) {
       madeFurnace = true;
       continue;
     }
@@ -7347,7 +7355,12 @@ async function quarryStoneKit(playerAction, craft, camp,
     for (let attempt = 0; attempt < 12; attempt++) {
       const player = await action('observe');
       const at = feet(player);
-      if (Math.hypot(at[0] - returnPoint[0], at[1] - returnPoint[1], at[2] - returnPoint[2]) <= 3) break;
+      if (Math.hypot(at[0] - returnPoint[0], at[1] - returnPoint[1], at[2] - returnPoint[2]) <= 3) {
+        if (safeCompanionWait(player) && player.timeOfDay < 11_000 && Math.hypot(...at.map((v, i) => v - table[i])) <= 3) {
+          await craftCampFurnace(action, craft, table, materials);
+        }
+        break;
+      }
       campSteps.push(at);
       await stepOut(action, player, campSteps, returnPoint, false, campRejections);
     }
