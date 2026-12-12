@@ -572,6 +572,11 @@ dialog::backdrop { background:#060806c9; }
 .play-totals strong,.play-totals span,.backlog-issue small { display:block; }
 .play-totals span,.issue-number { color:var(--accent); font-variant-numeric:tabular-nums; }
 .play-totals small { grid-column:1/-1; }
+.review-effort { padding:.75rem 1rem; margin-top:.75rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+.review-effort summary { cursor:pointer; color:var(--accent); }
+.review-effort small { display:block; margin-top:.6rem; }
+.route-usage { border-top:1px solid var(--line); margin-top:.75rem; padding-top:.75rem; line-height:1.5; font-size:.92rem; }
+.route-usage strong { color:var(--accent); }
 .issue-filter { display:none; }
 .backlog-tabs,.issue-search { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin:1rem 0; }
 .backlog-tabs button { border:1px solid var(--line); background:var(--panel-deep); color:var(--muted); font-size:.86rem; }
