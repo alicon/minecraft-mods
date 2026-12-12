@@ -11216,6 +11216,63 @@ test('foraging from a ridge follows dry steps toward livestock in the valley', a
   assert.ok(moved && collected);
 });
 
+test('iqFMSF: climb onto solid produce to pick up a meal in the snow', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [429, 69, 43];
+  const target = [428, 70, 45];
+  for (const support of ['pumpkin', 'melon', 'hay_block', 'pumpkin_stem', 'powder_snow']) {
+    const cells = [cell(429, 68, 43), cell(429, 69, 43, 'snow'),
+      cell(429, 68, 44), cell(429, 69, 44, 'snow'), cell(429, 68, 45), cell(429, 69, 45, 'snow'),
+      cell(428, 68, 45, 'dirt'), cell(428, 69, 45, support), cell(428, 70, 45, 'snow')];
+    const route = [];
+    const first = dryWaypoint(cells, start, [], [428.8, 70, 45.05], 'surface', new Set(),
+      undefined, [target, [428, 69, 45]], { plannedRoute: path => route.push(...path) });
+    if (support === 'pumpkin_stem' || support === 'powder_snow') {
+      assert.equal(first, null, support);
+    } else {
+      assert.ok(first, support);
+      assert.deepEqual(route.at(-1), target);
+    }
+  }
+});
+
+test('iqFMSF: keep closing on breakfast with Mushroom while each short walk gains ground', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 1 };
+  for (const mode of ['closing', 'stalled', 'capped']) {
+    let x = 0, collected = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 900,
+          position: { x: x + 0.5, y: 64, z: 0.5 } };
+        case 'get_inventory': return { slots: collected ? [{ id: 'minecraft:rabbit', count: 1 }] : [] };
+        case 'get_entities': {
+          if (args.type) return { entities: [{ ...dog, pos: [x - 0.5, 64, 0.5] }] };
+          const distance = mode === 'stalled' ? 30 : 42 - x;
+          const food = x >= 34
+            ? { id: 72, item: { id: 'minecraft:rabbit' }, distance: 2, pos: [x + 2.5, 64, 0.5] }
+            : { id: 71, type: 'minecraft:rabbit', distance, pos: [x + distance + 0.5, 64, 0.5] };
+          return { entities: distance <= args.radius ? [food] : [] };
+        }
+        case 'get_blocks': return { cells: [cell(x, 63, 0), cell(x + 1, 63, 0)] };
+        case 'go_to':
+          if (args.entityId === 72) collected = true;
+          else {
+            assert.equal(args.pos[0], x + 1);
+            x++;
+          }
+          return { arrived: true, position: [x + 0.5, 64, 0.5] };
+        default: assert.fail(name);
+      }
+    };
+    const found = await forageExpeditionMeal(action, {
+      companionUuid: dog.uuid, maxAttempts: mode === 'capped' ? 30 : Infinity,
+    });
+    assert.equal(found, mode === 'closing', mode);
+    assert.equal(x, mode === 'closing' ? 34 : mode === 'stalled' ? 28 : 30, mode);
+  }
+});
+
 test('a brief long-range sheep sighting takes priority over an empty route toward camp', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 21, type: 'minecraft:sheep', distance: 55, pos: [55, 112, 0] };
