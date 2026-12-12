@@ -42,9 +42,7 @@ class IncidentsTest(unittest.TestCase):
             item, = agenda['incidents'].values()
             self.assertEqual(item['latest']['retry_guard'], guard)
             self.assertEqual(item['attempts'], 1)
-            with patch.object(incident_worker, 'start_job') as start:
-                self.assertIn('new readiness evidence', incident_worker.native_recovery(item, {'lanes': lanes}, NOW))
-                start.assert_not_called()
+            self.assertIn('new readiness evidence', incident_worker.native_recovery(item, {'lanes': lanes}, NOW))
 
     def test_campaign_coach_handoff_requires_two_distinct_native_outcomes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -225,9 +223,7 @@ class IncidentsTest(unittest.TestCase):
             state = update_incidents(home, state, {}, actual, java={})
             self.assertEqual(next(iter(state['incidents'].values()))['state'], 'open')
 
-    @patch.object(incident_worker, 'inspect_job', return_value=False)
-    @patch.object(incident_worker, 'start_job', return_value=True)
-    def test_worker_claims_and_records_a_bounded_recovery(self, start_job, _inspect):
+    def test_worker_records_native_verification_without_dispatching_another_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             meta = home / 'meta-supervisor'
@@ -247,7 +243,8 @@ class IncidentsTest(unittest.TestCase):
             self.assertEqual(summary['state'], 'verifying')
             self.assertEqual(summary['owner'], 'QA worker')
             self.assertEqual(len(called), 1)
-            start_job.assert_called_with('com.alicon.mushroom-mac-bedrock')
+            receipt = json.loads((meta / 'incident-receipts' / (called[0] + '.json')).read_text())
+            self.assertEqual(receipt['recovery'], 'QA worker is awaiting native proof')
             log = json.loads((meta / 'incident-receipts' / (called[0] + '.activity.json')).read_text())
             self.assertIn('finished_at', log)
             self.assertEqual([event['owner'] for event in log['events']], ['QA worker', 'Astra', 'Astra'])

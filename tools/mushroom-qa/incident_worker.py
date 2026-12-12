@@ -20,7 +20,7 @@ from incidents import read_packet, signature
 from visual_review import public_trial, validate
 from providers import CODEX_APP, advise, run_provider
 from qa_team import IMPLEMENTATION_MODEL, operator_context
-from supervisor import QA_HOME, inspect_job, start_job, write_json
+from supervisor import QA_HOME, write_json
 import agy_harness
 import live_telemetry
 
@@ -28,9 +28,6 @@ MAX_REVIEW_RETRY = 900
 NATIVE_CANDIDATE_REVIEW_DELAY = 45
 FEEDING_REVIEW_POLICY = 'java-feeding-two-host-gate-v1'
 SOFTWARE_FOLLOWUPS = {'investigating', 'verifying', 'candidate_ready'}
-NATIVE_JOBS = {
-    'Mac · Bedrock': 'com.alicon.mushroom-mac-bedrock',
-}
 PRIVATE = re.compile(r"(?i)(?:/Users/[^\s]+|/private/tmp/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:bearer|password|token|api[_-]?key)\s*[:=]\s*[^\s,]+)")
 
 
@@ -254,15 +251,7 @@ def native_recovery(item, snapshot, now):
         return 'Existing Java owner retains the run and its recovery policy'
     if lane.get('retry_at', 0) > now:
         return 'Existing runner retry is scheduled'
-    label = NATIVE_JOBS.get(item['platform'])
-    if not label:
-        return 'QA worker is awaiting native proof'
-    observed = inspect_job(label)
-    if observed is True:
-        return 'Existing runner is active; waiting for a native result'
-    if observed is False and start_job(label):
-        return 'Native recovery queued through the existing runner'
-    return 'Existing scheduler will retry when the runner is available'
+    return 'QA worker is awaiting native proof'
 
 
 def queue_windows_reproduction(home, item):
