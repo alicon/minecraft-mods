@@ -4797,13 +4797,15 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   const volume = await action('get_blocks', { center: [px, py, pz], size: [11, 9, 11], format: 'json' });
   if (guardExposures && (!volume?.cells || volume.stats?.unloadedChunks)) return false;
   const fire = volume.cells.filter(({ b }) => /:(?:lava|fire|soul_fire)$/.test(b));
-  const exposure = guardExposures ? volume.cells.filter(({ b }) => /:(?:water|gravel|sand|red_sand)$/.test(b)) : [];
+  // BkjUbo: Leave blocks holding back water intact so the current can't sweep through the pickup route.
+  const exposure = volume.cells.filter(({ b }) => isWaterColumnBlock(b)
+    || (guardExposures && /:(?:gravel|sand|red_sand)$/.test(b)));
   const targets = volume.cells.flatMap(({ x, y, z, b }) => {
     const pos = [x, y, z];
     const key = pos.join(',');
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
-          || hazard.b === 'minecraft:water' && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
+          || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
             + Math.abs(hazard.z - z) <= 1)
         || isBelowFootprint(player.position, x, y, z)
         || (y < bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)
