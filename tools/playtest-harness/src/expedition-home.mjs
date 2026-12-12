@@ -4286,6 +4286,13 @@ export async function adoptAtNight(action, camp, craft,
             continue;
           }
         }
+        // 3K7scS: eat a spare cooked meal during a safe daylight wait, keeping Mushroom's portion.
+        if (player.food <= 16 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
+            && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
+          idleJobs.add('meal');
+          const meal = spareExpeditionMeal(await action('get_inventory'));
+          if (COOKED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
+        }
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }
