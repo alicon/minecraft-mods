@@ -1,10 +1,10 @@
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { GROUND_COVER, hasDrySupport, TALL_COVER } from './expedition-navigation.mjs';
+
+export { GROUND_COVER as CASTING_GROUND_COVER };
 
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const LAVA = 'minecraft:lava';
 const LOOSE_FLOOR = /:(?:gravel|(?:red_)?sand)$/;
-export const CASTING_GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
-const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const RISES = [0, -1, 1];
 const CELLS_PER_FRAME = 10;
@@ -117,7 +117,7 @@ function castingTerrain(view) {
     const atFoot = blocks.get(key(pos));
     return inside(floor) && hasDrySupport(support)
       && (!LOOSE_FLOOR.test(support) || hasDrySupport(blocks.get(key(below(floor)))))
-      && (air(pos) || inside(pos) && CASTING_GROUND_COVER.test(atFoot)) && clearHead([pos[0], pos[1] + 1, pos[2]]);
+      && (air(pos) || inside(pos) && GROUND_COVER.test(atFoot)) && clearHead([pos[0], pos[1] + 1, pos[2]]);
   };
   const lavaPools = (height, minimum) => connectedPools(view.cells.filter(cell => cell.b === LAVA
     && Math.abs(cell.y - (height - 1)) <= 4
