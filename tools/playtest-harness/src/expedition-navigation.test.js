@@ -3868,6 +3868,42 @@ test('the wool scout cuts a supported step into hunt range when a ledge loops (L
   });
 });
 
+test('a looping wool scout cuts a step toward distant uphill sheep before backtracking (Ezmvml)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [
+    [218, 119, -20], [217, 116, -20], [217, 115, -19], [216, 114, -19],
+    [216, 115, -20], [215, 114, -20], [216, 115, -20],
+  ];
+  const player = { inWorld: true, onGround: true, health: 20, food: 17,
+    position: { x: 217.549, y: 116, z: -19.501 } };
+  const sheep = { id: 712, type: 'minecraft:sheep', pos: [220.5, 127, 6.16], distance: 28.07 };
+  const cells = [cell(217, 115, -20), cell(218, 116, -20, 'dirt'),
+    cell(218, 117, -20, 'dirt'), cell(218, 118, -20)];
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
+      case 'get_blocks': return { cells };
+      case 'look':
+        player.crosshair = { pos: args.at, block: args.at[1] === 118 ? 'minecraft:grass_block' : 'minecraft:dirt' };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, [218, 117, -20]);
+        player.position = { x: 218.5, y: 117, z: -19.5 };
+        return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  const decision = new Error('First scouting decision');
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, () => { throw decision; }, trail),
+    error => error === decision);
+  assert.deepEqual(cuts, [[218, 118, -20], [218, 117, -20]]);
+  assert.equal(player.position.y, 117);
+});
+
 test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ledge = { x: -194.514, y: 112, z: 1.356 };
