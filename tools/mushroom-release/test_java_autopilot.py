@@ -409,6 +409,20 @@ class FollowLinuxScorerTest(unittest.TestCase):
                     patch.object(java_autopilot, 'follow_linux_scorer', side_effect=check_scorer_pin) as follow:
                 java_autopilot.register_and_promote(home, candidate_id, proof)
                 follow.assert_called_once_with(home)
+            # The second host can still be playing its smoke in the same ship pass.
+            status = release.load(home / 'release-autopilot/promote-status.json')
+            self.assertEqual(status['phase'], 'qualifying-main')
+            self.assertEqual(status['step'], 'qualify_main')
+
+    def test_standalone_promotion_finishes_idle(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            with patch.object(sys, 'argv', ['java_autopilot.py', '--qa-home', str(home),
+                                           '--qualify', 'example', 'proof.json']), \
+                    patch.object(java_autopilot, 'register'), \
+                    patch.object(java_autopilot, 'follow_linux_scorer'), patch.object(os, 'umask'):
+                java_autopilot.main()
+            self.assertEqual(release.load(home / 'release-autopilot/promote-status.json')['phase'], 'idle')
 
     def test_installs_the_verified_revision_and_records_the_checked_source(self):
         with TemporaryDirectory() as directory:
