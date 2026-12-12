@@ -1923,6 +1923,7 @@ test('the wool scout keeps the flock bearing briefly when the next scan loses si
       case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
         position: { x: x + 0.5, y: 64, z: 0.5 } };
       case 'get_entities':
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         assert.equal(args.type, 'sheep');
         lastScanHadSheep = walks === 0;
         return { entities: lastScanHadSheep ? [sheep] : [] };
@@ -2128,6 +2129,37 @@ test('a wool scout gives a stationary polar bear a wide berth before crossing th
     }
   };
   assert.equal(await gatherWool(action, () => assert.fail('The ice is traversable')), 'white');
+});
+
+test('a wool scout gives bears room before hunger triggers a food search', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // WR9z4m: combine the earlier well-fed vitals with the first logged bear group and its surveyed ice lane.
+  const player = { inWorld: true, onGround: true, health: 20, food: 18,
+    position: { x: -486.76186, y: 63, z: -617.41574 }, threats: [] };
+  const bears = [
+    { id: 1400, type: 'minecraft:polar_bear', distance: 5.56, pos: [-491.59, 63, -615.75] },
+    { id: 1402, type: 'minecraft:polar_bear', distance: 6.96, pos: [-493.21, 63, -616.51] },
+    { id: 1401, type: 'minecraft:polar_bear', distance: 7.37, pos: [-493.66, 63, -618.1] },
+  ];
+  const ice = Array.from({ length: 17 }, (_, index) => cell(-495 + index, 62, -618, 'ice'));
+  let retreated = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:mutton', count: 1 },
+        { id: 'minecraft:black_wool', count: retreated ? 3 : 1 }] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type === 'sheep' ? [] : bears };
+      case 'get_blocks': return { cells: ice };
+      case 'set_reflexes': return { interruptOnDamage: true };
+      case 'go_to':
+        assert.equal(args.maxTicks, 40, 'Retreat before the next ordinary scouting walk');
+        assert.ok(args.pos[0] > player.position.x);
+        retreated = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The ice is traversable')), 'black');
 });
 
 test('a wool scout follows wider grass instead of descending onto a cliff ledge', async () => {
@@ -2958,6 +2990,7 @@ test('mixed wool finishes with nearby squid ink before chasing the distant flock
       case 'get_entities':
         if (args.type === 'sheep') return { entities: [sheep] };
         if (args.type === squid.type) return { entities: killed ? [] : [squid] };
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         assert.equal(args.type, 'item');
         return { entities: [{ id: 9, item: { id: ink } }] };
       case 'go_to':
@@ -3444,6 +3477,7 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
       case 'observe':
         return { inWorld: true, onGround: true, position: { x: x + 0.5, y: 64, z: 0.5 }, health: 20, food: 20 };
       case 'get_entities':
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         assert.equal(args.type, 'sheep');
         return { entities: [sheep] };
       case 'get_blocks':
@@ -3545,6 +3579,7 @@ test('a much closer approach can reopen a deferred sheep pursuit (82i1VU)', asyn
         return { inWorld: true, onGround: true, health: 19, food: 17, timeOfDay: 6000,
           position: inventoryReads === 1 ? ledge : afterPickup };
       case 'get_entities':
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         return { entities: [sightings++ === 0 ? firstSighting : closerSighting] };
       case 'get_blocks':
         return sightings < 2 ? { cells: [] } : { cells: grass };
@@ -3585,7 +3620,7 @@ test('ESLAhj: a wool scout resumes searching when its backtrack circles the same
   const resumed = new Error('Resumed scouting after the backtrack loop');
   let walks = 0;
   let searches = 0;
-  const action = async name => {
+  const action = async (name, args) => {
     if (name === 'get_inventory') return { slots: [{ id: 'minecraft:white_wool', count: 2 }] };
     if (name === 'observe') {
       const [x, y, z] = laps[walks];
@@ -3593,7 +3628,7 @@ test('ESLAhj: a wool scout resumes searching when its backtrack circles the same
         position: { x: x + 0.5, y, z: z + 0.5 }, health: 20, food: 16, timeOfDay: 2110, threats: [] };
     }
     if (name === 'get_entities') {
-      if (++searches === 2) throw resumed;
+      if (args.type === 'sheep' && ++searches === 2) throw resumed;
       return { entities: [] };
     }
     if (name === 'get_blocks') return { cells: terrain };
@@ -3828,6 +3863,7 @@ test('a scout with mixed wool retraces dry ground when it loops after losing sig
       case 'observe':
         return { inWorld: true, onGround: true, position: { x: x + 0.5, y: 63, z: 41.5 }, health: 20, food: 17 };
       case 'get_entities':
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         assert.equal(args.type, 'sheep');
         return { entities: [] };
       case 'get_blocks':
