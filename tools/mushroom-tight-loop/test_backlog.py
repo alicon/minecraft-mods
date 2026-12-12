@@ -79,6 +79,24 @@ class Inventory(unittest.TestCase):
         b.atomic(self.out / 'settings.json', dict(mode='observe'))
         self.assertFalse(scan()['handoffs'])
 
+    def test_live_pr_formats_block_a_collision_without_claiming_every_mention(self):
+        bodies = [
+            ("Codex for @alicon. Refs #891 and #1534. Compare the fossil detour to #748.", {891, 1534}),
+            ("Part of #191. Related to #823. Codex for @alicon.", {191, 823}),
+            ("Tracks #141. This draft also mentions #191.", {141}),
+            ("Refs #214, #887 & #889; unrelated to #891", {214, 887, 889}),
+            ("A different owner/repo#112. Refs another/repo#113.", set()),
+            ("The pilot on #891 cannot establish #214.", set()),
+        ]
+        for body, expected in bodies:
+            with self.subTest(body=body):
+                self.assertEqual(expected, b.references(issue(1596, body=body,
+                    closingIssuesReferences=dict(nodes=[]))))
+        pr = issue(1596, headRefName='codex/891-landing', body='No keywords', closingIssuesReferences=dict(nodes=[]))
+        data = self.refresh(page([issue(891)]), page([pr], name='pullRequests'))
+        self.assertEqual([1596], data['items'][0]['prs'])
+        self.assertEqual('in-review', data['items'][0]['state'])
+
     def test_partial_fetch_preserves_last_good_snapshot_and_backs_off(self):
         self.refresh(page([issue(1)]), page([], name='pullRequests'))
         original = (self.out / 'snapshot.json').read_bytes()
