@@ -561,9 +561,17 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
       && !/:(?:air|cave_air|void_air|torch|wall_torch)$/.test(cell.b))) return false;
   if (descending) return reachQuarryLanding(action, landing, drop, true);
   const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
-  if (outcome?.reason?.includes('drop of more than 3 blocks')) onDeepDrop?.();
-  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing,
-    setTimeout, false, 8, masonry ? strongholdFeet : feet));
+  const footing = masonry ? strongholdFeet : feet;
+  if (outcome?.reason?.includes('drop of more than 3 blocks')) {
+    // XBJjiX: the gap may be beyond the block we just crossed. Check our feet
+    // twice without taking another step before abandoning the new bridge.
+    const stopped = outcome.position;
+    if (Math.floor(stopped?.[0]) === x && Math.floor(stopped?.[2]) === z
+        && await settleOnDryStep(action, landing, setTimeout, true, 8, footing, { allowNudge: false })) return true;
+    onDeepDrop?.();
+    return false;
+  }
+  return Boolean(outcome?.arrived && await settleOnDryStep(action, landing, setTimeout, false, 8, footing));
 }
 
 const walkStair = pos => `walk_stair:${pos}`;
