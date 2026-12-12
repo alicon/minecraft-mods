@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from secrets import randbelow
 import shutil
 import signal
@@ -25,7 +26,7 @@ from main_qualification import END_PRACTICE, MAC_STOP, REVISION, application_pau
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
 from bench_mix import waiting
-from fixtures import add_practice_fixtures, practice_cases, unpack
+from fixtures import add_practice_fixtures, practice_cases, sha256, tar_digest, unpack, world_entries
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark
 from linux_worker import collect_linux_trial, inspect_linux_trial, launch_linux_trial
@@ -725,6 +726,75 @@ def reclaim_superseded_archives(home, limit=4):
                 print(f'Reclaimed rebuildable release archive {path} ({row["sha256"]})', flush=True)
 
 
+def cold_comparison_worlds(root, cutoff):
+    """Only the failed bot's played copy. Keep both paired scores and a verified replay start."""
+    arm = re.compile(r'([a-z0-9-]+)-(seed--?[0-9]+-[a-f0-9]{16})-(base|candidate)')
+    for world in root.glob('*/*-seed-*/reports/expedition-survival.*/saved-world'):
+        report, _, job, work = list(world.parents)[:4]
+        match = arm.fullmatch(job.name)
+        if not match or not re.fullmatch('[a-f0-9]{64}', work.name):
+            continue
+        stage, fixture, side = match.groups()
+        archive = work / 'fixtures' / stage / fixture
+        marker = job / 'scored.json'
+        pairs = work / (stage + '-pairs.json')
+        try:
+            if (world.resolve() != world or archive.resolve() != archive or not world.is_dir()
+                    or world.stat().st_mtime >= cutoff or (report / 'saved-world.restore.json').exists()
+                    or (world / 'restore.json').exists() or (world / 'session.lock').exists()
+                    or any(p.is_symlink() or not p.is_file() for p in
+                           (marker, pairs, report / 'status', report / 'actions.jsonl', report / 'contact-sheet.png',
+                            archive / 'fixture.json', archive / 'restore.json'))
+                    or max(marker.stat().st_mtime, (report / 'status').stat().st_mtime) >= cutoff
+                    or (report / 'status').read_text().strip() != 'failed'):
+                continue
+            score = release.load(marker)
+            saved = release.load(archive / 'fixture.json')
+            if (not isinstance(score, dict) or not isinstance(saved, dict) or score.get('host') != 'linux'
+                    or not score.get('finished_at') or score.get('report') != str(report.relative_to(job))
+                    or score.get('outcome') != 'fail-bot' or score.get('segment') != stage
+                    or score.get('fixture') != fixture or score.get('seed') != saved.get('seed')
+                    or saved.get('origin') != 'assisted' or saved.get('sha256_of_tar') != score.get('fixture_sha256')
+                    or saved.get('restore_sha256') != score.get('restore_sha256')):
+                continue
+            rows = release.load(pairs)
+            if not isinstance(rows, list) or not any(
+                    isinstance(row, dict) and row.get('fixture') == fixture and row.get(side) == 'fail-bot'
+                    and all(isinstance(row.get(k), str) and row[k] in OUTCOMES for k in ('base', 'candidate'))
+                    and row.get('fixture_sha256') == score.get('fixture_sha256') for row in rows):
+                continue
+            # Compression can update region directory times without changing the played files.
+            if (any(p.is_file() and p.stat().st_mtime >= cutoff for p in world_entries(world))
+                    or (archive / 'world').is_symlink()
+                    or sha256(archive / 'restore.json') != score.get('restore_sha256')
+                    or tar_digest(archive / 'world') != score.get('fixture_sha256')):
+                continue
+            yield world
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+
+def reclaim_comparison_worlds(home, limit=16):
+    """Use the standing lane's two-day retention for disposable comparison outputs under pressure."""
+    root = home.resolve() / 'releases/java-comparisons'
+    ceiling = MAC_DISK_CEILING_PERCENT - 0.25
+    if limit <= 0 or volume_has_room(home, ceiling) or application_paused(home) or root.resolve() != root:
+        return
+    cutoff = time() - 2 * 86400
+    for world in cold_comparison_worlds(root, cutoff):
+        if volume_has_room(home, ceiling) or application_paused(home):
+            return
+        if world.resolve() != world or world.stat().st_mtime >= cutoff:
+            continue
+        stamp = world.parent.stat()
+        shutil.rmtree(world)
+        os.utime(world.parent, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        print(f'Reclaimed disposable paired trial output {world}', flush=True)
+        limit -= 1
+        if not limit:
+            break
+
+
 def register_and_promote(home, candidate, proof):
     register(home, candidate, proof)
     with release.lock(home / 'releases/java-promote.lock'):
@@ -759,6 +829,7 @@ def main():
                 reconcile(args.qa_home, 'promote')
             try:
                 reclaim_superseded_archives(args.qa_home)
+                reclaim_comparison_worlds(args.qa_home)
             except (OSError, ValueError) as error:
                 print(f'Java archive retention: {error}', file=sys.stderr)
             follow_live_pin(args.qa_home)
