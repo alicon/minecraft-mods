@@ -680,10 +680,33 @@ test('ZWOBCo opens the door straight ahead before backing into it under a low he
         crosshair: { pos: [138, 66, 296], block: 'minecraft:oak_door', face: 'west' } };
       case 'look': return {};
       case 'interact_block':
-        assert.deepEqual(args.pos, door);
+        assert.deepEqual(args.pos, [138, 66, 296]);
         open = true;
         return { success: true };
       default: assert.fail(`Unexpected ${name} with a closed door directly ahead`);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+});
+
+test('FdxCUb uses the door already under the crosshair before walking down the step', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [2, 68, 91];
+  const entrance = [4, 67, 91];
+  const upper = [2, 69, 91];
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to':
+        assert.deepEqual(args.pos, entrance);
+        return open ? { arrived: true } : { arrived: false, reason: 'timed out 1.99 blocks away' };
+      case 'observe': return { onGround: true, position: { x: 2.5125, y: 68, z: 91.5208 },
+        crosshair: { pos: upper, block: 'minecraft:oak_door', face: 'west' } };
+      case 'interact_block':
+        assert.deepEqual(args.pos, upper);
+        open = !open;
+        return { success: true };
+      default: assert.fail(`Unexpected ${name} while already aimed at the door`);
     }
   };
   assert.equal(await leaveShelter(action, { door, entrance }), true);

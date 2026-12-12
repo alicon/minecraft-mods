@@ -83,10 +83,13 @@ function hitDoor(player, [x, y, z]) {
 }
 
 export async function useShelterDoor(action, door) {
+  // FdxCUb: use the half already in sight. Aiming at the center from the threshold can hit the floor.
+  const use = async player => Boolean((await action('interact_block', { pos: player.crosshair.pos }))?.success);
+  const current = await action('observe');
+  if (hitDoor(current, door)) return use(current);
   if (!await action('look', { at: door })) return false;
   const player = await action('observe');
-  const use = async () => Boolean((await action('interact_block', { pos: door }))?.success);
-  if (hitDoor(player, door)) return use();
+  if (hitDoor(player, door)) return use(player);
   if (!player?.position) return false;
   // An open door rests against the side of its cell. Aim at each exposed edge.
   for (const [sideX, sideZ] of CARDINAL) {
@@ -95,7 +98,8 @@ export async function useShelterDoor(action, door) {
     const dy = door[1] + 0.85 - player.position.y - 1.62;
     await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
       pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
-    if (hitDoor(await action('observe'), door)) return use();
+    const aimed = await action('observe');
+    if (hitDoor(aimed, door)) return use(aimed);
   }
   return false;
 }
