@@ -220,8 +220,8 @@ def escort_across_ice(runner, start, sample, check_pause):
             goal_x = max(goal_x, min(origin["x"] - 4, drop["x"]))
             goal_z = max(goal_z - .85, min(goal_z + .85, drop["z"]))
         if step == approach_steps:
-            # Slow controller pulses can leave the player just short of a safe drop.
-            if not (tracking and drop["x"] == goal_x and drop["z"] == goal_z
+            # A drop can drift within pickup reach of the safe goal without landing on it.
+            if not (tracking and math.hypot(drop["x"] - goal_x, drop["z"] - goal_z) <= 1
                     and 1.75 < separation(position, drop) <= 3):
                 break
         lateral = goal_z - position["z"]
