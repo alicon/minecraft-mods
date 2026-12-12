@@ -358,6 +358,8 @@ export function planEmergencyDugout(cells, [x, y, z]) {
       const [lx, ly, lz] = landing;
       // The ceiling above the player can hide the upper block of the next stair.
       const footprint = [[lx, ly - 1, lz], [previous[0], ly + 1, previous[2]], landing, [lx, ly + 1, lz]];
+      // k7v0Rh: leave room to jump from the last stair onto the surrounding ground.
+      if (step === 3) footprint.push([lx, ly + 2, lz]);
       if (!solid(block(footprint[0]))
           || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));

@@ -5133,6 +5133,28 @@ test('an emergency dugout requires solid ground and leaves a three-step exit aft
   assert.equal(planEmergencyDugout(flooded, [0, 64, 0]), null);
 });
 
+test('the last dugout stair leaves room to jump onto the bank (k7v0Rh)', async () => {
+  const { planEmergencyDugout, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const shaft = [542, 68, 124];
+  const bank = [539, 69, 125];
+  const terrain = [cell(...bank, 'snow')];
+  for (const [i, y] of [68, 67, 66, 66, 66, 66].entries()) terrain.push(cell(539, y, 125 + i, 'snow_block'));
+  for (const [x, z, top] of [[542, 124, 67], [543, 124, 67], [542, 125, 67], [542, 123, 69],
+    [541, 124, 68], [540, 124, 69], [539, 124, 70]]) {
+    for (let y = 64; y <= top; y++) terrain.push(cell(x, y, z, 'snow_block'));
+  }
+  const plan = planEmergencyDugout(terrain, shaft);
+  const rim = plan.exit.at(-1).landing;
+  assert.deepEqual(rim, [539, 68, 124]);
+  const cuts = new Set([...plan.dig, ...plan.exit.flatMap(step => step.clear)].map(String));
+  const after = terrain.filter(({ x, y, z }) => !cuts.has(String([x, y, z])));
+  let route;
+  dryWaypoint(after, rim, [], undefined, 'grass', new Set(), undefined, undefined,
+    { plannedRoute: path => { route = path; } });
+  assert.deepEqual(route[0], bank);
+  assert.equal(planEmergencyDugout([...terrain, cell(539, 71, 124, 'gravel')], shaft), null);
+});
+
 test('an emergency dugout can use solid snow but rejects a powder snow wall', async () => {
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
   const terrain = [];
