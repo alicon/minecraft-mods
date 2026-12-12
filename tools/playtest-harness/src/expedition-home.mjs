@@ -1795,8 +1795,11 @@ export async function descendExpeditionCanopy(action, player, {
         if (!safe(player) || !player.onGround || String(feet(player)) !== String(start)
             || Math.max(Math.abs(x + 0.5 - player.position.x), Math.abs(z + 0.5 - player.position.z)) > 0.2) return null;
       }
-      const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
-      return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
+      // P82Ls3: finish the drop before a watcher can steer us off the surveyed landing.
+      return withControllerWheel('landing after a canopy cut', async () => {
+        const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
+        return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
+      });
     }
     await action('move', { forward: true, sneak: true, ticks: 3, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
     player = await action('observe');

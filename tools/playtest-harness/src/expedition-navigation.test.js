@@ -1844,6 +1844,30 @@ test('a cave mouth stays in the ascent plan until it has multiple open exits', a
   assert.equal(hasOpenTerrace([...shelf, cell(2, 72, -9, 'grass_block')], here), true);
 });
 
+test('P82Ls3: finish a canopy drop before handing movement back to the watcher', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const { controllerWheelReason } = await import('./expedition-wheel.mjs');
+  const player = { inWorld: true, health: 20, onGround: true, position: { x: -22.55, y: 78, z: -127.48 } };
+  let cut = false;
+  let airborne = true;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [cell(-23, 77, -128, 'oak_leaves'), cell(-23, 76, -128)] };
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [-23, 77, -128]);
+      cut = true;
+      return { broken: true };
+    }
+    assert.equal(name, 'observe');
+    assert.ok(cut && controllerWheelReason(), 'The watcher could turn the scout before the landing was checked');
+    const onGround = !airborne;
+    airborne = false;
+    return { ...player, onGround, position: { ...player.position, y: onGround ? 77 : 77.7 } };
+  };
+  const landed = await descendExpeditionCanopy(action, player);
+  assert.equal(landed?.position.y, 77);
+  assert.equal(controllerWheelReason(), undefined);
+});
+
 test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
