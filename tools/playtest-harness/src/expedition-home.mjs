@@ -1642,7 +1642,8 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     ? { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' }
     : { center: [x, y, z], size: [33, 17, 33], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
-  if (walk && !volume.cells.some(cell => cell.b === 'minecraft:lava')) {
+  // hDpIHZ: beside a liquid, route to dry chopping ground even when the trunk looks close.
+  if (walk && !volume.cells.some(({ b }) => /^minecraft:(?:water|lava)$/.test(b))) {
     return await walk(approach) ? 'direct' : 'unreachable';
   }
 
