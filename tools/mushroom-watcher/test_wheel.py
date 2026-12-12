@@ -259,10 +259,36 @@ class WheelTests(unittest.TestCase):
                 elif not allowed:
                     self.assertIn('already on stay', logged['observation']['error'])
 
+    @staticmethod
+    def lava_survey(args, lava):
+        inside = all(abs(p - c) <= n // 2 for p, c, n in zip(lava, args['center'], args['size']))
+        x, y, z = lava
+        cells = [{'x': x, 'y': y, 'z': z, 'b': 'minecraft:lava'}] if inside else []
+        return {'structuredContent': {'cells': cells}}
+
+    def test_walk_checks_the_crossing_even_when_the_far_bank_is_dry(self):
+        # 9BtM3d: go_to stopped over the lip of the pool, too late to stop falling.
+        with patch('wheel.Bridge') as bridge:
+            def walk(lava):
+                def call(method, params):
+                    if params['name'] == 'observe':
+                        return {'structuredContent': {'position': [190.09, 62, 15.37]}}
+                    return self.lava_survey(params['arguments'], lava)
+
+                bridge.call.side_effect = call
+                return wheel.walk_destination_refusal(bridge, {'pos': [203, 62, 18]})
+
+            self.assertIn('lava', walk((196, 61, 16)) or '')
+            self.assertIn('lava', walk((196, 61, 17)) or '', 'The edge of the player clips this column')
+            self.assertIsNone(walk((196, 61, 18)), 'A pool off the route leaves the path clear')
+            self.assertIsNone(walk((196, 55, 16)), 'Lava deep underground is not on the path')
+
     def test_avatar_refuses_to_walk_to_a_surveyed_lava_destination(self):
         lava = {'pos': [-145, 98, -254], 'stopDistance': 2}
         dry = {'pos': [-151, 99, -255], 'stopDistance': 1}
         batched = {'steps': [{'tool': 'go_to', 'args': lava}]}
+        two_walks = {'steps': [{'tool': 'go_to', 'args': dry}] * 2}
+        moves = [('go_to', lava), ('batch', batched), ('batch', two_walks), ('go_to', dry)]
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, \
                 patch('wheel.ask_for_wheel') as ask, patch('wheel.brainstem'), patch('wheel.chat') as chat:
             report = Path(folder)
@@ -277,23 +303,22 @@ class WheelTests(unittest.TestCase):
                     return {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld',
                                                   'position': {'x': -150, 'y': 99, 'z': -255}}}
                 if params['name'] == 'get_blocks':
-                    x, y, z = params['arguments']['center']
-                    block = 'minecraft:lava' if [x, y, z] == lava['pos'] else 'minecraft:air'
-                    return {'structuredContent': {'cells': [{'x': x, 'y': y, 'z': z, 'b': block}]}}
+                    return self.lava_survey(params['arguments'], lava['pos'])
                 return {'structuredContent': {'arrived': True}}
 
             connection.return_value.call.side_effect = call
             chat.side_effect = [
                 {'role': 'assistant', 'tool_calls': [
                     {'id': str(i), 'function': {'name': name, 'arguments': json.dumps(args)}}
-                    for i, (name, args) in enumerate([('go_to', lava), ('batch', batched), ('go_to', dry)])
+                    for i, (name, args) in enumerate(moves)
                 ]},
                 {'role': 'assistant', 'tool_calls': []},
             ]
             wheel.drive(report, 'key', 'm', 'walk to the bank', lambda: None, print)
             actions = [row for row in wheel.tail(report / 'actions.jsonl', 10)
                        if row['action'] in ('go_to', 'batch')]
-            self.assertEqual([False, False, True], [row['ok'] for row in actions])
+            self.assertEqual([False, False, False, True], [row['ok'] for row in actions])
+            self.assertIn('one go_to', actions[2]['observation']['error'])
             self.assertTrue(all('lava' in row['observation']['error'] for row in actions[:2]))
             dispatched = [item.args[1] for item in connection.return_value.call.call_args_list
                           if item.args[1].get('name') in ('go_to', 'batch')]

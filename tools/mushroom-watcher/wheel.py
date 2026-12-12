@@ -38,7 +38,7 @@ on, call hand_back with a short reason. A move result marked "felt" means you pu
 see: don't repeat it, go another way or break through. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
 (batch is good for that) rather than one small step at a time.
 
-Use go_to for nearby ground within {walk_blocks} blocks. It can walk straight into a drop.
+Use one go_to per batch for nearby ground within {walk_blocks} blocks. It can walk straight into a drop.
 Give Rules the controls for longer travel so it can choose a route across the terrain.
 Use move on its own for a small nudge of at most six ticks, like a hop or a step back.
 Step onto other footing before breaking the block under you. Hand back to Rules for a checked descent.
@@ -313,6 +313,20 @@ def eye_throw_refusal(name, held, here, last_throw, *, active_fix=None, reserve=
 SOFT = ('air', 'water', 'lava', 'fire', 'vine', 'grass', 'snow', 'torch', 'flower', 'fern')
 
 
+def crossed_columns(x, z, dx, dz):
+    # 0ES29G: check every column crossed, including gaps before the first full block.
+    edges = {0, 1}
+    for start, delta in ((x, dx), (z, dz)):
+        low, high = sorted((start, start + delta))
+        for boundary in range(math.floor(low) + 1, math.floor(high) + 1):
+            edges.add((boundary - start) / delta)
+    edges = sorted(edges)
+    for a, b in zip(edges, edges[1:]):
+        t = (a + b) / 2
+        yield math.floor(x + dx * t), math.floor(z + dz * t)
+    yield math.floor(x + dx), math.floor(z + dz)
+
+
 def drop_refusal(args, here, yaw, cells):
     """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
     if not isinstance(args, dict):
@@ -333,19 +347,8 @@ def drop_refusal(args, here, yaw, cells):
     dx, dz = dx / norm, dz / norm
     blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
     feet = math.floor(here[1] + 0.01)
-    # 0ES29G: check every column crossed, including gaps before the first full block.
-    reach = 2
-    edges = {0, reach}
-    for start, direction in ((here[0], dx), (here[2], dz)):
-        end = start + direction * reach
-        low, high = sorted((start, end))
-        for boundary in range(math.floor(low) + 1, math.floor(high) + 1):
-            edges.add((boundary - start) / direction)
-    edges = sorted(edges)
-    samples = [(start + end) / 2 for start, end in zip(edges, edges[1:])]
     current = math.floor(here[0]), math.floor(here[2])
-    for distance in [*samples, reach]:
-        x, z = math.floor(here[0] + dx * distance), math.floor(here[2] + dz * distance)
+    for x, z in crossed_columns(here[0], here[2], 2 * dx, 2 * dz):
         if (x, z) == current:
             continue
         column = [blocks.get((x, feet - depth, z), 'minecraft:air') for depth in range(0, 7)]
@@ -367,13 +370,25 @@ def walk_destination_refusal(bridge, args):
     if here is None or math.dist(here, pos) > LOCAL_WALK_BLOCKS:
         return (f'Refused: go_to needs a position within {LOCAL_WALK_BLOCKS} blocks. '
                 'Choose nearby ground or hand_back to Rules for a longer route.')
-    target = [math.floor(value) for value in pos]
+    # 9BtM3d: a dry far bank doesn't make the crossing safe. Check before starting the walk.
+    start = [math.floor(v) for v in here]
+    target = [math.floor(v) for v in pos]
+    center = [(a + b) // 2 for a, b in zip(start, target)]
+    size = [2 * math.ceil(abs(a - b) / 2) + 3 for a, b in zip(start, target)]
     reply = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
-        'center': target, 'size': [1, 3, 1], 'format': 'json',
+        'center': center, 'size': size, 'format': 'json',
     }})
     volume = reply.get('structuredContent') or {}
-    if any(cell.get('b') == 'minecraft:lava' for cell in volume.get('cells') or []):
-        return 'Refused: the destination touches lava. Choose a supported dry tile nearby, or hand_back.'
+    if not isinstance(volume.get('cells'), list) or (volume.get('stats') or {}).get('unloadedChunks'):
+        return 'Refused: the crossing is unverified. Choose closer ground or hand_back.'
+    dx, dz = target[0] + 0.5 - here[0], target[2] + 0.5 - here[2]
+    # Follow the four corners of the player's footprint along the straight walk.
+    path = {column for ox in (-0.3, 0.3) for oz in (-0.3, 0.3)
+            for column in crossed_columns(here[0] + ox, here[2] + oz, dx, dz)}
+    low, high = sorted((start[1], target[1]))
+    if any(c.get('b') == 'minecraft:lava' and low - 1 <= c['y'] <= high + 1
+           and (c['x'], c['z']) in path for c in volume['cells']):
+        return 'Refused: the walk crosses lava. Choose a dry step around it or hand_back.'
     return None
 
 
@@ -793,9 +808,10 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                             walks = [args] if steps is None else [
                                 step.get('args', {}) for step in steps if step.get('tool') == 'go_to'
                             ]
-                            for walk in walks:
-                                if isinstance(walk, dict) and (refusal := walk_destination_refusal(bridge, walk)):
-                                    raise RuntimeError(refusal)
+                            if len(walks) > 1:
+                                raise RuntimeError('Refused: use one go_to per batch to check the path from your actual footing.')
+                            if isinstance(walks[0], dict) and (refusal := walk_destination_refusal(bridge, walks[0])):
+                                raise RuntimeError(refusal)
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
