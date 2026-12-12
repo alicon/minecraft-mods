@@ -139,7 +139,7 @@ test('n9KANp: clear the bedside grass that would intercept feeding and recall be
   await idle.pulse('before-bed', player, options);
   assert.equal(cleared.length, 1);
   await idle.pulse('before-bed', { ...player, gameTime: 5371 }, options);
-  assert.deepEqual(cleared, [[-31, 66, 131], [-30, 66, 131]]);
+  assert.deepEqual(cleared, [[-30, 66, 131], [-31, 66, 131]]);
   assert.deepEqual(view, { yaw: player.yaw, pitch: player.pitch });
   await idle.pulse('before-bed', { ...player, gameTime: 5471 }, options);
   assert.equal(cleared.length, 2, 'leave distant grass and already tried tiles alone');
@@ -174,7 +174,7 @@ test('9JGbCu: a watcher survey leaves the bedside work for the next safe pulse',
   assert.equal(scans, finished, 'stop scanning after checking all reachable work');
 });
 
-async function clearedBedsideGrass(player, cells, anchor, attempts = 1) {
+async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = aim => aim) {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const cleared = [];
   let aim;
@@ -183,7 +183,7 @@ async function clearedBedsideGrass(player, cells, anchor, attempts = 1) {
       case 'get_blocks': return { cells };
       case 'get_entities': return { entities: [] };
       case 'look': aim = args.at; return;
-      case 'observe': return { ...player, crosshair: { pos: aim, block: 'minecraft:short_grass' } };
+      case 'observe': return { ...player, crosshair: { pos: hit(aim, cleared), block: 'minecraft:short_grass' } };
       case 'break_block': cleared.push(args.pos); return { broken: true };
       default: assert.fail(name);
     }
@@ -193,6 +193,16 @@ async function clearedBedsideGrass(player, cells, anchor, attempts = 1) {
   return cleared;
 }
 
+test('HtPCO2: clear the nearer tuft before aiming through it at the far side of the bed', async () => {
+  const player = pose(2749, { timeOfDay: 2749, position: { x: 14.776, y: 69, z: -176.601 } });
+  const cells = [12, 13].map(x => ({ x, y: 69, z: -176, b: 'minecraft:short_grass' }));
+  cells.push({ x: 12, y: 69, z: -177, b: 'minecraft:white_bed' });
+  const near = [13, 69, -176];
+  const cleared = await clearedBedsideGrass(player, cells, [13.5, 69, -176.5], 2,
+    (aim, broken) => broken.length ? aim : near);
+  assert.deepEqual(cleared, [near, [12, 69, -176]]);
+});
+
 test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
   const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
   const cells = [
@@ -201,7 +211,7 @@ test('yefqaK: clear reachable grass beside the far half of the bed without walki
     { x: 114, y: 71, z: 26, b: 'minecraft:short_grass' },
   ];
   const cleared = await clearedBedsideGrass(player, cells, [110.5, 71, 27.5], 3);
-  assert.deepEqual(cleared, [[110, 71, 29], [111, 71, 29]]);
+  assert.deepEqual(cleared, [[111, 71, 29], [110, 71, 29]]);
 });
 
 test('0VaiJi: clear grass on the step beside the bed before it blocks feeding Mushroom', async () => {

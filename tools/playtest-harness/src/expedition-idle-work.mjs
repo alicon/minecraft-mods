@@ -119,8 +119,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   // 9JGbCu: a watcher can ask us to look first. Resume unfinished work after that look.
   if (surveyFirst && !tried.has('look')) return lookAround();
-  const inReach = (x, y, z) => range([x + 0.5, y + 0.5, z + 0.5],
-    [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2;
+  const eyeDistance = ({ x, y, z }) => range([x + 0.5, y + 0.5, z + 0.5],
+    [pose.position.x, pose.position.y + 1.62, pose.position.z]);
+  const inReach = (x, y, z) => eyeDistance({ x, y, z }) <= 3.2;
   const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))
@@ -155,10 +156,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (/^minecraft:\w+_bed$/.test(b) && range(tileCenter([x, y, z]), anchor) <= 1) bedside.push([x, y, z]);
     }
     // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
-    const grass = area.cells.find(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
+    // HtPCO2: clear nearer grass first so it cannot block the next bedside target.
+    const grass = area.cells.filter(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
       && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
-      && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])));
+      && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
+      .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
     if (grass) {
       const tile = [grass.x, grass.y, grass.z];
       tried.add(String(tile));
