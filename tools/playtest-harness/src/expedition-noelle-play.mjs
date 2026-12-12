@@ -106,27 +106,95 @@ function includeFallingWater(cells, bottom) {
   return [...cells, ...falling];
 }
 
-async function wanderAndReturn(action, wait) {
+// An optional outing should turn back while the way home is clear (VKzIBm).
+async function dangerAhead(action, next) {
+  const player = await action('observe');
+  const visible = player.threats?.filter(t => t.lineOfSight && t.distance <= 16);
+  if (!visible?.length) return false;
+  const { entities } = await action('get_entities', { radius: 24, max: 128 });
+  const nearby = entities.filter(entity => entity.pos && visible.some(t => t.id === entity.id));
+  const closing = nearby.some(entity => {
+    const seen = visible.find(t => t.id === entity.id);
+    const gap = Math.hypot(...entity.pos.map((v, i) => v - next[i] - (i === 1 ? 0 : 0.5)));
+    return gap < seen.distance && gap <= 12;
+  });
+  return closing && nearby.map(({ pos }) => ({ pos, radius: 8, halfHeight: 5 }));
+}
+
+async function wanderAndReturn(action, wait, avoid) {
   const player = await action('observe');
   if (!onDryPlayGround(player)) throw new Error('Noelle needs dry footing before wandering away');
   const start = [player.position.x, player.position.y, player.position.z].map(Math.floor);
   const range = 40;
-  const verticalRadius = 6;
-  const survey = await action('get_blocks', {
-    center: offset(start, [range / 2, 0, 0]), size: [63, 2 * verticalRadius + 1, 63], format: 'json',
-  });
-  let route;
-  // yFyz3P: when leaving Mushroom behind, take a dry route you can walk back.
-  if (survey?.cells && survey.stats?.unloadedChunks === 0) {
-    const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
-    dryWaypoint(terrain, start, [], offset(start, [range, 0, 0]), 'grass', undefined, undefined, undefined, {
-      survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
+  const verticalRadius = avoid ? 9 : 6;
+  let route, step;
+  // When the way ahead is dangerous, leave the corridor rather than skirting the same mob.
+  const banks = [];
+  for (const [dx, dz] of avoid ? [[-1, 0], [0, -1], [0, 1]] : [[1, 0]]) {
+    const ahead = n => offset(start, [dx * n, 0, dz * n]);
+    const survey = await action('get_blocks', {
+      center: ahead(range / 2), size: avoid ? [55, 19, 55] : [63, 13, 63], format: 'json',
     });
+    if (!survey?.cells || survey.stats?.unloadedChunks !== 0) continue;
+    const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
+    const plan = cells => dryWaypoint(cells, start, [], ahead(range), 'grass', undefined, avoid, undefined, {
+      survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
+      acceptEndpoint: ([x, , z]) => !avoid || dx * (x - start[0]) + dz * (z - start[2]) >= range * 0.8,
+      stayOutsideHazards: Boolean(avoid), avoidOverheadCover: Boolean(avoid),
+    });
+    plan(terrain);
+    if (!avoid && route) {
+      // Check for a low roof before luring mobs from the shade toward the dog.
+      const rock = new Set(terrain.filter(c => /:(?:stone|sandstone|deepslate|dirt)$/.test(c.b))
+        .map(({ x, y, z }) => String([x, y, z])));
+      const covered = route.find(([x, y, z]) => [2, 3, 4, 5, 6].some(h => rock.has(String([x, y + h, z]))));
+      if (covered) return wanderAndReturn(action, wait, [{ pos: covered, radius: 12, halfHeight: 6 }]);
+    }
+    if (route) break;
+    if (avoid) banks.push({ terrain, ahead, plan, dx, dz });
+  }
+  // PVyQiP: one scoop from a two-block sand bank can make a step both ways.
+  // Plan the entire crossing first. Never dig a tunnel, drop down or break a supporting block.
+  for (const { terrain, ahead, plan, dx, dz } of banks) {
+    if (route) break;
+    const blocks = new Map(terrain.map(cell => [[cell.x, cell.y, cell.z].join(), cell]));
+    for (const side of [0, -1, 1]) {
+      const along = n => offset(ahead(n), [side * dz, 0, -side * dx]);
+      for (let n = 2; n < range; n++) {
+        const [x, y, z] = along(n);
+        const cap = blocks.get(String([x, y + 1, z]));
+        if (cap?.b !== 'minecraft:sand' || blocks.get(String([x, y, z]))?.b !== 'minecraft:sand'
+            || blocks.has(String([x, y + 2, z])) || blocks.has(String(along(n - 1)))) continue;
+        plan(terrain.filter(cell => cell !== cap));
+        if (route) step = [x, y + 1, z];
+        break;
+      }
+      if (route) break;
+    }
   }
   if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
   const stops = trailStops(start, route);
-  if (!await walkPlayTrail(action, stops.slice(1), wait)) {
-    throw new Error('Noelle could not reach the next step on the way out');
+  for (let i = 1; i < stops.length; i++) {
+    const danger = await dangerAhead(action, stops[i]);
+    if (danger) {
+      // Retrace the known dry trail before taking one more look for a safe route.
+      if (!await walkPlayTrail(action, stops.slice(0, i - 1).reverse(), wait)) {
+        throw new Error('Noelle could not retreat from danger on the play trail');
+      }
+      if (avoid) throw new Error('Noelle turned back from danger on the alternate trail');
+      return wanderAndReturn(action, wait, danger);
+    }
+    if (step && String(stops[i]) === String(step)) {
+      const view = await action('get_blocks', { center: step, size: [3, 3, 3], format: 'json' });
+      if (!view?.cells?.some(({ x, y, z, b }) => String([x, y, z]) === String(step) && b === 'minecraft:sand')
+          || view.cells.some(({ b }) => isWaterColumnBlock(b) || b === 'minecraft:lava')
+          || !(await action('break_block', { pos: step, maxTicks: 60 }))?.broken) {
+        throw new Error('Noelle could not make a safe step up the sand bank');
+      }
+    }
+    if (!await walkPlayTrail(action, [stops[i]], wait)) {
+      throw new Error('Noelle could not reach the next step on the way out');
+    }
   }
   await wait(3000);
   if (!await walkPlayTrail(action, stops.slice(0, -1).reverse(), wait)) {
