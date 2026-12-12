@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 from pathlib import Path
 import sqlite3
@@ -167,6 +168,56 @@ class OwnerMeasureTest(unittest.TestCase):
         measure.write_json(comparison / 'plan.json', dict(plan, candidate=base))
         progress = measure.ship_comparison_progress(self.home, pin)['linux']
         self.assertEqual((progress['state'], progress['pairs'][self.stage]), ('queued', 0))
+
+    def test_locked_comparison_is_visible_even_after_both_live_pins_move_on(self):
+        base = self.spec['base']
+        work = self.home / 'releases' / f'mac-java-{self.candidate}'
+        work.mkdir(parents=True)
+        measure.write_json(work / 'release.json', dict(id=work.name, target='mac-java', revision=self.candidate,
+                                                       based_on=base, status='live'))
+        measure.write_json(work / 'qualification.json', dict(revision=self.candidate, target='mac-java',
+                                                             stages=[self.stage]))
+        directory = measure.comparison_directory(self.home, base, self.candidate, [self.stage])
+        directory.mkdir(parents=True)
+        plan = dict(base=base, candidate=self.candidate, stages=[self.stage], host='linux', needed_per_stage=8)
+        measure.write_json(directory / 'plan.json', plan)
+        pin = dict(previous=base, revision=self.candidate)
+        self.assertEqual(measure.ship_comparison_progress(self.home, {'mac': pin})['mac']['state'], 'planned')
+        status = self.home / 'release-autopilot/compare-status.json'
+        status.parent.mkdir()
+        owner = dict(mode='compare', phase='comparing', target='mac-java', revision=self.candidate,
+                     step='pairs:' + self.stage, updated_at='2026-12-12T17:16:16Z')
+        measure.write_json(status, owner)
+
+        def active():
+            new_pin = dict(previous=self.candidate, revision='a' * 40)
+            return measure.active_ship_comparison(self.home, {'mac': new_pin})
+
+        lock = directory / 'comparison.lock'
+        self.assertIsNone(active())
+        self.assertFalse(lock.exists())
+        with lock.open('w') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertEqual(active()['current_for'], [])
+            self.assertEqual(active()['pairs'][self.stage], 0)
+            measure.write_json(directory / 'summary.json', {self.stage: {'pairs': 2}})
+            self.assertEqual(active()['pairs'][self.stage], 2)
+            self.assertEqual(measure.active_ship_comparison(self.home, {'linux': pin})['current_for'], ['linux'])
+            for change in [dict(step='pairs:other'), dict(phase='idle'), dict(revision='../private'),
+                           dict(target='windows-java'), dict(mode='promote')]:
+                measure.write_json(status, dict(owner, **change))
+                self.assertIsNone(active())
+            measure.write_json(status, owner)
+            measure.write_json(directory / 'plan.json', dict(plan, base='f' * 40))
+            self.assertIsNone(active())
+            measure.write_json(directory / 'plan.json', plan)
+        self.assertIsNone(active(), 'an old status file must not claim an active comparison')
+        lock.unlink()
+        other = self.home / 'unrelated.lock'
+        lock.symlink_to(other)
+        with other.open('w') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertIsNone(active())
 
     def test_bedrock_digest_matches_current_pins_and_separates_partial_comparisons(self):
         mac, linux = self.home / 'mac-bedrock', self.home / 'background-bedrock'

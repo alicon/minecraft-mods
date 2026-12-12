@@ -201,9 +201,39 @@ def ship_comparison_progress(home, pins):
         if planned and post.get('comparison') == str(directory) and post.get('results') == results:
             if all(pairs[stage] == 8 and results[stage].get('complete') is True for stage in stages):
                 continue  # The completed comparison has its own digest entry.
-        progress[host] = dict(state='started' if planned else 'queued', host='linux', base=base, candidate=candidate,
+        state = 'started' if any(pairs.values()) else 'planned' if planned else 'queued'
+        progress[host] = dict(state=state, host='linux', base=base, candidate=candidate,
                               pairs=pairs, needed_per_stage=8)
     return progress
+
+
+def active_ship_comparison(home, pins):
+    # The queue can finish an older pair after main advances. Its status file also outlives the worker.
+    status = aggregate(home, home / 'release-autopilot/compare-status.json')
+    target, candidate = status.get('target'), status.get('revision')
+    if (status.get('mode') != 'compare' or status.get('phase') != 'comparing'
+            or target not in ('mac-java', 'linux-java') or not matches(SHA, candidate)):
+        return None
+    host = target.split('-')[0]
+    record = aggregate(home, home / 'releases' / f'{target}-{candidate}' / 'release.json')
+    base = record.get('based_on')
+    progress = ship_comparison_progress(home, {host: dict(previous=base, revision=candidate)}).get(host)
+    if not progress or progress['state'] == 'queued' or status.get('step') != 'pairs:' + ','.join(progress['pairs']):
+        return None
+    lock = comparison_directory(home, base, candidate, progress['pairs']) / 'comparison.lock'
+    if not lock.is_file() or lock.resolve() != home.resolve() / lock.relative_to(home):
+        return None
+    try:
+        with lock.open('rb') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                current = [lane for lane, pin in pins.items()
+                           if (pin.get('previous'), pin.get('revision')) == (base, candidate)]
+                return dict(progress, state='running', current_for=current)
+    except OSError:
+        pass
+    return None
 
 
 def candidate_queue(home):
@@ -355,7 +385,7 @@ def reconcile(home):
         released = {h: shipped(home, h, pins.get(h, {})) for h in ('mac', 'linux')}
         result = dict(declared_gate=gate, candidate_queue=candidate_queue(home),
                       shipped=released, ship_comparison_progress=ship_comparison_progress(home, released),
-                      bedrock=bedrock_status(home),
+                      active_ship_comparison=active_ship_comparison(home, released), bedrock=bedrock_status(home),
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'
