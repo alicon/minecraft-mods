@@ -3587,6 +3587,19 @@ test('the wool scout spots the two-dye flowers beside the Bm6nvI birches', async
   }
 });
 
+test('zP6czl: spot yellow dye at our feet with two white wool and one gray', async () => {
+  const { findDyeSource } = await import('./expedition-home.mjs');
+  const player = { position: { x: 52.497, y: 88, z: -134.394 } };
+  const stock = { slots: [{ id: 'minecraft:white_wool', count: 2 }, { id: 'minecraft:gray_wool', count: 1 }] };
+  const name = 'minecraft:wildflowers';
+  const positions = [[52, 88, -137], [53, 88, -135], [55, 89, -134], [55, 89, -136]];
+  const action = async (_, { blocks }) => ({ matches: blocks.includes(name) ? [{ name, positions }] : [] });
+  const target = await findDyeSource(action, player, stock, new Set());
+  assert.deepEqual(target?.pos, [53, 88, -135]);
+  assert.equal(target.color, 'yellow');
+  assert.equal(target.dyeYield, 1);
+});
+
 test('two nearby sunflowers finish two white and one black wool in EICe7L', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const sunflower = 'minecraft:sunflower';
