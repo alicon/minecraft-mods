@@ -99,6 +99,7 @@ class RigProbe(Smoke):
         raise Blocked("Use the Switch HOME menu to focus the Minecraft tile. HDMI could not verify it.")
 
     def recover(self, response):
+        controller_ready = False
         if self.black:
             # Require two fresh black frames before trying HOME. Unreadable text
             # over a lit image is common while a title or world loads.
@@ -111,7 +112,10 @@ class RigProbe(Smoke):
                 raise Blocked("HDMI remained black after two HOME attempts")
         if classify_screen(response) == "home_browse":
             response = self.focus_minecraft_on_home(response)
+            controller_ready = True
         if switch_home(response):
+            if not controller_ready:
+                wait_for_controller(self.args.controller_host, stable_samples=3)
             self.record("minecraft-selected-on-home", response)
             self.control.press("a")
             response = self.until_visible(
