@@ -3318,6 +3318,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let interruptedLog;
   let productiveColumn;
   let horizonTimber;
+  let timberApproach;
   const lookouts = [];
   let ascent;
   let descendingRidge = false;
@@ -3518,7 +3519,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         positionAtStart = await action('observe');
         continue;
       }
-      if (target && !ascent && scoutApproachStalled(recent, target, positionAtStart.position)) {
+      // ymPM3j: only walks toward this trunk can show its approach has stalled.
+      const column = target && trunkColumn(target);
+      if (column !== timberApproach?.column) timberApproach = target ? { column, trail: [] } : undefined;
+      if (target && !ascent) timberApproach.trail.push(here);
+      if (target && !ascent && scoutApproachStalled(timberApproach.trail.slice(-8), target, positionAtStart.position)) {
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
         if (await crossToFreshBank(positionAtStart, target)) {
           await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
