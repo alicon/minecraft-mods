@@ -1081,9 +1081,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
-  // 9BYFJr: when scouting keeps circling an enclosure, cut supported steps to open ground.
+  // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
-    { survey: volume, allowHandRock: true })) return true;
+    { survey: volume, allowHandRock: true, searched: visited })) return true;
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd)) {

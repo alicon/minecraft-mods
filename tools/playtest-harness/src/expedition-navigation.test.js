@@ -330,7 +330,9 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
-test('a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
+for (const searchedSpur of [false, true]) test(searchedSpur
+  ? 'a timber scout cuts an exit when the only walk leads to searched ground'
+  : 'a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [63, 62, -64];
   let position = start;
@@ -361,7 +363,14 @@ test('a timber scout revisiting the stone pit cuts steps to reachable ground', a
       default: assert.fail(name);
     }
   };
-  const visited = [start, [64, 62, -64], start, [63, 62, -63], start];
+  const visited = [];
+  if (searchedSpur) {
+    for (let x = 66; x <= 70; x++) {
+      cells.push(cell(x, 61, -64, 'stone'), cell(x, 61, -63, 'stone'));
+      visited.push([x, 62, -64]);
+    }
+  }
+  visited.push(start, [64, 62, -64], start, [63, 62, -63], start);
   await stepOut(action, state(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
     { rejectedClimbs: new Set() });
   assert.deepEqual(position, [62, 64, -63], 'climb both steps in the west wall');
