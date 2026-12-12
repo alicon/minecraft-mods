@@ -4,13 +4,14 @@ import { test } from "node:test";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 
 // A narrow causeway through the cloud, with a drop after the first safe tile.
-async function retreat() {
+async function retreat({ dragon, breath = true } = {}) {
   const cloud = { location: { x: 0.5, y: 72.5, z: 0.5 } };
   const dimension = {
     id: "minecraft:the_end",
     getEntities({ type }) {
       if (type === "dog") return [dog];
-      return type === "minecraft:area_effect_cloud" ? [cloud] : [];
+      if (type === "minecraft:ender_dragon" && dragon) return [dragon];
+      return type === "minecraft:area_effect_cloud" && breath ? [cloud] : [];
     },
     getBlock({ x, y, z }) {
       x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
@@ -104,4 +105,33 @@ test("no sprint while sitting or high above the path", async () => {
   assert.equal(dog.step(), 2.5);
   dog.sitting = false;
   for (let i = 0; i < 6; i++) assert.equal(dog.step(2.2), 2.5);
+});
+
+test("a low dragon head is dangerous before a cloud or the first hit (#1640)", async () => {
+  // The body can still be more than seven blocks away on the approach.
+  const dragon = {
+    location: { x: -5.2, y: 73.8, z: 0.5 },
+    getHeadLocation: () => ({ x: 0.5, y: 74.8, z: 0.5 }),
+  };
+  const dog = await retreat({ dragon, breath: false });
+  assert.ok(dog.step() > 2.5);
+  assert.equal(dog.goal, "camp");
+  for (let i = 0; i < 20; i++) dog.step();
+  assert.ok(dog.location.x > 7.5 && dog.location.x < 9);
+});
+
+test("a high flight leaves a dog alone and the dragon never blocks escape from breath", async () => {
+  const head = { x: 0.5, y: 89, z: 0.5 };
+  const dragon = { getHeadLocation: () => head };
+  const dog = await retreat({ dragon, breath: false });
+  assert.equal(dog.step(), 2.5);
+  assert.notEqual(dog.goal, "camp");
+  head.y = 74;
+  dog.sitting = true;
+  for (let i = 0; i < 5; i++) assert.equal(dog.step(), 2.5);
+
+  head.x = 8.5;
+  const exposed = await retreat({ dragon });
+  for (let i = 0; i < 17; i++) exposed.step();
+  assert.ok(exposed.location.x > 7.5);
 });
