@@ -145,7 +145,12 @@ class LocalSmoke(RigProbe):
         def opened(response):
             return self.worlds_screen(response) or play_tabs(response)
 
+        def settings(response):
+            return all(contains(response, label) for label in
+                       ("Settings", "Accessibility", "Text to Speech", "Back"))
+
         deadline = time.monotonic() + 25
+        backed_out = False
         presses = 0
         while presses < 4 and time.monotonic() < deadline:
             if opened(screen) or not is_title(screen) or classify_screen(screen) != "menu" or has_quit(screen):
@@ -161,6 +166,19 @@ class LocalSmoke(RigProbe):
             self.control.press("a" if focused else "up")
             time.sleep(2 if focused else .6)
             screen = self.gameplay_screen()
+            # Focus can move between the HDMI capture and A. A blank
+            # transition frame may precede either destination.
+            if focused and not backed_out and not is_title(screen) and not opened(screen):
+                if not settings(screen):
+                    screen = self.wait(lambda s: opened(s) or settings(s),
+                                       deadline - time.monotonic(), "the tabs after Play")
+                if settings(screen) and not opened(screen):
+                    check_pause()
+                    self.record("back-from-settings", screen)
+                    self.control.press("b")
+                    backed_out = True
+                    screen = self.wait(lambda s: is_title(s) or opened(s),
+                                       deadline - time.monotonic(), "the title after Settings")
         if opened(screen):
             return screen
         return self.wait(opened, deadline - time.monotonic(), "the tabs after Play")
