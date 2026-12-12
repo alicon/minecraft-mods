@@ -812,6 +812,19 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the scout checks the horizon again after crossing the earlier search area (YFID0r)', { timeout: 25_000 }, async t => {
+  const cells = [
+    ...Array.from({ length: 11 }, (_, i) => ({ x: 32 + i, y: 63, z: 0, b: 'minecraft:grass_block' })),
+    ...Array.from({ length: 7 }, (_, i) => ({ x: 32, y: 63, z: -1 - i, b: 'minecraft:terracotta' })),
+  ];
+  const step = await firstStarterScoutStep(t, {
+    position: { x: 0.5, y: 64, z: 0.5 }, yaw: -90, food: 19, stage: 'stone', cells,
+    replayedLandings: Array.from({ length: 8 }, (_, i) => [(i + 1) * 4, 64, 0]),
+    oak: [34, 64, -105],
+  });
+  assert.ok(step[2] < 0, 'turn north to the newly visible tree');
+});
+
 test('the starter scout keeps clear of pursuers when an oak comes into view (iTdkfL)', { timeout: 25_000 }, async t => {
   const threats = [
     { id: 130, pos: [-31.26, 67, 2.34], distance: 11.98 },

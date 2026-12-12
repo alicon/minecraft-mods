@@ -3313,6 +3313,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let interruptedLog;
   let productiveColumn;
   let horizonTimber;
+  const lookouts = [];
   let ascent;
   let descendingRidge = false;
   // 9is9Yc: keep following the dry climb while it gains height.
@@ -3464,8 +3465,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const matches = wider?.matches ?? [];
         target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0]
           ?? await closestLog(matches, positionAtStart.position);
-        // When the first local search is empty, look around the loaded horizon before choosing a direction.
-        if (!target && !horizonTimber && (visited.length === 1 || walksWithoutTimber === 24)) {
+        // YFID0r: after leaving the ground we already searched, look to the sides again too.
+        if (!target && !horizonTimber && lookouts.every(([lx, , lz]) =>
+          Math.hypot(here[0] - lx, here[2] - lz) >= widerRadius)) {
+          lookouts.push(here);
           const distant = [];
           for (let bearing = 0; bearing < 8; bearing++) {
             const heading = bearing * Math.PI / 4;
