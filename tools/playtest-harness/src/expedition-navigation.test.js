@@ -2269,6 +2269,34 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
+test('YbGnpA: only urgent hunger turns the wool scout away from a flock for backup food', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 467, type: 'minecraft:sheep', pos: [-45.71, 102, 106.45], distance: 61.74 };
+  const rabbit = { id: 25, type: 'minecraft:rabbit', pos: [-1.48, 86, 58.17], distance: 9.37 };
+  const cells = Array.from({ length: 11 }, (_, i) => cell(-1, 85, 59 + i));
+  async function firstWalk(food) {
+    const player = { inWorld: true, onGround: true, health: 20, food, position: { x: -0.493, y: 86, z: 67.5 } };
+    let waypoint;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: waypoint ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'observe': return player;
+        case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : args.type ? [] : [rabbit] };
+        case 'get_blocks': return { cells };
+        case 'look': return {};
+        case 'go_to':
+          waypoint = args.pos;
+          return { arrived: true, position: waypoint };
+        default: assert.fail(name);
+      }
+    };
+    await gatherWool(action, async () => false);
+    return waypoint;
+  }
+  assert.deepEqual(await firstWalk(15), [-1, 86, 69]);
+  assert.deepEqual(await firstWalk(8), [-1, 86, 59]);
+});
+
 test('gjUrAO: the wool scout heads toward food on the surface instead of a chicken below it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 15,
