@@ -2441,6 +2441,20 @@ test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('w2P5cE: leave a trail crossed mid-walk for the fresh rise west', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-422, 72, 47];
+  const visited = [[-422, 72, 50], [-422, 72, 40], [-424, 73, 44], [-414, 70, 47], start];
+  const trail = Array.from({ length: 8 }, (_, i) => cell(-422, 71, 40 + i));
+  trail.push(cell(-421, 71, 43), cell(-422, 72, 42, 'fern'));
+  const rise = [cell(-423, 71, 47), cell(-424, 72, 47), cell(-425, 72, 47),
+    cell(-426, 73, 47), cell(-427, 74, 47), cell(-428, 74, 47, 'snow_block')];
+  const scout = cells => dryWaypoint(cells, start, visited, undefined, 'grass', undefined, undefined, undefined,
+    { minimumRange: 4, preferPasture: true });
+  assert.deepEqual(scout([...trail, ...rise]), [-428, 75, 47]);
+  assert.ok(scout(trail), 'The old trail remains usable when it is the only exit');
+});
+
 test('OIeBPs: take an equally short turn inland before doubling back along the shore', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [8, 63, -253];
