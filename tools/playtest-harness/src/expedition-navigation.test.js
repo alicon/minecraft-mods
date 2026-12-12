@@ -13072,6 +13072,37 @@ test('a nearby Mushroom can be fed through a cleared stone shelf with safe footi
   }
 });
 
+test('uNjYe9 aims at Mushroom again without cutting the grass behind him', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 1652, uuid: 'original', pos: [50.7, 65, -125.9], distance: 1.65 };
+  const meat = 'minecraft:mutton';
+  let meals = 7;
+  let aims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: 49.798, y: 65, z: -124.517 },
+          crosshair: aims < 2 ? { type: 'block', block: 'minecraft:short_grass', pos: [52, 64, -128] } : { id: dog.id } };
+      case 'get_entities':
+        return { entities: [dog] };
+      case 'get_inventory':
+        return { mainHand: { id: meat }, slots: [{ id: meat, slot: 2, count: meals }] };
+      case 'look':
+        assert.equal(args.entityId, dog.id, 'Keep aiming at Mushroom instead of the background grass');
+        aims++;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        meals--;
+        return { success: true };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [48, 65, -124], 2), true);
+  assert.equal(meals, 6);
+});
+
 test('grass in the feeding sightline can be cleared before using one meal on Mushroom', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const meat = 'minecraft:mutton';

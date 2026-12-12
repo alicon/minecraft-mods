@@ -2,7 +2,7 @@ import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { aimAtEntity, companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
-  regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
+  possibleCompanionObstruction, regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
@@ -614,15 +614,16 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     return false;
   };
   // OzcXch and P8XqN5: clear a plant blocking either camp cue from safe footing, then aim again.
-  const aimCampCue = async () => {
+  const aimCampCue = async dogPos => {
     const aimed = await aimAtEntity(action, dog.id);
     const hit = aimed?.crosshair;
     if (hit?.id === dog.id) return true;
     if (!safeFooting(aimed) || aimed.onFire || hit?.type !== 'block' || !hit.pos
       || !/^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block)) return false;
+    if (!possibleCompanionObstruction(aimed, dogPos)) return visible(action, dog.id);
     return (await action('break_block', { pos: hit.pos, maxTicks: 8 }))?.broken && visible(action, dog.id);
   };
-  if (!await aimCampCue()) return false;
+  if (!await aimCampCue(dog.pos)) return false;
   await verify('ready');
   const beforeStay = await findDog();
   if (beforeStay?.id !== dog.id || beforeStay.distance > 3.6 || !supportedDog(beforeStay.pos)) return false;
@@ -640,7 +641,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     for (const step of recallStances(settled.pos).slice(0, 3)) {
       triedWalk = true;
       if (!await walkStance(step, settled.pos)) continue;
-      if (!await aimCampCue()) continue;
+      if (!await aimCampCue(settled.pos)) continue;
       const waiting = await findDog();
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');

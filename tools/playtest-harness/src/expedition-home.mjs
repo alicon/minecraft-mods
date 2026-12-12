@@ -373,6 +373,17 @@ export async function visible(action, entityId) {
   return (await aimAtEntity(action, entityId))?.crosshair?.id === entityId;
 }
 
+// uNjYe9: a missed aim can land beyond Mushroom. Only clear blocks between our two columns.
+export function possibleCompanionObstruction(aimed, dogPos) {
+  const hit = aimed?.crosshair?.pos;
+  if (!hit || !aimed.position || !dogPos) return false;
+  const owner = feet(aimed);
+  return [0, 2].every(axis => {
+    const dog = Math.floor(dogPos[axis]);
+    return hit[axis] >= Math.min(owner[axis], dog) && hit[axis] <= Math.max(owner[axis], dog);
+  });
+}
+
 async function collectLivestockDrop(action, drop, canContinue, maxTicks) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -3213,7 +3224,9 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
       if (!inPlace && (hit?.type === 'miss' || (hit?.type === 'block' && aimed.position.y - dog.pos[1] >= 0.75))
           && attempt + 1 < attempts && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
         continue;
-      } else if (!inPlace && hit?.pos && SOFT_VEGETATION.test(hit.block) && clearedObstacles < 6
+      }
+      const canClear = !inPlace && clearedObstacles < 6 && possibleCompanionObstruction(aimed, dog.pos);
+      if (canClear && SOFT_VEGETATION.test(hit.block)
           && !aimed.threats?.some(threat => threat.distance < 6)) {
         const [x, y, z] = hit.pos;
         const supports = ([px, py, pz]) => x === Math.floor(px) && y === Math.floor(py) - 1 && z === Math.floor(pz);
@@ -3223,8 +3236,8 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
           continue;
         }
       }
-      if (!inPlace && hit?.pos && FEEDING_OBSTRUCTION.test(hit.block) && aimed.onGround && !aimed.inWater
-          && clearedObstacles < 6 && await clearFeedingObstruction(action, hit.pos, aimed, dog)) {
+      if (canClear && FEEDING_OBSTRUCTION.test(hit.block) && aimed.onGround && !aimed.inWater
+          && await clearFeedingObstruction(action, hit.pos, aimed, dog)) {
         clearedObstacles++;
         await hold(action, meal);
         continue;
