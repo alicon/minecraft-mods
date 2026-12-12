@@ -16243,6 +16243,38 @@ test('collectDroppedLog clears a feet-level leaf obstruction once and collects t
   assert.equal(attempts, 2);
 });
 
+test('WOj3WP: gather the oak eleven blocks from bed without chasing timber beyond camp', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const bed = [89, 68, -38];
+  const trunk = [88, 69, -49];
+  const log = { id: 'minecraft:oak_log', count: 1 };
+  let position = { x: 88.96, y: 68, z: -38.30 };
+  let cut = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 6688, position,
+          crosshair: { pos: trunk, block: log.id } };
+      case 'scan_blocks':
+        return { matches: [{ name: log.id, positions: cut ? [[88, 69, -51]] : [trunk] }] };
+      case 'go_to':
+        assert.deepEqual(args.pos, trunk);
+        position = { x: 88.5, y: 68, z: -47 };
+        return { arrived: true };
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, trunk);
+        cut = true;
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: cut ? [log] : [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await harvestReachableLog(action, bed), log.id);
+  assert.equal(await harvestReachableLog(action, bed), undefined);
+});
+
 test('X7OFtt: clear the vine from the camp log and collect the wood', async () => {
   const { harvestReachableLog } = await import('./expedition-home.mjs');
   const bed = [552, 68, -145];
