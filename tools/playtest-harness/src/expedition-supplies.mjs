@@ -337,7 +337,7 @@ let nextLightingCheck = 0;
 let lastPassageTorch;
 
 async function lightAtWaypoint() {
-  if (!passageLighting || performance.now() < nextLightingCheck) return;
+  if (companionEmergency || !passageLighting || performance.now() < nextLightingCheck) return;
   nextLightingCheck = performance.now() + 1500;
   const sampleFile = join(dirname(statusFile), 'passage-light.json');
   const raw = await readFile(sampleFile, 'utf8').catch(error => {
@@ -524,7 +524,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
     result = await followScent(result, companion);
   }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
-  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
+  if (name === 'go_to' && result?.arrived) await lightAtWaypoint();
   return result;
 }
 
@@ -553,6 +553,7 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.lightAtWaypoint = lightAtWaypoint;
 action.followMovingCompanion = followMoving;
 action.evade = emergencyPlayerAction;
 action.idleCompanion = () => companion;
