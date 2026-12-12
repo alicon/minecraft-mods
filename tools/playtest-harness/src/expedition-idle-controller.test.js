@@ -145,6 +145,31 @@ test('n9KANp: clear the bedside grass that would intercept feeding and recall be
   assert.equal(cleared.length, 2, 'leave distant grass and already tried tiles alone');
 });
 
+test('yefqaK: clear reachable grass beside the far half of the bed without walking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(3958, { timeOfDay: 3958, food: 17, position: { x: 112.445, y: 71, z: 27.624 } });
+  const cells = [
+    ...[27, 28].map(z => ({ x: 110, y: 71, z, b: 'minecraft:brown_bed' })),
+    ...[109, 110, 111].map(x => ({ x, y: 71, z: 29, b: 'minecraft:short_grass' })),
+    { x: 114, y: 71, z: 26, b: 'minecraft:short_grass' },
+  ];
+  const cleared = [];
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'look': aim = args.at; return;
+      case 'observe': return { ...player, crosshair: { pos: aim, block: 'minecraft:short_grass' } };
+      case 'break_block': cleared.push(args.pos); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const options = { activity: 'before-bed', anchor: [110.5, 71, 27.5], due: 11500, leash: 4, tried: new Set() };
+  for (let i = 0; i < 3; i++) await doIdleWork(action, player, options);
+  assert.deepEqual(cleared, [[110, 71, 29], [111, 71, 29]]);
+});
+
 test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leaves', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(2502, { timeOfDay: 2502, food: 20, yaw: 95.56977, pitch: 4,

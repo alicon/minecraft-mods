@@ -88,10 +88,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
     return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered: Math.max(0, count(after) - count(before)) };
   }
+  const inReach = (x, y, z) => range([x + 0.5, y + 0.5, z + 0.5],
+    [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2;
   const tree = !surveyFirst && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))
-        || range([x + 0.5, y + 0.5, z + 0.5], [pose.position.x, pose.position.y + 1.62, pose.position.z]) > 3.2
+        || !inReach(x, y, z)
         || !area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
           && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3)) return false;
 
@@ -116,8 +118,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
   if (activity === 'before-bed' && !dog && !surveyFirst && pose.gameTime + 30 < due) {
+    // yefqaK: the wake-up area includes both halves of the bed as well as the player's stance.
+    const bedside = [origin];
+    for (const { x, y, z, b } of area.cells) {
+      if (/^minecraft:\w+_bed$/.test(b) && range(tileCenter([x, y, z]), anchor) <= 1) bedside.push([x, y, z]);
+    }
     const grass = area.cells.find(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
-      && y === origin[1] && Math.abs(x - origin[0]) <= 1 && Math.abs(z - origin[2]) <= 1
+      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y === by && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])));
     if (grass) {
       const tile = [grass.x, grass.y, grass.z];
