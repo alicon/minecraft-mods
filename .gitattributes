@@ -14,3 +14,6 @@ scripts/run-mushroom-java-survival.ps1 export-subst
 
 *.jar binary
 *.png binary
+
+# Modrinth gallery art stays in the publishing checkout, outside Git source archives.
+/docs/media/*.png export-ignore

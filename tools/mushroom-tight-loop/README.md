@@ -84,7 +84,7 @@ python3 "$HOME/Library/Application Support/MushroomQA/tight-loop/app/backlog.py"
   --next 'Concrete next check' --evidence 'Public run or issue comment' --hours 12
 ```
 
-The review retains the responsible role and sets a new deadline. No GitHub write or automatic closure occurs. A sent wake leaves the review overdue until the chief supplies a disposition. A failed queue submission retains the ticket for retry. A changed issue body or reopening invalidates the old disposition on the next scan.
+The review retains the responsible role and sets a new deadline. No GitHub write or automatic closure occurs. A sent wake leaves the review overdue until the chief supplies a disposition. A failed queue submission retains the ticket for retry. If the chief records no decision within two hours of delivery, another ordinary wake can carry the same ticket once. After a further two hours the app escalates the missing decision to the chief. A late result can still satisfy the original ticket once. A changed issue body or reopening invalidates the old disposition on the next scan.
 
 PR-linked closures without a matching verdict leave a separate review in snapshot history and the daily digest. They do not inflate the open count. For these tickets, inspect the closing event, owner intent, target contents and trigger evidence. Use the same review command with a dated follow-up while pending. Append `--closure intentional` to record a confirmed human choice or `--closure verified` to record a verified fix. A reopen or matching late verdict retires the ticket automatically. These decisions are local and never change GitHub.
 

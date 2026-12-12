@@ -352,7 +352,7 @@ def describe(issue, local, prs, previous, now):
     priority = 20 * (kind == 'companion') + 10 * bool(re.search('(?i)death|lost|damage|drown|dragon|stuck', title))
     priority += min(sightings, 10) + min(age, 60)
     # A poll or an unrelated GitHub edit must not postpone an overdue review.
-    same = previous.get('id') == issue['id'] and previous.get('state') == state
+    same = previous.get('id') == issue['id'] and previous.get('review_state', previous.get('state')) == state
     deadline = previous['review_at'] if same else now + (86400 if kind == 'epic' or assignees else 21600)
     comments = issue['comments']['nodes']
     return dict(id=issue['id'], number=number, title=title, updated=issue['updatedAt'], created=issue['createdAt'],
@@ -436,7 +436,9 @@ def record_review(directory, number, key, action, evidence, hours, now=None, *, 
             raise ValueError('Stale inventory')
         if not ticket or reviews.get(str(number), {}).get('key') == key:
             raise ValueError('Missing, changed or already handled review')
-        if read(directory / 'settings.json').get('mode') != 'active' or read(directory / 'status.json').get('failures'):
+        if ((directory.parent / 'PAUSE').exists() or snapshot.get('unavailable')
+                or read(directory / 'settings.json').get('mode') != 'active'
+                or read(directory / 'status.json').get('failures')):
             raise ValueError('Reviews paused')
         if closure is not None and (not ticket.get('check_pr') or closure not in ('verified', 'intentional')):
             raise ValueError('Only a closure ticket can receive a reviewed closure decision')
@@ -445,8 +447,10 @@ def record_review(directory, number, key, action, evidence, hours, now=None, *, 
         atomic(path, reviews)
 
 
-def review_tickets(items, order, directory, settings, unavailable, now):
+def review_tickets(items, order, directory, settings, unavailable, now, home):
     reviews = read(directory / 'reviews.json')
+    deliveries = read(home / 'chief-of-staff/trial-wake.json')
+    counts = Counter(deliveries.get('reviews_sent', []))
     by_number = {r['number']: r for r in items}
     tickets = []
     for n in order:
@@ -460,7 +464,13 @@ def review_tickets(items, order, directory, settings, unavailable, now):
                        evidence=[review['evidence']])
         if row['review_at'] <= now and settings.get('mode') == 'active' and not unavailable:
             key = hashlib.sha256(json.dumps([stamp, row['review_at']], sort_keys=True).encode()).hexdigest()[:24]
+            # Keep the original key valid if a late disposition arrives. Do not dispatch a third time.
             tickets.append(dict(stamp, key=key))
+            last = deliveries.get('review_sent_at', {}).get(key)
+            if counts[key] >= 2 and last and now - last >= 7200:
+                row.update(review_state=row['state'], state='escalated', owner='Chief of staff',
+                           blocker='No decision recorded after two review requests',
+                           next_action='Check the chief queue and record a decision for the outstanding ticket')
     return tickets
 
 
@@ -559,7 +569,7 @@ def reconcile(home, repo, call, old, now, directory):
         order.append(row['number'])
         oldest.remove(row)
         waiting.remove(row)
-    tickets = review_tickets(items, order, directory, settings, unavailable, now)
+    tickets = review_tickets(items, order, directory, settings, unavailable, now, home)
     history = old.get('history', []) + changes
     closures = closure_tickets(history, issues, adjudicated, directory, now)
     if settings.get('mode') == 'active' and not unavailable:

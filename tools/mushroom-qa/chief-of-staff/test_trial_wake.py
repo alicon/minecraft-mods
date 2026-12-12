@@ -136,6 +136,19 @@ class TrialWakeTest(unittest.TestCase):
                 self.assertFalse(wake.due_reviews(state, now+30))
                 self.assertEqual([(6, tickets[6]['key'])], wake.due_reviews(dict(state, review_batch_at=0), now))
 
+                # A successful queue call followed by a lost chief turn is not a review.
+                later = now + 7300
+                (folder / 'snapshot.json').write_text(json.dumps(dict(handoffs=tickets, observed_at=later)))
+                (folder / 'reviews.json').write_text(json.dumps({'1': tickets[1]}))
+                with patch.object(wake.time, 'time', return_value=later):
+                    self.assertEqual([(i, tickets[i]['key']) for i in (2, 3, 4, 5, 6)],
+                                     wake.due_reviews(state, later))
+                    wake.tick()
+                state = json.loads(wake.STATE.read_text())
+                later += 7300
+                (folder / 'snapshot.json').write_text(json.dumps(dict(handoffs=tickets, observed_at=later)))
+                self.assertEqual([(6, tickets[6]['key'])], wake.due_reviews(state, later))
+
     def test_standing_trial_wakes_once_and_leaves_a_partial_record_for_the_next_tick(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
