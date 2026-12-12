@@ -12787,6 +12787,42 @@ test('5Yvguq: use the solid clay as the next stair instead of trying to place a 
   ]);
 });
 
+test('xnVD5m: clear the ceiling before jumping onto a block placed underfoot', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const feet = [364, -31, -2217], ceiling = [364, -29, -2217], goal = [364, -28, -2216];
+  for (const mode of ['brick', 'clear', 'lava', 'gravel', 'refused']) {
+    const cells = [cell(364, -32, -2217, 'spawner')];
+    if (mode !== 'clear') cells.push(cell(...ceiling, 'infested_stone_bricks'));
+    if (mode === 'lava' || mode === 'gravel') cells.push(cell(364, -28, -2217, mode));
+    const slots = [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1 },
+      { slot: 1, id: 'minecraft:cobblestone', count: 4 }];
+    let held;
+    const events = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: 364.5, y: -31, z: -2216.5 } };
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { slots };
+        case 'select_slot': return { mainHand: slots[held = args.slot] };
+        case 'break_block':
+          events.push(['cut', held, args.pos]);
+          return { broken: mode !== 'refused' };
+        case 'place_block':
+          events.push(['lay', held, args.pos]);
+          return { placed: true, blockAtPos: slots[held].id };
+        case 'go_to': events.push(['walk', args.pos]); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: goal, distance: 3.2 }), 1);
+    const expected = [];
+    if (mode === 'brick' || mode === 'refused') expected.push(['cut', 0, ceiling]);
+    if (mode === 'brick' || mode === 'clear') expected.push(['lay', 1, feet], ['walk', [364, -30, -2217]]);
+    assert.deepEqual(events, expected, mode);
+  }
+});
+
 test('Gn5SBC: open a blocked stair before placing its support and trying to walk up', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const base = [1380, 7, -261], landing = [1380, 8, -261];
