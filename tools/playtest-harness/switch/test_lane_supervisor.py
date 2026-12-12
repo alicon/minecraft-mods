@@ -15,14 +15,14 @@ from PIL import Image, ImageDraw
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
                       companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan,
-                      lan_state_sampler, sample_causeway_start, starting_bank)
+                      lan_state_sampler, sample_causeway_start, select_causeway, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, select_switch_rung, tick
-from local_smoke import LocalSmoke, focused_world_crop, quit_focused, realms_screen
+from local_smoke import LocalSmoke, focused_world_crop, play_focused, quit_focused, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 from retail_host import WINDOWS_QA_LEASE_WAIT
 
@@ -184,6 +184,52 @@ class SwitchSupervisor(unittest.TestCase):
                 {'lines': MENU.splitlines(), 'black': False},
             ]
             self.assertEqual(probe.read_screen(original), partial)
+
+    @patch("local_smoke.time.sleep")
+    @patch("lane_lan.focused_causeway", return_value=True)
+    @patch("lane_lan.assert_idle", return_value="Play\nSettings\nMarketplace\nDressing Room")
+    def test_causeway_recovers_unfocused_play_and_a_missed_confirm(self, idle, _focused, _sleep):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = LocalSmoke(Mock(report_dir=Path(directory)), Mock(), Mock(), Mock(), {})
+            runner.record = Mock()
+            runner.activate_world = Mock()
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((420, 316, 858, 401), fill="lightgray")
+            frame.save(runner.current)
+
+            def observe():
+                if runner.control.press.call_count >= 3:
+                    return MENU
+                draw.rectangle((420, 316, 858, 401), fill="black")
+                draw.rectangle((496, 370, 785, 419), fill="green")
+                frame.save(runner.current)
+                return idle.return_value
+
+            runner.gameplay_screen = observe
+            with patch("local_smoke.time.monotonic", side_effect=range(100)):
+                select_causeway(runner, Mock())
+            self.assertEqual(runner.control.press.call_args_list, [call("up"), call("a"), call("a")])
+            runner.activate_world.assert_called_once()
+
+    @patch("local_smoke.time.sleep")
+    def test_play_stops_at_first_button_and_waits_through_transition(self, _sleep):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = LocalSmoke(Mock(report_dir=Path(directory)), Mock(), Mock(), Mock(), {})
+            runner.record = Mock()
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((445, 290, 837, 367), fill="lightgray")
+            draw.rectangle((445, 377, 837, 450), fill="green")
+            frame.save(runner.current)
+            self.assertIs(play_focused(runner.current), False)
+            draw.rectangle((445, 290, 837, 367), fill="green")
+            frame.save(runner.current)
+            title = "Play\nSettings\nDressing Room"
+            runner.gameplay_screen = Mock(side_effect=[title, "", MENU])
+            self.assertEqual(runner.select_worlds_tab(title + "\nSigning into Microsoft"), MENU)
+            runner.control.press.assert_called_once_with("a")
+            self.assertEqual(runner.gameplay_screen.call_count, 3)
 
     def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self):
         runner = Mock()

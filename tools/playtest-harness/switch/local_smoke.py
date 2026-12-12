@@ -55,6 +55,10 @@ def focused_world_crop(path, output, *, full_width=False):
     return False
 
 
+def green_button(samples):
+    return all(green >= 120 and green > 1.8 * max(red, blue) for red, green, blue in samples)
+
+
 def quit_focused(path):
     with Image.open(path) as frame:
         if frame.size != (1280, 720):
@@ -62,8 +66,23 @@ def quit_focused(path):
         rgb = frame.convert("RGB")
         # Sample both sides inside the shared interior of the two pause-menu
         # scales (444–493 and 456–522), clear of the label and outline.
-        samples = [rgb.getpixel((x, y)) for x in (181, 567) for y in (465, 484)]
-        return all(green >= 120 and green > 1.8 * max(red, blue) for red, green, blue in samples)
+        return green_button(rgb.getpixel((x, y)) for x in (181, 567) for y in (465, 484))
+
+
+def play_focused(path):
+    """Read the first title button, which moves with UI scale and the Realms offer."""
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return None
+        rgb = frame.convert("RGB")
+        # Stop at a gray Play even if Settings below it is green.
+        for top in range(290, 391, 10):
+            samples = [rgb.getpixel((x, y)) for x in (540, 740) for y in (top, top + 20)]
+            if green_button(samples):
+                return True
+            if all(min(px) > 160 and max(px) - min(px) < 24 for px in samples):
+                return False
+    return None
 
 
 def paused(screen):
@@ -120,7 +139,35 @@ class LocalSmoke(RigProbe):
         # The underline below the Worlds tab stays fixed while rows scroll.
         return tab_underlined(self.current, (216, 230, 244, 256))
 
+    def open_play_tabs(self, screen, check_pause):
+        # The title can render before the controller has focus. Recheck HDMI
+        # after each input so a delayed transition cannot confirm a world.
+        def opened(response):
+            return self.worlds_screen(response) or play_tabs(response)
+
+        deadline = time.monotonic() + 25
+        presses = 0
+        while presses < 4 and time.monotonic() < deadline:
+            if opened(screen) or not is_title(screen) or classify_screen(screen) != "menu" or has_quit(screen):
+                break
+            check_pause()
+            focused = play_focused(self.current)
+            if focused is None or contains(screen, "Signing into Microsoft"):
+                time.sleep(.35)
+                screen = self.gameplay_screen()
+                continue
+            presses += 1
+            self.record("activate-play" if focused else "focus-play", screen)
+            self.control.press("a" if focused else "up")
+            time.sleep(2 if focused else .6)
+            screen = self.gameplay_screen()
+        if opened(screen):
+            return screen
+        return self.wait(opened, deadline - time.monotonic(), "the tabs after Play")
+
     def select_worlds_tab(self, screen, check_pause=lambda: None):
+        if is_title(screen):
+            screen = self.open_play_tabs(screen, check_pause)
         for _ in range(2):
             if self.worlds_screen(screen):
                 return screen
@@ -161,11 +208,6 @@ class LocalSmoke(RigProbe):
             lambda screen: self.worlds_screen(screen) or is_title(screen) or play_tabs(screen),
             25, "the local Worlds menu",
         )
-        if is_title(response):
-            check_pause()
-            self.control.press("a")
-            response = self.wait(lambda screen: self.worlds_screen(screen) or play_tabs(screen),
-                                 25, "the tabs after Play")
         self.select_worlds_tab(response, check_pause)
         crop = self.directory / "focused-row.jpg"
 
