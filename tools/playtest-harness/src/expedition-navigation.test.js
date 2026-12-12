@@ -12823,6 +12823,31 @@ test('xnVD5m: clear the ceiling before jumping onto a block placed underfoot', a
   }
 });
 
+test('Kopwe8: use loose blocks on a solid base, never suspend them across a drop', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const [ground, material, lay] of [
+    ['mossy_cobblestone', 'gravel', true], ['stone', 'sand', true], ['stone', 'red_sand', true],
+    ['cave_air', 'gravel', false], ['torch', 'sand', false], ['lava', 'gravel', false],
+  ]) {
+    const slots = [{ slot: 0, id: 'minecraft:' + material, count: 3 }];
+    const attempts = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: 363.50, y: -32, z: -2214.21 } };
+        case 'get_blocks': return { cells: [cell(363, -33, -2215, ground)] };
+        case 'get_inventory': return { slots };
+        case 'select_slot': return { mainHand: slots[args.slot] };
+        case 'place_block': attempts.push(args.pos); return { placed: true, blockAtPos: slots[0].id };
+        case 'go_to': attempts.push(args.pos); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [363, -28, -2216], distance: 4.4 }), 1);
+    assert.deepEqual(attempts, lay ? [[363, -32, -2215], [363, -31, -2215]] : [], ground + '/' + material);
+  }
+});
+
 test('Gn5SBC: open a blocked stair before placing its support and trying to walk up', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const base = [1380, 7, -261], landing = [1380, 8, -261];
