@@ -79,7 +79,8 @@ REJOIN_FILES = (
     'scripts/bedrock_smoke.py',
     'scripts/smoke-bedrock-headless.py',
     'scripts/fixtures/pickles-bedrock-walk.js',
-    'scripts/fixtures/mushroom-bedrock-owner-portal-rejoin.js',
+    # Older candidates have just the portal probe. Archive every rejoin probe present at the pin.
+    'scripts/fixtures/mushroom-bedrock-*rejoin.js',
     'tools/playtest-harness/src',
     'tools/playtest-harness/bedrock',
 )
@@ -117,6 +118,7 @@ REJOIN_PATHS = (
     'scripts/smoke-bedrock-headless.py',
     'scripts/fixtures/pickles-bedrock-walk.js',
     'scripts/fixtures/mushroom-bedrock-owner-portal-rejoin.js',
+    'scripts/fixtures/mushroom-bedrock-guest-rejoin.js',
     'tools/playtest-harness/bedrock/',
 )
 
@@ -214,6 +216,12 @@ def stage_gameplay_tools(lane, revision):
     return ready
 
 
+def go_tool(lane):
+    # The application runs without the developer's login shell.
+    binary = lane / 'go/bin/go'
+    return shutil.which('go') or (str(binary) if binary.is_file() and os.access(binary, os.X_OK) else None)
+
+
 def maybe_stage_rejoin(lane, revision, files, existing_rejoin):
     if not matches_paths(files, REJOIN_PATHS):
         return existing_rejoin
@@ -221,7 +229,7 @@ def maybe_stage_rejoin(lane, revision, files, existing_rejoin):
     worker = rejoin.linux_worker(lane)
     root = worker.root / rejoin.CASE
     go_changed = files is None or any(path.startswith('tools/playtest-harness/bedrock/') for path in files)
-    go_bin = shutil.which('go')
+    go_bin = go_tool(lane)
     if go_changed and not go_bin:
         raise RuntimeError('Go toolchain is required to rebuild bedrock-visit for a changed Go client')
     with tempfile.TemporaryDirectory(prefix='bedrock-rejoin-stage-') as scratch:

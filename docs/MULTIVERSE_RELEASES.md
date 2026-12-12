@@ -90,3 +90,7 @@ For Bedrock and Switch, use the retail rig lock and report the client, account r
 Keep release notes in the owning issue. A Windows connection error, a reused observation or a launched client without in-world proof stays pending in the queue. Keep build evidence outside the worktree, and save the current campaign checkpoint before an intentional lane restart.
 
 [GitHub Actions concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) · [Google SRE canarying releases](https://sre.google/workbook/canarying-releases/)
+
+### Headless Bedrock rejoin packaging
+
+The release worker archives the rejoin probes from the candidate, including the paired guest probe when present. A probe change can reuse the installed client. A Go client change needs a Linux amd64 cross-build. The Mac release worker looks for Go on its own PATH, then in `MushroomQA/background-bedrock/go/bin/go`. For a service without a login shell, install the verified Mac Go archive under that lane, check the version and test the cross-build there. The next scheduled receipt should show both clients walking on both visits, the original owner and the living dog, and the separate portal check. These are headless dedicated server results.
