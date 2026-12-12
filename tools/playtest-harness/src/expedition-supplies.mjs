@@ -767,7 +767,7 @@ async function craft(item, count) {
 
 const descendFromCanopy = (player, options) => descendExpeditionCanopy(action, player, options);
 
-function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog) {
+function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, productiveColumn) {
   const trunks = [];
   for (const { name, positions } of matches) {
     const columns = Map.groupBy(positions, ([x, , z]) => `${x},${z}`);
@@ -782,7 +782,10 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog) {
       if (interruptedLog && distance <= 6 && reach.some(log => String(log) === String(interruptedLog))) {
         return { name, logs: [interruptedLog], distance };
       }
-      if (reach.length >= 3) trunks.push({ name, logs: reach.slice(0, 3), distance });
+      // A partially harvested tree can have fewer than three logs left in reach.
+      if (reach.length >= 3 || (reach.length && distance <= 6 && location === productiveColumn)) {
+        trunks.push({ name, logs: reach.slice(0, 3), distance });
+      }
     }
   }
   return trunks.sort((a, b) => a.distance - b.distance)[0];
@@ -3237,6 +3240,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let positionAtStart = start;
   let trunk;
   let interruptedLog;
+  let productiveColumn;
   let horizonTimber;
   let ascent;
   let descendingRidge = false;
@@ -3293,6 +3297,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs);
       if (harvested !== undefined) {
         interruptedLog = harvested?.interruptedLog ?? interruptedLog;
+        if (harvested) productiveColumn = trunkColumn(positionAtStart.crosshair.pos);
         positionAtStart = await action('observe');
         if (harvested || !positionAtStart?.onGround) continue;
       }
@@ -3304,7 +3309,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (stall && trunkRange(stall.target, positionAtStart.position) <= stall.range - 1) rejectedTrunks.delete(column);
     }
     const scan = await action('scan_blocks', scanArgs);
-    trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks, interruptedLog);
+    trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks, interruptedLog, productiveColumn);
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk?.distance <= 6 || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
         && (await underRock(x, y, z)) === false) {
@@ -3329,6 +3334,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           interruptedLog = undefined;
           if (approach !== 'unreachable') {
             const harvest = await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs);
+            if (harvest) productiveColumn = trunkColumn(trunk.logs[0]);
             if (harvest === 'partial' || harvest?.interruptedLog) {
               interruptedLog = harvest?.interruptedLog;
               positionAtStart = await action('observe');
