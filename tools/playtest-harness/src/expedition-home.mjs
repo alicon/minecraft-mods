@@ -4384,7 +4384,6 @@ async function prepareCampWithCover(action, craft, camp,
     stock = await action('get_inventory');
   }
   const needFood = dogMealCount(stock) < 2;
-  const normalForageFirst = needFood && player.food <= 10;
   const canMakeStoneKit = prepareStoneKit
     && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
     && (camp.table || count(stock, 'minecraft:crafting_table'));
@@ -4400,13 +4399,14 @@ async function prepareCampWithCover(action, craft, camp,
       camp.table ??= await placeCampWorkbench(action, camp, false);
     }
     const forageFirst = chooseCampSupplies && needFood && canMakeStoneKit && camp.table && player.food > 6
-      ? await chooseCampSupplies(player, { mealPortions: dogMealCount(stock) }, normalForageFirst ? 'forage' : 'mine') === 'forage'
-      : normalForageFirst;
+      ? await chooseCampSupplies(player, { mealPortions: dogMealCount(stock) }, 'forage') === 'forage'
+      : needFood;
     if (forageFirst) await forageBesideShelter(action, craft, camp);
     if (canMakeStoneKit && camp.table) {
-      // WhdZGU: once both meals are packed, use daylight for the same stone quarry as at a field camp.
+      // u3reQR: secure meals first, then let the food actually packed decide whether to quarry.
+      if (forageFirst) stock = await action('get_inventory');
       await earnStoneKit(action, craft, camp, {
-        beforeNight: true, surfaceOnly: needFood, returnPoint: entrance, chooseMiningTarget,
+        beforeNight: true, surfaceOnly: dogMealCount(stock) < 2, returnPoint: entrance, chooseMiningTarget,
       });
     }
     if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
