@@ -1735,8 +1735,10 @@ export function scoutApproachStalled(recent, target, { x, y, z }) {
 }
 
 function recentScoutingReversal(trail) {
-  const [first, second, third] = trail.slice(-3).map(String);
-  return third && first !== second && first === third ? trail.at(-2) : undefined;
+  const [start, turn, current] = trail.slice(-3);
+  if (!current || String(start) === String(turn)) return undefined;
+  // a48TEI: retracing a straight walk counts even if we pass the starting tile.
+  return dryStepKey(turn, start) === dryStepKey(turn, current) ? turn : undefined;
 }
 
 export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
