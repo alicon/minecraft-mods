@@ -34,14 +34,17 @@ PHASES = {
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
     'watcher_lessons': 'sleep.py',
-    'steward': 'steward.py',
     'measure': 'measure.py',
     'bedrock_coverage': 'triage.py',
 }
-# Research consumes findings from a completed fleet or trial review. It never wakes itself.
-JUDGMENT = {'strategy_research': ('strategy_research.py', 45), 'convergence': ('converge.py', 3600)}
+# Only completed reviews trigger judgment work. Each interval is a limit on repeat dispatch.
+JUDGMENT = {
+    'strategy_research': ('strategy_research.py', 45),
+    'convergence': ('converge.py', 3600),
+    'steward': ('steward.py', 300),
+}
 INTERVAL = 30
-PHASE_INTERVALS = {'scenario_scout': 300, 'steward': 300, 'measure': 300,
+PHASE_INTERVALS = {'scenario_scout': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'watcher_lessons': 1800,
                    'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
                    'java_experiment': 90, 'server_experiment': 15, 'noelle_experiment': 60,
