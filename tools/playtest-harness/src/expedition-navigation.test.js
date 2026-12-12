@@ -6561,7 +6561,8 @@ test('z3Du5E: leave a guarded roof intact and check the new opening from inside'
 
   // The mob follows the scout to the new opening while the passage is being dug.
   tunnel.opened.length = tunnel.walks.length = 0;
-  await assert.rejects(verifyDugoutOpening(ticks, () => [{ ...creeper, distance: 3.4 }], () => [
+  tunnel.start = ticks.at(-1);
+  await assert.rejects(verifyDugoutOpening([...ticks, 24_824], () => [{ ...creeper, distance: 3.4 }], () => [
     { ...creeper, pos: tunnel.walks.length ? tunnel.walks.at(-1).map((v, i) => v + (i === 1 ? 3 : 0.5)) : position },
   ], { tunnel }), /exit stayed unsafe/);
   assert.ok(tunnel.walks.length);
@@ -6607,6 +6608,16 @@ test('the covered exit checks other stairs at the same opening before digging fa
   const plan = planCoveredExit(cells, [-3, 63, -115], [[-3.47, 66, -113.22]]);
   assert.deepEqual(plan.floor, [-3, 63, -121]);
   assert.deepEqual(plan.exit.map(step => step.landing), [[-3, 64, -122], [-3, 65, -123], [-3, 66, -124]]);
+});
+
+test('kuGRiP: give a newly guarded exit time to clear after reaching it under cover', async () => {
+  const tunnel = { start: 24_423, lower: true, opened: [], walks: [] };
+  const creeper = { id: 4578, type: 'minecraft:creeper', lineOfSight: false };
+  const threats = tick => tick === 24_473 ? [] : [{ ...creeper, distance: tunnel.walks.length ? 5.9 : 6.2 }];
+  await verifyDugoutOpening([23_569, 24_021, 24_423, 24_473], threats,
+    () => [{ ...creeper, pos: [52.53, 70, 2.78] }], { tunnel, reflexes: { evadeCreepers: true } });
+  assert.ok(tunnel.walks.length);
+  assert.equal(tunnel.opened.length, 1);
 });
 
 test('a covered stair cannot stand on the passage the scout just dug', async () => {
@@ -6707,7 +6718,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
         if (sealed) {
           if (tunnel) {
             assert.ok(terrain.has(cap), 'Keep the old roof closed');
-            assert.equal(ticks[poll], ticks.at(-1), 'Wait for clearance before moving');
+            if (!tunnel.walks.length) assert.equal(ticks[poll], tunnel.start ?? ticks.at(-1), 'Wait before tunneling');
             if (args.pos[1] < (tunnel.lower && args.pos[0] >= 56 ? 68 : 69)) return { broken: true };
             tunnel.opened.push(args.pos);
           } else assert.equal(String(args.pos), cap);

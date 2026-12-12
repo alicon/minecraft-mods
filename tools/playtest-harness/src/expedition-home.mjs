@@ -6476,6 +6476,10 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
       const next = await moveUnderCover(action, hidden, plan, threats, wait);
       if (next) {
         plan = next;
+        // kuGRiP: judge the new exit from here. Time spent digging and distances from the old shaft don't apply.
+        exitDeadline = undefined;
+        bestClearance = undefined;
+        previousThreats = [];
         await report?.('Moved under cover to check another way out.');
         continue;
       }
