@@ -148,6 +148,15 @@ def comparison_stages(files, definitions, smoke):
 
 def smoke_case(home, cases, rung, base):
     cases = {case[0]: case for case in cases}
+    if rung in ('reach-portal-room', 'locate-stronghold'):
+        # #584: a historic pass can predate the torch kit. Keep long concealed routes for the paired runs.
+        def equipped(case):
+            manifest = release.load(case[2] / 'restore.json')
+            slots = manifest['inventory']['slots']
+            return not manifest.get('practice', {}).get('approach') and any(
+                slot.get('id') == 'minecraft:torch' and slot.get('count', 0) > 0 for slot in slots)
+
+        cases = {key: case for key, case in cases.items() if equipped(case)} or cases
     database = home / 'knowledge/knowledge.sqlite3'
     if cases and database.is_file():
         with suppress(sqlite3.Error), closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
