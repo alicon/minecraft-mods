@@ -454,6 +454,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
         action.reportObjectiveProgress?.(profile, waypointsReached);
       }
     }
+    if (waypointsReached === 0) throw new Error('Reached no circle waypoint while running around Mushroom');
     log(waypointsReached === waypoints.length ? 'Ran two laps around Mushroom'
       : `Reached ${waypointsReached} of ${waypoints.length} circle waypoints`);
   } else if (profile === 'sheep-chase') {

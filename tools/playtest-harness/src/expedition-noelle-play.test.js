@@ -1095,3 +1095,21 @@ test('day out stops before the swim if a different dog comes home from the chase
   assert.equal(replaced, true);
   assert.ok(state.walks.every(([x]) => x < 18));
 });
+
+test('day out cannot count a running game with no reachable circle points', async () => {
+  const { playLikeNoelle, circlePoints } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 64, 0];
+  const circle = new Set(circlePoints(home).map(String));
+  let games = 0;
+  const blocked = async (name, args) => {
+    if (games === 3 && name === 'go_to' && circle.has(String(args.pos))) return { arrived: false };
+    return action(name, args);
+  };
+  blocked.reportObjectiveProgress = (profile, count) => {
+    if (profile === 'day-out') games = count;
+  };
+  await assert.rejects(playLikeNoelle(blocked, UUID, home, 'day-out', helpers), /no circle waypoint/);
+  assert.equal(games, 3);
+  assert.equal(state.pets, 1);
+});
