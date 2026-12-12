@@ -96,18 +96,26 @@ test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushr
   const stop = new Error('Reached the first camp decision');
   const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
   const table = [28, 90, -108];
-  for (const [reason, changes, meat, expected] of [
+  for (const [reason, changes, meat, expected, sticks = 5, planks = 2, tool = pick, logs = 0] of [
     ['clear morning', {}, 6, 'get_blocks'],
+    ['F63KDn: two planks make both the handle and fuel', {}, 5, 'get_blocks', 1],
+    ['no sticks yet', {}, 5, 'get_blocks', 0],
+    ['a carried log supplies the planks', {}, 5, 'get_blocks', 0, 0, pick, 1],
+    ['a carried log supplies the fuel', {}, 5, 'get_blocks', 2, 0, pick, 1],
+    ['short one plank', {}, 5, 'look', 1, 1],
+    ['only enough sticks for the handle', {}, 5, 'look', 2, 0],
+    ['worn pick', {}, 5, 'look', 1, 2, { ...pick, damage: 48 }],
     ['only his portion', {}, 1, 'look'],
     ['late afternoon', { timeOfDay: 9345 }, 6, 'look'],
     ['rain', { raining: true }, 6, 'look'],
     ['danger', { threats: [{ distance: 5 }] }, 6, 'look'],
   ]) {
-    const slots = [pick, { id: 'minecraft:mutton', count: meat },
-      { id: 'minecraft:stick', count: 5 }, { id: 'minecraft:oak_planks', count: 2 }];
+    const slots = [tool, { id: 'minecraft:mutton', count: meat },
+      { id: 'minecraft:stick', count: sticks }, { id: 'minecraft:oak_planks', count: planks },
+      { id: 'minecraft:oak_log', count: logs }].filter(item => item.count);
     const action = async name => {
       if (name === 'observe') return { ...player, raining: false, ...changes };
-      if (name === 'get_inventory') return { slots, mainHand: pick };
+      if (name === 'get_inventory') return { slots, mainHand: tool };
       if (name === 'get_entities') return { entities: [] };
       assert.equal(name, expected, reason);
       throw stop;

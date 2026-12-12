@@ -133,6 +133,18 @@ test('a starter scout takes a reachable plank before stepping down beside it (aP
   assert.deepEqual(actions, [plank, 'plank-drop']);
 });
 
+test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [33, 98, 74];
+  const cliff = Array.from({ length: 6 }, (_, i) => cell(33, 96 - i, 75 + i, 'stone'));
+  const bank = Array.from({ length: 10 }, (_, i) => cell(32 - i, i < 4 ? 97 : 96, 74, 'terracotta'));
+  const cells = [cell(33, 97, 74, 'stone'), ...cliff, ...bank];
+  const scout = terrain => dryWaypoint(terrain, start, [start], undefined, 'downhill',
+    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true });
+  assert.deepEqual(scout(cells), [23, 97, 74]);
+  assert.deepEqual(scout(cells.slice(0, 7)), [33, 92, 80], 'Keep the only supported descent');
+});
+
 test('a downhill timber scout takes the open bank out of a ravine (vkKJV5)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [-290, -289, -288, -287, -286];
@@ -13965,6 +13977,29 @@ test('the forager holds safe footing while the original dog catches up', async (
   assert.equal(await waitForForagingCompanion(action, threatened, dog), false);
 });
 
+test('bWb2oA: a nudge across a tile seam is still the same place to wait for Mushroom', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
+    position: { x: 279.002, y: 64, z: 144.3 } };
+  const dog = { uuid: 'original', health: 12, distance: 14.99, pos: [273.06, 65, 158.03] };
+  const nudged = { x: 278.925, y: 64, z: 144.378 };
+  for (const [change, safe] of [
+    [{}, true],
+    [{ position: { ...nudged, x: 279.85 } }, false],
+    [{ position: { ...nudged, y: 63 } }, false],
+    [{ threats: [{ distance: 6 }] }, false],
+    [{ onGround: false }, false],
+    [{ dimension: 'minecraft:the_nether' }, false],
+  ]) {
+    const action = async name => {
+      if (name === 'observe') return { ...player, position: nudged, ...change };
+      assert.ok(safe && name === 'get_entities');
+      return { entities: [{ ...dog, distance: 7, pos: [278.95, 64, 151.38] }] };
+    };
+    assert.equal(await waitForForagingCompanion(action, player, dog), safe);
+  }
+});
+
 test('the player stays on safe footing when Mushroom is still climbing closer', async () => {
   const { waitForForagingCompanion } = await import('./expedition-home.mjs');
   const owner = { inWorld: true, onGround: true, health: 20, threats: [],
@@ -18524,17 +18559,24 @@ test('VlIOzc: pause a safe food walk for the original dog to catch up', async ()
   const dog = { uuid: 'original', distance: 12.97, pos: [-125.73, 65, -299.06], health: 12 };
   const close = { ...dog, distance: 3, pos: [-116, 64, -295] };
   const drop = { id: 81, distance: 2, pos: [-111.8, 64, -294.4], item: { id: 'minecraft:beef' } };
-  for (const returning of [true, false]) {
+  // VC9KPQ: a short walk to loose food ended just above the ground with Mushroom 17.79 blocks back.
+  for (const [returning, airborne] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const trailing = airborne ? { ...dog, distance: 17.79, pos: [-131.59, 64, -294.4] } : dog;
+    let landed = !airborne;
     let checks = 0;
     let stocked = false;
     const action = async (name, args) => {
       switch (name) {
         case 'get_inventory': return { slots: stocked ? [{ id: drop.item.id, count: 1 }] : [] };
-        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 520,
-          dimension: 'minecraft:overworld', position: { x: -113.8, y: 64, z: -294.4 }, threats: [] };
+        case 'observe': {
+          const onGround = landed;
+          landed = true;
+          return { inWorld: true, onGround, health: 20, food: 6, timeOfDay: 68,
+            dimension: 'minecraft:overworld', position: { x: -113.8, y: onGround ? 64 : 64.00133, z: -294.4 }, threats: [] };
+        }
         case 'get_entities':
           if (!args.type) return { entities: [drop] };
-          if (++checks === 1) return { entities: args.radius >= dog.distance ? [dog] : [] };
+          if (++checks === 1) return { entities: args.radius >= trailing.distance ? [trailing] : [] };
           return { entities: [{ ...close, uuid: returning ? dog.uuid : 'other' }] };
         case 'go_to':
           assert.ok(returning && checks >= 2);
@@ -18727,14 +18769,21 @@ test('8oDWcg: returning to camp with eight cobblestone earns the furnace before 
   assert.deepEqual(crafts, ['minecraft:furnace']);
 });
 
-test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
-  const { dryWaypoint } = await import('./expedition-navigation.mjs');
-  const start = [33, 98, 74];
-  const cliff = Array.from({ length: 6 }, (_, i) => cell(33, 96 - i, 75 + i, 'stone'));
-  const bank = Array.from({ length: 10 }, (_, i) => cell(32 - i, i < 4 ? 97 : 96, 74, 'terracotta'));
-  const cells = [cell(33, 97, 74, 'stone'), ...cliff, ...bank];
-  const scout = terrain => dryWaypoint(terrain, start, [start], undefined, 'downhill',
-    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true });
-  assert.deepEqual(scout(cells), [23, 97, 74]);
-  assert.deepEqual(scout(cells.slice(0, 7)), [33, 92, 80], 'Keep the only supported descent');
+test('a missed landing preserves the approach already walked down the ledge (5vGgVh)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -260.5, y: 92, z: -71.5 } };
+  const landing = [-267, 89, -72];
+  const volume = { cells: [91, 91, 91, 90, 90, 89, 88, 88].map((y, i) => cell(-261 - i, y, -72)) };
+  const rejected = new Set();
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: true, position: [-266.26, 90.23, -71.5] };
+    }
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: -267.012, y: 89, z: -71.5 } };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, 'grass', rejected, undefined, undefined, 90,
+    { volume, exactTargets: [landing] }), false);
+  assert.equal(rejected.size, 0);
 });

@@ -1394,6 +1394,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
   if (needsLanding && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
+  // 5vGgVh: missing the final landing after walking several blocks doesn't invalidate the first step.
+  if (needsLanding && result.arrived && Math.max(Math.abs(pos[0] - x), Math.abs(pos[2] - z)) > 1
+      && Math.floor(result.position[0]) === pos[0] && Math.floor(result.position[2]) === pos[2]) return false;
   // hjGb9g: movement up to a refused drop leaves that approach blocked.
   const moved = !stoppedAtDrop && !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
   if (onDryArrival && !needsLanding && moved && result?.arrived && result.player?.onGround && !result.player.inWater
@@ -3347,11 +3350,13 @@ async function cookAtCamp(action, craft) {
 }
 
 function canMakeCampKitchen(stock) {
-  // Leave two sticks for the pickaxe, plus the five durability the quarry keeps in reserve.
+  // Leave the five durability the quarry keeps in reserve.
+  if (!stock.slots.some(stack => stack.id === PICKAXE && durability(stack) > 8 + 3 + 5)) return false;
+  // F63KDn: two planks make four sticks. Two go into the pick and two can cook a meal.
   const sticks = 'minecraft:stick';
+  if (count(stock, sticks) < 2) return carriedWoodInPlanks(stock) >= 2;
   const fuel = stock.slots.map(stack => stack.id === sticks ? { ...stack, count: stack.count - 2 } : stack);
-  return count(stock, sticks) >= 2 && campCookingFuel(fuel)
-    && stock.slots.some(stack => stack.id === PICKAXE && durability(stack) > 8 + 3 + 5);
+  return Boolean(campCookingFuel(fuel)) || stock.slots.some(stack => stack.id.endsWith('_log'));
 }
 
 async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, housePlanks) {
@@ -3848,7 +3853,8 @@ export async function forageExpeditionMeal(action, {
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
     if (dogMealCount(inventory) >= minimum) return true;
-    const player = await action('observe');
+    // VC9KPQ: finish the step before deciding whether Mushroom can catch up.
+    const player = keepCompanion && !regroup ? await observeAfterLanding(action) : await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (nearbyCompanion) {
       if (!await canForageNearby(player)) return false;
@@ -4330,14 +4336,16 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
-  const stance = String(feet(player));
+  const { x, y, z } = player.position;
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
   let drySamples = 0;
   const idleJobs = new Set();
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
-    if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
+    // bWb2oA: a small nudge can cross a block boundary. Stop after a player width or a change of level.
+    if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || owner.position.y !== y
+        || Math.hypot(owner.position.x - x, owner.position.z - z) >= 0.6) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
