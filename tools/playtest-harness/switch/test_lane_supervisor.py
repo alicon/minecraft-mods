@@ -22,7 +22,7 @@ from lane_recovery import (
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, select_switch_rung, tick
-from local_smoke import LocalSmoke, focused_world_crop, realms_screen
+from local_smoke import LocalSmoke, focused_world_crop, quit_focused, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 from retail_host import WINDOWS_QA_LEASE_WAIT
 
@@ -1053,6 +1053,21 @@ class SwitchSupervisor(unittest.TestCase):
         runner.wait.side_effect = [Blocked("Timed out waiting for local pause menu"), "pause"]
         LocalSmoke.open_pause_for_exit(runner)
         self.assertEqual(runner.control.press.call_args_list, [call("plus", duration=.28)] * 2)
+
+    def test_save_and_quit_focus_fits_both_pause_menu_scales(self):
+        with tempfile.TemporaryDirectory() as folder:
+            frame = Path(folder) / "pause.jpg"
+            # Observed button interiors on the causeway and supply escort.
+            for top, height, spacing in ((444, 50, 62), (456, 67, 82)):
+                for selected in range(4):
+                    with self.subTest(top=top, selected=selected):
+                        image = Image.new("RGB", (1280, 720), (64, 60, 20))
+                        for row in range(4):
+                            y = top - (3 - row) * spacing
+                            color = (8, 175, 0) if row == selected else (222, 222, 222)
+                            ImageDraw.Draw(image).rectangle((154, y, 598, y + height - 1), fill=color)
+                        image.save(frame)
+                        self.assertEqual(quit_focused(frame), selected == 3)
 
     @patch("local_smoke.time.sleep")
     @patch("local_smoke.quit_focused", side_effect=[False] * 5 + [True])
