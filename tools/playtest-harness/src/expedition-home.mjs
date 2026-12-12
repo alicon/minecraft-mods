@@ -74,6 +74,7 @@ const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
+const NEARBY_FLOCK_RANGE = 20;
 const FLOCK_SIGHTING_ROUNDS = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
@@ -1137,8 +1138,15 @@ async function takeTorchCoal(action, [x, y, z], volume) {
   const pos = [ore.x, y, ore.z];
   const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
     && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - y) <= 1);
-  if (!quarryLandingIsClear(opening, pos) || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) return false;
+  // SARAuu: a solid block over the coal prevents entry, but we can pick it up from beside the wall.
+  const ceiling = opening.find(c => c.x === ore.x && c.y === y + 1 && c.z === ore.z && quarryBlock(c.b));
+  const clear = quarryLandingIsClear(opening.filter(c => c !== ceiling), pos);
+  if (!clear || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) return false;
   if (!(await breakVisible(action, pos, undefined, { expectedBlock: ore.b }))?.broken) return false;
+  if (ceiling) {
+    await setTimeout(600); // Give the adjacent drop its pickup delay without walking into the wall.
+    return true;
+  }
   const { entities } = await action('get_entities', { type: 'item', radius: 3 });
   const drop = entities.find(item => item.item?.id === COAL && String(item.pos?.map(Math.floor)) === String(pos));
   if (drop) await collectMineDrop(action, drop);
@@ -2547,7 +2555,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         && player.timeOfDay + 200 < EARLIEST_NATIVE_BEDTIME
         && inventory.slots.some(({ id }) => WOOL.test(id) && count(inventory, id) === 2)
         && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3
-        && (await nextSheep())?.distance <= 20;
+        && (await nextSheep())?.distance <= NEARBY_FLOCK_RANGE;
       if (!finishBed) nextDugoutSurvey = player.gameTime + 200;
       // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
       if (!finishBed && threats && !threats.length
@@ -2798,7 +2806,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, avoidReversal, rejectedClimbs, avoidVisibleMobs: true,
-        needTorchCoal: !target && !lastSeen && !avoid && safeToLightShelter(here)
+        needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
+          && !lastSeen && !lastRetreat && safeToLightShelter(here)
           && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)
           && inventory.slots.some(stack => stack.id.endsWith('_pickaxe') && durability(stack) > 1)
           && (count(inventory, 'minecraft:stick') > 0 || carriedWoodInPlanks(inventory) >= 5),
