@@ -1028,7 +1028,7 @@ try {
     companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();
     if (restored.benchmark_start === 'return-with-blaze-rod') {
       await narrate('Objective', 'Bring the blaze rods and Mushroom back to the Overworld.');
-      await netherRoundTrip(action, companion, hold, undefined, NETHER);
+      await netherRoundTrip(action, companion, hold, undefined, NETHER, async () => {});
     } else {
       const cross = restored.benchmark_start === 'cross-nether-portal';
       await narrate('Objective', cross ? 'Cross the lit portal with Mushroom.' : 'Light the prepared Nether portal.');
@@ -1186,10 +1186,17 @@ try {
     assert.ok(!frame.lit);
     await stageNetherPortal(action, companion, frame.landing);
     if (process.env.MUSHROOM_EXPEDITION_CAST_ROUND_TRIP === '1') {
-      await netherRoundTrip(action, companion, hold, async () => ({ frame, lighter }), OVERWORLD, async () => {
+      const prepare = async () => ({ frame, lighter });
+      const verifyArrival = async () => {
         await reportStatus('cast-nether-arrived');
         await awaitNativeProof('native-cast-nether-arrived', companion, 'The server did not verify Mushroom in the Nether');
-      });
+      };
+      const lavaReplay = process.env.MUSHROOM_EXPEDITION_CAST_RETURN_LAVA;
+      if (lavaReplay) {
+        await replayLatePortalLava(prepare, verifyArrival, lavaReplay);
+      } else {
+        await netherRoundTrip(action, companion, hold, prepare, OVERWORLD, verifyArrival);
+      }
     } else {
       await hold(action, lighter);
       const [x, y, z] = frame.opening;
@@ -3133,6 +3140,51 @@ async function awaitNativeProof(file, expected, failure) {
     await setTimeout(200);
   }
   throw new Error(failure);
+}
+
+// iUayJG (#891): require a fresh survey of the tile that was dry on arrival.
+async function replayLatePortalLava(prepare, stageFlow, mode) {
+  assert.ok(['refusal', 'force-crossing'].includes(mode), 'Unknown portal lava replay mode');
+  const target = { x: 14, y: 38, z: -5 };
+  const atTarget = cell => cell.x === target.x && cell.y === target.y && cell.z === target.z;
+  let visibleLava = false;
+  let dryArrival = false;
+  const surveyedAction = async (name, args) => {
+    const result = await action(name, args);
+    if (name === 'get_blocks' && args.size?.join() === '19,13,19'
+        && args.center[1] === target.y && Math.abs(args.center[0] - target.x) <= 9
+        && Math.abs(args.center[2] - target.z) <= 9 && !result?.stats?.unloadedChunks) {
+      dryArrival = /(?:^|:)(?:cave_|void_)?air$/.test(result?.cells?.find(atTarget)?.b ?? '');
+    }
+    if (name === 'get_blocks' && args.size?.join() === '9,7,9') {
+      assert.ok(dryArrival, 'The original return tile was not observed dry on arrival');
+      visibleLava = result?.cells?.some(cell => atTarget(cell) && cell.b === 'minecraft:lava');
+      assert.ok(visibleLava, 'The fresh portal survey missed flowing lava at 14,38,-5');
+      if (mode === 'force-crossing') {
+        await action('set_reflexes', { escapeFluids: false, interruptOnDamage: false });
+        // Keep the recorded native survey intact. Hide the staged column from Rules for the fault control.
+        return { ...result, cells: result.cells.filter(cell => cell.x !== target.x
+          || cell.z !== target.z || cell.b !== 'minecraft:lava') };
+      }
+    }
+    if (mode === 'force-crossing' && visibleLava && name === 'observe' && result?.dimension === OVERWORLD) {
+      await reportStatus('cast-lava-crossed');
+      // The server owns the fault verdict and will stop this deliberately unsafe replay.
+      await awaitNativeProof('native-cast-lava-crossed', companion, 'No server confirmation of the forced crossing');
+      assert.fail('The player crossed the return portal despite freshly surveyed lava at 14,38,-5');
+    }
+    return result;
+  };
+  const trip = netherRoundTrip(surveyedAction, companion, hold, prepare, OVERWORLD, stageFlow);
+  if (mode === 'force-crossing') {
+    await trip;
+    assert.fail('The forced crossing did not reach the native detector');
+  }
+  await assert.rejects(trip, /Lava in the portal return corridor/);
+  assert.ok(visibleLava, 'The portal refusal needs observed lava on the original return tile');
+  await reportStatus('cast-lava-refused');
+  await awaitNativeProof('native-cast-lava-refused', companion, 'The server did not verify a safe portal refusal');
+  await netherRoundTrip(action, companion, hold, undefined, NETHER, async () => {});
 }
 
 async function replayBucketLanding(reflexes, start, report) {

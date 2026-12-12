@@ -229,6 +229,7 @@ final class ExpeditionPortalCastingClientScenario {
 		TestWorldSave save;
 		UUID ownerId;
 		OpenBankStart start;
+		var lavaReplay = new AtomicReference<ExpeditionPortalReturnLava>();
 		try (var world = builder.create()) {
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();
@@ -246,17 +247,24 @@ final class ExpeditionPortalCastingClientScenario {
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			ExpeditionTickRate.apply(server, status);
-			start = runOpenBank(ctx, server, ownerId, status, true, originalDog::set);
+			start = runOpenBank(ctx, server, ownerId, status, true, originalDog::set, lavaReplay::set);
 		}
 		try (var reopened = save.open()) {
 			reopened.getClientWorld().waitForChunksRender();
 			verifyOpenBankArrival(reopened.getServer(), ownerId, start, Level.OVERWORLD, true);
+			if (lavaReplay.get() != null) lavaReplay.get().verifyReunion(reopened.getServer());
 			System.out.printf("Native cast portal round trip reopened: dog=%s owner=%s%n", start.dogId(), ownerId);
 		}
 	}
 
 	private static OpenBankStart runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId,
 			Path status, boolean roundTrip, Consumer<UUID> watchCompanion) throws IOException {
+		return runOpenBank(ctx, server, ownerId, status, roundTrip, watchCompanion, ignored -> {});
+	}
+
+	private static OpenBankStart runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId,
+			Path status, boolean roundTrip, Consumer<UUID> watchCompanion,
+			Consumer<ExpeditionPortalReturnLava> verifyOnReopen) throws IOException {
 		boolean matStay = "1".equals(System.getenv("MUSHROOM_EXPEDITION_MAT_STAY"));
 		boolean cleanup = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_CLEANUP"));
 		if (roundTrip && (matStay || cleanup)) {
@@ -321,7 +329,17 @@ final class ExpeditionPortalCastingClientScenario {
 		if (roundTrip) {
 			await(ctx, status, "cast-nether-arrived", 24_000);
 			verifyOpenBankArrival(server, ownerId, station, Level.NETHER, true);
+			String mode = System.getenv("MUSHROOM_EXPEDITION_CAST_RETURN_LAVA");
+			var lava = mode == null ? null : new ExpeditionPortalReturnLava(ownerId, dogId);
+			if (lava != null) lava.stage(ctx, server);
 			Files.writeString(status.resolveSibling("native-cast-nether-arrived"), dogId.toString());
+			if ("refusal".equals(mode)) {
+				lava.verifyRefusal(ctx, server, status);
+				verifyOnReopen.accept(lava);
+			} else if ("force-crossing".equals(mode)) {
+				await(ctx, status, "cast-lava-crossed", 600);
+				lava.rejectForcedCrossing(server, status);
+			}
 		}
 		await(ctx, status, "finished", roundTrip ? 4_000 : 24_000);
 		verifyOpenBankArrival(server, ownerId, station, roundTrip ? Level.OVERWORLD : Level.NETHER, roundTrip);
