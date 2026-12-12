@@ -1514,6 +1514,25 @@ for item in sys.stdin:
             with Image.open(crop) as image:
                 self.assertEqual(image.getpixel((123, 91)), (147, 187, 255))
 
+    def test_v2670_scrolled_worlds_tab_underline_and_row_crop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "v2670.png"
+            crop = Path(folder) / "crop.png"
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.line((213, 101, 259, 101), fill="white", width=2)
+            draw.rectangle((31, 345, 1162, 439), outline="white", width=2)
+            draw.rectangle((174, 378, 220, 405), fill="#93bbff")
+            frame.save(source)
+
+            runner = LocalSmoke(Mock(report_dir=Path(folder)), Mock(), Mock(), Mock(), {})
+            runner.current = source
+            scrolled = "PLAY\nWorlds (17)\nRealms\nServers\nBack"
+            self.assertTrue(runner.worlds_screen(scrolled))
+            self.assertTrue(focused_world_crop(source, crop))
+            with Image.open(crop) as image:
+                self.assertEqual(image.getpixel((10, 25)), (147, 187, 255))
+
     @patch("local_smoke.time.sleep")
     @patch("local_smoke.focused_world_crop")
     def test_cold_worlds_navigation_reaches_rows_below_create(self, crop, _sleep):
