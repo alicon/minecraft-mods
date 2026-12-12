@@ -65,8 +65,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return range(point, anchor) <= leash && (!companion || range(point, companion.pos) <= 5);
   };
   // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
-  const viable = (tile, cells = area.cells) => Math.abs(tile[1] - origin[1]) <= 1 && inBounds(tile)
-    && direct(cells, origin, tile) && (tile[1] === origin[1] || direct(cells, tile, origin));
+  const viable = (tile, cells = area.cells, from = origin) => Math.abs(tile[1] - from[1]) <= 1 && inBounds(tile)
+    && direct(cells, from, tile) && (tile[1] === from[1] || direct(cells, tile, from));
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
@@ -94,9 +94,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .find(tile => viable(tile));
     // neEMhd: if no straight pickup works, take one dry, level turn inside camp.
     let corner;
-    if (!stance && y === origin[1] && x !== origin[0] && z !== origin[2] && inBounds(drop)) {
-      corner = [[x, y, origin[2]], [origin[0], y, z]].find(turn => inBounds(turn)
-        && direct(area.cells, origin, turn, 0) && direct(area.cells, turn, drop, 0));
+    // WWaCRu: after a level turn, allow the same reversible step as a straight pickup.
+    if (!stance && x !== origin[0] && z !== origin[2] && inBounds(drop)) {
+      corner = [[x, origin[1], origin[2]], [origin[0], origin[1], z]].find(turn => inBounds(turn)
+        && direct(area.cells, origin, turn, 0) && viable(drop, area.cells, turn));
       if (corner) stance = drop;
     }
     if (!stance) continue;
