@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
@@ -83,6 +84,47 @@ final class StructureScentDigCueScenarios {
 				.thenExecute(() -> {
 					dog.discard();
 					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void rejoinsOwnerWhoLeavesDigCue(GameTestHelper helper) {
+		var level = helper.getLevel();
+		var forcedChunks = keepRouteTicking(helper, new BlockPos(13, 0, 21));
+		buildCorridor(helper, true, 21);
+		// Keep the nearest possible pawing spot on the reachable face of a thick wall.
+		for (int z = 2; z < 21; z++) {
+			for (int x = 8; x <= 12; x++) {
+				helper.setBlock(x, 1, z, Blocks.STONE_BRICKS);
+				helper.setBlock(x, 2, z, Blocks.STONE_BRICKS);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 1, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 6, 1, 3);
+		dog.claimFor(owner);
+		var pyramid = helper.absolutePos(new BlockPos(90, 1, 3));
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.DESERT_PYRAMID, pyramid));
+
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.structureScent.digSpot() != null,
+						"No pyramid cue: " + dog.structureScent.state() + " at " + dog.position()))
+				.thenExecute(() -> {
+					// Leave the wall intact and walk away within normal surface lead range.
+					owner.setPos(helper.absoluteVec(new Vec3(5.5, 1, 17.5)));
+					helper.assertTrue(dog.distanceTo(owner) > 8 && dog.distanceTo(owner) < 16,
+							"The fixture did not reproduce the abandoned dig cue");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner)
+								&& dog.structureScent.digSpot() == null
+								&& dog.distanceToSqr(owner) <= 36,
+						"Mushroom did not leave his dig cue and rejoin: distance=" + dog.distanceTo(owner)
+								+ ", scent=" + dog.structureScent.state()))
+				.thenExecute(() -> {
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					owner.discard();
+					forcedChunks.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
 					helper.succeed();
 				});
 	}
@@ -170,15 +212,7 @@ final class StructureScentDigCueScenarios {
 
 	static void rejoinsOwnerFromShallowCurrentDuringScentLead(GameTestHelper helper) {
 		var level = helper.getLevel();
-		var firstChunk = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
-		var lastChunk = new ChunkPos(helper.absolutePos(new BlockPos(15, 0, 19)));
-		var forcedChunks = new HashSet<ChunkPos>();
-		// The route crosses a chunk boundary at some arena origins. Keep the dog ticking throughout the route.
-		for (int x = Math.min(firstChunk.x, lastChunk.x); x <= Math.max(firstChunk.x, lastChunk.x); x++) {
-			for (int z = Math.min(firstChunk.z, lastChunk.z); z <= Math.max(firstChunk.z, lastChunk.z); z++) {
-				if (level.setChunkForced(x, z, true)) forcedChunks.add(new ChunkPos(x, z));
-			}
-		}
+		var forcedChunks = keepRouteTicking(helper, new BlockPos(15, 0, 19));
 		for (int x = 0; x < 16; x++) {
 			for (int z = 0; z < 20; z++) {
 				helper.setBlock(x, 1, z, Blocks.MOSS_BLOCK);
@@ -237,12 +271,30 @@ final class StructureScentDigCueScenarios {
 				});
 	}
 
+	private static Set<ChunkPos> keepRouteTicking(GameTestHelper helper, BlockPos end) {
+		var level = helper.getLevel();
+		var firstChunk = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+		var lastChunk = new ChunkPos(helper.absolutePos(end));
+		var forcedChunks = new HashSet<ChunkPos>();
+		// The route crosses a chunk boundary at some arena origins. Keep the dog ticking throughout the route.
+		for (int x = Math.min(firstChunk.x, lastChunk.x); x <= Math.max(firstChunk.x, lastChunk.x); x++) {
+			for (int z = Math.min(firstChunk.z, lastChunk.z); z <= Math.max(firstChunk.z, lastChunk.z); z++) {
+				if (level.setChunkForced(x, z, true)) forcedChunks.add(new ChunkPos(x, z));
+			}
+		}
+		return forcedChunks;
+	}
+
 	private static void buildCorridor(GameTestHelper helper, boolean sealed) {
+		buildCorridor(helper, sealed, 7);
+	}
+
+	private static void buildCorridor(GameTestHelper helper, boolean sealed, int endZ) {
 		for (int x = 1; x <= 13; x++) {
-			for (int z = 1; z <= 7; z++) {
+			for (int z = 1; z <= endZ; z++) {
 				helper.setBlock(x, 0, z, Blocks.STONE_BRICKS);
 				for (int y = 1; y <= 3; y++) {
-					boolean perimeter = x == 1 || x == 13 || z == 1 || z == 7;
+					boolean perimeter = x == 1 || x == 13 || z == 1 || z == endZ;
 					boolean partition = x == 7 && (sealed || z <= 4);
 					helper.setBlock(x, y, z, perimeter || partition ? Blocks.STONE_BRICKS : Blocks.AIR);
 				}
