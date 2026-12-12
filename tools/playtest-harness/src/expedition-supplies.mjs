@@ -931,14 +931,14 @@ try {
       assert.ok(portals?.length, 'Could not see the open exit fountain');
       await recallAndExitEnd(action, companion, campaign.endCamp.shelter, portals, reportEndCamp);
     } else if (rung === 'defeat-ender-dragon') {
-      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp);
+      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp, campaign.endCamp);
       await narrate('Objective', 'Defeat the full-health Ender Dragon while Mushroom stays in shelter.');
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
       await fightEndDragon(action, async (kind, observation) =>
         console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion })),
       {}, { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true, campShelter });
     } else {
-      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp);
+      const { mat: camp, shelter: campShelter } = await shelterAtEndArrival(action, companion, reportEndCamp, campaign.endCamp);
       const cageOnly = rung === 'clear-caged-crystals';
       const exposedOnly = rung === 'clear-open-crystals';
       const target = cageOnly ? 'the caged' : exposedOnly ? 'the exposed' : 'all ten';
@@ -3020,6 +3020,7 @@ async function reportGeneratedCrystal({ crystal, position, destroyed, openedCage
 
 async function reportEndCamp(kind, observation) {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: `end_camp_${kind}`, observation, dog: companion }));
+  if (kind === 'resumed') await narrate('Result', 'Mushroom is still sitting under cover beside his mat.');
   if (kind === 'sheltered') await narrate('Result', 'Marked the mat and settled the original Mushroom under cover.');
   if (kind === 'surface') await narrate('Result', 'Reached exposed End stone by walking a staircase from camp.');
   if (kind === 'camp_returned') await narrate('Result', 'Walked the same staircase back to Mushroom’s shelter.');

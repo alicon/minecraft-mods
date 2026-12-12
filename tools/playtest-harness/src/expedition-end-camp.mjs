@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
-import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { MAT, markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold, settleOnDryStep } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
@@ -120,11 +120,33 @@ export function planLowerEndCamp(area, owner, dogPosition) {
   return [];
 }
 
-export async function shelterAtEndArrival(action, uuid, report) {
+// A restored player can already be on the surface while Mushroom is still
+// safe in the room below. The checkpoint tells us where to look, not whether
+// the original shelter survived.
+async function occupiedCamp(action, dog, { shelter, mat }) {
+  if (!dog?.sitting || ![shelter, mat].every(pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isInteger))
+    || String(tile(dog.pos)) !== String(shelter) || shelter[1] !== mat[1] || close(shelter, mat) !== 1) return false;
+  const area = await action('get_blocks', { center: shelter, size: [3, 9, 3], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return false;
+  const blocks = new Map(area.cells.filter(({ b }) => !AIR.test(b)).map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const at = (pos, height) => blocks.get(String(offset(pos, 0, height, 0)));
+  return !at(shelter, 0) && at(mat, 0) === MAT && [shelter, mat].every(pos =>
+    hasDrySupport(at(pos, -1)) && !at(pos, 1) && hasDrySupport(at(pos, 2) ?? at(pos, 3)));
+}
+
+export async function shelterAtEndArrival(action, uuid, report, saved) {
   await withCompanion(action, END, uuid);
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
+  if (saved) {
+    const dog = await observeDog();
+    if (await occupiedCamp(action, dog, saved)) {
+      const { mat, shelter } = saved;
+      await report('resumed', { mat, shelter, health: dog.health });
+      return { mat, shelter };
+    }
+  }
   const buildCover = async (positions, entrance) => {
     if (!positions.length) return;
     await hold(action, COBBLE);
