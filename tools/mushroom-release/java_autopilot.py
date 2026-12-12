@@ -458,6 +458,17 @@ def finish_comparison(receipt, check, stages, results):
         print(f"Fix forward: {', '.join(follow_up)}. See {receipt}", flush=True)
 
 
+def cached_comparison_revisions(home):
+    """A scheduling hint only. Each admitted arm still checks its exact runtime receipt."""
+    settings = release.load(release.pool_config(home), {}).get('linux_benchmark')
+    if not settings:
+        return None
+    worker = LinuxBenchmark(settings)
+    names = worker.command('find', worker.root / 'runtime', '-mindepth', '1', '-maxdepth', '1',
+                           '-type', 'd', '-printf', '%f\\n')
+    return {name for name in names.decode().splitlines() if REVISION.fullmatch(name)}
+
+
 def reconcile(home, mode):
     started_at = live_telemetry.utc_now() if live_telemetry is not None else release.timestamp()
     publish_stage(home, mode, 'reconciling', step='scanning-queue', started_at=started_at)
@@ -527,6 +538,15 @@ def reconcile(home, mode):
     # Finish cohorts with scored evidence before opening new ones. A new pin
     # can still go live while its predecessors' comparisons are running.
     pending.sort(key=comparison_order)
+    # Take one inventory for the whole pass instead of probing each evicted build over SSH.
+    # A live comparison can restore its arms and must never be filtered by this snapshot.
+    available = None
+    if any(live_revisions.get(c['target']) != c['revision'] for c, _, _, _ in pending):
+        try:
+            available = cached_comparison_revisions(home)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f'Linux inventory unavailable, deferring backfill: {error}', file=sys.stderr)
+            available = set()
     compared = {}
     failed = {}
     for candidate, work, evidence, check in pending:
@@ -535,13 +555,18 @@ def reconcile(home, mode):
             # new live pins on the next tick before admitting more backfill.
             return
         receipt = work / 'post-release.json'
-        check.mkdir(parents=True, exist_ok=True)
         try:
+            priority = live_revisions.get(candidate['target']) == candidate['revision']
+            if (not priority and available is not None and check not in compared
+                    and not {candidate['based_on'], candidate['revision']} <= available):
+                # A crash after the final pair must not strand a completed local verdict.
+                finish_comparison(receipt, check, evidence['stages'], release.load(check / 'summary.json', {}))
+                continue
+            check.mkdir(parents=True, exist_ok=True)
             if check in failed:
                 raise RuntimeError(failed[check])
             if check not in compared:
                 with release.lock(check / 'comparison.lock'):
-                    priority = live_revisions.get(candidate['target']) == candidate['revision']
                     publish_stage(home, mode, 'comparing', revision=candidate['revision'],
                                   target=candidate['target'], step=f"pairs:{','.join(evidence['stages'])}",
                                   started_at=started_at)
