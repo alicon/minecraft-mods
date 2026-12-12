@@ -342,11 +342,20 @@ def reconcile(home, repo, call, old, now, directory):
         for number in references(pr):
             refs[number].append(pr['number'])
     reviewed = settings.get('reviewed_checkouts')
-    branches = workspace(repo, reviewed)
-    if (home / 'tight-loop').is_dir():
-        source = Path.home() / 'Documents/Codex/2026-11-24/yo/minecraft-mods-git'
-        if home == Path.home() / 'Library/Application Support/MushroomQA' and source != repo and (source / '.git').exists():
-            branches.extend(workspace(source, reviewed))
+    repositories = {'workers': repo}
+    # The installed release checkout shares the chief and integration worktrees. The standing
+    # Noelle runner and tight-loop workers each have their own repository.
+    for name in ('release-autopilot', 'noelle-lane'):
+        root = home / name / 'source'
+        if root.exists() or name in settings.get('required_repositories', []):
+            repositories[name] = root
+    branches, unavailable = [], {}
+    for scope, checkout in repositories.items():
+        try:
+            branches.extend(workspace(checkout, reviewed))
+        except (OSError, subprocess.SubprocessError) as exc:
+            # Preserve the GitHub inventory, but withhold new assignments while ownership is uncertain.
+            unavailable[scope] = error_context(exc) or type(exc).__name__
     local = local_state(home, branches)
     prior = {item['number']: item for item in old.get('items', [])}
     items = [describe(issue, local, sorted(refs[n]), prior.get(n, {}), now) for n, issue in issues.items()]
@@ -381,9 +390,36 @@ def reconcile(home, repo, call, old, now, directory):
     import digest
     as_of = datetime.fromtimestamp(now, timezone.utc).astimezone()
     play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
-    return dict(version=1, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+    # Keep a week of bounded per-scan receipts so a restart cannot erase the unattended proof.
+    heartbeat = read(home / 'tight-loop/heartbeat.json')
+    sample = dict(at=now, supervisor=os.getppid(), mode=settings.get('mode', 'observe'),
+                  issues=len(items), missing_owners=sum(not r['owner'] for r in items),
+                  overdue=sum(r['review_at'] <= now for r in items),
+                  workers=len(heartbeat.get('workers', {})), heartbeat=heartbeat.get('at'),
+                  claims=sum(len(r['claims']) for r in items),
+                  conflicts=[r['number'] for r in items if sum(j['state'] in ('pending', 'claimed')
+                             for j in r['claims']) > 1],
+                  unavailable=sorted(unavailable),
+                  prior_failures=read(directory / 'status.json').get('failures', 0))
+    samples = [v for v in old.get('samples', []) if now - 7 * 86400 < v['at'] < now]
+    return dict(version=1, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 history=old.get('history', []) + changes)
+
+
+def error_context(exc):
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return None
+    # Distinguish GitHub, local Git and access failures without copying CLI output or credentials.
+    cmd = exc.cmd
+    text = (exc.stderr or '').lower()
+    category = next((word for word in ('operation not permitted', 'permission denied', 'not a git repository',
+                                       'could not resolve', 'authentication', 'rate limit', 'timeout', 'http 403',
+                                       'http 404', 'http 502', 'http 500', 'http 401', 'not found') if word in text),
+                    'other')
+    return dict(program=Path(cmd[0]).name, operation=next((x for x in cmd if x in
+                ('graphql', 'worktree', 'merge-base', 'show', 'rev-parse', 'api')), 'other'),
+                code=exc.returncode, category=category)
 
 
 def refresh(home, directory, repo, call, now=None, force=False):
@@ -400,6 +436,7 @@ def refresh(home, directory, repo, call, now=None, force=False):
         except Exception as exc:
             failures = status.get('failures', 0) + 1
             atomic(directory / 'status.json', dict(at=now, failures=failures, error=type(exc).__name__,
+                                                   context=error_context(exc),
                                                    next_at=now + min(3600, 60 * 2 ** min(failures - 1, 6))))
             raise
         atomic(directory / 'status.json', dict(at=now, failures=0, next_at=now + INTERVAL))
