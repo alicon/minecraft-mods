@@ -9870,6 +9870,28 @@ test('a starter scout harvests the exposed log from its current footing (2nz1Ni)
   assert.deepEqual(actions, ['get_blocks', 'break_block', 'collect']);
 });
 
+test('an aimed starter log below foot level is safe beside the player but not under a foot (XB5v7F)', async () => {
+  const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
+  const log = [8, 110, 5];
+  const player = {
+    inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 8.50087637743344, y: 111, z: 4.524448083650666 },
+    crosshair: { type: 'block', pos: log, block: 'minecraft:pale_oak_log', face: 'up' },
+  };
+  const swings = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [cell(...log, 'pale_oak_log'), cell(8, 109, 5, 'pale_oak_log')] };
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return { broken: true };
+  };
+  const harvest = position => harvestAimedStarterLog(action, { ...player, position }, [], new Set(),
+    () => swings.push('collect'));
+  assert.equal(await harvest({ ...player.position, z: 4.8 }), undefined);
+  assert.equal(await harvest(player.position), true);
+  assert.deepEqual(swings, [log, 'collect']);
+});
+
 test('an aimed starter harvest keeps the next log at foot height in the same trunk (hxMOh6)', async () => {
   const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
   const aimed = [-586, 64, 12];

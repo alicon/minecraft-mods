@@ -1604,10 +1604,10 @@ async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.
 
 export async function harvestAimedStarterLog(action, player, visited, rejectedSteps, collectDrops, inventory) {
   const hit = player?.crosshair;
-  // 2nz1Ni: Take the log the player can already reach before scouting for a trunk.
+  // 2nz1Ni, XB5v7F: Take the aimed log before scouting unless it supports the player's stance.
   if (!safeCompanionWait(player) || hit?.type !== 'block' || !hit.pos
       || !WOOD_LOGS.includes(hit.block?.replace(/^minecraft:/, ''))
-      || hit.pos[1] < Math.floor(player.position.y)) return;
+      || isBelowFootprint(player.position, ...hit.pos)) return;
   const [x, y, z] = hit.pos;
   const logs = [hit.pos];
   const { x: px, y: py, z: pz } = player.position;
