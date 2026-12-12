@@ -25,7 +25,7 @@ from main_qualification import END_PRACTICE, MAC_STOP, REVISION, application_pau
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
 from bench import DEFINITIONS
-from bench_mix import waiting
+from bench_mix import mix, waiting
 from fixtures import add_practice_fixtures, practice_cases, sha256, tar_digest, unpack, world_entries
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark
@@ -69,6 +69,7 @@ def publish_stage(home, mode, phase, *, revision=None, target=None, step=None, s
 
 
 CURRENT_FIXTURE_SEAT_WAIT_SECONDS = 20 * 60
+CURRENT_ARM_SEAT_WAIT_SECONDS = 60
 
 
 def production_path(home, candidate):
@@ -258,7 +259,7 @@ def fresh_cases(stage, work, home, revision, count, *, paired=None, priority=Fal
         return sorted(cases.values())
 
 
-def launch_match_arm(home, work, key, segment, case, revision, settings, worker):
+def launch_match_arm(home, work, key, segment, case, revision, settings, worker, *, priority=False):
     receipt = work / f'{key}.json'
     if receipt.exists():
         return release.load(receipt)
@@ -302,8 +303,13 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker)
                     live_telemetry.clear_slot_owner(slot_lock, pid=os.getpid())
     else:
         try:
-            (slot, lease), = admit_workers(pool, 1, 0, 'linux', defer_to_gate=True,
-                                          work_type='exam', gate_priority=True)
+            with ExitStack() as pending:
+                # Let a live pair reclaim a loaned exam seat. Release the queue before playing.
+                if priority and mix(release.load(release.pool_config(home), {}), 'linux'):
+                    pending.enter_context(queue_gate_trials(pool, 'linux', 0, Event()))
+                timeout = CURRENT_ARM_SEAT_WAIT_SECONDS if priority else 0
+                (slot, lease), = admit_workers(pool, 1, timeout, 'linux', defer_to_gate=True,
+                                              work_type='exam', gate_priority=True)
         except TimeoutError:
             return None
         slot_lock = pool / f'bench-linux-{slot}.lock'
@@ -398,7 +404,7 @@ def compare(home, work, candidate, evidence, *, priority=False):
             arms.reverse()
         for label, revision in arms:
             trial = launch_match_arm(home, work, f'{name}-{fixture}-{label}', segment, next_case,
-                                     revision, settings, worker)
+                                     revision, settings, worker, priority=priority)
             if trial is None:
                 return results
             if trial['fixture_sha256'] != fixture_digest:
