@@ -941,12 +941,34 @@ class Loop:
             self.log(event='digest-failed', error=str(error)[:200])
             marker.write_text(now.strftime('%Y-%m-%d'))  # try again tomorrow rather than every tick
 
+    def observe_backlog(self):
+        # Run paginated network reads outside the heartbeat and dispatch path.
+        child = getattr(self, 'observer', None)
+        if child is not None and child.poll() is None:
+            return
+        now = time.time()
+        if now < getattr(self, 'next_poll', 0):
+            return
+        self.next_poll = now + 60
+        folder = STATE / 'backlog'
+        status = folder / 'status.json'
+        if status.exists() and now < json.loads(status.read_text()).get('next_at', 0):
+            return
+        self.observer = subprocess.Popen([sys.executable, '-I', str(HERE / 'backlog.py'),
+                                          '--home', str(QA), '--repo', str(REPO),
+                                          '--output', str(folder), '--gh', GH])
+
     def tick(self):
         self.scan()
         self.dispatch()
         self.file_violations()
         self.post_digest()
         self.scan_bugs()
+        if sys.argv[1:] != ['tick']:
+            try:
+                self.observe_backlog()
+            except (OSError, ValueError) as error:
+                self.log(event='backlog-unavailable', error=type(error).__name__)
         save(STATE / 'heartbeat.json', dict(at=time.strftime('%Y-%m-%dT%H:%M:%S'),
              observed_at=live_telemetry.utc_now() if live_telemetry is not None else None,
              strategy=self.strategy,

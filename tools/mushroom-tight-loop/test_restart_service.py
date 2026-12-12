@@ -72,6 +72,9 @@ class RestartService(unittest.TestCase):
             gh.write_text("""#!/bin/sh
 case "$*" in
 'api user --jq .login') echo tester ;;
+'api graphql'*)
+    echo '{"data":{"repository":{"issues":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false}},"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false}}}}}'
+    ;;
 'api --paginate'*) test ! -f "$STUB/result" || cat "$STUB/result" ;;
 'issue comment'*)
     echo https://example.org/553/1 >> "$STUB/result"
@@ -106,6 +109,8 @@ cat "$STUB/model.json" > "$2"
             proc = service()
             try:
                 wait_for(lambda: (state / 'heartbeat.json').exists())
+                wait_for(lambda: (state / 'backlog/status.json').exists())
+                self.assertEqual(json.loads((state / 'backlog/snapshot.json').read_text())['issues'], 0)
             finally:
                 stop(proc)
             claim_path, = (state / 'claims').glob('*.json')
