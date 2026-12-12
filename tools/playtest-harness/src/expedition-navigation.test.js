@@ -2422,6 +2422,27 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('HXaKpC: take the snowy exit instead of circling back to grass by the ravine', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Two dry routes from the 07:58:58.415 survey. The grass at [119,62,37] is beside the old trail.
+  const start = [114, 63, 30];
+  const visited = [[122, 56, 30], [115, 60, 27], [116, 61, 27], [118, 62, 35], [114, 63, 34], start];
+  const cells = [cell(113, 62, 30), cell(112, 62, 30), cell(115, 62, 30), cell(116, 61, 30)];
+  for (const [x, y, z] of [
+    [111, 63, 30], [110, 63, 30], [110, 63, 29], [110, 62, 28], [107, 62, 26], [106, 62, 26],
+    [117, 62, 30], [118, 62, 30], [119, 62, 30], [119, 62, 31], [119, 63, 32], [119, 63, 33], [119, 62, 34],
+  ]) cells.push(cell(x, y - 1, z), cell(x, y, z, 'snow'));
+  for (const [x, z] of [[109, 28], [108, 28], [108, 27], [107, 27]]) {
+    cells.push(cell(x, 61, z), cell(x, 64, z, 'spruce_leaves'));
+  }
+  cells.push(cell(119, 61, 35), cell(119, 61, 36), cell(119, 61, 37),
+    cell(118, 61, 37), cell(120, 61, 37), cell(119, 61, 38));
+  const scout = trail => dryWaypoint(cells, start, trail, undefined, 'grass', undefined, undefined, undefined,
+    { preferPasture: true, minimumRange: 4 });
+  assert.deepEqual(scout(visited), [110, 63, 30]);
+  assert.deepEqual(scout([start]), [119, 62, 30], 'The same clearing is worth checking on a fresh start');
+});
+
 test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   // Reduced 17:49:18 UTC survey. The scout had just walked east from [104, 84, -79].
