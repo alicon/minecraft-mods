@@ -72,8 +72,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		if (hazards.isEmpty()) {
 			return false;
 		}
-		double dogClearance = nearestHorizontalDistance(this.dog.position(), hazards);
-		if (dogClearance < SAFE_CLEARANCE || this.safeHoldTicks < MIN_SAFE_HOLD_TICKS) {
+		if (!this.onClearTile(hazards) || this.safeHoldTicks < MIN_SAFE_HOLD_TICKS) {
 			return true;
 		}
 		return this.dog.getOwner() instanceof Player owner && owner.level() == level && owner.isAlive()
@@ -107,7 +106,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		List<BlockPos> hazards = scanFires(level, this.dog.blockPosition(), true);
 		boolean burning = this.dog.isOnFire();
 		double currentClearance = nearestHorizontalDistance(this.dog.position(), hazards);
-		if (!burning && currentClearance >= SAFE_CLEARANCE
+		if (!burning && this.onClearTile(hazards)
 				&& MushroomExpeditionFooting.standable(level, this.dog, this.dog.blockPosition())) {
 			this.safeHoldTicks++;
 			this.destination = this.dog.blockPosition();
@@ -135,6 +134,11 @@ final class MushroomFireEscapeGoal extends Goal {
 			return;
 		}
 		this.tryReachOpenGround(level, hazards, currentClearance);
+	}
+
+	// Navigation finishes on the selected tile, often a fraction short of its center.
+	private boolean onClearTile(List<BlockPos> hazards) {
+		return nearestHorizontalDistance(Vec3.atBottomCenterOf(this.dog.blockPosition()), hazards) >= SAFE_CLEARANCE;
 	}
 
 	private boolean destinationStillValid(ServerLevel level, BlockPos pos, List<BlockPos> hazards, boolean burning) {
