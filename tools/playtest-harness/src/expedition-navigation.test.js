@@ -8987,6 +8987,29 @@ test('starter trunk harvests the exposed logs that block the lower target (gIUQy
   assert.deepEqual(broken, [top, middle, bottom]);
 });
 
+test('starter harvest clears supported wooden cover and leaves the stone under it intact (GnOwTz)', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [66, 67, 68].map(y => [-538, y, 697]);
+  const stair = [-539, 68, 697], stone = [-539, 67, 697];
+  for (const [support, x, safe] of [['cobblestone', -539.405, true], ['lava', -539.405, false], ['cobblestone', -539.2, false]]) {
+    const position = { x, y: 68.5, z: 697.5 };
+    const terrain = [cell(...stone, support), cell(...stair, 'oak_stairs'), ...logs.map(log => cell(...log, 'oak_log'))];
+    const broken = [];
+    const action = async (name, { pos, center, size } = {}) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position };
+      if (name === 'get_blocks') return { cells: terrain.filter(c => c.x === center[0] && Math.abs(c.y - center[1]) < size[1] / 2) };
+      assert.equal(name, 'break_block');
+      if (pos === logs[0]) return { status: 'blocked', blockedAt: broken.length ? stone : stair };
+      if (pos === logs[1] && !broken.includes(logs[2])) return { status: 'blocked', blockedAt: logs[2] };
+      broken.push(pos);
+      return { broken: true };
+    };
+    const result = await chopStarterTrunk(action, logs, [], new Set());
+    assert.deepEqual(broken, safe ? [stair, logs[2], logs[1]] : []);
+    assert.equal(result, safe ? 'partial' : false);
+  }
+});
+
 test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9, FAIZhr)', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   for (const { base, blocker, block, position } of [

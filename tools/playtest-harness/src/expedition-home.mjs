@@ -21,8 +21,8 @@ import { withControllerWheel } from './expedition-wheel.mjs';
 
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
 
-export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
-  .map(wood => `${wood}_log`);
+const WOOD_TYPES = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove'];
+export const WOOD_LOGS = WOOD_TYPES.map(wood => `${wood}_log`);
 const STARTER_LOG_REACH = 4.1;
 const WOOL = /^minecraft:(.+)_wool$/;
 const VANILLA_BED = /^minecraft:\w+_bed$/;
@@ -311,8 +311,12 @@ function feet(player) {
 }
 
 // qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
-function isBelowFootprint({ x, y, z }, blockX, blockY, blockZ) {
-  return blockY < Math.floor(y) && Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
+function overlapsFootprint({ x, z }, blockX, blockZ) {
+  return Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
+}
+
+function isBelowFootprint(position, blockX, blockY, blockZ) {
+  return blockY < Math.floor(position.y) && overlapsFootprint(position, blockX, blockZ);
 }
 
 export function durableExpeditionSword(inventory) {
@@ -1534,7 +1538,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   trunk: for (const pos of logs) {
     if (!pendingLogs.has(String(pos))) continue;
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
-    let clearedLeaves = 0;
+    let clearedCover = 0;
     while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
@@ -1542,17 +1546,21 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const { y } = player.position;
       const belowFeet = blocker[1] < Math.floor(y);
       if (isBelowFootprint(player.position, ...blocker)) break;
-      const survey = await harvest('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
-      const block = survey?.cells?.[0]?.b;
-      if (survey?.stats?.unloadedChunks) break;
+      const survey = await harvest('get_blocks', { center: blocker, size: [1, 3, 1], format: 'json' });
+      if (!survey?.cells || survey.stats?.unloadedChunks) break;
+      const at = offset => survey.cells.find(cell => cell.y === blocker[1] + offset)?.b;
+      const block = at(0);
       // gIUQyu: harvest an exposed log in the way before trying the lower log again.
       const blockerKey = String(blocker);
       const plannedLog = blockerKey !== String(pos) && pendingLogs.has(blockerKey)
         && WOOD_LOGS.includes(block?.replace(/^minecraft:/, ''));
-      // 54KtTg: clear successive leaves in the mining ray from safe footing.
-      // Bound the clearing so a blocked log cannot consume the whole scout.
-      const leaf = clearedLeaves < 4 && !belowFeet && /_leaves$/.test(block);
-      if (!plannedLog && !leaf) {
+      // GnOwTz: clear wooden cover beside the player only when it leaves solid footing.
+      const wood = /^minecraft:(\w+)_(?:stairs|slab|planks)$/.exec(block)?.[1];
+      const woodenCover = WOOD_TYPES.includes(wood) && safeCompanionWait(player)
+        && !at(1) && hasDrySupport(at(-1)) && !overlapsFootprint(player.position, blocker[0], blocker[2]);
+      // 54KtTg: bound successive cuts so a blocked log cannot consume the whole scout.
+      const clearable = clearedCover < 4 && !belowFeet && (/_leaves$/.test(block) || woodenCover);
+      if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
         if (belowFeet && pos[1] < Math.floor(y) && safeCompanionWait(player)
             && logs.some(log => log[0] === pos[0] && log[2] === pos[2]
@@ -1562,7 +1570,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         }
         break;
       }
-      const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog ? 100 : 30 });
+      const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog || woodenCover ? 100 : 30 });
       if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedBreak(harvest, blocker))) {
         if (cleared) mined = cleared;
         break;
@@ -1571,7 +1579,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         pendingLogs.delete(blockerKey);
         progressing = true;
       } else {
-        clearedLeaves++;
+        clearedCover++;
       }
       mined = await harvest('break_block', { pos, maxTicks: 100 });
     }
