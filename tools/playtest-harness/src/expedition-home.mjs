@@ -2443,32 +2443,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
-    // P2ilZP: use the same daylight cutoff for scouting and pursuing a flock before digging in for the night.
-    if (player.dimension === 'minecraft:overworld' && player.onGround
-        && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
-      nextDugoutSurvey = player.gameTime + 200;
-      // Distant mobs behind terrain leave a chance to dig.
-      const threats = Array.isArray(player.threats)
-        ? player.threats.filter(isImmediateShelterThreat)
-        : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
-      // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
-      if (threats && !threats.length
-          && await shelterUnderRangedFire(action, player, {
-            report: reportScouting, waitThroughNight: true, allowNearbySite: true, tendShelter,
-          })) {
-        // A safe emergence can earn one extension. Repeated nights cannot renew it.
-        if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
-          roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
-        }
-        await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
-        detour = undefined;
-        pursuit = undefined;
-        sheepSighting = undefined;
-        scoutingTrail.length = 0;
-        stalls = 0;
-        continue;
-      }
-    }
     const canPursue = (entity, maxHeightDifference) => {
       const [x, y, z] = entity.pos;
       const heightGap = Math.abs(y - player.position.y);
@@ -2486,8 +2460,44 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
-    const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-    const sheep = nearby.entities.find(entity => canPursue(entity, 8));
+    // m4UuLL: if one more wool could finish the bed, spend the last safe
+    // daylight on a nearby flock. Leave time to dig in if it gets away.
+    let nearby;
+    const nextSheep = async () => {
+      nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
+      return nearby.entities.find(entity => canPursue(entity, 8));
+    };
+    if (player.dimension === 'minecraft:overworld' && player.onGround
+        && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
+      // Distant mobs behind terrain leave a chance to dig.
+      const threats = Array.isArray(player.threats)
+        ? player.threats.filter(isImmediateShelterThreat)
+        : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
+      const finishBed = threats?.length === 0 && safeCompanionWait(player) && player.food > 8
+        && player.timeOfDay + 200 < EARLIEST_NATIVE_BEDTIME
+        && inventory.slots.some(({ id }) => WOOL.test(id) && count(inventory, id) === 2)
+        && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3
+        && (await nextSheep())?.distance <= 20;
+      if (!finishBed) nextDugoutSurvey = player.gameTime + 200;
+      // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
+      if (!finishBed && threats && !threats.length
+          && await shelterUnderRangedFire(action, player, {
+            report: reportScouting, waitThroughNight: true, allowNearbySite: true, tendShelter,
+          })) {
+        // A safe emergence can earn one extension. Repeated nights cannot renew it.
+        if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
+          roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
+        }
+        await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
+        detour = undefined;
+        pursuit = undefined;
+        sheepSighting = undefined;
+        scoutingTrail.length = 0;
+        stalls = 0;
+        continue;
+      }
+    }
+    const sheep = await nextSheep();
     if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE
       ? { pos: sheep.pos, best: sheep.distance, expires: round + FLOCK_SIGHTING_ROUNDS } : undefined;
     let target = sheep;
