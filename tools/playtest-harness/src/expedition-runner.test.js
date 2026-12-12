@@ -1109,15 +1109,31 @@ async function assertStarterTimberCrossing(t, logs) {
   assert.equal(crossed, true);
 }
 
-test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 25_000 }, async t => {
+test('the starter scout keeps looking after a trunk yields only one carried log (Y5SBaE)', { timeout: 25_000 }, t =>
+  replayShortHarvest(t, {
+    wood: 'minecraft:oak_log', trunk: [[-197, 79, 402], [-197, 80, 402], [-197, 81, 402]],
+    start: { x: -191.5, y: 78, z: 400.5 }, pickup: { x: -196.476, y: 75, z: 402.7 },
+    drops: [{ id: 430, pos: [-196.87, 79, 402.13] }, { id: 435, pos: [-196.71, 81.75, 402.59] }],
+  }));
+
+test('the starter scout looks for wood from the retreat landing after a creeper interrupts pickup (VP7Tpk)',
+  { timeout: 25_000 }, t => replayShortHarvest(t, {
+    wood: 'minecraft:birch_log', trunk: [[-2, 116, -3], [-2, 117, -3], [-2, 118, -3]],
+    start: { x: 0.5, y: 116, z: 0.5 }, pickup: { x: -1.14, y: 116, z: -0.7 },
+    drops: [{ id: 348, pos: [-1.57, 118.3, -2.5] }, { id: 305, pos: [-1.81, 116, -3.31], count: 2 }],
+    creeper: { id: 284, type: 'minecraft:creeper', distance: 5.3, lineOfSight: true, hostile: true, pos: [-4.26, 116, -3.26] },
+    footing: Array.from({ length: 9 }, (_, i) => ({
+      x: i - 2, y: i >= 6 ? 114 : 115, z: -1, b: 'minecraft:grass_block',
+    })),
+    landing: { x: 4.67, y: 115, z: -0.53 },
+  }));
+
+async function replayShortHarvest(t, { wood, trunk, start, pickup, drops, creeper, footing = [], landing }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-short-harvest-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const status = join(root, 'status');
-  const trunk = [[-197, 79, 402], [-197, 80, 402], [-197, 81, 402]];
-  const oak = 'minecraft:oak_log';
-  const start = { x: -191.5, y: 78, z: 400.5 };
-  const pickup = { x: -196.476, y: 75, z: 402.7 };
+  const walksAfterPickup = [];
   const stopAfterScout = new AbortController();
   let position = start;
   let cuts = 0;
@@ -1131,28 +1147,36 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
     let result = {};
     switch (name) {
       case 'observe': result = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-        health: 20, food: 20, gameTime: 390, position }; break;
+        health: 20, food: 20, gameTime: 390, position, threats: creeper && position === pickup ? [creeper] : [] }; break;
       case 'get_inventory': result = { slots: craftRequests ? [{ id: 'minecraft:oak_planks', count: 4, slot: 8 }]
-        : cuts ? [{ id: oak, count: 1, slot: 0 }] : [] }; break;
-      case 'get_entities': result = { entities: cuts === 3 ? [
-        { id: 430, pos: [-196.87, 79, 402.13], item: { id: oak, count: 1 } },
-        { id: 435, pos: [-196.71, 81.75, 402.59], item: { id: oak, count: 1 } },
-      ] : [] }; break;
+        : cuts ? [{ id: wood, count: 1, slot: 0 }] : [] }; break;
+      case 'get_entities':
+        result = { entities: cuts === 3 ? drops.map(({ id, pos, count = 1 }) => ({ id, pos, item: { id: wood, count } })) : [] };
+        if (creeper && args.type === creeper.type) result = { entities: [creeper] };
+        break;
       case 'scan_blocks':
-        result = { matches: cuts < 3 ? [{ name: oak, positions: trunk }] : [] };
+        result = { matches: cuts < 3 ? [{ name: wood, positions: trunk }] : [] };
         if (cuts === 3 && args.radius === 16) {
           nextScoutPosition = position;
           stopAfterScout.abort();
         }
         break;
       case 'get_blocks': result = { cells: args.size.every(length => length === 3)
-        ? trunk.slice(cuts).map(([x, y, z]) => ({ x, y, z, b: oak })) : [] }; break;
+        ? trunk.slice(cuts).map(([x, y, z]) => ({ x, y, z, b: wood })) : footing }; break;
       case 'break_block':
-        result = { broken: trunk.some(pos => String(pos) === String(args.pos)), block: oak };
+        result = { broken: trunk.some(pos => String(pos) === String(args.pos)), block: wood };
         if (result.broken) cuts++;
         break;
       case 'go_to':
         if (args.entityId) position = pickup;
+        if (creeper && args.entityId === drops[1].id) {
+          result = { arrived: false, reason: 'interrupted: fleeing a creeper' };
+          break;
+        }
+        if (creeper && args.pos && cuts === 3) {
+          walksAfterPickup.push(args.pos);
+          position = landing;
+        }
         result = { arrived: true, position: Object.values(position) };
         break;
       case 'craft':
@@ -1176,16 +1200,21 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
     cwd: root, timeout: 15_000, signal: stopAfterScout.signal, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
-      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
+      MUSHROOM_EXPEDITION_STAGE: creeper ? 'stone' : 'adoption', MUSHROOM_EXPEDITION_SMOOTH_LOOK: creeper ? '1' : '0',
+      MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
     assert.equal(error.code, 'ABORT_ERR', error.stderr);
     return true;
   });
   assert.equal(cuts, 3);
-  assert.deepEqual(nextScoutPosition, pickup);
+  if (creeper) {
+    assert.equal(walksAfterPickup.length, 1);
+    assert.ok(walksAfterPickup[0][0] > pickup.x, 'walk away from the creeper without turning back for drops');
+  }
+  assert.deepEqual(nextScoutPosition, landing ?? pickup);
   assert.equal(craftRequests, 0);
-});
+}
 
 test('the starter scout resumes a productive chop after defending itself (kPY8bt)', { timeout: 25_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-interrupted-'));
