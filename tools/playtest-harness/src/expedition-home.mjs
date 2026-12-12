@@ -1070,12 +1070,20 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
     undefined, undefined, 90, { volume, exactTargets: stances });
 }
 
+async function visibleScoutHazards(action, player) {
+  const visible = player.threats?.filter(threat => threat.lineOfSight && !isDistantDaylightSpider(player, threat));
+  if (!visible?.length) return [];
+  const nearby = await action('get_entities', { radius: EXTENDED_RETREAT_DISTANCE + 1, max: 96 });
+  return (nearby?.entities ?? []).filter(mob => mob.hostile && visible.some(threat => threat.id === mob.id))
+    .map(mob => mob.pos);
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace,
+    requireStoneFace, avoidVisibleMobs,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -1144,6 +1152,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
+  // OH1mQd: prefer a scouting route that opens space from visible mobs before a long walk puts them in reach.
+  if (!pos && avoidVisibleMobs && !avoid) {
+    const hazards = await visibleScoutHazards(action, player);
+    if (hazards.length) {
+      routeFooting = { ...footing, hazardsUseBlockCenters: true };
+      pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
+        exactTargets, routeFooting);
+      if (pos) avoid = hazards;
+    }
+  }
   if (!pos && avoidReversal) {
     const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, withoutReversal, avoid, exactTargets, footing);
@@ -2572,7 +2590,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
-        leaveCanopy, avoidReversal, rejectedClimbs,
+        leaveCanopy, avoidReversal, rejectedClimbs, avoidVisibleMobs: true,
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
         maxDrop: downhillPursuit ? 3 : undefined, checkDropExit: downhillPursuit, longDryRoute: downhillPursuit,
