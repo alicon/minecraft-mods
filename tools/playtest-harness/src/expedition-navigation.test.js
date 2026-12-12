@@ -13010,6 +13010,46 @@ test('Kopwe8: use loose blocks on a solid base, never suspend them across a drop
   }
 });
 
+test('0sKyXW: clear both bars before filling a level gap from the stronghold wall', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const step = [-329, -11, -1518], floor = [-329, -12, -1518];
+  for (const mode of ['bars', 'no material', 'refused cut', 'lava', 'refused floor']) {
+    const cells = [cell(-329, -12, -1517, 'stone_bricks'), cell(...step, 'iron_bars'),
+      cell(...floor, 'iron_bars'), cell(-329, -13, -1518, 'mossy_stone_bricks')];
+    if (mode === 'lava') cells.push(cell(-328, -12, -1518, 'lava'));
+    const slots = [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1 }];
+    if (mode !== 'no material') slots.push({ slot: 1, id: 'minecraft:cobbled_deepslate', count: 1 });
+    const events = [];
+    let held;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -328.5, y: -11, z: -1516.48 },
+          threats: [{ type: 'minecraft:silverfish', distance: 3.5 }] };
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { slots };
+        case 'select_slot': return { mainHand: slots[held = args.slot] };
+        case 'break_block':
+          if (![step, floor].some(pos => String(pos) === String(args.pos))) return { broken: false };
+          events.push(['cut', held, args.pos]);
+          return { broken: mode !== 'refused cut' };
+        case 'place_block': events.push(['lay', held, args.pos]); return { placed: mode !== 'refused floor' };
+        case 'go_to': events.push(['walk', args.pos]); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [-329, -11, -1524], distance: 7 }), 1);
+    const expected = [];
+    if (!['no material', 'lava'].includes(mode)) {
+      expected.push(['cut', 0, step]);
+      if (mode !== 'refused cut') {
+        expected.push(['cut', 0, floor], ['lay', 1, floor]);
+        if (mode !== 'refused floor') expected.push(['walk', step]);
+      }
+    }
+    assert.deepEqual(events, expected, mode);
+  }
+});
+
 test('Gn5SBC: open a blocked stair before placing its support and trying to walk up', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const base = [1380, 7, -261], landing = [1380, 8, -261];

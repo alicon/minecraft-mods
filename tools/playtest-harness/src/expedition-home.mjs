@@ -7012,7 +7012,9 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // Lava matters where the player steps (the column under the next tile) or where it can pour into the cut (beside
     // or above the two cleared blocks). One lava cell in a corner of the box is not in the way (38H1bw stood 3 minutes
     // eight blocks from the portal stance refusing every dig because of a single lava block off to the side).
+    const replaceBarrier = climb >= 0 && lean.some(Boolean) && DOORWAY_OBSTRUCTION.test(footing());
     const touches = cell => (cell.x === next[0] && cell.z === next[2] && cell.y <= next[1] + 2)
+      || (replaceBarrier && cell.y === next[1] - 1 && Math.abs(cell.x - next[0]) + Math.abs(cell.z - next[2]) === 1)
       || [next[1], next[1] + 1].some(y => Math.abs(cell.x - next[0]) + Math.abs(cell.y - y) + Math.abs(cell.z - next[2]) === 1);
     // While still dry, water touching the cut is a hazard too: a player doesn't breach an aquifer from a dry tunnel
     // (CHQUM6 cut into a flooded pocket under deepslate and drowned; 2lyyqF, already standing in water, still digs on).
@@ -7028,19 +7030,13 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // VOjK6p: breaking the block underfoot starts the fall before the walker can refuse a drop.
     if (climb < 0 && missingStep) return null;
     await wallOffLavaDrops(action, volume, placed, here, next);
-    const clear = [[...next], [next[0], next[1] + 1, next[2]]];
+    let clear = [[...next], [next[0], next[1] + 1, next[2]]];
     const pillar = climb > 0 && !lean.some(Boolean);
     if (climb > 0 && !pillar) clear.push([here[0], here[1] + 2, here[2]]);
     if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
     const bridge = climb >= 0 && !hasStrongholdSupport(footing());
     const beneath = bridge && volume.cells.find(cell =>
       cell.x === next[0] && cell.z === next[2] && cell.y === next[1] - 2)?.b;
-    // Wfbcbn: a wall at the edge keeps the player from leaning out to see the side of the floor.
-    // Open the passage from solid ground before trying to crouch over the gap.
-    const blockers = bridge && climb === 0 && lean.some(Boolean) ? clear.filter(([x, y, z]) =>
-      volume.cells.some(cell => cell.x === x && cell.y === y && cell.z === z && hasStrongholdSupport(cell.b))) : [];
-    if (blockers.length && (!safeCompanionWait(player) || !buildingMaterial(await action('get_inventory'), beneath)
-        || !await cutTunnel(action, blockers, placed, true))) return null;
     if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
       // xnVD5m: a pillar jump needs room above the player before the block can go underfoot.
@@ -7053,15 +7049,23 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
               || !await cutTunnel(action, [clear[1]], placed, true)) return null;
         }
       }
-      // Gn5SBC: clear the stair from solid footing. A wall hides the placement face and bars occupy it.
-      if (climb > 0 && lean.some(Boolean)) {
+      // Wfbcbn, Gn5SBC, 0sKyXW: clear the approach and the space for the floor from solid footing.
+      if (!pillar) {
         const obstructions = [];
-        if (volume.cells.some(cell => cell.x === next[0] && cell.y === next[1] && cell.z === next[2]
-            && hasStrongholdSupport(cell.b))) obstructions.push(clear.shift());
-        if (DOORWAY_OBSTRUCTION.test(footing())) obstructions.push(floorAt);
-        if (obstructions.length && (!player.onGround || player.onFire || player.health < 14
-            || !buildingMaterial(await action('get_inventory'), beneath)
-            || !await cutTunnel(action, obstructions, placed, true))) return null;
+        for (const pos of climb > 0 ? clear.slice(0, 1) : clear) {
+          const [x, y, z] = pos;
+          const block = volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+          const solid = hasStrongholdSupport(block);
+          if (solid && climb === 0 && !safeCompanionWait(player)) return null;
+          if (solid || DOORWAY_OBSTRUCTION.test(block)) obstructions.push(pos);
+        }
+        if (replaceBarrier) obstructions.push(floorAt);
+        if (obstructions.length) {
+          if (!player.onGround || player.onFire || player.health < 14
+              || !buildingMaterial(await action('get_inventory'), beneath)
+              || !await cutTunnel(action, obstructions, placed, true)) return null;
+          clear = climb > 0 ? clear.filter(pos => !obstructions.includes(pos)) : [];
+        }
       }
       if (!await holdBuildingBlock(action, beneath)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
@@ -7070,7 +7074,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
     }
-    if (!pillar && !blockers.length) await cutTunnel(action, clear, placed);
+    if (!pillar && clear.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
     // The cut opened onto a room or shaft too deep to drop into (zY1Nuv refused 39 such drops in 14 minutes with a
     // stack of cobblestone): a player bridges a block under the step and walks on. Mushroom can follow a bridge.
