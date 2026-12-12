@@ -3228,8 +3228,14 @@ async function readFeedingInventory(action) {
   throw new Error('Could not verify inventory during the feeding attempt');
 }
 
-export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false, regroupTrail } = {}) {
+export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
+    { inPlace = false, firstMeal = false, regroupTrail } = {}) {
   let startingStock = await readFeedingInventory(action);
+  // lqN2Jl: if we woke without breakfast, look for it together once outside the shelter.
+  if (firstMeal && !inPlace && !dogMealCount(startingStock)) {
+    if (!await forageExpeditionMeal(action, { companionUuid: uuid })) return false;
+    startingStock = await readFeedingInventory(action);
+  }
   let offered = DOG_FOOD.find(item => count(startingStock, item));
   if (!offered) return false;
   if (regroupTrail && !inPlace) {
