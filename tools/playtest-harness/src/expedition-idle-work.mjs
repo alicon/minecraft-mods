@@ -1,6 +1,7 @@
 import { dryWaypoint } from './expedition-navigation.mjs';
 
-const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|apple|wheat_seeds|coal|cobblestone|raw_iron|poppy|dandelion|cornflower|azure_bluet|oxeye_daisy|[a-z]+_tulip)$/;
+// lVKhev: collect loose sticks for tools and torches during safe waits.
+const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|stick|apple|wheat_seeds|coal|cobblestone|raw_iron|poppy|dandelion|cornflower|azure_bluet|oxeye_daisy|[a-z]+_tulip)$/;
 const naturalLog = /^minecraft:(?:oak|spruce|birch|jungle|acacia|dark_oak|pale_oak|mangrove|cherry)_log$/;
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 const coords = ({ position }) => [position.x, position.y, position.z];
