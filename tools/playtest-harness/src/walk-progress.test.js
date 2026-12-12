@@ -410,6 +410,7 @@ test('recovery places and verifies missing footing before walking on a surveyed 
       if (name === 'observe') return { position, health: 20, onGround: !moves.length || condition !== 'airborne', inWorld: true };
       if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
         [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+      if (name === 'get_entities') return { entities: [] };
       if (name === 'get_inventory') return { slots: condition === 'no-block' ? [] : [stack] };
       if (name === 'select_slot') return { mainHand: stack };
       if (name === 'move') {
@@ -803,4 +804,38 @@ test('as soon as the side face is exposed, place the bridge block without anothe
     assert.equal(place.placed, true);
     assert.equal(attempts, 2);
   }
+});
+
+test('zA2tAS: leave the crowded edge to Mushroom and bridge it once he moves back', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const stack = { id: 'minecraft:cobblestone', count: 3, slot: 6 };
+  const cells = [{ x: 824, y: -1, z: 1304, b: 'minecraft:stone_bricks' }];
+  let position = { x: 824.47, y: 0, z: 1304.55 };
+  let dog = [824.79, 0, 1304.03];
+  const placements = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true, position };
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [{ id: 19, type: 'mushroom_yorkie:mushroom_yorkie', pos: dog }] };
+      case 'get_inventory': return { slots: [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'place_block':
+        placements.push(args.pos);
+        cells.push({ x: 824, y: -1, z: 1303, b: stack.id });
+        return { placed: true, blockAtPos: stack.id };
+      case 'go_to':
+        position = { x: 824.5, y: 0, z: 1303.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const rejected = new Set();
+  const cross = () => recoverWalkRoute(action, [[824, 0, 1297]], [], rejected, 'stronghold');
+  assert.equal(await cross(), false);
+  assert.deepEqual(placements, []);
+  assert.ok(!rejected.has('support:824,-1,1303'));
+  dog = [823.79, 0.5, 1306.36];
+  assert.ok(await cross());
+  assert.deepEqual(placements, [[824, -1, 1303]]);
 });

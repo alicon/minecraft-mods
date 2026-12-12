@@ -1352,6 +1352,8 @@ test('recoverWalkRoute does not dig out footing it previously placed (#644)', as
           health: 20, dimension: 'minecraft:overworld', position: { ...player }, threats: [] };
       case 'get_blocks':
         return { cells: [...terrain.values()], stats: { unloadedChunks: 0 } };
+      case 'get_entities':
+        return { entities: [] };
       case 'get_inventory':
         return { selectedSlot: 0, mainHand: { id: 'minecraft:cobblestone' },
           slots: [
