@@ -807,3 +807,27 @@ test('eitNrd: plant one spare sapling in the open beyond the bed while waiting f
   await pulse(new Set(['look']));
   assert.equal(planted.length, 1, 'Leave the bed, player stance and covered ground clear');
 });
+
+test('9Ls1tv: pack the portable quarry kit inside shelter before waiting for bedtime', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [238, 64, -168], door: [239, 64, -166], table: [238, 63, -163] };
+  const slots = [{ id: 'minecraft:jungle_log', count: 1 }, { id: 'minecraft:oak_planks', count: 5 },
+    { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:wooden_pickaxe', count: 1 },
+    { id: 'minecraft:chicken', count: 1 }, { id: 'minecraft:cobblestone', count: 1 }];
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return pose(9600, { timeOfDay: 9600, food: 16, position: { x: 239.5, y: 64, z: -167.64 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  const done = new Error('Waiting for bedtime');
+  action.idlePulse = async () => { throw done; };
+  const craft = async (id, count) => {
+    crafts.push([id, count]);
+    slots.push({ id, count });
+  };
+  await assert.rejects(adoptAtNight(action, camp, craft), done);
+  assert.deepEqual(crafts, [['minecraft:jungle_planks', 4], ['minecraft:crafting_table', 1], ['minecraft:stick', 4]]);
+});
