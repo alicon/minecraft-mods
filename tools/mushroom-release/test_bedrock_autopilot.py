@@ -9,6 +9,22 @@ import release
 
 
 class BedrockAutopilotTests(unittest.TestCase):
+    def test_automatic_rejoin_archive_has_both_fixtures_and_tracks_changes(self):
+        from fnmatch import fnmatch
+        for name in ('guest', 'owner-portal'):
+            path = f'scripts/fixtures/mushroom-bedrock-{name}-rejoin.js'
+            self.assertTrue(autopilot.matches_paths([path], autopilot.REJOIN_PATHS))
+            self.assertTrue(any(fnmatch(path, pattern) for pattern in autopilot.REJOIN_FILES))
+
+    def test_changed_client_can_build_from_lane_toolchain_without_shell_path(self):
+        with tempfile.TemporaryDirectory() as scratch, patch.object(autopilot.shutil, 'which', return_value=None):
+            lane = Path(scratch)
+            binary = lane / 'go/bin/go'
+            self.assertIsNone(autopilot.go_tool(lane))
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o700)
+            self.assertEqual(str(binary), autopilot.go_tool(lane))
+
     def test_explicit_mac_release_uses_its_production_pin_and_only_ships_mac(self):
         base, revision = 'a' * 40, 'b' * 40
         checks = {'harness': {}, 'bedrock-smoke': {}}
