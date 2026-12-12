@@ -3617,7 +3617,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
       undefined, undefined, keepCompanion ? 22 : 90)) {
-      if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5 };
+      if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5, distance: visibleFood.distance };
       if (remembered?.stepsLeft > 1) return { ...remembered, stepsLeft: remembered.stepsLeft - 1 };
     } else if (looseMeal) attempts.drops.add(looseMeal.id);
   }
@@ -3658,7 +3658,8 @@ export async function forageExpeditionMeal(action, {
     if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4) return true;
     return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog);
   });
-  const attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
+  let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
+  let closestMeal = Infinity;
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
     if (dogMealCount(inventory) >= minimum) return true;
@@ -3710,6 +3711,12 @@ export async function forageExpeditionMeal(action, {
     forageStart = feet(player);
     sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting,
       { keepCompanion });
+    // Short walks keep Mushroom close. Finish a promising approach while fresh
+    // sightings get closer, within the same bound as a directed food search.
+    if (keepCompanion && sighting?.distance < closestMeal - 0.5) {
+      closestMeal = sighting.distance;
+      attemptsAllowed = Math.max(attemptsAllowed, Math.min(maxAttempts, 48, attempt + 1 + sighting.stepsLeft));
+    }
   }
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
