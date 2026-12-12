@@ -4638,7 +4638,7 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     }
   }
   const cleared = new Set();
-  // Each retry must open new, surveyed headroom on the same short approach to the drop.
+  // Each retry must regain footing or open new headroom on the same short approach.
   for (let opening = 0; opening < 3 && !outcome?.arrived; opening++) {
     const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
     if (!block) return;
@@ -4648,10 +4648,16 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
     const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
     if (!area?.cells || area.stats?.unloadedChunks) return;
+    // BUhTDK: If a blocked pickup pushed us onto the rim, step back onto the dry floor before judging the drop.
+    const landing = item.pos.map(Math.floor);
+    if (here[1] === landing[1] + 2) {
+      const below = [here[0], here[1] - 1, here[2]];
+      if (!quarryLandingIsClear(area.cells, below) || !await reachQuarryLanding(action, below)) return;
+      continue;
+    }
     const reportedStep = quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
     const clearsBlocker = reportedStep?.clear.some(pos => String(pos) === block.slice(1).join(','));
     // 7i2yXt: Step into the surveyed drop column when an item walk catches on a nearby corner.
-    const landing = item.pos.map(Math.floor);
     const pocket = clearsBlocker ? reportedStep : landing[1] === here[1] - 1
       && quarryStep(area.cells, here, bed, [], { toward: landing, protectedGround });
     if (!pocket || (!clearsBlocker && String(pocket.landing) !== String(landing))
