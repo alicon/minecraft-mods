@@ -90,3 +90,29 @@ test('keep the first-meal errand when the player has no food for Mushroom', asyn
     return { slots: [] };
   }, bed), false);
 });
+
+test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushroom', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const stop = new Error('Reached the first camp decision');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
+  const table = [28, 90, -108];
+  for (const [reason, changes, meat, expected] of [
+    ['clear morning', {}, 6, 'get_blocks'],
+    ['only his portion', {}, 1, 'look'],
+    ['late afternoon', { timeOfDay: 9345 }, 6, 'look'],
+    ['rain', { raining: true }, 6, 'look'],
+    ['danger', { threats: [{ distance: 5 }] }, 6, 'look'],
+  ]) {
+    const slots = [pick, { id: 'minecraft:mutton', count: meat },
+      { id: 'minecraft:stick', count: 5 }, { id: 'minecraft:oak_planks', count: 2 }];
+    const action = async name => {
+      if (name === 'observe') return { ...player, raining: false, ...changes };
+      if (name === 'get_inventory') return { slots, mainHand: pick };
+      if (name === 'get_entities') return { entities: [] };
+      assert.equal(name, expected, reason);
+      throw stop;
+    };
+    await assert.rejects(adoptAtNight(action, { bed, table }, assert.fail,
+      { prepareStoneKit: false }), error => error === stop);
+  }
+});

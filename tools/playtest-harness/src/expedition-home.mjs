@@ -3346,7 +3346,16 @@ async function cookAtCamp(action, craft) {
   }
 }
 
-async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit, housePlanks) {
+function canMakeCampKitchen(stock) {
+  // Leave two sticks for the pickaxe, plus the five durability the quarry keeps in reserve.
+  const sticks = 'minecraft:stick';
+  const fuel = stock.slots.map(stack => stack.id === sticks ? { ...stack, count: stack.count - 2 } : stack);
+  return count(stock, sticks) >= 2 && campCookingFuel(fuel)
+    && stock.slots.some(stack => stack.id === PICKAXE && durability(stack) > 8 + 3 + 5);
+}
+
+async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, housePlanks) {
+  const { bed, table } = camp;
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
@@ -3356,9 +3365,17 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit, hou
         || player.timeOfDay >= 10_300 || player.health < 14) break;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
-    // iuftYb: when adoption is the goal, spend daylight on Mushroom's meal instead of stocking the expedition kit.
-    if (!prepareStoneKit && dogMealCount(inventory) >= 2) break;
     const rawMeals = count(inventory, MUTTON);
+    // iuftYb, 5U7NoP: with a morning to spare, use the tools at camp to cook
+    // before adoption. Keep Mushroom's first portion and leave timber trips for later.
+    if (!prepareStoneKit && dogMealCount(inventory) >= 2) {
+      if (rawMeals >= 3 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
+          && !player.raining && player.timeOfDay < 6_000) {
+        if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
+        await cookAtCamp(action, craft);
+      }
+      return;
+    }
     stocked = rawMeals >= dogMeals && count(inventory, 'minecraft:cooked_mutton') >= 2
       && count(inventory, STONE_PICKAXE) > 0 && count(inventory, FURNACE) > 0;
     // dfQkuw: use safe daylight to gather the planned house's timber beyond the ordinary camp reserve.
@@ -4593,7 +4610,7 @@ export async function tryRainyCampBed(action, bed) {
 
 async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit, housePlanks) {
   // FmGYBI: the bed approach below uses native reach, including from a lower terrace.
-  if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp.bed, prepareStoneKit, housePlanks);
+  if (!camp.door && !fallen) await provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, housePlanks);
   // ZbX4Jp: if the camp bed is gone and we are carrying a bed, put it down before waiting for sleep.
   const carriedBed = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
   if (carriedBed) {
