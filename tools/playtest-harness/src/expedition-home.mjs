@@ -70,6 +70,7 @@ const EXTENDED_RETREAT_DISTANCE = 16;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
+const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
@@ -1152,7 +1153,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!pos && preferredGround === 'grass' && !destination && !exactTargets) {
     // FNclhE: on recently revisited footing, let short dry turns compete with longer walks.
     const revisiting = visited.slice(-8, -1).some(([vx, vy, vz]) => vx === x && vy === y && vz === z);
-    const ground = { ...footing, avoidCanopy: true, minimumRange: revisiting ? 0 : 4 };
+    const ground = { ...footing, avoidCanopy: true, minimumRange: revisiting ? 0 : SCOUT_GROUND_RANGE };
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, ground);
     if (pos) routeFooting = ground;
   }
@@ -2120,10 +2121,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     { tendShelter, tendSupplies } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
   let pursuit;
-  const action = Object.assign((...args) => pursuit?.advancing
-    ? withControllerWheel('closing on a live target for the wool search', () => playerAction(...args))
+  let checkingFreshGround = false;
+  const action = Object.assign((...args) => pursuit?.advancing || checkingFreshGround
+    ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search',
+      () => playerAction(...args))
     : playerAction(...args), playerAction);
   const visited = [];
+  const nearScoutedGround = ([x, , z], range) => visited.some(([tx, , tz]) => Math.hypot(x - tx, z - tz) < range);
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   const triedAnimals = new Map();
@@ -2194,6 +2198,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (dyed) return dyed;
 
     const player = await action('observe');
+    checkingFreshGround = false;
     if (!player?.inWorld || !player.position) throw new Error('The world closed during the wool search');
     assert.ok(!player.dead && player.health > 4, 'Sheep search ran out of safe health');
     if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
@@ -2202,7 +2207,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     if (player.inWater) {
-      const nearScoutedGround = ([x, , z], range) => visited.some(([tx, , tz]) => Math.hypot(x - tx, z - tz) < range);
       // A safe retreat can put the scout back on the same exhausted shore.
       // On the next immersion nearby, look for an unsearched bank before going back again.
       const seekNewBank = recoveredFromWater && player.health >= 12 && player.food > 6
@@ -2575,6 +2579,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       });
     if (liveTarget) trackPursuit(liveTarget, here.position, landing);
     else pursuit = undefined;
+    // bxXWGo: check a new dry landing before a pending handoff can turn us back down the trail.
+    checkingFreshGround = !target && !lastSeen && landing && !nearScoutedGround(landing.map(Math.floor), SCOUT_GROUND_RANGE);
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;

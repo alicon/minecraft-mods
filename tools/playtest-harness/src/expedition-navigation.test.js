@@ -2949,6 +2949,37 @@ test('a wool scout without a flock leaves a high ridge on a supported slope', as
   assert.equal(await gatherWool(action, () => assert.fail('A dry route exists')), 'white');
 });
 
+test('bxXWGo: check fresh dry ground before handing off the wool search', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const { controllerWheelReason } = await import('./expedition-wheel.mjs');
+  for (const end of [-25, -17]) {
+    const cells = Array.from({ length: -14 - end }, (_, i) => cell(-15 - i, 63, 41));
+    let position = [-14.49, 64, 41.54];
+    let landed = false;
+    let checked = false;
+    const action = async (name, args) => {
+      if (landed && !checked) assert.equal(Boolean(controllerWheelReason()), end === -25, name);
+      switch (name) {
+        case 'get_inventory': return { slots: checked ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'observe':
+          checked = landed;
+          return { inWorld: true, onGround: true, health: 20, food: 14,
+            position: { x: position[0], y: position[1], z: position[2] } };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks': return { cells };
+        case 'go_to':
+          if (landed) return { arrived: false, position };
+          assert.deepEqual(args.pos, [end, 64, 41]);
+          landed = true;
+          position = [end + 0.6, 64, 41.5];
+          return { arrived: true, position, player: { onGround: true } };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await gatherWool(action, async () => false), 'white');
+  }
+});
+
 test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t => {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');
