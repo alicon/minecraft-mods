@@ -18726,3 +18726,22 @@ test('8oDWcg: returning to camp with eight cobblestone earns the furnace before 
   { beforeNight: true, chooseWork: () => 'camp' });
   assert.deepEqual(crafts, ['minecraft:furnace']);
 });
+
+test('a missed landing preserves the approach already walked down the ledge (5vGgVh)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -260.5, y: 92, z: -71.5 } };
+  const landing = [-267, 89, -72];
+  const volume = { cells: [91, 91, 91, 90, 90, 89, 88, 88].map((y, i) => cell(-261 - i, y, -72)) };
+  const rejected = new Set();
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: true, position: [-266.26, 90.23, -71.5] };
+    }
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: -267.012, y: 89, z: -71.5 } };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, 'grass', rejected, undefined, undefined, 90,
+    { volume, exactTargets: [landing] }), false);
+  assert.equal(rejected.size, 0);
+});
