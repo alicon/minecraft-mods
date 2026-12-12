@@ -2368,6 +2368,47 @@ test('7HcYml: a hungry wool scout harvests and eats reachable berries before wal
   assert.equal(await gatherWool(action, async () => false), 'white');
 });
 
+test('QPnnrX: a wounded wool scout collects and eats the adjacent melon before following the sheep', async () => {
+  const { gatherWool, canRecoverDaylightFood } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 699,
+    health: 6.898778, food: 11, threats: [], position: { x: -50.54, y: 83, z: -55.52 } };
+  const melon = [-52, 83, -57];
+  const floor = [cell(-51, 82, -56), cell(-51, 82, -57), cell(-52, 82, -57, 'dirt'), cell(-51, 82, -55)];
+  const sheep = { id: 3766, type: 'minecraft:sheep', pos: [-50.31, 83.06, -42.57], distance: 12.95 };
+  const slices = { id: 'minecraft:melon_slice', count: 4, slot: 3 };
+  let broken = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player };
+      case 'get_inventory': return { slots: collected ? [slices] : [] };
+      case 'get_entities': return { entities: args.type !== 'item' ? [sheep] : broken && !collected
+        ? [{ id: 1, item: slices, pos: [-51.5, 83, -56.5] }] : [] };
+      case 'get_blocks': return { cells: broken ? floor : [...floor, cell(...melon, 'melon')] };
+      case 'look': player.crosshair = { pos: args.at, block: 'minecraft:melon' }; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, melon);
+        broken = true;
+        return { broken };
+      case 'go_to':
+        assert.ok(broken, 'Harvest the melon before walking farther');
+        assert.equal(args.maxTicks, 22);
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        collected = String(args.pos) === String(melon);
+        return { arrived: true, position: args.pos };
+      case 'select_slot': assert.equal(args.slot, slices.slot); return { mainHand: slices };
+      case 'use_item': return { completed: true, food: player.food += 2 };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(canRecoverDaylightFood({ ...player, threats: [{ distance: 9.9 }] }), false);
+  assert.equal(canRecoverDaylightFood({ ...player, health: 3.898778 }), false);
+  const ate = new Error('ate the slices');
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, async () => {
+    if (player.food >= 18) throw ate;
+  }), error => error === ate);
+});
+
 test('a hungry wool scout retreats from observed polar bears even when the threat list is empty', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 14, food: 6,

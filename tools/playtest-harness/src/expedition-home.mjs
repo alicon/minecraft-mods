@@ -75,6 +75,7 @@ const LIVESTOCK_HUNT_RANGE = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
+const hasScoutingHealth = player => player.health > 4;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
 const FIELD_CAMP_WORK_END = 11_500;
@@ -390,14 +391,14 @@ export function possibleCompanionObstruction(aimed, dogPos) {
   });
 }
 
-async function collectLivestockDrop(action, drop, canContinue, maxTicks) {
+async function collectLivestockDrop(action, drop, canContinue, maxTicks, safeToCollect = player => player.health >= 8) {
   const visited = [];
   const rejectedSteps = new Set();
   let item = drop;
   for (let step = 0; step < 6 && item?.pos; step++) {
     if (canContinue && !await canContinue()) return;
     const player = await action('observe');
-    if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 8) return;
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater || !safeToCollect(player)) return;
     const here = feet(player);
     const target = item.pos.map(Math.floor);
     if (String(here) === String(target)) return;
@@ -2234,7 +2235,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const player = await action('observe');
     checkingFreshGround = false;
     if (!player?.inWorld || !player.position) throw new Error('The world closed during the wool search');
-    assert.ok(!player.dead && player.health > 4, 'Sheep search ran out of safe health');
+    assert.ok(!player.dead && hasScoutingHealth(player), 'Sheep search ran out of safe health');
     if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
     if (await tendSupplies?.(player)) {
       pursuit = undefined;
@@ -3426,7 +3427,8 @@ async function openForageFence(action, player, animal, reason, attempts) {
 export function canRecoverDaylightFood(player) {
   return player?.inWorld && !player.dead && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !player.screen
-    && player.health >= 8 && player.food <= 16 && player.timeOfDay >= 0 && player.timeOfDay < 9_800
+    // QPnnrX: if healthy enough to scout, take nearby food on safe ground before walking farther.
+    && hasScoutingHealth(player) && player.food <= 16 && player.timeOfDay >= 0 && player.timeOfDay < 9_800
     && !player.threats?.some(threat => threat.distance <= 12);
 }
 
@@ -3446,7 +3448,7 @@ async function gatherDaylightFood(action, attempted = new Set()) {
       && Math.hypot(...entity.pos.map((axis, index) => axis - origin[index])) <= 5);
     if (item) {
       attempted.add(item.id);
-      await collectLivestockDrop(action, item, async () => nearAndSafe(await action('observe')), 22);
+      await collectLivestockDrop(action, item, undefined, 22, nearAndSafe);
     } else if (!await foragePlants(action, player, [], new Set(), attempted, {
       stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
     })) break;
