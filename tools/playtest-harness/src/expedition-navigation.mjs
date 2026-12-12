@@ -334,7 +334,7 @@ export function nearestCover(cells, start, { maxDrop = 2 } = {}) {
   return candidates.sort((a, b) => a.travel - b.travel)[0]?.pos ?? null;
 }
 
-export function planEmergencyDugout(cells, [x, y, z]) {
+export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   // MVDePC: solid terracotta can support a dugout and its exit just like stone.
@@ -373,7 +373,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
       exit.push({ landing, clear });
       previous = landing;
     }
-    if (exit.length !== 3) continue;
+    if (exit.length !== 3 || (acceptExit && !acceptExit(exit))) continue;
     const plan = { dig, floor: [x, y - 3, z], cap: dig[0], exit };
     const [exitX, exitY, exitZ] = exit.at(-1).landing;
     // A stair at the starting height can still end underneath a hillside.
@@ -381,6 +381,33 @@ export function planEmergencyDugout(cells, [x, y, z]) {
     coveredExit ??= plan;
   }
   return coveredExit ?? null;
+}
+
+// z3Du5E: leave a guarded lid shut. Dig toward a second exit only if every step stays enclosed.
+export function planCoveredExit(cells, [x, y, z], hazards) {
+  const blocks = new Map(cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
+  const soft = (x, y, z) => /^minecraft:(?:grass_block|dirt|podzol)$/.test(blocks.get(String([x, y, z])));
+  const clearance = ([x, y, z]) => Math.min(...hazards.map(pos => distance([x + 0.5, y, z + 0.5], pos)));
+  const safeStairs = exit => exit.every(({ landing }) => clearance(landing) > 7);
+  for (const [dx, dz] of CARDINAL) {
+    const path = [];
+    // Leave three blocks for the stairs and one for their surroundings in the survey.
+    for (let step = 1; step <= 7; step++) {
+      const tx = x + dx * step;
+      const tz = z + dz * step;
+      const tile = [tx, y, tz];
+      if (!solid(tx, y - 1, tz) || !solid(tx, y + 2, tz)
+          || ![y, y + 1].every(h => soft(tx, h, tz)
+            && solid(tx + dz, h, tz + dx) && solid(tx - dz, h, tz - dx)
+            && solid(tx + dx, h, tz + dz))) break;
+      if (clearance(tile) <= clearance(path.at(-1) ?? [x, y, z])) break;
+      path.push(tile);
+      if (clearance(tile) <= 7) continue;
+      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], safeStairs);
+      if (plan) return { ...plan, path };
+    }
+  }
 }
 
 export function quarryBlock(id, masonry = false) {

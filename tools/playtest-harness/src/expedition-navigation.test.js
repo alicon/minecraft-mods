@@ -6387,6 +6387,30 @@ test('a sealed scout makes a torch from pocket supplies without spending the bed
   assert.deepEqual(await verifyDugoutOpening(night, safe, undefined, { sticks: 1 }), []);
 });
 
+test('z3Du5E: tunnel under solid cover to a clear stair when the roof stays guarded', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const floor = [-3, 63, -115];
+  const creeper = [-3.5, 66, -113.2];
+  // North is the only bank high enough for a covered passage, as in the dawn save.
+  const cells = [];
+  for (let x = -5; x <= -1; x++) {
+    for (let z = -126; z <= -114; z++) {
+      for (let y = 62; y <= 65; y++) cells.push(cell(x, y, z, 'dirt'));
+    }
+  }
+  const plan = planCoveredExit(cells, floor, [creeper]);
+  assert.ok(plan.path.length >= 6);
+  for (const tile of plan.path) assert.equal(tile[0], floor[0]);
+  for (const [x, y, z] of [plan.floor, ...plan.exit.map(step => step.landing)]) {
+    assert.ok(Math.hypot(x + 0.5 - creeper[0], y - creeper[1], z + 0.5 - creeper[2]) > 7);
+  }
+  assert.ok(!planCoveredExit(cells, floor, [creeper, [-3.5, 66, -122]]));
+  for (const [x, y, z] of [[-3, 65, -117], [-2, 63, -117], [-3, 62, -117]]) {
+    const missing = cells.filter(c => c.x !== x || c.y !== y || c.z !== z);
+    assert.ok(!planCoveredExit(missing, floor, [creeper]));
+  }
+});
+
 test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit or timeout', async () => {
   const reflexes = { evadeCreepers: true };
   const distances = new Map([[23_569, 4], [24_021, 3.6], [24_423, 3.4]]);

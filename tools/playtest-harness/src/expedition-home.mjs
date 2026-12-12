@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -6290,6 +6290,27 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   return climbOutOfDugout(action, plan, health, wait);
 }
 
+async function moveToCoveredExit(action, plan, player, wait) {
+  const { entities } = await action('get_entities', { radius: 24, max: 96 });
+  const nearby = entities?.filter(entity => entity.hostile || player.threats.some(t => t.id === entity.id));
+  if (!nearby?.length || player.threats.some(t => !nearby.some(e => e.id === t.id && e.pos))) return false;
+  const [x, y, z] = plan.floor;
+  const survey = await action('get_blocks', { center: [x, y + 3, z], size: [23, 9, 23], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const route = planCoveredExit(survey.cells, plan.floor, nearby.map(entity => entity.pos));
+  if (!route) return false;
+  for (const pos of route.path) {
+    const [x, y, z] = pos;
+    for (const cut of [[x, y + 1, z], pos]) {
+      if (!(await breakVisible(action, cut))?.broken) return false;
+    }
+    await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
+    if (!await settleOnDryStep(action, pos, wait, true, player.health, feet, { allowNudge: false })) return false;
+  }
+  Object.assign(plan, route);
+  return true;
+}
+
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let sawNight = !waitThroughNight;
@@ -6348,6 +6369,13 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
       lastAdvanceAt = performance.now();
     }
     assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
+    // z3Du5E: if the exit stays guarded, try one covered passage. Recheck the new stairs before opening.
+    if (daylight && hidden.gameTime >= exitDeadline && !plan.path
+        && threats.every(threat => threat.lineOfSight === false)
+        && await moveToCoveredExit(action, plan, hidden, wait)) {
+      await report?.('Dug away from the guarded roof. Checking the new stairs before climbing out.');
+      continue;
+    }
     assert.ok(hidden.gameTime < exitDeadline, 'The emergency dugout exit stayed unsafe through daylight');
     // 7SeUS0: light a sealed shelter once it's safe. A torch fits at our feet even in a one-block shaft.
     if (!triedLight && !daylight && safeToLightShelter(hidden)) {
