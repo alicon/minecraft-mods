@@ -3044,8 +3044,8 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
 
 async function observeAfterLanding(action) {
   let player = await action('observe');
-  // ecogcP, htkfJJ: let a short hop or drop finish before giving up on a ground task.
-  for (let check = 0; check < 4 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
+  // eykIeY: allow a full landing before skipping camp work. A bed bounce took 20 ticks.
+  for (let check = 0; check < 10 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
     await setTimeout(125);
     player = await action('observe');
   }
@@ -3094,17 +3094,10 @@ async function provisionCampBeforeSleep(action, craft, bed, prepareStoneKit) {
   const triedAnimals = new Set();
   const dogMeals = 5;
   let stocked = false;
-  let landingChecks = 4;
-  for (let job = 0; job < 24;) {
-    const player = await action('observe');
-    if (!player?.inWorld || player.dead || player.inWater || player.timeOfDay >= 10_300 || player.health < 14) break;
-    // YajkRT: a walk can finish mid-hop. Give the player up to half a second to land before skipping camp work.
-    if (!player.onGround) {
-      if (landingChecks-- === 0) break;
-      await setTimeout(125);
-      continue;
-    }
-    job++;
+  for (let job = 0; job < 24; job++) {
+    const player = await observeAfterLanding(action);
+    if (!player?.inWorld || player.dead || player.inWater || !player.onGround
+        || player.timeOfDay >= 10_300 || player.health < 14) break;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
     // iuftYb: when adoption is the goal, spend daylight on Mushroom's meal instead of stocking the expedition kit.
