@@ -385,6 +385,48 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
   assert.deepEqual(calls, ['before-bed', 'sleep']);
 });
 
+test('62lYp2: clear the feeding line before sleep even when adoption needs no supplies', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { createIdleController } = await import('./expedition-idle-controller.mjs');
+  const bed = [70, 86, -84];
+  const grass = [70, 86, -83];
+  const position = { x: 69.334, y: 86, z: -82.825 };
+  const slots = [{ id: 'minecraft:mutton', count: 7 }];
+  let time = 3589;
+  let aim;
+  const cleared = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(time, { position, timeOfDay: time,
+      crosshair: { type: 'block', pos: aim, block: 'minecraft:short_grass' } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities' && args.type !== 'item') {
+      return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
+    }
+    if (name === 'get_blocks') return { cells: [
+      { x: 70, y: 86, z: -84, b: 'minecraft:white_bed' },
+      { x: 70, y: 86, z: -83, b: 'minecraft:short_grass' },
+    ] };
+    if (name === 'look') { aim = args.at; return {}; }
+    if (name === 'break_block') { cleared.push(args.pos); return { broken: true }; }
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, bed);
+      time = 0;
+      slots.push({ id: 'mushroom_yorkie:field_guide', count: 1 });
+      return { screenOpened: 'InBedChatScreen' };
+    }
+    assert.fail(name);
+  };
+  const idle = createIdleController(action, { enabled: () => true });
+  idle.restart(pose(3495, { position }));
+  action.idlePulse = async (...args) => {
+    const job = await idle.pulse(...args);
+    assert.deepEqual(cleared, [grass]);
+    time = 12624;
+    return job;
+  };
+  assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
+});
+
 test('3K7scS: eat spare cooked mutton while waiting at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   for (const spare of [true, false]) {

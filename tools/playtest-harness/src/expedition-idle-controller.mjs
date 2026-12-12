@@ -101,7 +101,7 @@ export function createIdleController(action, { report, enabled = () => process.e
     observe: detector.see,
     restart: detector.restart,
     async pulse(activity, pose, { anchor = pose?.position && point(pose), due = pose?.gameTime + 70,
-      leash = LEASH, tried = new Set(), ready, signal, lookOnly = false, stop = action } = {}) {
+      leash = LEASH, tried = new Set(), ready, signal, lookOnly = false, gatherSupplies = true, stop = action } = {}) {
       if (!enabled() || busy || !anchor || !detector.isIdle(pose) || pose.gameTime - lastAttempt < 15) return;
       busy = true;
       try {
@@ -128,7 +128,7 @@ export function createIdleController(action, { report, enabled = () => process.e
         };
         input.idleCompanion = action.idleCompanion;
         const job = await doIdleWork(input, pose, {
-          activity, anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly,
+          activity, anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly, gatherSupplies,
           surveyFirst: hint && hint.kind !== 'idle' && hint.kind !== 'long_idle',
         });
         if (job) await action.reportIdleWork?.(activity, { ...job, ...(hint && { noticed: hint.kind }) }, pose.gameTime);
