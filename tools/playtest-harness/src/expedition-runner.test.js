@@ -828,6 +828,23 @@ test('the starter scout keeps clear of pursuers when an oak comes into view (iTd
   assert.deepEqual(next, [-38, 66, 24]);
 });
 
+test('the first walk after fleeing a skeleton also keeps clear of the zombies (6Scp1K)', { timeout: 25_000 }, async t => {
+  const threats = [
+    { id: 601, type: 'minecraft:zombie', pos: [-31.5, 85.08, 22.83], distance: 8.43 },
+    { id: 600, type: 'minecraft:zombie', pos: [-32.5, 86, 17.3], distance: 14.11 },
+    { id: 507, type: 'minecraft:skeleton', pos: [-39.31, 76, 41.84], distance: 15.66 },
+  ].map(mob => ({ ...mob, hostile: true, lineOfSight: true }));
+  const cells = [
+    ...[82, 82, 82, 82, 81, 81, 80].map((y, i) => ({ x: -31 + i, y, z: 30 })),
+    ...[81, 82, 82, 82, 83, 83, 84, 84, 85, 86].map((y, i) => ({ x: -26, y, z: 29 - i })),
+  ].map(block => ({ ...block, b: 'minecraft:grass_block' }));
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -30.50, y: 83, z: 30.89 }, yaw: 0.09, food: 20, stage: 'stone',
+    threats, cells, replayedLandings: [[-26, 82, 30]], oak: [-31, 88, 20],
+  });
+  assert.deepEqual(next, [-25, 81, 30]);
+});
+
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
   // The two dry routes in the survey centered at [22, 132, 145].
   const ground = [[22, 131, 145],

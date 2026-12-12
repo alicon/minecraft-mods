@@ -1459,7 +1459,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       return true;
     }
     // A hit or reflex interruption can change health and footing even when the retreat barely moved.
-    if (moved) onEscape?.(danger.pos);
+    // 6Scp1K: keep the whole group in view for the first scouting step after a retreat.
+    if (moved) onEscape?.(hazards);
     if (moved || interruptedByCombat) return true;
   } finally {
     const restore = {};
