@@ -671,7 +671,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
   });
 }
 
-function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMargins, overheadCover) {
+export function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMargins, overheadCover) {
   const [x, y, z] = target;
   const dx = x + 0.5 - fromX;
   const dz = z + 0.5 - fromZ;
