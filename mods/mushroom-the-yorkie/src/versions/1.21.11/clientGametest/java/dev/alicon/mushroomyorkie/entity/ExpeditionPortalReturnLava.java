@@ -42,11 +42,12 @@ final class ExpeditionPortalReturnLava {
 					|| !nether.getBlockState(FRONT).isAir()) {
 				throw new AssertionError("Expected the original dry portal bank near " + FRONT + ": " + waiting);
 			}
-			// Keep the independently advancing iUayJG lavafall out of this controlled exposure.
-			for (var cell : BlockPos.betweenClosed(new BlockPos(17, 38, -10), new BlockPos(17, 40, -1))) {
+			// DyCLQE: the natural lavafall rounded the south end at z=0 and flooded the
+			// waiting bank from [16,39,-1]. Separate it before starting the controlled flow.
+			for (var cell : BlockPos.betweenClosed(new BlockPos(17, 38, -15), new BlockPos(17, 44, 7))) {
 				nether.setBlockAndUpdate(cell, Blocks.NETHERRACK.defaultBlockState());
 			}
-			for (var cell : BlockPos.betweenClosed(new BlockPos(8, 38, -10), new BlockPos(16, 41, -2))) {
+			for (var cell : BlockPos.betweenClosed(new BlockPos(8, 38, -15), new BlockPos(16, 44, 7))) {
 				if (nether.getFluidState(cell).is(FluidTags.LAVA)) {
 					nether.setBlockAndUpdate(cell, Blocks.AIR.defaultBlockState());
 				}
@@ -99,6 +100,18 @@ final class ExpeditionPortalReturnLava {
 					System.out.printf("Native portal return safely refused: owner=%s dog=%s %s%n", ownerId, dogId, pair);
 				});
 				context.takeScreenshot("expedition-survival-portal-return-refused");
+				// Do not signal the controller while fluid updates can still refill the corridor.
+				context.waitTicks(80);
+				server.runOnServer(minecraft -> {
+					var nether = minecraft.getLevel(Level.NETHER);
+					for (var cell : BlockPos.betweenClosed(FRONT.offset(-2, 0, -2), FRONT.offset(2, 1, 1))) {
+						if (nether.getFluidState(cell).is(FluidTags.LAVA)) {
+							throw new AssertionError("Portal return corridor flooded again at " + cell);
+						}
+					}
+					verifyHealth(healthyPair(minecraft, Level.NETHER));
+					System.out.println("Native portal return corridor still dry after 80 ticks");
+				});
 				Files.writeString(status.resolveSibling("native-cast-lava-refused"), dogId.toString());
 				return;
 			}
