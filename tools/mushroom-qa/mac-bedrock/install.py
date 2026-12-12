@@ -30,11 +30,17 @@ def run(*args):
     subprocess.run(args, check=True, timeout=90)
 
 
-def install_app(source, home):
+def install_app(source, home, *, signing_identity=None):
     destination = home / (APP + ".app")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     stamp = home / "window-source-sha256"
-    if destination.exists() and stamp.exists() and stamp.read_text() == digest:
+    # Background releases must keep using the same local signer as setup.
+    signer = home / "window-signing-identity"
+    previous = signer.read_text().strip() if signer.exists() else "-"
+    identity = previous if signing_identity is None else signing_identity.strip()
+    if not identity:
+        raise ValueError("Choose a signing identity or use '-' for ad hoc signing.")
+    if destination.exists() and stamp.exists() and stamp.read_text() == digest and identity == previous:
         return
     with tempfile.TemporaryDirectory(dir=home) as directory:
         app = Path(directory) / destination.name
@@ -47,10 +53,12 @@ def install_app(source, home):
             "NSScreenCaptureUsageDescription": "Read the rendered Minecraft window during local QA.",
         }))
         run("/usr/bin/swiftc", "-O", "-parse-as-library", source, "-o", binary)
-        run("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", LABEL, app)
+        run("/usr/bin/codesign", "--force", "--sign", identity, "--identifier", LABEL, app)
+        run("/usr/bin/codesign", "--verify", "--strict", app)
         if destination.exists():
             shutil.rmtree(destination)
         app.rename(destination)
+        signer.write_text(identity)
         stamp.write_text(digest)
 
 
@@ -132,6 +140,7 @@ def install():
     parser.add_argument("--game", required=True, type=Path, help="Pinned installed Blockintosh retail build")
     parser.add_argument("--profile-name", required=True, help="Profile label displayed in Blockintosh")
     parser.add_argument("--build-label", required=True, help="Build version displayed in Blockintosh")
+    parser.add_argument("--signing-identity", help="Local codesign identity for this and future window helper builds")
     parser.add_argument("--zig", default=shutil.which("zig"), help="Zig compiler for the Windows keyboard helper")
     parser.add_argument("--inventory-key", choices=("c", "e"), default="c", help="Inventory binding for the QA keyboard layout")
     parser.add_argument("--replace-fixture", action="store_true", help="Atomically replace an existing registered fixture.mcworld")
@@ -168,7 +177,7 @@ def install():
     source = Path(__file__).resolve().parent
     install_input(source / "input.c", home, args.zig)
     install_ocr(home)
-    install_app(source / "Window.swift", home)
+    install_app(source / "Window.swift", home, signing_identity=args.signing_identity)
     install_runner(source, home)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")

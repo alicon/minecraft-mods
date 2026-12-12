@@ -28,6 +28,8 @@ Run `python3 tools/mushroom-qa/mac-bedrock/install.py --help` for the fixture, p
 
 The LaunchAgent can dispatch while the Mac is in use. It checks the live client build, profile, and open save, and sends input directly to the verified game process while it is in the background. It yields if the retail client is in the foreground. If Minecraft is closed, it verifies the signed-in QA profile, selects the configured installed build if needed, and verifies the selection before pressing Play in Blockintosh. The check resets its own world from the fixture, confirms movement and inventory through the rendered client, then saves and verifies that the same coordinates return on reopen. It reports bounded retries and saves receipts under `MushroomQA/mac-bedrock/evidence/`. Multiverse imports those receipts and exposes pause, resume, and safe restart through the normal runner controls.
 
+On a Mac with an Apple Development certificate, pass `--signing-identity "Apple Development:"` to `mac-bedrock/install.py` during setup. If several identities match, use the desired certificate name. The runner saves the selected name locally and verifies the signed helper before replacing it. A changed signing identity can require a new macOS recording grant. An unconfigured install keeps the ad hoc default.
+
 Mac retail records the last verified checkpoint in each attempt. Two attempts
 that stop at the same checkpoint put that work on hold and open one incident
 for the QA reviewer. Recovery checks read the client without sending input.
