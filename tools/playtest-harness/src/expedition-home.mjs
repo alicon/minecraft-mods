@@ -2934,7 +2934,17 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   if (required) throw new Error(`No nearby supported position for ${item}`);
 }
 
-export async function clearPickupLeaves(action, result, triedLeaves) {
+export async function clearPickupLeaves(action, result, triedLeaves, drop) {
+  // xxyQ5B: a pickup walk can stop on the canopy just above the item. Step down to it on verified dry ground.
+  if (drop?.pos && result?.position?.[1] > drop.pos[1] + 0.5) {
+    const player = await action('observe');
+    if (safeCompanionWait(player)) {
+      const [x, y, z] = feet(player);
+      if (Math.floor(drop.pos[1]) === y - 1 && Math.abs(drop.pos[0] - x - 0.5) <= 1.3
+          && Math.abs(drop.pos[2] - z - 0.5) <= 1.3
+          && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) return true;
+    }
+  }
   const obstruction = result?.reason?.match(/^blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
   if (!obstruction || !Number.isFinite(result.position?.[1])) return false;
   const pos = obstruction.slice(1).map(Number);
@@ -2950,7 +2960,7 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
   const triedLeaves = new Set();
   const walkToDrop = async () => {
     const result = await action('go_to', approach);
-    return await clearPickupLeaves(action, result, triedLeaves) ? action('go_to', approach) : result;
+    return await clearPickupLeaves(action, result, triedLeaves, log) ? action('go_to', approach) : result;
   };
   let result = await walkToDrop();
   if (result?.arrived) return true;
@@ -4968,7 +4978,7 @@ export async function collectCampFurnace(action, furnace, before) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
-        if (await clearPickupLeaves(action, pickup, triedLeaves)) continue;
+        if (await clearPickupLeaves(action, pickup, triedLeaves, drop)) continue;
         const here = feet(player);
         visited.push(here);
         const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });

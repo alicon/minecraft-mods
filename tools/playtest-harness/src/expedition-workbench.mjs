@@ -99,7 +99,8 @@ async function breakAndCollectWorkbench(action, pos) {
     const pickup = { entityId: table.id, stopDistance: 0.3, maxTicks: 55 };
     const approach = await action('go_to', pickup);
     // saDGmp: clear the leaf blocking a nearby drop before retrying the pickup.
-    if (await clearPickupLeaves(action, approach, triedLeaves) && safeToPack(await action('observe'))) {
+    if (await clearPickupLeaves(action, approach, triedLeaves, table) && !hasTable(await action('get_inventory'))
+        && safeToPack(await action('observe'))) {
       await action('go_to', pickup);
     }
     await setTimeout(400);
