@@ -6762,6 +6762,18 @@ async function wallOffLavaDrops(action, volume, placed, ...tiles) {
   }
 }
 
+async function cutTunnel(action, blocks, placed, requireBreak = false) {
+  const inventory = await action('get_inventory');
+  const pick = inventory?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
+  if (pick) await action('select_slot', { slot: pick.slot });
+  for (const pos of blocks) {
+    if (placed.has(String(pos))) continue;
+    const result = await action('break_block', { pos, maxTicks: pick ? 80 : 30 }).catch(() => null);
+    if (requireBreak && !result?.broken) return false;
+  }
+  return true;
+}
+
 export async function tunnelTowardCompanion(action, findDog, steps = 96) {
   let failures = 0;
   let reached = null;
@@ -6819,7 +6831,17 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // VOjK6p: breaking the block underfoot starts the fall before the walker can refuse a drop.
     if (climb < 0 && missingStep) return null;
     await wallOffLavaDrops(action, volume, placed, here, next);
-    if (climb >= 0 && !hasStrongholdSupport(footing())) {
+    const clear = [[...next], [next[0], next[1] + 1, next[2]]];
+    if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
+    if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
+    const bridge = climb >= 0 && !hasStrongholdSupport(footing());
+    // Wfbcbn: a wall at the edge keeps the player from leaning out to see the side of the floor.
+    // Open the passage from solid ground before trying to crouch over the gap.
+    const blockers = bridge && climb === 0 && lean.some(Boolean) ? clear.filter(([x, y, z]) =>
+      volume.cells.some(cell => cell.x === x && cell.y === y && cell.z === z && hasStrongholdSupport(cell.b))) : [];
+    if (blockers.length && (!safeCompanionWait(player) || !buildingMaterial(await action('get_inventory'))
+        || !await cutTunnel(action, blockers, placed, true))) return null;
+    if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
@@ -6828,16 +6850,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
     }
-    const clear = [[...next], [next[0], next[1] + 1, next[2]]];
-    if (climb > 0) clear.push([here[0], here[1] + 2, here[2]]);
-    if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
-    const inventory = await action('get_inventory');
-    const pick = inventory?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
-    if (pick) await action('select_slot', { slot: pick.slot });
-    for (const pos of clear) {
-      if (placed.has(String(pos))) continue;
-      await action('break_block', { pos, maxTicks: pick ? 80 : 30 }).catch(() => null);
-    }
+    if (!blockers.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
     // The cut opened onto a room or shaft too deep to drop into (zY1Nuv refused 39 such drops in 14 minutes with a
     // stack of cobblestone): a player bridges a block under the step and walks on. Mushroom can follow a bridge.
