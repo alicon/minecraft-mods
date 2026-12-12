@@ -2295,6 +2295,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const deferred = deferredAnimals.get(entity.id);
       // 82i1VU: a much closer approach earns a retry even when the whole original gap was under twelve blocks.
       return !deferred || deferred.distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, deferred.distance / 3)
+        // pp95NN: coming closer from beyond the old survey gives us a different approach around the obstacle.
+        || (deferred.from && entity.distance < deferred.distance
+          && Math.hypot(player.position.x - deferred.from.x, player.position.z - deferred.from.z) >= LIVESTOCK_REAPPROACH_GAIN)
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
@@ -2452,11 +2455,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             for (const animal of nearby.entities) {
               if (animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
                   && Math.hypot(...animal.pos.map((value, axis) => value - flock.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
-                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance });
+                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance, from: here.position });
               }
             }
           } else if (target) {
-            deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+            deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance, from: here.position });
           }
           sheepSighting = undefined;
           scoutingTrail.length = 0;

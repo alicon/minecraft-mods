@@ -3861,6 +3861,36 @@ test('a stalled ravine approach defers the distant flock together (XJrGFT)', asy
     error => error === beganNewSearch || assert.fail(error.message));
 });
 
+test('a nearer flank outside the stalled survey reopens the wool chase (pp95NN)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[10, 74, -65], [9, 75, -65], [8, 76, -65], [10, 74, -65],
+    [9, 75, -65], [8, 76, -65], [9, 75, -65]];
+  const sheep = { id: 4241, pos: [77.34, 87, -91.34] };
+  const nextDecision = new Error('Resumed from new ground');
+  let moved = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17,
+        position: moved ? { x: 16.5, y: 79, z: -77.39 } : { x: 9.48, y: 76, z: -65.52 } };
+      case 'get_entities': return { entities: args.type === 'sheep'
+        ? [{ ...sheep, distance: moved ? 62.91 : 73.42 }] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    if (moved) {
+      assert.match(message, /^Saw a sheep about 63 blocks away/);
+      throw nextDecision;
+    }
+    assert.match(message, /^The route keeps returning/);
+    moved = true;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail),
+    error => error === nextDecision || assert.fail(error.message));
+});
+
 test('a wool scout notices repeated footing across a small island before another lap', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const trail = [
