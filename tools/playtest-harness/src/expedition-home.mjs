@@ -2204,16 +2204,18 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const sheep = nearby.entities.find(entity => canPursue(entity, 8));
     if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE ? { pos: sheep.pos, expires: round + 6 } : undefined;
     let target = sheep;
-    if (!meal && player.food <= 15) {
-      const { entities } = await action('get_entities', { radius: 24, max: 64 });
-      // A single scouting walk turned a sighting from fourteen blocks away into a pursuit.
-      const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
-      if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
-        POLAR_BEAR_CLEARANCE)) {
-        pursuit = undefined;
-        await reportScouting?.('Giving the polar bears space before resuming the wool search.');
-        continue;
-      }
+    const lookForFood = !meal && player.food <= 15;
+    const { entities } = await action('get_entities', lookForFood ? { radius: 24, max: 64 }
+      : { type: POLAR_BEAR, radius: POLAR_BEAR_CLEARANCE, max: 16 });
+    // WR9z4m: give dangerous wildlife room before scouting, regardless of hunger.
+    const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
+    if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
+      POLAR_BEAR_CLEARANCE)) {
+      pursuit = undefined;
+      await reportScouting?.('Giving the polar bears space before resuming the wool search.');
+      continue;
+    }
+    if (lookForFood) {
       // gjUrAO: weigh the climb or descent before leaving the wool route for food.
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
         .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
