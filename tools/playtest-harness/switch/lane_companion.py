@@ -155,8 +155,9 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
     raise Blocked("The server did not receive the controller Use on Mushroom.")
 
 
-def walk(runner, state, x, origin, sample, check_pause):
-    """Reach an X coordinate on the stay fixture's raised center lane."""
+def walk(runner, state, x, origin, sample, check_pause, *, target_z=None):
+    """Walk to a marked spot while keeping the safety boundary fixed at the lane center."""
+    target_offset = 0
     for _ in range(24):
         check_pause()
         pos = state["position"]
@@ -164,15 +165,20 @@ def walk(runner, state, x, origin, sample, check_pause):
         if pos["y"] < origin["y"] - .75 or abs(lane_offset) > 2.5:
             raise Blocked("The controller left the safe lane while checking Mushroom's stay.")
         remaining = x - pos["x"]
-        if abs(remaining) <= .38 and abs(lane_offset) <= .45:
+        # Travel down the center first so forward drift can't carry a sidestep
+        # over the lane boundary. Leave room for the .45-block steering tolerance.
+        if abs(remaining) <= .38 and target_z is not None:
+            target_offset = max(-2.0, min(2.0, target_z - origin["z"]))
+        lateral = target_offset - lane_offset
+        if abs(remaining) <= .38 and abs(lateral) <= .45:
             return state
         # Aiming at Mushroom can turn the player perpendicular to the lane.
         # Face east before either of the stick axes can move the player.
         turn = east_turn(state)
         if abs(turn) > 12:
             turn_horizontally(runner, turn)
-        elif abs(lane_offset) > .45:
-            runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.16)
+        elif abs(lateral) > .45:
+            runner.control.press("strafe-right" if lateral > 0 else "strafe-left", duration=.16)
         else:
             runner.control.press("forward" if remaining > 0 else "back",
                                  duration=max(.11, min(.55, abs(remaining) / 4.5)))
@@ -288,9 +294,9 @@ def verify_stay(runner, start, sample, check_pause):
         left = sample(left["tick"])
     runner.report["stayed"] = left
     gameplay_receipt(runner, "mushroom-stays-while-owner-leaves", runner.gameplay_screen())
-    # Mushroom can move while the client loads. Return to interaction range of
-    # his actual sit spot using the same two-block spacing as the fixture start.
-    back = walk(runner, left, left["dogPosition"]["x"] - 2.0, origin, sample, check_pause)
+    # Line up with the seated dog on both axes so the three-block ray can reach him.
+    dog = left["dogPosition"]
+    back = walk(runner, left, dog["x"] - 2.0, origin, sample, check_pause, target_z=dog["z"])
     runner.report["before_follow"] = back
     released = use_on_mushroom(runner, back, sample, check_pause, lambda s: not s["sitting"])
     if released["sitting"]:
