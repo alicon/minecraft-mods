@@ -17347,6 +17347,40 @@ test('bed placement finds a supported pair beyond a crowded immediate neighbor',
   assert.deepEqual(nearbyBuildingSpots([...blocks, cell(0, 2, 3)], position, true), []);
 });
 
+test('2Iahrm: wait for a missing bed to settle before trying another spot', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:white_bed';
+  const floor = [cell(0, 71, 0), cell(2, 71, 0), cell(3, 71, 0), cell(0, 71, 2), cell(0, 71, 3)];
+  for (const returnsToSlot of [true, false]) {
+    let samples = 0;
+    const clicks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { position: { x: 0.5, y: 72, z: 0.5 } };
+        case 'get_inventory': {
+          const held = !clicks.length || (returnsToSlot && ++samples >= 2);
+          return { slots: held ? [{ id: bed, slot: 4, count: 1 }] : [] };
+        }
+        case 'select_slot': return { mainHand: { id: bed } };
+        case 'look': return {};
+        case 'interact_block': clicks.push(args.pos); return { success: true };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks': {
+          if (!clicks.length) return { cells: floor };
+          if (returnsToSlot ? clicks.length === 1 : ++samples < 3) return { cells: [] };
+          const [x, , z] = clicks.at(-1);
+          return { cells: [cell(x, 72, z, 'white_bed'), cell(x + Math.sign(x), 72, z + Math.sign(z), 'white_bed')] };
+        }
+        default: assert.fail(name);
+      }
+    };
+    const placed = await placeBeside(action, bed);
+    assert.equal(clicks.length, returnsToSlot ? 2 : 1);
+    const [x, , z] = clicks.at(-1);
+    assert.deepEqual(placed, [x, 72, z]);
+  }
+});
+
 test('a predicted bed is incomplete until both adjacent halves appear in the loaded world', async () => {
   const { hasPlacedBed } = await import('./expedition-navigation.mjs');
   const foot = [290, 68, 222];
