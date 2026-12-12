@@ -82,6 +82,7 @@ final class MushroomFireEscapeGoal extends Goal {
 	@Override
 	public void start() {
 		this.dog.setSleeping(false);
+		this.dog.structureScentGoal.rejoinBeforeLeading();
 		this.destination = null;
 		this.headingToWater = false;
 		this.replanTicks = 0;
