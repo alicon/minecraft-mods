@@ -441,7 +441,7 @@ def apply_plan(row, plan, repo, pins, before, now, *, release_repo=None):
         row['replay_build'] = ', '.join(f"{host} {v['revision']}" for host, v in targets.items())
 
 
-def record_review(directory, number, key, action, evidence, hours, now=None):
+def record_review(directory, number, key, action, evidence, hours, now=None, *, closure=None):
     """Accept a dated disposition only for the current review ticket, without rewriting deployment plans."""
     now = int(time.time() if now is None else now)
     if not (1 <= hours <= 168 and 0 < len(action.strip()) <= 400 and 0 < len(evidence.strip()) <= 400):
@@ -461,7 +461,9 @@ def record_review(directory, number, key, action, evidence, hours, now=None):
                 or read(directory / 'settings.json').get('mode') != 'active'
                 or read(directory / 'status.json').get('failures')):
             raise ValueError('Reviews paused')
-        reviews[str(number)] = dict(ticket, at=now, review_at=now + hours * 3600,
+        if closure is not None and (not ticket.get('check_pr') or closure not in ('verified', 'intentional')):
+            raise ValueError('Only a closure ticket can receive a reviewed closure decision')
+        reviews[str(number)] = dict(ticket, at=now, review_at=now + hours * 3600, decision=closure,
                                     next_action=action, evidence=evidence)
         atomic(path, reviews)
 
@@ -490,6 +492,33 @@ def review_tickets(items, order, directory, settings, unavailable, now, home):
                 row.update(review_state=row['state'], state='escalated', owner='Chief of staff',
                            blocker='No decision recorded after two review requests',
                            next_action='Check the chief queue and record a decision for the outstanding ticket')
+    return tickets
+
+
+def closure_tickets(history, issues, adjudicated, directory, now):
+    """Review PR-linked departures outside the open count. Never reverse a human decision."""
+    reviews = read(directory / 'reviews.json')
+    tickets = []
+    for event in history:
+        if not event.get('check_pr') or event.get('decision') or not event.get('owner'):
+            continue
+        n = event['number']
+        if n in issues:
+            event.update(decision='reopened')
+            continue
+        if (event['id'], event['at']) in adjudicated:
+            event.update(decision='verified')
+            continue
+        stamp = dict(number=n, node=event['id'], closed_at=event['at'], check_pr=event['check_pr'])
+        review = reviews.get(str(n), {})
+        if all(review.get(k) == v for k, v in stamp.items()):
+            event.update(next_action=review['next_action'], evidence=review['evidence'], review_at=review['review_at'])
+            if review.get('decision'):
+                event.update(decision=review['decision'])
+                continue
+        if now >= event['review_at']:
+            key = hashlib.sha256(json.dumps([stamp, event['review_at']], sort_keys=True).encode()).hexdigest()[:24]
+            tickets.append(dict(stamp, key=key))
     return tickets
 
 
@@ -562,6 +591,10 @@ def reconcile(home, repo, call, old, now, directory):
         oldest.remove(row)
         waiting.remove(row)
     tickets = review_tickets(items, order, directory, settings, unavailable, now, home)
+    history = old.get('history', []) + changes
+    closures = closure_tickets(history, issues, adjudicated, directory, now)
+    if settings.get('mode') == 'active' and not unavailable:
+        tickets = closures + tickets
     import digest
     as_of = datetime.fromtimestamp(now, timezone.utc).astimezone()
     play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
@@ -580,7 +613,7 @@ def reconcile(home, repo, call, old, now, directory):
     return dict(version=1, handoffs=tickets, samples=(samples + [sample])[-1440:], unavailable=unavailable, play=play, as_of=as_of.isoformat(), review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 effort=effort_summary(local['claims'], verdicts),
-                history=old.get('history', []) + changes)
+                history=history)
 
 
 def error_context(exc):
@@ -628,9 +661,10 @@ if __name__ == '__main__':
         parser.add_argument('--next', required=True)
         parser.add_argument('--evidence', required=True)
         parser.add_argument('--hours', required=True, type=int)
+        parser.add_argument('--closure', choices=['verified', 'intentional'])
         args = parser.parse_args()
         directory = Path(__file__).resolve().parent.parent / 'backlog'
-        record_review(directory, args.number, args.key, args.next, args.evidence, args.hours)
+        record_review(directory, args.number, args.key, args.next, args.evidence, args.hours, closure=args.closure)
         raise SystemExit(0)
     parser.add_argument('--home', type=Path, required=True)
     parser.add_argument('--repo', type=Path, required=True)

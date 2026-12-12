@@ -66,7 +66,13 @@ class PlayReceiptTest(unittest.TestCase):
         now = datetime.now()
         report = dict(items=[dict(number=2, state='blocked', review_at=0, owner='QA', next_action='Confirm readiness')],
                       observed_at=now.timestamp())
-        self.assertIn('1 overdue', digest.compose([], [], [], [], [], now, report))
+        report['history'] = [dict(number=1, check_pr=8, owner='Chief of staff'),
+                             dict(number=3, check_pr=9, owner='Chief of staff', decision='intentional')]
+        body = digest.compose([], [], [], [], [], now, report)
+        self.assertIn('1 overdue', body)
+        self.assertIn('1 open', body)
+        self.assertIn('PR closures awaiting review · 1 · #1 (PR #8)', body)
+        self.assertNotIn('PR #9', body)
         self.assertIn('stale', digest.compose([], [], [], [], [], now + timedelta(hours=1), report))
 
 class WorkerEffort(unittest.TestCase):

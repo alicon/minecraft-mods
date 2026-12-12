@@ -190,6 +190,46 @@ class Inventory(unittest.TestCase):
         self.assertEqual((8, 'Chief of staff', 'confirm trigger'),
                          (event['check_pr'], event['owner'], event['acceptance']))
 
+        self.assertFalse(result['handoffs'])
+        b.atomic(self.out / 'settings.json', dict(mode='active'))
+        def scan():
+            return self.refresh(page([]), page([], name='pullRequests'))
+        active = scan()
+        task, = active['handoffs']
+        self.assertEqual(8, task['check_pr'])
+        self.assertEqual(0, active['issues'])
+        self.assertEqual(task, scan()['handoffs'][0])
+        b.record_review(self.out, 1, task['key'], 'Check Linux', 'Waiting for deploy', 1, self.now)
+        self.assertFalse(scan()['handoffs'])
+        self.now += 3700
+        ticket, = scan()['handoffs']
+        self.assertNotEqual(ticket['key'], task['key'])
+        b.record_review(self.out, 1, ticket['key'], 'Keep closed', 'Owner confirmed', 1, self.now,
+                        closure='intentional')
+        self.now += 3700
+        final = scan()
+        self.assertFalse(final['handoffs'])
+        self.assertEqual('intentional', final['history'][-1]['decision'])
+
+    def test_closure_review_retires_on_reopen_or_late_verdict(self):
+        self.out.mkdir()
+        b.atomic(self.out / 'settings.json', dict(mode='active'))
+        pr = issue(8, closingIssuesReferences={'nodes': [
+            dict(number=n, repository=dict(nameWithOwner=b.PROJECT)) for n in (1, 2)]})
+        self.refresh(page([issue(1), issue(2)]), page([pr], name='pullRequests'))
+        def closed(n):
+            return dict(node_id=f'i{n}', state='closed', state_reason='completed',
+                        url=f'https://api.github.com/repos/{b.PROJECT}/issues/{n}', updated_at='2026-12-04T00:00:00Z')
+        empty = page([], name='pullRequests')
+        result = self.refresh(page([]), empty, closed(1), closed(2))
+        self.assertEqual(2, len(result['handoffs']))
+        (self.out / 'verdicts').mkdir(exist_ok=True)
+        b.atomic(self.out / 'verdicts/case.json', dict(node='i2', updated_at=closed(2)['updated_at'],
+                                                       sent=self.now, state='closed'))
+        after = self.refresh(page([issue(1)]), empty)
+        self.assertFalse(after['handoffs'])
+        self.assertEqual(['reopened', 'verified'], [r['decision'] for r in after['history']])
+
     def test_edits_do_not_reset_review_holds_or_bypass_specialists(self):
         visual = self.home / 'meta-supervisor/visual-classes'
         visual.mkdir(parents=True)
