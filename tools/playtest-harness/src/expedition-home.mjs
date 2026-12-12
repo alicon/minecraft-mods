@@ -3510,6 +3510,17 @@ export async function inspectUsableCamp(action, player, camp) {
   return { bed };
 }
 
+export async function verifyAndStockCamp(action, camp) {
+  // Finish the camp work before following a new scent. In 5bxrla a scent interrupted the chest aim and cost the bed.
+  return withScentTargets([], async () => {
+    const player = await action('observe');
+    const usable = await inspectUsableCamp(action, player, camp);
+    assert.equal(usable.camp?.facility, 'workbench', 'The camp workbench was not reachable from the bed');
+    const { reserve } = await stockCampFallback(action, player, camp);
+    assert.ok(reserve?.spareTools && reserve.foodUnits, 'The camp chest did not contain spare gear and food');
+  });
+}
+
 function stockRecord(menu, chest) {
   if (!menu?.slots) return;
   const slots = menu.slots.filter(stack => stack.section === 'container');
