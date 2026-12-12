@@ -19021,3 +19021,33 @@ test('a missed landing preserves the approach already walked down the ledge (5vG
     { volume, exactTargets: [landing] }), false);
   assert.equal(rejected.size, 0);
 });
+
+test('WCnzwB: retreat before clearing leaves when pillagers catch up mid-harvest', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [-312, 69, -350];
+  const threats = [7.6, 11.7].map((distance, i) => ({
+    id: [159, 216][i], type: 'minecraft:pillager', distance, lineOfSight: true,
+  }));
+  const player = { inWorld: true, onGround: true, health: 10.333334, threats,
+    position: { x: -314.46, y: 68, z: -346.49 } };
+  const entities = threats.map(t => ({ ...t, hostile: true, pos: [-314.46 - t.distance, 68, -346.49] }));
+  let escape;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'break_block':
+        assert.deepEqual(args.pos, log, 'leave the obstructing leaves intact');
+        return { status: 'blocked', blockedAt: [-313, 69, -348] };
+      case 'observe': return player;
+      case 'get_entities': return { entities };
+      case 'set_reflexes': return {};
+      case 'get_blocks': return { cells: [cell(-313, 69, -348, 'spruce_leaves'),
+        ...Array.from({ length: 9 }, (_, i) => cell(-315 + i, 67, -347))] };
+      case 'go_to':
+        escape = args.pos;
+        return { arrived: true, position: escape };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await chopStarterTrunk(action, [log], [], new Set()), { interruptedLog: log });
+  assert.ok(escape[0] > player.position.x);
+});

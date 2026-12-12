@@ -1750,6 +1750,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
       if (!player?.inWorld || !player.onGround || player.dead || player.health < 8) break;
+      // WCnzwB: pursuers can catch up mid-harvest. Retreat before clearing the obstruction.
+      if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) return { interruptedLog: pos };
       const { y } = player.position;
       const belowFeet = blocker[1] < Math.floor(y);
       if (isBelowFootprint(player.position, ...blocker)) break;
