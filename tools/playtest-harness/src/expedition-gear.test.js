@@ -671,6 +671,8 @@ test('a confirmed cue catches up to a dog that moves beyond reach during the cli
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
+    { name: 'dvBkAn: pass up a farther tile where the cue falls short', size: [5, 2],
+      dogX: 2.01, seatedX: 2.01, walk: [[0, 64, 1], [4, 64, 1], [4, 64, 0]] },
     { name: 'dog moves before sitting', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11, walk: [[1, 64, 0]] },
     { name: 'camp reload waits for the original dog to catch up', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11,
       walk: [[1, 64, 0]], waitForDog: true },
@@ -751,6 +753,40 @@ test('camp recall chooses the departure from where the original dog actually sit
     assert.deepEqual(events, [...(layout.approach ?? []).map(() => 'approach'), 'ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
       'waiting-at-distance', 'recall input', 'followed']);
   });
+});
+
+test('kjK7qH: call up to Mushroom from a clear lower shelf within reach of his seat', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 2733, uuid: 'original', health: 12, pos: [241, 93, -39.5] };
+  const cells = [[240, 92, -40], [241, 92, -40], [242, 92, -40], [243, 93, -40], [244, 93, -40], [244, 93, -39]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' }));
+  cells.push({ x: 240, y: 94, z: -39, b: 'minecraft:oak_log' });
+  let position = [242.13, 93, -39.5];
+  let seated = false;
+  const proof = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: position[0], y: position[1], z: position[2] }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(...position.map((v, i) => v - dog.pos[i])) }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to':
+        position = args.pos.map((v, i) => v + (i === 1 ? 0 : 0.5));
+        return { arrived: true };
+      case 'interact_entity':
+        if (seated) assert.deepEqual(position, [244.5, 94, -38.5]);
+        seated = !seated;
+        dog.pos = [241.61, 95, -38.15];
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await practiceCampRecall(action, dog.uuid, [245, 94, -40], async state => proof.push(state)));
+  assert.deepEqual(proof, ['ready', 'seated', 'waiting-at-distance', 'followed']);
+  assert.equal(seated, false);
 });
 
 test('camp recall walks around the seated dog before calling him back', async () => {
