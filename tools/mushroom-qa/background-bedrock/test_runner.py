@@ -403,6 +403,33 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(read_json(evidence / "deferred.json"), report)
             self.assertFalse((evidence / "result.json").exists())
 
+    def test_release_smoke_advertises_priority_only_while_waiting(self):
+        demand = []
+
+        @contextmanager
+        def request_work(pool, host, role):
+            demand.append(role)
+            try:
+                yield
+            finally:
+                demand.remove(role)
+
+        def admit(pool, wanted, timeout, host, **kwargs):
+            self.assertIn('release', demand)
+            self.assertTrue(kwargs['release_smoke'] and kwargs['gate_priority'])
+            raise TimeoutError('busy')
+
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            modules = {'bench_mix': SimpleNamespace(request_work=request_work),
+                       'worker': SimpleNamespace(admit_workers=admit)}
+            with patch.object(sys, 'path', list(sys.path)), patch.dict(sys.modules, modules), \
+                    patch('rejoin.linux_worker', return_value=SimpleNamespace(root=home)), \
+                    patch.object(gameplay, 'CAPACITY_WAIT_SECONDS', 0), self.assertRaises(gameplay.CapacityUnavailable):
+                gameplay.run_linux(home, {'source_root': folder}, 'a'*64, 'owner-walk', 119, 45,
+                                   home / 'smoke.log', work_type='exam', gate_priority=True)
+            self.assertEqual(demand, [])
+
     def test_linux_capacity_wait_keeps_demand_and_retries_the_same_request(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)

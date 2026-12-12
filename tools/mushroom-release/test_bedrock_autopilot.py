@@ -169,6 +169,40 @@ class BedrockAutopilotTests(unittest.TestCase):
             self.assertEqual(state['state'], 'retrying')
             self.assertEqual(state['attempts'], 1)
 
+    def test_busy_linux_worker_retries_without_spending_a_native_attempt(self):
+        base, rev = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            lane = home / 'background-bedrock'
+            lane.mkdir()
+            queue = home / 'releases'
+            directory = queue / 'main-qualification' / rev
+            directory.mkdir(parents=True)
+            pin = queue / 'production-background-bedrock.json'
+            release.save(pin, {'revision': base})
+            state = directory / 'background-bedrock.json'
+            release.save(state, {'base': base, 'revision': rev, 'attempts': 1, 'state': 'retrying'})
+            modules = autopilot.load_background_modules()
+            gameplay = modules[1]
+            busy = gameplay.CapacityUnavailable('No reserved Linux seat')
+            with (patch.object(main, 'qualified_source', return_value=(rev, directory, {})),
+                  patch.object(main, 'advancing', return_value=True),
+                  patch.object(autopilot, 'changed_files', return_value=['tools/mushroom-qa/background-bedrock/runner.py']),
+                  patch.object(autopilot, 'build_bundle_from_revision', return_value=(home / 'bundle.zip', '3'*64, '4'*64)),
+                  patch.object(autopilot, 'stage_gameplay_tools', return_value=lane),
+                  patch.object(autopilot, 'load_background_modules', return_value=modules),
+                  patch.object(gameplay, 'run_linux', side_effect=busy) as run,
+                  patch.object(autopilot.time, 'time', return_value=1000)):
+                self.assertIsNone(autopilot.qualify_and_promote(home))
+                self.assertIsNone(autopilot.qualify_and_promote(home))
+            run.assert_called_once()
+            self.assertEqual(release.load(pin), {'revision': base})
+            status = release.load(state)
+            self.assertEqual((status['state'], status['attempts'], status['retry_at']),
+                             ('retrying', 1, 1000 + busy.retry_seconds))
+            self.assertEqual(status['error'], str(busy))
+            self.assertEqual(release.load(home / 'release-autopilot/bedrock-promote-status.json')['phase'], 'retrying')
+
     def test_application_pause_and_operator_pause_prevent_promotion(self):
         with tempfile.TemporaryDirectory() as scratch:
             home = Path(scratch)
