@@ -91,13 +91,16 @@ world.afterEvents.worldLoad.subscribe(async () => {
     if (riding(dog, boat)) throw new Error("Mushroom boarded through a low solid overhang " + state());
     console.warn("MUSHROOM_BOAT_SIT_GUEST_AND_OVERHANG_RESPECTED");
 
-    // Reproduce a dock approach that the trail guard stopped at deep water.
-    // Leave the boat out of reach until the normal warning has fired.
-    dog.teleport(at(10.4, 241, 12.5));
+    // Approach the edge diagonally. A paw can still be on the dock when the
+    // center passes the lip. Keep the boat out of reach during this check.
+    dog.teleport(at(10.13, 241, 12.5));
     dog.clearVelocity();
     await system.waitTicks(2);
-    dog.applyImpulse({ x: -0.16, y: 0, z: 0 });
+    const drift = dog.getVelocity();
+    dog.applyImpulse({ x: -0.16 - drift.x, y: 0, z: -0.185 - drift.z });
     await waitFor(() => dog.getProperty(HOME) === "trail", () => "No trail warning at the dock " + state(), 20);
+    await waitFor(() => dog.isOnGround && !dog.isInWater && dog.location.x >= at(10).x,
+      () => "Mushroom did not regain the dry dock " + state(), 6);
     console.warn("MUSHROOM_BOAT_TRAIL_HOLD");
 
     dimension.fillBlocks(obstruction, "minecraft:air");
