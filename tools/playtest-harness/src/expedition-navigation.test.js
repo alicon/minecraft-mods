@@ -5,6 +5,38 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a timber scout crosses clear level sand in one walk (hIKsI8)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-324, 63, -21];
+  const trail = [[-316, 63, -4], [-323, 63, -1], [-324, 63, -1], [-324, 63, -11], start];
+  const floor = [];
+  for (let x = -335; x <= -312; x++) {
+    for (let z = -23; z <= -10; z++) floor.push(cell(x, 62, z, 'sand'));
+  }
+  const player = {
+    inWorld: true, onGround: true, health: 20, timeOfDay: 1204, dimension: 'minecraft:overworld',
+    position: { x: -323.499873, y: 63, z: -20.214433 }, threats: [],
+  };
+  const walk = async cells => {
+    let waypoint;
+    const action = async (name, args) => {
+      if (name === 'look') return {};
+      if (name === 'observe') return player;
+      assert.equal(name, 'go_to');
+      waypoint = args.pos;
+      return { arrived: true, position: args.pos };
+    };
+    assert.ok(await stepOut(action, player, trail, undefined, 'timber', undefined, undefined, undefined, 90, {
+      volume: { cells, stats: { unloadedChunks: 0 } },
+      avoidOverheadCover: true, preferPasture: true, explorationSector: 1,
+    }));
+    return waypoint;
+  };
+  const acrossSand = [-333, 63, -20];
+  assert.deepEqual(await walk(floor), acrossSand);
+  assert.notDeepEqual(await walk([...floor, cell(-328, 65, -21, 'sandstone')]), acrossSand);
+});
+
 test('a treeless starter scout walks to and collects exposed planks on dry footing (9Hp4Mk)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-258, 68, 160];

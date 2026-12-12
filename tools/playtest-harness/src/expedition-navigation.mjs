@@ -670,7 +670,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
   });
 }
 
-function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMargins) {
+function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMargins, overheadCover) {
   const [x, y, z] = target;
   const dx = x + 0.5 - fromX;
   const dz = z + 0.5 - fromZ;
@@ -688,7 +688,7 @@ function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMargins) {
       for (let bz = Math.floor(pz - sweptRadius); bz <= Math.floor(pz + sweptRadius); bz++) {
         const footing = block(bx, y - 1, bz);
         if (hazardMargins.size && hazardMargins.has(`${bx},${y},${bz}`)) return false;
-        if (!hasDrySupport(footing) || /_(?:leaves|log)$/.test(footing)
+        if (!hasDrySupport(footing) || /_(?:leaves|log)$/.test(footing) || overheadCover?.(bx, y, bz)
             || !gap(block(bx, y, bz)) || !gap(block(bx, y + 1, bz))) return false;
       }
     }
@@ -1063,10 +1063,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (smoothFrom && !hazards.length && !stayNear && !targets && !rejectedSteps.size && !explorationState?.failedZones.length) {
     const firstHeightChange = best.findIndex(step => step[1] !== start[1]);
     const levelEnd = firstHeightChange < 0 ? best.length : firstHeightChange;
+    const overheadCover = avoidOverheadCover ? hasOverheadCover : undefined;
     for (let index = levelEnd - 1; index >= length; index--) {
       const target = best[index];
+      const [x, y, z] = target;
+      if (!destination && /:(?:ice|packed_ice|blue_ice)$/.test(block(x, y - 1, z))) continue;
       if (distance(start, target) > distance(start, next)
-          && clearWalkingLine(block, start, target, smoothFrom, hazardMargins)) return target;
+          && clearWalkingLine(block, start, target, smoothFrom, hazardMargins, overheadCover)) return target;
     }
   }
   // 67Nps1: leave one block to slide before turning on ice with open water straight ahead.
