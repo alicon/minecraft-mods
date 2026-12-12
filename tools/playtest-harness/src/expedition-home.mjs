@@ -313,7 +313,9 @@ function feet(player) {
 
 // qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
 function overlapsFootprint({ x, z }, blockX, blockZ) {
-  return Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
+  // PdRQpE: include the edge of the native 0.6f-wide collision box.
+  const reach = 0.5 + Math.fround(0.6) / 2;
+  return Math.abs(blockX + 0.5 - x) <= reach && Math.abs(blockZ + 0.5 - z) <= reach;
 }
 
 function isBelowFootprint(position, blockX, blockY, blockZ) {
@@ -1041,19 +1043,22 @@ export async function stepOut(action, player, visited, destination, preferredGro
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
     requireStoneFace,
   } = {}) {
-  const center = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
+  const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const width = preferredGround || chooseRoute ? 23 : 17;
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
-  const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
+  const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
-  // The native standing height on a shallow support is still inside its block.
-  const [centerX, centerY, centerZ] = center;
-  const heightAboveBlockBase = player.position.y - centerY;
-  if (player.onGround && !player.inWater && heightAboveBlockBase > 0
-      && volume.cells.some(cell => cell.x === centerX && cell.y === centerY && cell.z === centerZ
-        && heightAboveBlockBase >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1))) {
-    center[1]++;
+  // PudjDJ: a shallow ledge under any part of the player's feet supports the crouch back onto it.
+  function surveyedFeet(pose, tile = feet(pose)) {
+    const height = pose.position.y - tile[1];
+    if (pose.onGround && !pose.inWater && height > 0
+        && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
+          && overlapsFootprint(pose.position, cell.x, cell.z))) {
+      return [tile[0], tile[1] + 1, tile[2]];
+    }
+    return tile;
   }
+  const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
   // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
@@ -1079,12 +1084,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
-    // Include the edge of the native 0.6f-wide collision box.
-    const supportReach = 0.5 + Math.fround(0.6) / 2;
     const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
       .map(([dx, dz]) => [x + dx, y, z + dz])
-      .filter(([tx, , tz]) => Math.abs(player.position.x - tx - 0.5) <= supportReach
-        && Math.abs(player.position.z - tz - 0.5) <= supportReach);
+      .filter(([tx, , tz]) => overlapsFootprint(player.position, tx, tz));
     const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
       preferredGround, rejectedSteps, avoid, adjacentSupport, footing);
     if (support && adjacentSupport.some(tile => String(tile) === String(support))) {
@@ -1093,7 +1095,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       const centered = await action('move', { forward: true, sneak: true,
         yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: Math.min(maxTicks, 7) });
       if (centered?.reason) onBlocked?.(centered.reason);
-      const settled = await settleOnDryStep(action, support, setTimeout, true);
+      const settled = await settleOnDryStep(action, support, setTimeout, true, 8, surveyedFeet);
       if (!settled) rejectedSteps.add(dryStepKey(center, support));
       return settled;
     }
