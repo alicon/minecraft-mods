@@ -1159,7 +1159,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidNearbyMobs, allowRetreatGap, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1243,7 +1243,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       { ...footing, escapeHazards }) : null;
   // OH1mQd, wxxGwN: give nearby threats room even when a ridge blocks the view.
   if (!pos && (allowRetreatGap || (avoidNearbyMobs && !avoid))) {
-    const hazards = avoid ?? await scoutHazards(action, player);
+    const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutBears);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
@@ -2679,7 +2679,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       ? { pos: sheep.pos, best: sheep.distance, expires: round + FLOCK_SIGHTING_ROUNDS } : undefined;
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
-    const entities = lookForFood ? (await action('get_entities', { radius: 24, max: 64 })).entities : undefined;
+    const entities = (await action('get_entities', lookForFood
+      ? { radius: 24, max: 64 } : { type: POLAR_BEAR, radius: 24, max: 16 }))?.entities ?? [];
     if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
@@ -2903,6 +2904,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, avoidReversal, rejectedClimbs, avoidNearbyMobs: true,
+        // OOgxqt: steer around visible bears before the next walk triggers another retreat.
+        scoutBears: entities.filter(entity => entity.type === POLAR_BEAR).map(entity => entity.pos),
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
           && !lastSeen && !lastRetreat && safeToLightShelter(here)
           && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)

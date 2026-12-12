@@ -3018,6 +3018,30 @@ test('a hungry wool scout retreats from observed polar bears even when the threa
   assert.deepEqual(reflexChanges, [false, true]);
 });
 
+test('OOgxqt: scout around a bear just outside retreat range instead of walking back into it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 5, threats: [],
+    position: { x: 466.526, y: 79, z: 172.287 } };
+  const bear = { id: 2910, type: 'minecraft:polar_bear', distance: 18.35, pos: [471.99, 82, 155.04] };
+  const cells = Array.from({ length: 9 }, (_, i) => cell(466, 78, 164 + i, 'grass_block'));
+  cells.push(cell(465, 78, 172), cell(464, 77, 172), cell(463, 76, 172), cell(462, 76, 172));
+  let step;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: step ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.radius >= bear.distance && args.type !== 'sheep' ? [bear] : [] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        step = args.pos;
+        return { arrived: true, position: step };
+      default: assert.fail(name);
+    }
+  };
+  await gatherWool(action, () => assert.fail('Dry ground'));
+  assert.ok(step[0] < 466, `Expected the west exit, got ${step}`);
+});
+
 test('a wool scout gives a stationary polar bear a wide berth before crossing the ice', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14,
