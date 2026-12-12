@@ -52,7 +52,7 @@ build/mods/cops-and-robbers/<minecraft-version>/libs/cops-and-robbers-<version>.
 
 Find published `.mcaddon` files under the release's **Assets**. Each release lists the Minecraft versions, devices, and ways to join that were tested. [GitHub Releases](https://github.com/alicon/minecraft-mods/releases)
 
-- [Mushroom the Yorkie](mods/mushroom-the-yorkie/bedrock/README.md) · [Bedrock 0.1.18 prerelease](https://github.com/alicon/minecraft-mods/releases/tag/mushroom-the-yorkie-bedrock-v0.1.18)
+- [Mushroom the Yorkie](mods/mushroom-the-yorkie/bedrock/README.md) · [Bedrock 0.1.19 prerelease](https://github.com/alicon/minecraft-mods/releases/tag/mushroom-the-yorkie-bedrock-v0.1.19)
 - [Cops and Robbers](mods/cops-and-robbers/bedrock/README.md)
 - [NARwhal Together](mods/narwhal-together/bedrock/README.md)
 
