@@ -145,7 +145,11 @@ async function followAcross(event, crossing, departure) {
         // The engine can sit the dog after losing sight of its owner while
         // the target chunks are loading. Only the initial order is binding.
         followedAtCrossing = true;
+        // The owner can drift over a corner while landing. Keep the arrival
+        // block reserved on every retry, even if it now looks like a free neighbor.
         for (const spot of landingSpots(toDimension, player.location)) {
+          if (Math.floor(spot.x) === Math.floor(event.toLocation.x)
+            && Math.floor(spot.z) === Math.floor(event.toLocation.z)) continue;
           if (!dog.tryTeleport(spot, { dimension: toDimension, checkForBlocks: true,
             forceProvidedPositionOnDimensionChange: true, keepVelocity: false })) continue;
           // Bedrock can set a following tame pet to sit as part of the
