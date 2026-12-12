@@ -13153,6 +13153,27 @@ test('a timber scout at the native collision edge can return to the supporting l
   assert.equal(moved, true);
 });
 
+test('a scout overhanging a village path crouches back and settles on its shallow top (PudjDJ)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 305.1552847271237, y: 120.9375, z: 73.49595184354328 } };
+  const cells = [cell(304, 120, 73, 'dirt_path'), cell(304, 121, 73, 'short_grass'),
+    cell(304, 121, 74), cell(305, 121, 74)];
+  let observations = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'observe') {
+      observations++;
+      return { ...player, position: { ...player.position, x: 304.5 } };
+    }
+    assert.equal(name, 'move');
+    assert.ok(args.forward && args.sneak && Math.abs(args.yaw - 90) < 1);
+    return {};
+  };
+  assert.equal(await stepOut(action, player, [], [283.84, 117, 46.16]), true);
+  assert.equal(observations, 2);
+});
+
 test('a grounded player overhanging a drop centers on the supporting shelf before scouting farther', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const uphill = [-74, 70, -13];
