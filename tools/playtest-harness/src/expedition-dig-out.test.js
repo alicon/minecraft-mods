@@ -77,3 +77,35 @@ test('a powder snow exit cuts a short supported passage and avoids a deep drop',
     { landing: [0, 83, 3], clear: [[0, 83, 3]] },
   ]);
 });
+
+test('NbJZyL: the wool scout clears powder at its feet and walks onto solid snow', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cell = (x, y, z, type) => ({ x, y, z, b: 'minecraft:' + type });
+  let terrain = [
+    cell(0, 83, 0, 'dirt'), cell(0, 84, 0, 'powder_snow'),
+    cell(1, 83, 0, 'dirt'), cell(1, 84, 0, 'powder_snow'),
+    cell(1, 84, -1, 'snow_block'), cell(1, 85, -1, 'snow'),
+    cell(-1, 83, 0, 'powder_snow'),
+  ];
+  let pos = [0, 84, 0];
+  const cuts = [];
+  const pose = () => ({ inWorld: true, onGround: true, health: 20, threats: [], crosshair: { type: 'miss' },
+    position: { x: pos[0] + 0.26, y: pos[1], z: pos[2] + 0.68 } });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return pose();
+      case 'get_blocks': return { cells: terrain };
+      case 'break_block':
+        cuts.push(args.pos);
+        terrain = terrain.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      case 'go_to':
+        pos = args.pos;
+        return { arrived: true, position: pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await stepOut(action, pose(), [], [27, 86, -67]));
+  assert.deepEqual(cuts, [[0, 84, 0], [1, 84, 0], [1, 85, -1]]);
+  assert.deepEqual(pos, [1, 85, -1]);
+});
