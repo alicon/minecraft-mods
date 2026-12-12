@@ -444,8 +444,9 @@ def retry_discarded_profile(path, state):
 def tick(home, now=None):
     now = time.time() if now is None else now
     meta = home / 'meta-supervisor'
-    if not eligible(home, now) or not all((meta / file).is_file() for file in (
-            'native-java-launcher.sh', feeding.ISOLATION_INIT_INSTALLED)):
+    visual = (home / 'dads-beast/paused').is_file() and not (home / APPLICATION_PAUSE).exists()
+    if not visual and (not eligible(home, now) or not all((meta / file).is_file() for file in (
+            'native-java-launcher.sh', feeding.ISOLATION_INIT_INSTALLED))):
         return
     directory = meta / 'native-evaluations'
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -454,6 +455,9 @@ def tick(home, now=None):
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        if visual:
+            import visual_replay
+            return visual_replay.tick(home, directory / 'visual', now)
         for proposal in sorted((meta / 'incident-receipts').glob('*.pr.json')):
             ident = proposal.name.removesuffix('.pr.json')
             artifact = read_packet(proposal)

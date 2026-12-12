@@ -253,7 +253,28 @@ def collect_after(home, path, case, pin, previous_finish, now):
     return best, collections[best]
 
 
+def request_replay(case, side, revision, since, trials, now):
+    """Ask native replay to fill the missing fresh starts. Only cohort() accepts evidence."""
+    anchor = case['anchor']
+    if anchor['context']['mode'] != 'fresh':
+        return
+    used = {row['seed'] for row in trials}
+    if side == 'after':
+        # Match the frozen baseline in preference to generating any new worlds.
+        seeds = [row['seed'] for row in case['baseline'] if row['seed'] not in used]
+    else:
+        seeds = []
+        for index in range(1, SAMPLE + 1):
+            key = f'public:{case["issue"]}:{revision}:{index}'
+            seed = str(int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big', signed=True))
+            if seed not in used and seed not in seeds:
+                seeds.append(seed)
+    case['replay'] = {'side': side, 'revision': revision, 'since': since, 'requested': now,
+                      'seeds': seeds[:SAMPLE - len(used)]}
+
+
 def advance(github, home, path, case, author, now):
+    case.pop('replay', None)
     if not case.get('anchor'):
         return
     fix = linked_fix(github, case['issue'], case['slug'])
@@ -286,6 +307,8 @@ def advance(github, home, path, case, author, now):
     case['request'] = dict(request, trials=[row['trial'] for row in case.get('baseline', [])])
     case['status'] = 'waiting for comparable baseline'
     if len(baseline) < SAMPLE:
+        if cutoff is not None and anchor['at'] <= cutoff:
+            request_replay(case, 'before', anchor['revision'], anchor['at'] - WINDOW, baseline, now)
         return
     case['baseline_reviews'] = outcomes(home, request, baseline, case.get('baseline_reviews', ()))
     case['status'] = 'waiting for linked merged fix'
@@ -314,6 +337,9 @@ def advance(github, home, path, case, author, now):
         trials = collection['trials']
         case['available_live_opportunities'] = len(trials)
         if len(trials) < SAMPLE:
+            verified = collection['pin']
+            request_replay(case, 'after', verified['revision'], max(verified['at'], previous.get('finished', 0)),
+                           trials, now)
             case['request']['trials'].extend(row['trial'] for row in trials)
             collection['after'] = outcomes(home, request, trials, collection.get('after', ()))
             return
