@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 import json
+import math
 import re
 import shutil
 import socket
@@ -451,7 +452,54 @@ def move_toward(runner, state, target, leg, sample, check_pause):
     raise Blocked(f"Controller movement did not reach the {leg} target")
 
 
-def wait_for_dog(runner, state, side, target_reached, sample):
+LOOK_YAW_DEGREES_PER_SECOND = 175
+LOOK_PITCH_DEGREES_PER_SECOND = 160
+
+
+def turn_horizontally(runner, degrees):
+    runner.control.press("look-right" if degrees > 0 else "look-left",
+                         duration=max(.06, min(.40, abs(degrees) / LOOK_YAW_DEGREES_PER_SECOND)))
+
+
+def mushroom_angles(state):
+    # The causeway probe reports feet, while the companion probe includes the eyes.
+    us = state.get("head") or {**state["position"], "y": state["position"]["y"] + 1.52}
+    dog = state["dogPosition"]
+    dx, dz = dog["x"] - us["x"], dog["z"] - us["z"]
+    yaw = math.degrees(math.atan2(-dx, dz))
+    pitch = math.degrees(math.atan2(us["y"] - dog["y"] - .22, math.hypot(dx, dz)))
+    return yaw, pitch
+
+
+def adjust_companion_view(runner, turn, tilt):
+    if abs(turn) > abs(tilt):
+        turn_horizontally(runner, turn)
+    else:
+        runner.control.press("look-down" if tilt > 0 else "look-up",
+                             duration=max(.06, min(.40, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
+
+
+def frame_companion(runner, state, sample, check_pause):
+    """Look back for the last shot without walking or using the held item."""
+    original = state["dog"]
+    for remaining in range(8, -1, -1):
+        if state["dog"] != original:
+            raise AssertionError("The original Mushroom changed during the final camera turn.")
+        yaw, pitch = mushroom_angles(state)
+        turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
+        tilt = pitch - state["rotation"]["x"]
+        centered = max(abs(turn), abs(tilt)) <= 10
+        if centered or not remaining:
+            runner.report["companion_view"] = {"tick": state["tick"], "dog": original,
+                                                "centered": centered, "turn": turn, "tilt": tilt}
+            return state
+        check_pause()
+        adjust_companion_view(runner, turn, tilt)
+        time.sleep(.12)
+        state = sample(state["tick"])
+
+
+def wait_for_dog(runner, state, side, target_reached, sample, *, final_view=None):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         state = assert_safe(sample(state["tick"]), state["dog"])
@@ -461,6 +509,10 @@ def wait_for_dog(runner, state, side, target_reached, sample):
                 "side": side, "original_dog": state["dog"], "position": state["dogPosition"],
                 "health": state["dogHealth"], "tick": state["tick"],
             })
+            # Keep the fixed heading until both movement legs are complete.
+            if final_view:
+                dog = state["dog"]
+                state = frame_companion(runner, state, lambda tick: assert_safe(sample(tick), dog), final_view)
             runner.record(f"same-dog-dry-{side}-bank", runner.gameplay_screen())
             return state
     raise AssertionError(
@@ -518,7 +570,8 @@ def verify_causeway(runner, check_pause):
                     runner.record("midspan-hold-same-dog", runner.gameplay_screen())
                 target, dog_reached = CAUSEWAY_BANKS[side]
                 state = move_toward(runner, state, target, f"{side} bank", sample, check_pause)
-                state = wait_for_dog(runner, state, side, dog_reached, sample)
+                state = wait_for_dog(runner, state, side, dog_reached, sample,
+                                     final_view=check_pause if side == beginning else None)
     if not runner.report["server_stop_verified"]:
         raise Blocked("The disposable Bedrock server did not confirm its clean shutdown. See bds.log.")
     return "The original 20-HP dog stayed dry in the midspan samples and reached both banks. Save & Quit returned to Worlds."
