@@ -9,7 +9,7 @@ from unittest.mock import patch
 from application import Application, set_enabled
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, apply_command
 from install import application_plist, bootstrap_job, install_job
-from supervisor import write_json
+from supervisor import read_json, write_json
 
 
 class Child:
@@ -215,7 +215,66 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(self.started.count('strategy_research'), 1)
         self.app.children['strategy_research'].code = 0
         self.app.tick(149)
+        # Finishing a research job alone cannot trigger more research.
+        self.assertEqual(self.started.count('strategy_research'), 1)
+        self.app.tick(177)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(179)
         self.assertEqual(self.started.count('strategy_research'), 2)
+
+    def test_judgment_starts_research_only_after_a_successful_review(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        (meta / 'strategy_research.py').touch()
+        script = self.home / 'tight-loop/app/tight_loop.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        (script.parent / 'phase-ready').touch()
+        started = []
+
+        def spawn(command, **_):
+            started.append(Path(command[2]).stem)
+            return Child(len(started))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        app.children['strategy_research'].code = 0
+        app.tick(135)
+        app.tick(148)
+        self.assertEqual(started.count('strategy_research'), 1)
+        app.children['trial_judgment'].code = 1
+        app.tick(149)
+        self.assertEqual(started.count('strategy_research'), 1)
+        app.children['trial_judgment'].code = 0
+        app.tick(151)
+        self.assertEqual(started.count('strategy_research'), 2)
+        record = read_json(meta / 'application-status.json')['judgment']['strategy_research']
+        self.assertEqual(record, {'source': 'trial_judgment', 'at': 151})
+
+    def test_restart_keeps_the_hourly_convergence_limit_but_accepts_new_work(self):
+        checkout = self.home / 'checkout'
+        script = checkout / 'tools/mushroom-bench/converge.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        config = self.home / 'knowledge/convergence-config.json'
+        config.parent.mkdir()
+        write_json(config, {'checkout': str(checkout)})
+        started = []
+
+        def spawn(command, **_):
+            started.append(Path(command[2]).stem)
+            child = Child(len(started))
+            child.code = 0
+            return child
+
+        for now in (100, 130, 3700):
+            app = Application(self.home, spawn=spawn)
+            app.tick(now)
+            app.tick(now + 2)
+            self.assertEqual(started.count('converge'), 1 if now < 3700 else 2)
+        self.assertEqual(started.count('incident_worker'), 3)
 
     def test_bootstrap_retries_after_launchd_reports_a_transient_reload_error(self):
         plist = self.home / 'qa.plist'
