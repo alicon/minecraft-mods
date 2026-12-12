@@ -16465,3 +16465,79 @@ test('a shield-bearing player raises the shield while a mounted charger closes, 
   assert.ok(uses.length >= 1, 'Expected shield raise while mounted charger closed');
   assert.deepEqual(attacks, [501]);
 });
+
+test('hwGAzO takes a quiet nighttime opening to shelter before scouting for timber again', async () => {
+  const { canShelterTimberScout } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 14_940,
+    onGround: true, health: 12.3, threats: [{ distance: 8.9, lineOfSight: false }] };
+  assert.equal(canShelterTimberScout(scout), true);
+  for (const change of [{ health: 20 }, { timeOfDay: 600 }, { inWater: true }, { onGround: false },
+    { threats: [{ distance: 3.4, lineOfSight: false }] }, { threats: [{ distance: 9, lineOfSight: true }] },
+    { threats: undefined }, { onFire: true }, { health: 6 }]) {
+    assert.equal(canShelterTimberScout({ ...scout, ...change }), false);
+  }
+});
+
+test('an empty-handed scout recovers dirt from the first shallow cut before digging a shelter', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  for (const scenario of ['pickup', 'lost', 'stone']) {
+    const terrain = new Map();
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = 60; y < 64; y++) {
+      terrain.set(String([x, y, z]), cell(x, y, z, y === 63 ? 'grass_block'
+        : y === 62 && scenario === 'stone' ? 'stone' : 'dirt'));
+    }
+    const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 12.3,
+      position: { x: 0.5, y: 64, z: 0.5 }, gameTime: 14_940, timeOfDay: 14_940, threats: [] };
+    const stock = { slots: [] };
+    let aim;
+    let slept = false;
+    let pickupChecks = 0;
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: [...terrain.values()] };
+      if (name === 'get_inventory') {
+        if (cuts.length === 1 && ++pickupChecks === 3 && scenario === 'pickup') {
+          stock.slots.push({ id: 'minecraft:dirt', count: 1, slot: 0 });
+          stock.mainHand = stock.slots[0];
+        }
+        return stock;
+      }
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'observe') {
+        const hit = terrain.get(String(aim));
+        return { ...player, crosshair: hit ? { pos: aim, type: 'block', block: hit.b } : { type: 'miss' } };
+      }
+      if (name === 'select_slot') return { mainHand: stock.mainHand };
+      if (name === 'break_block') {
+        if (cuts.length) assert.equal(stock.mainHand?.id, 'minecraft:dirt');
+        assert.ok(terrain.delete(String(args.pos)));
+        cuts.push(args.pos);
+        if (cuts.length <= 3) player.position.y = args.pos[1];
+        return { broken: true };
+      }
+      if (name === 'place_block') {
+        assert.deepEqual(args.pos, [0, 63, 0]);
+        assert.equal(player.position.y, 61);
+        terrain.set(String(args.pos), cell(...args.pos, 'dirt'));
+        return { blockAtPos: stock.mainHand.id };
+      }
+      if (name === 'go_to') {
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      }
+      assert.fail(name);
+    };
+    const result = await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait: async ms => {
+      if (ms === 2500) {
+        assert.equal(terrain.get('0,63,0')?.b, 'minecraft:dirt');
+        slept = true;
+        player.gameTime = 24_010;
+        player.timeOfDay = 10;
+      }
+    } });
+    assert.equal(result, scenario === 'pickup', scenario);
+    assert.equal(slept, scenario === 'pickup');
+    if (result) assert.equal(player.position.y, 64);
+    else assert.equal(cuts.length, scenario === 'stone' ? 0 : 1);
+  }
+});
