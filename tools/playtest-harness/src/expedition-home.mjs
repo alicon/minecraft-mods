@@ -414,8 +414,15 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks, safeToC
     // VdtAsT: a falling drop can be one block above the safe footing where it will land.
     const [x, y, z] = target;
     visited.push(here);
+    const exactTargets = [target, [x, y - 1, z]];
+    // CbrZOk: when we can't stand on a drop, a dry step beside it can still bring it within pickup range.
+    if (!dryWaypoint(volume.cells, here, visited, item.pos, 'surface', rejectedSteps, undefined, exactTargets, { survey: volume })) {
+      for (const [tx, tz] of [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]) {
+        if (Math.hypot(tx + 0.5 - item.pos[0], tz + 0.5 - item.pos[2]) <= 1) exactTargets.push([tx, y, tz]);
+      }
+    }
     const moved = await stepOut(action, player, visited, item.pos, 'surface', rejectedSteps, undefined, undefined, maxTicks,
-      { volume, exactTargets: [target, [x, y - 1, z]] });
+      { volume, exactTargets });
     // uuM0l7: let an unreachable drop settle and retry only if it changed blocks.
     if (!moved) await setTimeout(350);
     const drops = await action('get_entities', { type: 'item', radius: 12 });

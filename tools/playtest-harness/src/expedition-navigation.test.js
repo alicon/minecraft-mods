@@ -10309,6 +10309,21 @@ test('a sheep hunt collects drops by the supported approach around a cliff', asy
 
 for (const { trial, sheep, wool, landing, floor, start, settled } of [
   {
+    trial: 'CbrZOk',
+    sheep: { id: 4036, type: 'minecraft:sheep', pos: [85.5, 63.1, 140.45] },
+    wool: { id: 5184, pos: [85.71, 63, 139.63], item: { id: 'minecraft:brown_wool', count: 1 } },
+    landing: [85, 63, 140],
+    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_leaves')],
+    start: { x: 85.5, y: 63, z: 141.6 },
+  },
+  {
+    trial: 'blocked drop with the nearest dry step out of reach',
+    sheep: { id: 4036, type: 'minecraft:sheep', pos: [85.5, 63.1, 140.45] },
+    wool: { id: 5184, pos: [85.71, 63, 139.1], item: { id: 'minecraft:brown_wool', count: 1 } },
+    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_leaves')],
+    start: { x: 85.5, y: 63, z: 141.6 },
+  },
+  {
     trial: 'VdtAsT',
     sheep: { id: 5303, type: 'minecraft:sheep', pos: [43.24, 69, -103.68] },
     wool: { id: 5630, pos: [40.55, 69, -106.03], item: { id: 'minecraft:black_wool', count: 1 } },
@@ -10326,7 +10341,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
       cell(96, 74, -35, 'short_grass'), cell(96, 73, -36, 'short_grass')],
     start: { x: 96.3, y: 75, z: -33.31 },
   },
-]) test(`${trial}: a hunt follows falling wool onto surveyed footing`, async () => {
+]) test(`${trial}: a hunt only steps onto surveyed footing in reach of wool`, async () => {
   const { hunt } = await import('./expedition-home.mjs');
   let position = start;
   let struck = false;
@@ -10343,6 +10358,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
       case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 } };
       case 'go_to': {
         if (args.entityId === sheep.id) return { arrived: true };
+        assert.ok(landing, 'Stay put when no safe step can reach the drop');
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
         collected ||= args.pos.every((coordinate, axis) => coordinate === landing[axis]);
@@ -10352,7 +10368,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
     }
   };
   assert.ok(await hunt(action, sheep, id => id === wool.item.id));
-  assert.deepEqual((await action('get_inventory')).slots, [wool.item]);
+  assert.deepEqual((await action('get_inventory')).slots, landing ? [wool.item] : []);
 });
 
 test('a hunt rechecks safety after approaching and can cancel the swing', async () => {
