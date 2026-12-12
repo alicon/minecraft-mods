@@ -5,6 +5,33 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('O0VC9i: a wool scout crosses the clear meadow instead of stopping at its first turn', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const trail = [[-23, 94, -105], [-33, 94, -105], [-34, 94, -105]];
+  const meadow = Array.from({ length: 7 }, (_, i) => [cell(-34, 93, -105 - i), cell(-35, 93, -105 - i)]).flat();
+  const player = {
+    inWorld: true, onGround: true, health: 20, timeOfDay: 3000, dimension: 'minecraft:overworld',
+    position: { x: -33.59, y: 94, z: -104.5 }, threats: [],
+  };
+  const scout = async cells => {
+    let step;
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      step = args.pos;
+      return { arrived: true, position: step };
+    };
+    await stepOut(action, player, trail, undefined, 'grass', new Set(), undefined, undefined, 90, {
+      volume: { cells, stats: { unloadedChunks: 0 } }, preferPasture: true, avoidOverheadCover: true,
+    });
+    return step;
+  };
+  assert.deepEqual(await scout(meadow), [-35, 94, -111]);
+  assert.deepEqual(await scout([...meadow, cell(-34, 95, -106, 'oak_log')]), [-35, 94, -105],
+    'Turn first if walking directly across would clip the tree');
+});
+
 test('a timber scout crosses clear level sand in one walk (hIKsI8)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-324, 63, -21];

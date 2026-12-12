@@ -1191,8 +1191,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
     && cell.y === y - 1 && canopyPattern.test(cell.b));
   if (onCanopy && await dropCanopy(player)) return true;
-  // hIKsI8: walk the checked level line beyond a one-block scouting turn.
-  const smoothWalk = destination ? preferredGround === 'surface' && !avoidOverheadCover : preferredGround === 'timber';
+  // hIKsI8, O0VC9i: take a clear level line across open scouting ground in one walk.
+  const smoothWalk = destination ? preferredGround === 'surface' && !avoidOverheadCover
+    : preferredGround === 'timber' || preferPasture;
   const smoothFrom = smoothWalk && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !isBedtime(player)
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
