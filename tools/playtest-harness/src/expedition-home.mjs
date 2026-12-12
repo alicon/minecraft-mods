@@ -2102,6 +2102,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const scoutingTrail = [...observedTrail];
   const attemptedShoreDepartures = [];
   const deferredAnimals = new Map();
+  let landing;
   let detour;
   let shelter;
   let dyeTarget;
@@ -2504,6 +2505,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         : 'Looking for food before continuing the wool search.';
     await reportScouting?.(sheep && target === sheep
       ? `Saw a sheep about ${Math.round(sheep.distance)} blocks away. Following dry ground toward it.` : next);
+    // fTYU45: count a confirmed landing once even if the avatar moved before the next scout observation.
+    if (landing) {
+      const reached = landing.map(Math.floor);
+      if (String(reached) !== String(tile)) visited.push(reached);
+      landing = undefined;
+    }
     visited.push(tile);
     let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
     if (target) {
@@ -2525,7 +2532,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
     const avoid = !target && !lastSeen ? lastRetreat : undefined;
-    let landing;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
@@ -2533,7 +2539,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
         maxDrop: downhillPursuit ? 3 : undefined, checkDropExit: downhillPursuit, longDryRoute: downhillPursuit,
-        onDryArrival: liveTarget && (position => { landing = position; }),
+        onDryArrival: position => { landing = position; },
       });
     if (liveTarget) trackPursuit(liveTarget, here.position, landing);
     else pursuit = undefined;
