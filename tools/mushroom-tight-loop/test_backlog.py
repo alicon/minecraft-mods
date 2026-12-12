@@ -109,6 +109,35 @@ class Inventory(unittest.TestCase):
         b.atomic(self.out / 'settings.json', dict(mode='observe'))
         self.assertFalse(scan()['handoffs'])
 
+    def test_busy_queue_surfaces_unsent_review_and_clears_without_resetting_deadline(self):
+        from datetime import datetime, timezone
+        import digest
+        self.out.mkdir()
+        b.atomic(self.out / 'settings.json', dict(mode='active'))
+        def scan():
+            return self.refresh(page([issue(1)]), page([], name='pullRequests'))
+        initial = scan()['items'][0]
+        self.now = initial['review_at'] + 1900
+        now = datetime.fromtimestamp(self.now, timezone.utc)
+        chief = self.home / 'chief-of-staff'
+        chief.mkdir()
+        state = dict(queue_blocked=True, queue_depth=1, observed_at=now.isoformat())
+        b.atomic(chief / 'trial-wake.json', state)
+        data = scan()
+        row = data['items'][0]
+        key = data['handoffs'][0]['key']
+        self.assertIn('chief queue', row['blocker'] or '')
+        self.assertEqual((initial['owner'], initial['review_at']), (row['owner'], row['review_at']))
+        self.assertIn('1 overdue review waiting for delivery', digest.compose([], [], [], [], [], now, data))
+        for update in (dict(reviews_sent=[key]), dict(queue_blocked=False), dict(observed_at='bad'),
+                       dict(observed_at='2000-01-01T00:00:00Z')):
+            b.atomic(chief / 'trial-wake.json', dict(state, **update))
+            data = scan()
+            self.assertFalse(data['items'][0]['blocker'])
+            self.assertEqual(key, data['handoffs'][0]['key'])
+        b.record_review(self.out, 1, key, 'Review replay', 'new evidence', 3, self.now)
+        self.assertFalse(scan()['handoffs'])
+
     def test_lost_review_twice_escalates_but_still_accepts_one_late_result(self):
         self.out.mkdir()
         b.atomic(self.out / 'settings.json', dict(mode='active'))
