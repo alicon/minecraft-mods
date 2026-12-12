@@ -362,7 +362,7 @@ class BugTest(unittest.TestCase):
                   self.issue(3, 'Mushroom M0-death · was slain by Ender Dragon', ['a'])]
         self.assertEqual([i['number'] for i in sorted(issues, key=tl.bug_priority)], [3, 2, 1])
 
-    def test_open_bugs_become_one_job_each_and_never_repeat(self):
+    def test_open_bugs_become_one_job_each_per_public_report(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             runs = root / 'bench/runs'
@@ -389,7 +389,42 @@ class BugTest(unittest.TestCase):
                 self.assertEqual(jobs[0]['rung'], 'mushroom-bug')
                 self.assertEqual(jobs[0]['id'], 'Zz1')
                 prompt = tl.worker_prompt(jobs[0], Path('/w'))
-                self.assertIn('Fixes #886', prompt)
+                self.assertIn('Refs #886', prompt)
+                self.assertNotIn('Fixes #886', prompt)
+
+    def test_new_public_evidence_survives_completed_job_and_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            runs = root / 'bench/runs'
+            trials = [runs / ('a' * 40) / 'S8-dragon' / 'seed-1' / 'stamp' / ('expedition-survival.' + name)
+                      for name in ('A', 'B', 'C')]
+            for report in trials:
+                report.mkdir(parents=True)
+            (trials[2] / '.mushroom-private-benchmark').touch()
+            def scan(loop, paths):
+                issue = self.issue(214, 'Mushroom M7-stay', paths)
+                loop.scan_bugs(issues=[issue, issue])
+            with patch.object(tl, 'STATE', root / 'state'), patch.object(tl, 'RUNS', runs):
+                loop = tl.Loop()
+                scan(loop, trials[:1])
+                first, = loop.queue
+                loop.put(first, state='claimed')
+                scan(loop, trials)
+                self.assertEqual(loop.queue, [])
+                loop.put(first, state='done')
+                restored = tl.Loop()
+                scan(restored, [trials[0], trials[2]])
+                self.assertEqual(restored.queue, [])
+                scan(restored, trials)
+                scan(restored, trials)
+                self.assertEqual([j['id'] for j in restored.queue], ['B'])
+                second, = restored.queue
+                self.assertNotEqual(first['claim'], second['claim'])
+                restored.put(second, state='done')
+                after = tl.Loop()
+                scan(after, trials[::-1])
+                self.assertEqual(after.queue, [])
+                self.assertEqual(len(after.jobs), 2)
 
 
 class JitterTest(unittest.TestCase):
