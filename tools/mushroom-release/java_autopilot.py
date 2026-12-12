@@ -29,6 +29,7 @@ from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark
 from linux_worker import collect_linux_trial, inspect_linux_trial, launch_linux_trial
 from mac_retention import make_room_for_mac_trial
+from mac_disk import MAC_DISK_CEILING_PERCENT, volume_has_room
 from worker import admit_workers, mac_trial_disk_has_room, queue_gate_trials, snapshot
 from gate_runtime import prepare_linux_revisions
 
@@ -614,6 +615,59 @@ print(hashlib.sha256(target.read_bytes()).hexdigest())
     release.save(receipt, {'revision': revision, 'sha256': actual})
 
 
+def reclaim_superseded_archives(home, limit=4):
+    """Trim cold source ZIPs before disk pressure stops Mac native tests."""
+    queue = home / 'releases'
+    target = MAC_DISK_CEILING_PERCENT - 1
+    if volume_has_room(home, target) or application_paused(home):
+        return
+
+    def protected():
+        keep = set()
+        for lane in ('mac', 'linux'):
+            pin = release.load(queue / f'production-{lane}-java.json', {})
+            if not REVISION.fullmatch(pin.get('revision', '')):
+                return None
+            keep.update((pin['revision'], (pin.get('previous_pin') or {}).get('exact_revision')))
+        return keep
+
+    if queue.is_symlink():
+        return
+    keep = protected()
+    if not keep:
+        return
+    for row in release.read_queue(queue):
+        revision = row.get('revision', '')
+        lane = row.get('target')
+        if (lane not in ('mac-java', 'linux-java') or row.get('status') != 'live'
+                or row.get('owner') != 'Main release' or revision in keep or not REVISION.fullmatch(revision)
+                or row['id'] != f'{lane}-{revision}' or row.get('artifact') != f'expedition-{revision[:8]}.zip'):
+            continue
+        path = queue / row['id'] / row['artifact']
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        if limit <= 0 or volume_has_room(home, target):
+            break
+        if release.sha(path) != row.get('sha256'):
+            continue
+        limit -= 1
+        # Prove an exact rebuild outside the lock. Never hold up another promotion to run Git.
+        try:
+            pin = release.load(queue / f'production-{lane}.json')
+            release.git('merge-base', '--is-ancestor', revision, pin['revision'], timeout=10)
+            data = release.git('archive', '--format=zip', revision, timeout=30)
+        except subprocess.SubprocessError:
+            continue
+        if hashlib.sha256(data).hexdigest() != row.get('sha256'):
+            continue
+        with release.lock(queue / 'release.lock'):
+            current = protected()
+            if (current and revision not in current and release.load(path.parent / 'release.json') == row
+                    and not path.is_symlink() and path.is_file() and release.sha(path) == row['sha256']):
+                path.unlink()
+                print(f'Reclaimed rebuildable release archive {path} ({row["sha256"]})', flush=True)
+
+
 def register_and_promote(home, candidate, proof):
     register(home, candidate, proof)
     with release.lock(home / 'releases/java-promote.lock'):
@@ -642,6 +696,10 @@ def main():
         finally:
             with release.lock(queue / 'java-promote.lock'):
                 reconcile(args.qa_home, 'promote')
+            try:
+                reclaim_superseded_archives(args.qa_home)
+            except (OSError, ValueError) as error:
+                print(f'Java archive retention: {error}', file=sys.stderr)
             follow_live_pin(args.qa_home)
             publish_stage(args.qa_home, 'promote', 'idle', step='tick-complete')
 

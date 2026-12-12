@@ -75,6 +75,8 @@ For Mac Java, stage the same source commit under `mac-java`. Extract the staged 
 
     python3 "$release" promote-mac-java <candidate> --native-report <report-directory>
 
+When the Mac comes within one percentage point of its Java disk limit, the ship phase checks up to four superseded automatic Java packages per pass. It keeps both hosts' current and previous revisions, all manual or pending releases, and all native evidence. A source ZIP can leave the cache only if its recorded SHA-256 matches both the file and a fresh Git archive of that exact commit. To reconstruct one, run `git archive --format=zip --output=<new-file> <full-revision>` from the checkout and verify `shasum -a 256 <new-file>` against `release.json`.
+
 For Windows Java, stage under `windows-java`. Use the checksum-named archive and the existing native-canary uploader. Before replacing the Windows pin, require the same checksum on the worker and a disposable native run that accepts a mailbox task and records its world outcome. The installed worker inspector must be healthy. Coordinate pin changes with the release owner and the pool lock. Windows production promotion still uses the native operator workflow.
 
 For Bedrock and Switch, use the retail rig lock and report the client, account role, input route, join path and native outcome. Use the documented scripted fallback while independent Hybrid actions remain unqualified. Compare both editions on disposable saves before promoting a gameplay change. Track iPhone builds by source revision and simulator or physical-device receipt.
