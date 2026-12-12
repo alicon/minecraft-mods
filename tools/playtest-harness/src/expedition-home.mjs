@@ -4246,6 +4246,25 @@ export async function aimAtBlock(action, aim) {
   return (await action('observe'))?.crosshair;
 }
 
+export async function sightExposedIron(action, walk) {
+  const player = await action('observe');
+  if (!player?.position) return false;
+  const { x, y, z } = player.position;
+  const iron = 'minecraft:iron_ore';
+  const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
+  const positions = scan?.matches?.find(match => match.name === iron)?.positions ?? [];
+  const horizontalDistance = ([oreX, , oreZ]) => Math.hypot(oreX + 0.5 - x, oreZ + 0.5 - z);
+  // A nearby vein below the floor may be visible to the scan but inaccessible from this level.
+  const approaches = [...positions].sort((first, second) => Math.abs(first[1] - y) - Math.abs(second[1] - y)
+    || horizontalDistance(first) - horizontalDistance(second));
+  for (const pos of approaches.slice(0, 6)) {
+    if (await walk(pos, 3, { allowAlternate: true }) && (await aimAtBlock(action, { at: pos }))?.block === iron) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function breakVisible(action, pos, aim = { at: pos }, {
   allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false, expectedBlock,
 } = {}) {

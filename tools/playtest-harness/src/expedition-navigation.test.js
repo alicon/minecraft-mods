@@ -13441,6 +13441,38 @@ test('the shielded miner returns to the quarry that yielded iron before opening 
   }), error => error === returned);
 });
 
+test('the exposed iron drill tries the accessible level and requires a native iron hit', async () => {
+  const { sightExposedIron } = await import('./expedition-home.mjs');
+  const buried = [12, 63, 107];
+  const blocked = [20, 69, 107];
+  const exposed = [20, 69, 106];
+  const iron = 'minecraft:iron_ore';
+  const attempts = [];
+  let aimedAt;
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') {
+      return { matches: [{ name: iron, positions: [buried, exposed, blocked] }] };
+    }
+    if (name === 'look') {
+      aimedAt = args.at;
+      return;
+    }
+    assert.equal(name, 'observe');
+    return {
+      position: { x: 13.5, y: 69, z: 107.5 },
+      crosshair: { block: aimedAt === exposed ? iron : 'minecraft:stone' },
+    };
+  };
+  const walk = async (pos, stopDistance, options) => {
+    assert.equal(stopDistance, 3);
+    assert.deepEqual(options, { allowAlternate: true });
+    attempts.push(pos);
+    return true;
+  };
+  assert.equal(await sightExposedIron(action, walk), true);
+  assert.deepEqual(attempts, [blocked, exposed]);
+});
+
 test('an empty quarry at the main ore level opens a supported horizontal branch', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const { quarryStep } = await import('./expedition-navigation.mjs');
