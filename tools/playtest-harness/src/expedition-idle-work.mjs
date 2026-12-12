@@ -42,7 +42,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return { job: 'survey' };
   };
   if (lookOnly) return lookAround();
-  if (!gatherSupplies && tried.has('look')) return;
+  if (!gatherSupplies && tried.has('area-clear')) return;
   const dog = action.idleCompanion?.();
   let companion;
   if (dog) {
@@ -100,9 +100,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
     return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered: Math.max(0, count(after) - count(before)) };
   }
+  // 9JGbCu: a watcher can ask us to look first. Resume unfinished work after that look.
+  if (surveyFirst && !tried.has('look')) return lookAround();
   const inReach = (x, y, z) => range([x + 0.5, y + 0.5, z + 0.5],
     [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2;
-  const tree = gatherSupplies && !surveyFirst && pose.gameTime + 70 < due && area.cells.find(log => {
+  const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))
         || !inReach(x, y, z)
@@ -129,7 +131,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
   }
   // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
-  if (activity === 'before-bed' && !dog && !surveyFirst && pose.gameTime + 30 < due) {
+  if (activity === 'before-bed' && !dog && pose.gameTime + 30 < due) {
     // yefqaK: the wake-up area includes both halves of the bed as well as the player's stance.
     const bedside = [origin];
     for (const { x, y, z, b } of area.cells) {
@@ -153,6 +155,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
     }
   }
+  if (!gatherSupplies) tried.add('area-clear');
   // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
   return lookAround();
 }
