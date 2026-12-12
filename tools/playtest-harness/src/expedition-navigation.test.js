@@ -17182,3 +17182,32 @@ test('De2whK clears the leaf in front of a workbench site before clicking throug
     assert.deepEqual(await placeBeside(action, table), spot);
   }
 });
+
+test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  for (const advancing of [true, false]) {
+    let rounds = 0;
+    let walks = 0;
+    const sheep = { id: 7013, type: 'minecraft:sheep', pos: [194, 64, 122], distance: 20 };
+    const position = { x: 189.54, y: 63, z: 103.48 };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'observe': return { inWorld: true, health: 20, food: 10, onGround: true, position: { ...position }, threats: [] };
+        case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
+        case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189, 62, 104)] };
+        case 'go_to':
+          assert.deepEqual(args.pos, [189, 63, 104]);
+          walks++;
+          if (advancing) position.z = 104.31;
+          return { arrived: advancing, position: Object.values(position), player: { onGround: true } };
+        default: assert.fail(name);
+      }
+    };
+    const result = gatherWool(action, async () => false, undefined, undefined, undefined, [],
+      { tendSupplies: async () => ++rounds < 400 });
+    if (advancing) assert.equal(await result, 'white');
+    else await assert.rejects(result, /Sheep search ended/);
+    assert.equal(walks, 1);
+  }
+});

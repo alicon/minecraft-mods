@@ -76,6 +76,7 @@ const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
+const WOOL_SCOUT_FINISH_FLOCK_ROUNDS = 32;
 const CAMP_WORK_END = 11_900;
 const FIELD_CAMP_WORK_END = 11_500;
 // WOj3WP: gather timber within the same radius used to pack supplies at camp.
@@ -2185,6 +2186,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
+  let finishingFlock = false;
   const leaveCanopy = async player => {
     if (!await descendFromCanopy(player)) return false;
     detour = undefined;
@@ -2616,6 +2618,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       });
     if (liveTarget) trackPursuit(liveTarget, here.position, landing);
     else pursuit = undefined;
+    // G6DD7W: give a closing approach one bounded chance to finish the flock.
+    if (!finishingFlock && round + 1 === roundLimit && sheep && target === sheep && pursuit?.advancing) {
+      finishingFlock = true;
+      roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+      await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');
+    }
     // bxXWGo: check a new dry landing before a pending handoff can turn us back down the trail.
     checkingFreshGround = !target && !lastSeen && landing && !nearScoutedGround(landing.map(Math.floor), SCOUT_GROUND_RANGE);
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
