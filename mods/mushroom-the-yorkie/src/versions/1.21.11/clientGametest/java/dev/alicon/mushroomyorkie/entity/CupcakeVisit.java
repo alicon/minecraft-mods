@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.impl.client.gametest.context.TestDedicatedServerContextImpl;
 import net.fabricmc.fabric.impl.client.gametest.util.DedicatedServerImplUtil;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -59,7 +60,14 @@ record CupcakeVisit(UUID owner, UUID guest, UUID dog, UUID sheep, int crossings)
 				});
 				if (progress.wet() && !splashed) {
 					splashed = true;
+					var look = server.computeOnServer(mc -> sheep.getBoundingBox().getCenter());
+					context.runOnClient(client -> client.player.lookAt(EntityAnchorArgument.Anchor.EYES, look));
+					context.waitTicks(3);
 					context.takeScreenshot("cupcake-splash-" + lap);
+					context.runOnClient(client -> {
+						client.player.setYRot(direction == 1 ? -90 : 90);
+						client.player.setXRot(12);
+					});
 				}
 				double edge = start.getX() + (direction == 1 ? 10 : 2);
 				boolean past = direction * (progress.player() - edge) > 0;
@@ -85,8 +93,22 @@ record CupcakeVisit(UUID owner, UUID guest, UUID dog, UUID sheep, int crossings)
 			crossings++;
 			System.out.printf("Cupcake water crossing %d dog=%s sheep=%s%n", crossings, dog.getUUID(), sheep.getUUID());
 		}
-		context.takeScreenshot("cupcake-reunion");
+		lookAtDog(context, dog.getUUID(), "cupcake-reunion");
 		return new CupcakeVisit(owner, guest, dog.getUUID(), sheep.getUUID(), crossings);
+	}
+
+	private static void lookAtDog(ClientGameTestContext context, UUID dog, String label) {
+		context.waitFor(client -> {
+			for (var entity : client.level.entitiesForRendering()) {
+				if (entity.getUUID().equals(dog) && entity.isAlive() && client.player.hasLineOfSight(entity)) {
+					client.player.lookAt(EntityAnchorArgument.Anchor.EYES, entity.getBoundingBox().getCenter());
+					return true;
+				}
+			}
+			return false;
+		}, 200);
+		context.waitTicks(4);
+		context.takeScreenshot(label);
 	}
 
 	private record Progress(double player, double sheep, double dog, boolean wet) {}
@@ -108,7 +130,7 @@ record CupcakeVisit(UUID owner, UUID guest, UUID dog, UUID sheep, int crossings)
 					throw new AssertionError("Reopening the chase changed the original dog, guest, owner or Cupcake");
 				}
 			});
-			context.takeScreenshot("cupcake-reopened");
+			lookAtDog(context, dog, "cupcake-reopened");
 			System.out.printf("Cupcake chase reopened: dog=%s owner=%s guest=%s sheep=%s crossings=%d%n",
 					dog, owner, guest, sheep, crossings);
 		}
