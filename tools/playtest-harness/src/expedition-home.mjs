@@ -1118,6 +1118,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
+  // NbJZyL: get out of powder snow before choosing the next walking direction.
+  if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
+      && (cell.y === y || cell.y === y + 1))) return escapePowderSnow(action, player);
   // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
