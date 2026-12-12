@@ -452,6 +452,54 @@ class Pilot(unittest.TestCase):
         log.write_text('model: gpt-6.2-sol\nreasoning effort: high\nuser\nsecret\ntokens used\n105,449\n')
         self.assertEqual(b.usage(log), dict(model='gpt-6.2-sol', effort='high', tokens=105449))
 
+    def test_background_bedrock_requires_verified_package_smoke_and_live_reader(self):
+        import hashlib
+        import subprocess
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.qa), '-c', 'user.name=test',
+                                            '-c', 'user.email=test@example.org', *args], text=True).strip()
+        host = 'background-bedrock'
+        path = 'tools/mushroom-qa/background-bedrock/runner.py'
+        (self.qa / path).parent.mkdir(parents=True)
+        (self.qa / path).write_bytes(b'paired')
+        git('init', '-q')
+        git('add', path)
+        git('commit', '-qm', 'paired')
+        rev = git('rev-parse', 'HEAD')
+        lane = self.qa / host
+        lane.mkdir()
+        for name in ('runner.py', 'gameplay.py', 'rejoin.py'):
+            (lane / name).write_bytes(b'paired')
+        smoke = self.qa / 'releases/main-qualification/smoke.log'
+        smoke.parent.mkdir(parents=True)
+        smoke.write_bytes(b'ok')
+        sha = hashlib.sha256(b'ok').hexdigest()
+        bundle = lane / f'bundle-{sha}.zip'
+        bundle.write_bytes(b'ok')
+        config = dict(bundle_sha256=sha, linux_gameplay=dict(revision=rev, addon_sha256=sha))
+        b.atomic(lane / 'config.json', config)
+        receipt = dict(revision=rev, addon_sha256=sha, bundle_sha256=sha,
+                       native=dict(verified=True, log=str(smoke), evidence_sha256=sha))
+        pin = self.qa / 'releases/production-background-bedrock.json'
+        b.atomic(pin, receipt)
+        def state():
+            pins = b.local_state(self.qa, [])['pins']
+            plan = dict(merge=rev, targets=[host], checks={path: 'paired'})
+            return b.check_deployments(self.qa, pins, plan)[host]['state']
+        self.assertEqual('present', state())
+        (lane / 'runner.py').write_text('older reader')
+        self.assertEqual('changed', state())
+        (lane / 'runner.py').write_bytes(b'paired')
+        for file in (smoke, bundle):
+            file.write_bytes(b'bad')
+            self.assertEqual('unverified', state())
+            file.write_bytes(b'ok')
+        b.atomic(lane / 'config.json', dict(config, linux_gameplay=dict(revision='b'*40, addon_sha256=sha)))
+        self.assertEqual('unverified', state())
+        b.atomic(lane / 'config.json', config)
+        b.atomic(pin, dict(receipt, pin=dict(exact_revision=rev), native=dict(verified=False)))
+        self.assertEqual('unverified', state())
+
     def test_pin_receipt_requires_fix_ancestry_and_current_content_on_each_host(self):
         import subprocess
         def git(*args):
