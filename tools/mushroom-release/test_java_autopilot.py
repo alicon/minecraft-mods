@@ -52,6 +52,7 @@ class ComparisonRuntimeTest(unittest.TestCase):
             evidence = {'stages': [], **runtime}
             expected = {'iron': {'pairs': 1}}
             self.assertEqual(java_autopilot.compare(home, work, candidate, evidence), expected)
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, resume=True), expected)
             prepare.assert_not_called()
             self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
             prepare.assert_called_once_with(home, 'base', ['candidate'])
@@ -120,6 +121,31 @@ class ComparisonRuntimeTest(unittest.TestCase):
                 self.assertFalse(cases.call_args.kwargs['priority'])
                 self.assertEqual(release.load(work / 'iron-pairs.json'), paired)
                 self.assertFalse((work / 'summary.json').exists())
+
+    def test_resuming_a_scored_cohort_waits_only_for_linux_and_leaves_the_pair_intact_on_timeout(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark'),
+              patch.object(java_autopilot, 'catalog') as catalog,
+              patch.object(java_autopilot, 'fresh_cases') as cases,
+              patch.object(java_autopilot, 'launch_match_arm', return_value=None) as arm):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            release.save(home / 'start/fixture.json', {'sha256_of_tar': 'next-start'})
+            cases.return_value = [('start', 5, home / 'start')]
+            catalog.return_value.definitions = {'iron': {'id': 'iron'}}
+            candidate = {'based_on': 'base', 'revision': 'candidate'}
+            previous = [{'base': 'pass', 'candidate': 'pass', 'fixture_sha256': str(i)} for i in (1, 2)]
+            summary = {'iron': {'pairs': 2, 'complete': False}}
+            release.save(work / 'iron-pairs.json', previous)
+            release.save(work / 'summary.json', summary)
+            for resume in (False, True):
+                result = java_autopilot.compare(home, work, candidate, {'stages': ['iron']}, resume=resume)
+                self.assertEqual(result, summary)
+                self.assertEqual(arm.call_args.kwargs['priority'], resume)
+                self.assertFalse(cases.call_args.kwargs['priority'])
+                self.assertEqual(release.load(work / 'iron-pairs.json'), previous)
+                self.assertEqual(release.load(work / 'summary.json'), summary)
 
     def test_current_pair_reserves_exam_seats_only_while_waiting_for_a_lease(self):
         with TemporaryDirectory() as directory:

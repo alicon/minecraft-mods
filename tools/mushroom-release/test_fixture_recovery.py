@@ -180,6 +180,7 @@ while time.monotonic() < deadline:
         self.assertEqual([call.args[2]['id'] for call in compare.call_args_list],
                          ['nearly-done', 'earlier', 'live'])
         self.assertEqual([call.kwargs['priority'] for call in compare.call_args_list], [False, False, True])
+        self.assertEqual([call.kwargs['resume'] for call in compare.call_args_list], [True, False, False])
 
     def test_a_live_cutover_interrupts_backfill_after_its_current_pair(self):
         queue = self.home / 'releases'
@@ -197,6 +198,7 @@ while time.monotonic() < deadline:
         with patch.object(java_autopilot, 'compare', side_effect=finish_pair) as compare:
             java_autopilot.reconcile(self.home, 'compare')
             self.assertEqual([call.args[2]['id'] for call in compare.call_args_list], ['old-one'])
+            self.assertFalse(compare.call_args.kwargs['resume'])
             compare.reset_mock()
             java_autopilot.reconcile(self.home, 'compare')
             self.assertEqual(compare.call_args_list[0].args[2]['id'], 'new-live')
@@ -218,6 +220,10 @@ class ComparisonInventoryTest(unittest.TestCase):
                                  based_on=base * 40, revision=revision * 40)
                 release.save(queue / name / 'release.json', candidate)
                 release.save(queue / name / 'qualification.json', evidence)
+                if name in ('old-candidate', 'cached'):
+                    check = java_autopilot.comparison_work(home, candidate, evidence)
+                    pairs = 5 if name == 'old-candidate' else 2
+                    release.save(check / 'summary.json', {stage: dict(pairs=pairs, complete=False)})
                 if name == 'complete':
                     check = java_autopilot.comparison_work(home, candidate, evidence)
                     release.save(check / 'summary.json', {stage: dict(pairs=8, complete=True, clear_drop=True)})
@@ -230,7 +236,8 @@ class ComparisonInventoryTest(unittest.TestCase):
                 java_autopilot.reconcile(home, 'compare')
                 worker.command.assert_called_once()
                 self.assertEqual([(c.args[2]['id'], c.kwargs['priority']) for c in compare.call_args_list],
-                                 [('live', True), ('cached', False)])
+                                 [('cached', False), ('live', True)])
+                self.assertEqual([c.kwargs['resume'] for c in compare.call_args_list], [True, False])
                 self.assertEqual(release.load(queue / 'complete/post-release.json')['fix_forward'], [stage])
                 self.assertFalse((queue / 'old-base/post-release.json').exists())
                 self.assertFalse((queue / 'old-candidate/post-release.json').exists())
