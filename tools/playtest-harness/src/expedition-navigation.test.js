@@ -1220,6 +1220,28 @@ test('a wool scout can finish a swim when surface bobs take extra observations',
   assert.equal(strokes, 26);
 });
 
+test('7ZYvLv: step back onto the bank without walking through it into water', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const terrain = [cell(35, 62, 20, 'seagrass'), cell(35, 62, 21, 'water'),
+    cell(35, 62, 22), cell(35, 62, 23, 'water'), cell(36, 62, 22), cell(36, 62, 23)];
+  const swimmer = { inWorld: true, health: 20, air: 300, inWater: true, onGround: false,
+    position: { x: 35.7353, y: 62.1659, z: 20.7744 } };
+  const edge = { ...swimmer, inWater: false, onGround: true, position: { x: 35.4881, y: 63, z: 23.1801 } };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return moves.length === 1 ? edge
+      : { ...edge, position: { x: 35.5, y: 63, z: 22.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, swimmer, false, undefined, {
+    acceptBank: ([x, , z]) => x === 35 && z === 22,
+  }));
+  assert.deepEqual(moves.map(({ jump, ticks }) => [jump, ticks]), [[true, 14], [false, 4]]);
+  assert.ok(Math.abs(moves[1].yaw + 179) < 0.1);
+});
+
 test('standing on a boat over water does not count as reaching a dry bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const at = (x, y, inWater) => ({ inWorld: true, health: 16, air: 300, onGround: !inWater, inWater,
