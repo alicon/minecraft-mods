@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { breakVisible, hold, settleOnDryStep, stepOut } from './expedition-home.mjs';
+import { breakVisible, hold, placeBridgeFloor, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 
 const END = 'minecraft:the_end';
@@ -121,7 +121,7 @@ async function walkStair(action, tile) {
 
 export async function placeBridgeStep(action, { next, place }, material) {
   for (const pos of place) {
-    const placed = await action('place_block', { pos });
+    const placed = await placeBridgeFloor(action, pos);
     assert.equal(placed?.blockAtPos, material, `Could not place End bridge block at ${pos}`);
   }
   await walkStair(action, next);

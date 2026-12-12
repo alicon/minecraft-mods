@@ -395,25 +395,37 @@ test('recovery places and verifies missing footing before walking on a surveyed 
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone', cobble = 'minecraft:cobblestone';
   for (const [change, condition] of [
-    [0, 'placed'], [-1, 'placed'], [-1, 'unattached'], [-1, 'no-block'], [-1, 'refused'], [-1, 'flooded'],
+    [0, 'placed'], [0, 'lip'], [0, 'wall'], [0, 'still-blocked'], [0, 'airborne'], [-1, 'placed'], [-1, 'unattached'], [-1, 'no-block'], [-1, 'refused'], [-1, 'flooded'],
   ]) {
     const landing = [1, 22 + change, 0];
     const floor = [1, landing[1] - 1, 0];
     const goal = change ? [0, 17, 0] : [5, 22, 0];
     const cells = [{ x: 0, y: 21, z: 0, b: stone }];
-    if (condition !== 'unattached') cells.push({ x: 2, y: floor[1], z: 0, b: stone });
+    if (change && condition !== 'unattached') cells.push({ x: 2, y: floor[1], z: 0, b: stone });
     if (condition === 'flooded') cells.push({ x: 2, y: floor[1], z: 0, b: 'minecraft:lava' });
     let position = { x: 0.5, y: 22, z: 0.5 };
-    const places = [], walks = [];
+    const places = [], walks = [], moves = [];
     const stack = { id: cobble, count: 8, slot: 2 };
     const action = async (name, args) => {
-      if (name === 'observe') return { position, health: 20, onGround: true, inWorld: true };
+      if (name === 'observe') return { position, health: 20, onGround: !moves.length || condition !== 'airborne', inWorld: true };
       if (name === 'get_blocks') return { cells: cells.filter(({ x, y, z }) =>
         [x, y, z].every((axis, index) => Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
       if (name === 'get_inventory') return { slots: condition === 'no-block' ? [] : [stack] };
       if (name === 'select_slot') return { mainHand: stack };
+      if (name === 'move') {
+        assert.equal(args.sneak, true);
+        assert.equal(args.yaw, -90);
+        moves.push(args);
+        if (args.forward) position.x = Math.min(1.2, position.x + args.ticks * 0.06);
+        return {};
+      }
       if (name === 'place_block') {
         places.push(args.pos);
+        if (condition === 'wall') return { reason: 'blocked', blockedAt: [0, 22, 1] };
+        // kT6FJ6 could see the top but not the side of the block underfoot.
+        if (condition === 'still-blocked' || (['lip', 'airborne'].includes(condition) && position.x <= 1)) {
+          return { ok: false, reason: 'blocked', blockedAt: [0, 21, 0] };
+        }
         if (condition === 'refused') return { placed: false };
         cells.push({ x: floor[0], y: floor[1], z: floor[2], b: cobble });
         return { placed: true, blockAtPos: cobble };
@@ -425,9 +437,12 @@ test('recovery places and verifies missing footing before walking on a surveyed 
       }
       assert.fail(name);
     };
-    const success = condition === 'placed';
+    const success = ['placed', 'lip'].includes(condition);
     assert.equal(await recoverWalkRoute(action, [goal], [], new Set(), 'stronghold'), success, condition);
-    assert.deepEqual(places, success || condition === 'refused' ? [floor] : [], condition);
+    const attempts = ['lip', 'still-blocked'].includes(condition) ? 2
+      : ['placed', 'wall', 'refused', 'airborne'].includes(condition) ? 1 : 0;
+    assert.deepEqual(places, Array(attempts).fill(floor), condition);
+    assert.equal(moves.length > 0, ['lip', 'still-blocked', 'airborne'].includes(condition), condition);
     assert.deepEqual(walks, success ? [landing] : [], condition);
   }
 });
