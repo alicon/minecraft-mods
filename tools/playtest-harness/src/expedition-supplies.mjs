@@ -37,7 +37,7 @@ import {
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
-import { recoverWorkbench } from './expedition-workbench.mjs';
+import { recoverOrReplaceWorkbench, recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
 import { createScentFollower, isFollowingScent, withScentTargets } from './expedition-scent-follow.mjs';
@@ -3535,15 +3535,16 @@ async function recoverLooseLogs() {
 }
 
 async function packStarterTable(pos, { required = true } = {}) {
-  if (await recoverWorkbench(action, pos)) return true;
-  if (!required) {
+  const replace = required ? async () => {
+    await narrate('Decision', 'The workbench is out of reach. Make a replacement with earned planks.');
+    await ensurePlanks(action, craft, 4);
+    await craft('crafting_table', 1);
+  } : undefined;
+  const packed = await recoverOrReplaceWorkbench(action, pos, replace);
+  if (!packed) {
     await narrate('Decision', 'Could not recover the field workbench. Continue with the tools already crafted.');
-    return false;
   }
-  await narrate('Decision', 'The workbench is out of reach. Make a replacement with earned planks.');
-  await ensurePlanks(action, craft, 4);
-  await craft('crafting_table', 1);
-  return true;
+  return packed;
 }
 
 async function gatherStarterTools(start, { combatOnly = false, includeShovel = false, timberToward, chooseTimberRoute } = {}) {
