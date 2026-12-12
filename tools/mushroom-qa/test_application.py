@@ -222,6 +222,39 @@ class ApplicationTest(unittest.TestCase):
         self.app.tick(179)
         self.assertEqual(self.started.count('strategy_research'), 2)
 
+    def test_steward_needs_a_completed_review_even_when_five_minutes_have_passed(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir(exist_ok=True)
+        (meta / 'steward.py').touch()
+        self.app.tick(100)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(102)
+        self.assertEqual(self.started.count('steward'), 1)
+        self.app.children['steward'].code = 0
+        self.app.tick(401)
+        self.app.tick(402)
+        self.assertEqual(self.started.count('steward'), 1)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(404)
+        self.assertEqual(self.started.count('steward'), 2)
+        record = read_json(meta / 'application-status.json')['judgment']['steward']
+        self.assertEqual(record, {'source': 'coordinator', 'at': 404})
+
+    def test_restart_preserves_the_steward_review_interval(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir(exist_ok=True)
+        (meta / 'steward.py').touch()
+        write_json(meta / 'application-status.json', {'judgment': {'steward': {'source': 'trial_judgment', 'at': 100}}})
+        app = Application(self.home, spawn=self.spawn)
+        app.tick(200)
+        app.children['coordinator'].code = 0
+        app.tick(202)
+        self.assertNotIn('steward', self.started)
+        app.tick(401)
+        app.children['coordinator'].code = 0
+        app.tick(403)
+        self.assertEqual(self.started.count('steward'), 1)
+
     def test_judgment_starts_research_only_after_a_successful_review(self):
         meta = self.home / 'meta-supervisor'
         meta.mkdir()
