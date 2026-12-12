@@ -1,5 +1,6 @@
 """Build verified revision snapshots and launch disposable Mac clients."""
 
+from concurrent.futures import CancelledError
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
@@ -145,7 +146,7 @@ def linux_gate_budget(sample, reserved, occupied, settings, gate_priority):
 
 
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False,
-                  work_type=None, gate_priority=False, release_smoke=False):
+                  work_type=None, gate_priority=False, release_smoke=False, cancelled=None):
     role = work_type or 'exploration'
     if role not in WORK:
         raise ValueError('Unknown benchmark work type')
@@ -168,6 +169,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 with suppress(OSError, ValueError, subprocess.SubprocessError):
                     live_linux = LinuxBenchmark(linux_settings).worker('capacity')
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
+            if cancelled is not None and cancelled():
+                raise CancelledError(f'Withdrew pending {host} benchmark request')
             config = read_json(pool / 'pool-config.json')
             allocation = mix(config, host)
             if defer_to_gate and not release_smoke and waiting(pool, host, 'release'):

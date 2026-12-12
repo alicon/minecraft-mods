@@ -155,6 +155,24 @@ class MainQualificationTest(unittest.TestCase):
             select.assert_called_once()
             self.assertCountEqual(observed, [('linux', 'a' * 40), ('mac', 'a' * 40)])
 
+    def test_withdrawing_queued_smoke_preserves_failures_and_allows_immediate_retry(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            revision, base = 'a' * 40, 'b' * 40
+            directory = home / 'releases/main-qualification' / revision
+            state = directory / 'linux.json'
+            previous = {'base': base, 'revision': revision, 'state': 'waiting', 'failures': 1}
+            release.save(state, previous)
+            release.save(home / 'releases/production-linux-java.json', {'revision': base})
+            with (patch.object(main, 'advancing', return_value=True),
+                  patch.object(release, 'submit'), patch.object(release, 'git', return_value='file'),
+                  patch.object(main, 'qualify_native', side_effect=[main.CancelledError(), {}]) as smoke):
+                main.qualify_lane(home, None, 'linux', revision, directory, {})
+                self.assertEqual(release.load(state), previous)
+                main.qualify_lane(home, lambda *_: None, 'linux', revision, directory, {})
+                self.assertEqual(smoke.call_count, 2)
+                self.assertEqual(release.load(state)['state'], 'qualified')
+
     def test_an_old_drain_status_does_not_suspend_a_new_or_manual_release(self):
         with TemporaryDirectory() as scratch:
             home = Path(scratch)
