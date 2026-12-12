@@ -13965,6 +13965,29 @@ test('the forager holds safe footing while the original dog catches up', async (
   assert.equal(await waitForForagingCompanion(action, threatened, dog), false);
 });
 
+test('bWb2oA: a nudge across a tile seam is still the same place to wait for Mushroom', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
+    position: { x: 279.002, y: 64, z: 144.3 } };
+  const dog = { uuid: 'original', health: 12, distance: 14.99, pos: [273.06, 65, 158.03] };
+  const nudged = { x: 278.925, y: 64, z: 144.378 };
+  for (const [change, safe] of [
+    [{}, true],
+    [{ position: { ...nudged, x: 279.85 } }, false],
+    [{ position: { ...nudged, y: 63 } }, false],
+    [{ threats: [{ distance: 6 }] }, false],
+    [{ onGround: false }, false],
+    [{ dimension: 'minecraft:the_nether' }, false],
+  ]) {
+    const action = async name => {
+      if (name === 'observe') return { ...player, position: nudged, ...change };
+      assert.ok(safe && name === 'get_entities');
+      return { entities: [{ ...dog, distance: 7, pos: [278.95, 64, 151.38] }] };
+    };
+    assert.equal(await waitForForagingCompanion(action, player, dog), safe);
+  }
+});
+
 test('the player stays on safe footing when Mushroom is still climbing closer', async () => {
   const { waitForForagingCompanion } = await import('./expedition-home.mjs');
   const owner = { inWorld: true, onGround: true, health: 20, threats: [],
