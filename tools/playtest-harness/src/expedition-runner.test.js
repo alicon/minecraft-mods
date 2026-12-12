@@ -996,6 +996,20 @@ test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)'
   assert.deepEqual(next, [32, 81, -42]);
 });
 
+test('the solo timber scout drops toward lower birches only with a dry way onward (k1gA0n)', { timeout: 25_000 }, async t => {
+  // Survey 258. The walk to [-6,93,-16] passed this turn on the way uphill.
+  const ridge = [[-6, 91, -18], [-6, 92, -17], [-6, 93, -16], [-7, 92, -16]];
+  const descent = [[-7, 88, -18], [-8, 87, -18], [-8, 88, -17], [-9, 87, -17], [-9, 88, -16],
+    [-10, 87, -16], [-10, 88, -15], [-11, 87, -15], [-12, 86, -15], [-12, 86, -14], [-13, 86, -14]];
+  const step = route => firstStarterScoutStep(t, {
+    position: { x: -5.5, y: 91, z: -17.5 }, yaw: 0, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:birch_log', positions: [86, 87, 88, 89, 90].map(y => [-14, y, -13]) }],
+    cells: [...ridge, ...route].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' })),
+  });
+  assert.deepEqual(await step(descent), [-7, 88, -18]);
+  assert.deepEqual(await step(descent.slice(0, 1)), [-6, 92, -17]);
+});
+
 test('a failed climb at the shore still checks the crossing toward timber (xBFx7v)', { timeout: 25_000 }, async t => {
   const next = await firstStarterScoutStep(t, {
     position: { x: 11.5, y: 63, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
