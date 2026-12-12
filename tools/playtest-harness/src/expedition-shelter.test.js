@@ -21,6 +21,52 @@ test('a sheltered bed needs a complete bed, overhead cover and a supported doorw
   assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
 });
 
+test('VKGxPg: a hungry scout approaches the snow-covered doorstep of a packed ice house', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const bed = [-285, 103, -172];
+  const cells = [
+    ...[-176, -175, -174, -173].map(z => cell(-305, 102, z, 'grass_block')),
+    ...Array.from({ length: 21 }, (_, i) => cell(-305 + i, 102, -172, 'grass_block')),
+    cell(...bed, 'blue_bed'), cell(-285, 103, -171, 'blue_bed'),
+    cell(-288, 103, -172, 'spruce_door'), cell(-288, 104, -172, 'spruce_door'),
+    cell(-285, 106, -172, 'packed_ice'), cell(-287, 106, -172, 'packed_ice'),
+    cell(-289, 103, -172, 'snow'),
+  ];
+  const walking = new Error('Walking to shelter');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 18.5, food: 6, timeOfDay: 10392,
+        position: { x: -304.59, y: 103, z: -175.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [{ positions: [bed] }] };
+      case 'get_blocks': return { cells };
+      case 'get_entities': assert.fail('Started another sheep search beside a reachable bed');
+      case 'look': return {};
+      case 'go_to':
+        assert.deepEqual(args.pos, [-305, 103, -172]);
+        throw walking;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === walking);
+});
+
+test('VKGxPg: a snow block roof and wool floor shelter the second village bed', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-282, 104, -152];
+  const cells = [
+    cell(...bed, 'white_bed'), cell(-282, 104, -151, 'white_bed'),
+    cell(-283, 104, -149, 'spruce_door'), cell(-283, 105, -149, 'spruce_door'),
+    cell(-282, 106, -152, 'snow_block'), cell(-283, 106, -150, 'snow_block'),
+    cell(-282, 103, -152, 'light_gray_wool'), cell(-283, 103, -150, 'light_gray_wool'),
+    cell(-283, 103, -149, 'light_gray_wool'), cell(-283, 103, -148, 'grass_block'),
+    cell(-283, 104, -148, 'snow'),
+  ];
+  assert.deepEqual(shelteredBed(cells, bed)?.entrance, [-283, 104, -148]);
+  cells.at(-1).b = 'minecraft:powder_snow';
+  assert.equal(shelteredBed(cells, bed), undefined);
+});
+
 test('a savanna village house accepts full acacia wood below its bed and doorway', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   const bed = [-2, 107, 33];

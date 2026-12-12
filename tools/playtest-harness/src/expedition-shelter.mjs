@@ -7,16 +7,20 @@ const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|che
 const OPENABLE_PASSAGE = /^minecraft:[a-z0-9_]+_(?:door|fence_gate|trapdoor)$/;
 export const canOpenPassage = block => OPENABLE_PASSAGE.test(block ?? '')
   && block !== 'minecraft:iron_door' && block !== 'minecraft:iron_trapdoor';
-const ROOF = /^minecraft:(?:cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
+const ROOF = /^minecraft:(?:packed_ice|snow_block|cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
 const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - to[axis]));
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 
+// VKGxPg: a snow layer at foot level leaves the same supported doorway walkable in both directions.
+function canStand(at, pos) {
+  return hasDrySupport(at(pos, -1)) && (!at(pos) || at(pos) === 'minecraft:snow') && !at(pos, 1);
+}
+
 export function shelteredBed(cells, bed) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
-  const standing = pos => hasDrySupport(at(pos, -1)) && !at(pos) && !at(pos, 1);
   const covered = pos => [2, 3, 4, 5].some(height => ROOF.test(at(pos, height) ?? ''));
   const item = at(bed);
   if (!BEDS.includes(item) || !hasPlacedBed(cells, bed, item) || !covered(bed) || !hasDrySupport(at(bed, -1))) return;
@@ -25,14 +29,14 @@ export function shelteredBed(cells, bed) {
     if (!DOOR.test(b) || at(door, 1) !== b || !hasDrySupport(at(door, -1))) continue;
     for (const [dx, dz] of CARDINAL) {
       const inside = [x + dx, y, z + dz];
-      if (!standing(inside) || !covered(inside) || distance(inside, bed) > 3) continue;
+      if (!canStand(at, inside) || !covered(inside) || distance(inside, bed) > 3) continue;
       const porch = [x - dx, y, z - dz];
-      let entrance = [porch, [x - dx, y - 1, z - dz]].find(pos => standing(pos)
+      let entrance = [porch, [x - dx, y - 1, z - dz]].find(pos => canStand(at, pos)
         && distance(pos, bed) > distance(inside, bed));
       if (!entrance && STAIRS.test(at(porch, -1) ?? '') && !at(porch) && !at(porch, 1)) {
         // Approach from the yard so the route ends on a full block before the doorway stair.
         const yard = [x - 2 * dx, y - 1, z - 2 * dz];
-        if (standing(yard) && distance(yard, bed) > distance(inside, bed)) entrance = yard;
+        if (canStand(at, yard) && distance(yard, bed) > distance(inside, bed)) entrance = yard;
       }
       if (entrance) return { bed, door, entrance, inside };
     }
@@ -112,15 +116,14 @@ export function shelterExitBeside(cells, [x, y, z], table) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
   if (![2, 3, 4, 5].some(height => ROOF.test(at([x, y, z], height) ?? ''))) return;
-  const standing = pos => hasDrySupport(at(pos, -1)) && !at(pos) && !at(pos, 1);
   for (const [dx, dz] of CARDINAL) {
     for (const steps of [1, 2]) {
       const door = [x + steps * dx, y, z + steps * dz];
       const entrance = [door[0] + dx, y, door[2] + dz];
       const block = at(door);
       if (DOOR.test(block ?? '') && at(door, 1) === block && hasDrySupport(at(door, -1))
-          && (steps === 1 || standing([x + dx, y, z + dz]))
-          && standing(entrance) && (table ? distance(entrance, table) === 1
+          && (steps === 1 || canStand(at, [x + dx, y, z + dz]))
+          && canStand(at, entrance) && (table ? distance(entrance, table) === 1
             : ![2, 3].some(height => ROOF.test(at(entrance, height) ?? '')))) return { door, entrance };
     }
   }
