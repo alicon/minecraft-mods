@@ -5426,6 +5426,15 @@ test('a visible hazard moving away does not buy another dawn wait', async () => 
     tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
 });
 
+test('o8oEDS reports a closed world separately from a player hurt in a sealed dugout', async () => {
+  await assert.rejects(verifyDugoutOpening([40_154, 40_155], () => [], undefined, { inWorld: false }),
+    { message: 'The world closed while waiting in the dugout' });
+  await assert.rejects(verifyDugoutOpening([40_154, 40_155], () => [], undefined, { health: 18 }),
+    /dugout did not keep the player safe/);
+  await assert.rejects(verifyDugoutOpening([40_154, 40_155], () => [], undefined, { inWorld: false, dead: true }),
+    /dugout did not keep the player safe/);
+});
+
 test('2oTkK3: wait for a hidden creeper to clear the exit stairs even when the shaft is safe', async () => {
   const creeper = { id: 984, type: 'minecraft:creeper', distance: 7.9, lineOfSight: false };
   const offset = Math.sqrt(creeper.distance ** 2 - 3 ** 2);
@@ -5439,7 +5448,7 @@ function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
     ? [{ type: 'minecraft:skeleton', distance: distance(tick), lineOfSight }] : []);
 }
 
-async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => []) {
+async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], finalObservation) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5464,6 +5473,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => []) {
       case 'look': aim = args.at; return {};
       case 'observe': {
         const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
+        if (sealed && gameTime === ticks.at(-1) && finalObservation) return { ...player, ...finalObservation };
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
           threats: sealed && gameTime >= 24_000 ? threatsAt(gameTime) : [],

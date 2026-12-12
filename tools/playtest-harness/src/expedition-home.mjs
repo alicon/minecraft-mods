@@ -5853,6 +5853,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   let lastAdvanceAt = performance.now();
   for (;;) {
     const hidden = await action('observe');
+    if (hidden?.inWorld === false && !hidden.dead) throw new Error('The world closed while waiting in the dugout');
     assert.ok(hidden?.inWorld && !hidden.dead && Number.isFinite(hidden.health)
       && (coveredHealth === undefined || hidden.health >= coveredHealth)
       && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');

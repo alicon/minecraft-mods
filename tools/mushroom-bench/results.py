@@ -31,7 +31,11 @@ NATIVE_DEADLINES = (
     'The controller did not finish the native End crystal replay',
 )
 NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
-WOOL_WORLD_CLOSED = 'The world closed during the wool search'
+WORLD_CLOSED_ERRORS = {
+    prefix + message
+    for prefix in ('Error: ', 'Run stopped. ')
+    for message in ('The world closed during the wool search', 'The world closed while waiting in the dugout')
+}
 OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
 MUSHROOM_INVARIANT = re.compile(
     r'(?:Expected the original living dog after reopening|'
@@ -329,7 +333,7 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         elif observer_failure := observer_category(report, status, playtest):
             return 'fail-bot', observer_failure
         elif deadline and returncode and returncode > 0 and all(
-                TRANSPORT.search(line) or line in (f'Error: {WOOL_WORLD_CLOSED}', f'Run stopped. {WOOL_WORLD_CLOSED}')
+                TRANSPORT.search(line) or line in WORLD_CLOSED_ERRORS
                 for line in terminal_errors):
             # The timer can close the client before the bridge returns, or the bridge can report the closed world.
             outcome, error = 'timeout', deadline

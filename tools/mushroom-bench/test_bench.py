@@ -401,12 +401,20 @@ class ClassifierTests(unittest.TestCase):
                 self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
 
     def test_native_stage_deadline_takes_precedence_over_a_closed_world_observation(self):
-        message = 'The world closed during the wool search'
         reason = 'The Survival controller did not finish the selected stage within its window'
-        self.write(status='failed', playtest_log=f'[time] Result | Run stopped. {message}\n',
-                   controller_log=f'Error: {message}\n',
+        for message in ('The world closed during the wool search', 'The world closed while waiting in the dugout'):
+            with self.subTest(message=message):
+                self.write(status='failed', playtest_log=f'[time] Result | Run stopped. {message}\n',
+                           controller_log=f'Error: {message}\n',
+                           game_log=f'Caused by: java.lang.AssertionError: {reason}\n')
+                self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
+
+    def test_unsafe_dugout_is_still_a_player_failure_at_the_deadline(self):
+        message = 'The dugout did not keep the player safe'
+        reason = 'The Survival controller did not finish the selected stage within its window'
+        self.write(status='failed', controller_log=f'AssertionError [ERR_ASSERTION]: {message}\n',
                    game_log=f'Caused by: java.lang.AssertionError: {reason}\n')
-        self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-bot')
 
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
