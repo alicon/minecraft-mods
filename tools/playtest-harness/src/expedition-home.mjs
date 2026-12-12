@@ -5227,6 +5227,7 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
 
 async function openCampTable(action, table, visited, { allowMissing = false } = {}) {
   const rejectedSteps = new Set();
+  const rejectedClimbs = new Set();
   for (let attempt = 0; attempt < 24; attempt++) {
     const player = await action('observe');
     if (Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
@@ -5240,7 +5241,8 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
       }
     }
     visited.push(feet(player));
-    await stepOut(action, player, visited, table, false, rejectedSteps);
+    // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
+    await stepOut(action, player, visited, table, false, rejectedSteps, undefined, undefined, 90, { rejectedClimbs });
   }
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
