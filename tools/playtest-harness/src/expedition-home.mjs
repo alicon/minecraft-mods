@@ -2955,15 +2955,18 @@ export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table },
 async function reachQuarryWorkbench(action, bed, table, maxCampDistance = CAMP_SUPPLY_RADIUS) {
   const [x, y, z] = table;
   const rejected = new Set();
-  for (let walk = 0; walk <= 3; walk++) {
+  // 1tVYAM: survey and walk the full supply radius on the way back to the workbench.
+  const width = 2 * maxCampDistance + 1;
+  const maxWalks = Math.ceil(maxCampDistance / 4);
+  for (let walk = 0; walk <= maxWalks; walk++) {
     const player = await action('observe');
     if (!player?.onGround || player.dead || player.inWater || player.health < 14
         || player.threats?.some(threat => threat.distance <= 8)) return false;
     const here = feet(player);
     if (Math.hypot(...here.map((axis, index) => axis - bed[index])) > maxCampDistance) return false;
     if (Math.hypot(player.position.x - x - 0.5, player.position.y - y, player.position.z - z - 0.5) <= 2.5) return true;
-    if (walk === 3) return false;
-    const volume = await action('get_blocks', { center: here, size: [23, 11, 23], format: 'json' });
+    if (walk === maxWalks) return false;
+    const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return false;
     const landings = volume.cells.filter(block => Math.abs(block.y + 1 - y) <= 1
       && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
