@@ -1592,7 +1592,7 @@ async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.
   });
 }
 
-export async function harvestAimedStarterLog(action, player, visited, rejectedSteps, collectDrops) {
+export async function harvestAimedStarterLog(action, player, visited, rejectedSteps, collectDrops, inventory) {
   const hit = player?.crosshair;
   // 2nz1Ni: Take the log the player can already reach before scouting for a trunk.
   if (!safeCompanionWait(player) || hit?.type !== 'block' || !hit.pos
@@ -1612,10 +1612,12 @@ export async function harvestAimedStarterLog(action, player, visited, rejectedSt
       }
     }
   }
-  return chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops);
+  return chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops, inventory);
 }
 
-export async function chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops) {
+export async function chopStarterTrunk(action, logs, visited, rejectedSteps, collectDrops, inventory) {
+  // PghkYO: use a carried axe before chopping, even on the first tree or while setting up camp.
+  if (inventory) await equipCarriedTool(action, inventory, 'axe');
   // 20T3fI: Once the trunk is yielding wood, finish the harvest and collect the drops before handing over.
   const reason = 'finishing the productive timber harvest';
   let progressing = false;
@@ -3077,7 +3079,8 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
       await action('look', { at: target.pos });
       await setTimeout(70);
       if ((await action('observe')).crosshair?.pos?.join(',') !== target.pos.join(',')) continue;
-      if (!target.b.endsWith('_log')) await hold(action, PICKAXE);
+      if (target.b.endsWith('_log')) await equipCarriedTool(action, inventory, 'axe');
+      else await hold(action, PICKAXE);
       const broken = await action('break_block', { pos: target.pos, maxTicks: 95 });
       if (!broken?.broken) continue;
       const { entities } = await action('get_entities', { type: 'item', radius: 5 });
@@ -4558,6 +4561,14 @@ export async function adoptAtNight(action, camp, craft,
   throw new Error('No native night sleep and adoption within the test window');
 }
 
+async function equipCarriedTool(action, stock, kind, tiers = TOOL_TIERS) {
+  const tool = tiers.map(tier => `minecraft:${tier}_${kind}`)
+    .find(id => stock.slots.some(stack => stack.id === id && durability(stack) > 0));
+  if (!tool) return false;
+  if (stock.mainHand?.id !== tool) await hold(action, tool);
+  return true;
+}
+
 async function selectBreakingTool(action, block, requirePickaxe = false) {
   const kind = DIGGABLE.test(block) ? 'shovel' : (requiresPickaxe(block) || requirePickaxe) ? 'pickaxe'
     : CHOPPABLE.test(block) || WOODEN_DOOR.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
@@ -4567,12 +4578,7 @@ async function selectBreakingTool(action, block, requirePickaxe = false) {
   if (block === 'minecraft:obsidian') tiers = TOOL_TIERS.slice(0, 2);
   else if (/(?:diamond|redstone|gold)_ore$/.test(block)) tiers = TOOL_TIERS.slice(0, 3);
   else if (/(?:iron|lapis)_ore$/.test(block)) tiers = TOOL_TIERS.slice(0, 4);
-  const tool = kind && tiers.map(tier => `minecraft:${tier}_${kind}`)
-    .find(id => stock.slots.some(stack => stack.id === id && durability(stack) > 0));
-  if (tool) {
-    if (stock.mainHand?.id !== tool) await hold(action, tool);
-    return true;
-  }
+  if (kind && await equipCarriedTool(action, stock, kind, tiers)) return true;
   if (kind === 'pickaxe') return false;
   // A hand can break these blocks if the matching tool is unavailable.
   if (!stock.mainHand?.maxDamage) return true;
