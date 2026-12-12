@@ -28,6 +28,13 @@ class OneChiefOfStaffTest(unittest.TestCase):
             launch.assert_not_called()
             first.close()
 
+    def test_persistent_astra_chief_passes_both_settings_to_codex(self):
+        command = session.command({'Harness': 'Codex', 'Codex Model': 'gpt-6.3-astra',
+                                   'Codex Effort': 'persistent'}, 'Follow charter.')
+        self.assertEqual(command[:-1], [str(session.CODEX), '--model', 'gpt-6.3-astra',
+                                       '-c', 'model_reasoning_effort="persistent"'])
+        self.assertIn('Follow charter.', command[-1])
+
     def test_antigravity_command_builds_fresh_and_resumed_invocations(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(session, 'HERE', Path(folder)), \
                 mock.patch.object(session, 'AGY', Path('/bin/agy')):

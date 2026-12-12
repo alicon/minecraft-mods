@@ -268,6 +268,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen",
         "claude-opus-5-5", "claude-sonnet-5-5", "gemini-pro-orchestrator-neon",
     ]
+    static let persistentChiefModel = "gpt-6.3-astra"
     static let codexModels = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"]
     private var chiefProfile: [String: String] {
         guard let data = try? Data(contentsOf: Self.chiefFile) else { return [:] }
@@ -284,11 +285,14 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         case "Harness": return ["Claude", "Codex", "Antigravity"]
         case "Model":
             switch harness {
-            case "Codex": return ["Default"] + Self.codexModels
+            case "Codex": return ["Default", Self.persistentChiefModel] + Self.codexModels
             case "Antigravity": return ["Default"] + Self.agyModels
             default: return ["Default", "opus", "sonnet"]
             }
-        default: return ["Default", "low", "medium", "high", "xhigh", "max"] + (harness == "Codex" ? ["ultra"] : [])
+        default:
+            let levels = ["Default", "low", "medium", "high", "xhigh", "max"]
+            guard harness == "Codex" else { return levels }
+            return levels + ["ultra"] + (chiefValue("Model") == Self.persistentChiefModel ? ["persistent"] : [])
         }
     }
     @objc private func selectChief(_ sender: NSMenuItem) {
@@ -298,7 +302,13 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     func setChief(_ field: String, _ value: String) {
         guard chiefValue(field) != value else { return }
         var profile = chiefProfile
-        profile[field == "Harness" ? field : chiefValue("Harness") + " " + field] = value
+        let harness = profile["Harness"] ?? "Claude"
+        profile[field == "Harness" ? field : harness + " " + field] = value
+        // The keeper sees each write immediately. Never launch a different model with Astra-only effort.
+        if field == "Model", harness == "Codex", value != Self.persistentChiefModel,
+           profile["Codex Effort"] == "persistent" {
+            profile.removeValue(forKey: "Codex Effort")
+        }
         do {
             try FileManager.default.createDirectory(at: Self.chiefFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(profile).write(to: Self.chiefFile, options: .atomic)
