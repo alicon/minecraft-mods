@@ -18203,3 +18203,35 @@ test('fkqggT: follow dry terraces through a valley toward a distant sheep', asyn
   };
   await assert.rejects(gatherWool(action, async () => false), descended);
 });
+
+test('Q2aNoq surveys above the ridge before cutting a way off a repeated ledge', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-17, 83, 21];
+  const player = { inWorld: true, onGround: true, health: 20, food: 14,
+    position: { x: -16.30000001192093, y: 83, z: 21.58778795786089 } };
+  const blocks = [cell(-17, 82, 21, 'oak_planks'), cell(-17, 83, 20, 'dirt'), cell(-17, 84, 20),
+    cell(-16, 84, 20, 'dirt'), cell(-16, 85, 20, 'dirt'), cell(-16, 86, 20),
+    cell(-15, 85, 20), cell(-15, 86, 20, 'dark_oak_leaves'),
+    ...[-14, -13, -12, -11].map(x => cell(x, 86, 20))];
+  const firstCut = new Error('first cut');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') {
+      const origin = args.center.map((v, i) => v - Math.floor(args.size[i] / 2));
+      return { origin, size: args.size, cells: blocks.filter(({ x, y, z }) =>
+        [x, y, z].every((v, i) => v >= origin[i] && v < origin[i] + args.size[i])) };
+    }
+    if (name === 'look') {
+      player.crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [-17, 84, 20]);
+      throw firstCut;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(stepOut(action, player, [start, start, start], [-22.51, 86, 15.88],
+    undefined, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), firstCut);
+});
