@@ -812,6 +812,22 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the starter scout keeps clear of pursuers when an oak comes into view (iTdkfL)', { timeout: 25_000 }, async t => {
+  const threats = [
+    { id: 130, pos: [-31.26, 67, 2.34], distance: 11.98 },
+    { id: 117, pos: [-31.63, 67, 1.59], distance: 12.44 },
+  ].map(mob => ({ ...mob, type: 'minecraft:pillager', hostile: true, lineOfSight: true }));
+  const cells = [
+    ...Array.from({ length: 13 }, (_, i) => ({ x: -38, y: i < 11 ? 66 : 65, z: 12 + i })),
+    ...[66, 66, 66, 66, 66, 66, 65, 65, 64, 63].map((y, i) => ({ x: -37 + i, y, z: 18 })),
+  ].map(block => ({ ...block, b: 'minecraft:grass_block' }));
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -37.5, y: 67, z: 12.35 }, yaw: 0, food: 18, stage: 'stone',
+    threats, cells, replayedLandings: [[-38, 67, 18]], oak: [-13, 64, 26],
+  });
+  assert.deepEqual(next, [-38, 66, 24]);
+});
+
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
   // The two dry routes in the survey centered at [22, 132, 145].
   const ground = [[22, 131, 145],
@@ -909,7 +925,7 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
 
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision, airborneSamples = 0 }) {
+  expectedDecision, airborneSamples = 0, threats = [] }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -917,7 +933,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   const status = join(report, 'status');
   const player = {
     name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food, gameTime: 3700, position, yaw, pitch: 4,
+    health: 20, food, gameTime: 3700, position, yaw, pitch: 4, threats,
   };
   let firstStep;
   const landings = [...replayedLandings];
@@ -938,8 +954,9 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       const floor = [Math.floor(x), Math.floor(x) + 1].map(x => ({
         x, y: y - 1, z: Math.floor(z), b: 'minecraft:terracotta',
       }));
-      result = { cells: landings.length ? floor : cells };
+      result = { cells: landings.length && !player.threats.length ? floor : cells };
     }
+    if (name === 'get_entities') result = { entities: player.threats };
     if (name === 'scan_blocks') {
       const center = args.center ?? Object.values(player.position).map(Math.floor);
       result = { matches: timber.map(({ name, positions }) => ({ name, positions: positions.filter(pos =>
@@ -952,6 +969,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       delete reply.result;
     } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
+      player.threats = [];
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };

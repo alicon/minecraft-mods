@@ -3272,6 +3272,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Map();
+  // iTdkfL: keep the first scouting walk clear of the mob we just fled, even when a tree comes into view.
+  let escapedThreat;
+  const retreat = () => retreatFromNearbyMob(action, positionAtStart, visited, rejected,
+    undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } });
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
   const alternate = { allowAlternate: true };
@@ -3343,8 +3347,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       }
     }
+    const lastRetreat = escapedThreat;
+    escapedThreat = undefined;
     if (trunk?.distance <= 6 && !ascent) {
-      if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
+      if (!await retreat()) {
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
           pos => walk(pos, 2.8, alternate));
         if (approach !== 'routed') {
@@ -3379,7 +3385,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       continue;
     }
     if (step === 0) await narrate('Decision', 'Scout dry ground for a tree before crafting.');
-    if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
+    if (!await retreat()) {
       const here = [x, y, z].map(Math.floor);
       visited.push(here);
       const lookElsewhere = step < lookElsewhereUntil;
@@ -3450,7 +3456,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
         // CVhfgC: return to open scouting when an uphill route retraces level ground without a foothold.
         const retraced = ascent.stalled >= 3 && recent.slice(0, -1).some(tile => String(tile) === String(here));
-        if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected))) {
+        if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected,
+          undefined, lastRetreat))) {
           const cut = !retraced && await cutScoutingFoothold(action, await action('observe'), ascent);
           if (!cut && ascent.stalled >= 3) {
             rejectedAscents.add(String(ascent.anchor));
@@ -3487,7 +3494,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
-        const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
+        const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
