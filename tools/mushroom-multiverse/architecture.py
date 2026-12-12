@@ -12,7 +12,9 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+import subprocess
 from threading import Lock
 import time
 
@@ -23,6 +25,8 @@ from release_status import release_status
 import watch_spend
 
 VERSION = 1
+LIVE_EDGE_WINDOW_S = 25
+RECENT_COUNT_WINDOW_S = 600
 STALE_HEARTBEAT_S = {
     'meta-supervisor': 120,
     'tight-loop': 120,
@@ -161,26 +165,122 @@ def _pid_alive(pid):
         return False
 
 
-def _read_active_calls(qa_home, now):
+def _parse_ps_etime(raw):
+    """Parse ps etime ([[dd-]hh:]mm:ss) into elapsed seconds."""
+    text = (raw or '').strip()
+    if not text:
+        return 0.0
+    days = 0
+    if '-' in text:
+        d_part, text = text.split('-', 1)
+        try:
+            days = int(d_part)
+        except ValueError:
+            return 0.0
+    parts = text.split(':')
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return 0.0
+    if len(nums) == 2:
+        return float(days * 86400 + nums[0] * 60 + nums[1])
+    if len(nums) == 3:
+        return float(days * 86400 + nums[0] * 3600 + nums[1] * 60 + nums[2])
+    return 0.0
+
+
+def _probe_live_model_processes(now, existing_pids):
+    """Read-only fallback detecting live codex exec / agy worker subprocesses not yet in active-calls/."""
+    found = []
+    try:
+        out = subprocess.run(
+            ['/bin/ps', '-axo', 'pid=,etime=,command='],
+            capture_output=True, text=True, timeout=2, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return found
+    for line in out.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid_s, etime_s, cmd = parts
+        try:
+            pid = int(pid_s)
+        except ValueError:
+            continue
+        if pid in existing_pids:
+            continue
+        is_codex_exec = ('CodexCLI.app/Contents/MacOS/codex' in cmd or '/bin/codex ' in cmd) and ' exec ' in cmd
+        is_agy_worker = ('/.local/bin/agy ' in cmd or ' agy --' in cmd) and '--output-format' in cmd
+        if not (is_codex_exec or is_agy_worker):
+            continue
+        harness = 'agy' if is_agy_worker else 'codex'
+        model_match = re.search(r'(?:--model|-m)\s+([A-Za-z0-9._:/-]+)', cmd)
+        model = model_match.group(1) if model_match else ('agy-default' if is_agy_worker else 'codex-default')
+        subsystem = 'providers'
+        role = 'worker'
+        target_id = None
+        if 'tight-loop/workers/' in cmd:
+            subsystem = 'tight-loop'
+            m = re.search(r'tight-loop/workers/([a-f0-9]+)', cmd)
+            target_id = m.group(1)[:12] if m else None
+            t = re.search(r'(expedition-survival\.[A-Za-z0-9_-]+)', cmd)
+            if t:
+                target_id = t.group(1)
+        elif 'convergence' in cmd:
+            subsystem = 'convergence'
+            role = 'dreamer'
+        elif 'candidate-jobs/' in cmd:
+            subsystem = 'bet-factory'
+            role = 'builder'
+        elif 'mushroom-strategy-' in cmd:
+            subsystem = 'strategy-research'
+            role = 'research'
+        elapsed = round(_parse_ps_etime(etime_s), 1)
+        found.append({
+            'id': f'proc-{pid}',
+            'subsystem': subsystem,
+            'role': role,
+            'harness': harness,
+            'model': model,
+            'effort': None,
+            'target_id': target_id,
+            'lane': None,
+            'rung': None,
+            'stage': 'running',
+            'pid': pid,
+            'started_epoch': round(now - elapsed, 3),
+            'elapsed_s': elapsed,
+        })
+    return found
+
+
+def _read_active_calls(qa_home, now, *, probe_processes=True):
     directory = Path(qa_home) / 'telemetry/active-calls'
-    if not directory.is_dir():
-        return []
     calls = []
-    for entry in sorted(directory.glob('*.json')):
-        data = _read_json(entry)
-        if not isinstance(data, dict):
-            continue
-        pid = data.get('pid')
-        started = data.get('started_epoch') or _parse_ts(data.get('started_at'))
-        elapsed = max(0.0, now - float(started)) if isinstance(started, (int, float)) else 0.0
-        timeout_s = data.get('timeout_s')
-        if pid is not None and not _pid_alive(pid):
-            continue
-        if isinstance(timeout_s, (int, float)) and timeout_s > 0 and elapsed > timeout_s + 120:
-            continue
-        item = dict(data)
-        item['elapsed_s'] = round(elapsed, 1)
-        calls.append(item)
+    seen_pids = set()
+    if directory.is_dir():
+        for entry in sorted(directory.glob('*.json')):
+            data = _read_json(entry)
+            if not isinstance(data, dict):
+                continue
+            pid = data.get('pid')
+            started = data.get('started_epoch') or _parse_ts(data.get('started_at'))
+            elapsed = max(0.0, now - float(started)) if isinstance(started, (int, float)) else 0.0
+            timeout_s = data.get('timeout_s')
+            if pid is not None and not _pid_alive(pid):
+                continue
+            if isinstance(timeout_s, (int, float)) and timeout_s > 0 and elapsed > timeout_s + 120:
+                continue
+            item = dict(data)
+            item['elapsed_s'] = round(elapsed, 1)
+            calls.append(item)
+            if type(pid) is int:
+                seen_pids.add(pid)
+            if type(data.get('child_pid')) is int:
+                seen_pids.add(data['child_pid'])
+    if probe_processes and Path(qa_home) == Path(QA_HOME):
+        calls.extend(_probe_live_model_processes(now, seen_pids))
     calls.sort(key=lambda row: row.get('started_epoch') or 0)
     return calls
 
@@ -1680,20 +1780,34 @@ def snapshot(qa_home=QA_HOME, *, db=None, now=None):
         },
     ])
 
-    # Build inter-loop & intra-loop edges with live entity counts
-    recent_window = ts - 3600
+    # Build inter-loop & intra-loop edges with strict second-to-second live semantics
+    live_window = ts - LIVE_EDGE_WINDOW_S
+    recent_window = ts - RECENT_COUNT_WINDOW_S
+    live_counts = {}
     pair_counts = {}
     pair_latest = {}
     for ent in recent_entities:
         key = (ent.get('from_node'), ent.get('to_node'))
-        if (ent.get('at_epoch') or 0) >= recent_window:
+        ep = ent.get('at_epoch') or 0
+        if ep >= live_window:
+            live_counts[key] = live_counts.get(key, 0) + 1
+        if ep >= recent_window:
             pair_counts[key] = pair_counts.get(key, 0) + 1
         if key not in pair_latest:
             pair_latest[key] = ent
 
     def _edge(eid, src, dst, src_loop, dst_loop, entity_type, label, *, active_hint=False, intra=False):
-        cnt = pair_counts.get((src_loop, dst_loop), 0) + pair_counts.get((src, dst), 0)
-        sample = pair_latest.get((src, dst)) or pair_latest.get((src_loop, dst_loop))
+        live_cnt = live_counts.get((src, dst), 0) if intra else (
+            live_counts.get((src_loop, dst_loop), 0) + live_counts.get((src, dst), 0)
+        )
+        recent_cnt = pair_counts.get((src, dst), 0) if intra else (
+            pair_counts.get((src_loop, dst_loop), 0) + pair_counts.get((src, dst), 0)
+        )
+        sample = pair_latest.get((src, dst)) if intra else (
+            pair_latest.get((src, dst)) or pair_latest.get((src_loop, dst_loop))
+        )
+        last_epoch = sample.get('at_epoch') if sample else None
+        last_age_s = round(max(0.0, ts - float(last_epoch)), 1) if isinstance(last_epoch, (int, float)) else None
         return {
             'id': eid,
             'from': src,
@@ -1703,68 +1817,72 @@ def snapshot(qa_home=QA_HOME, *, db=None, now=None):
             'intra': intra,
             'entity_type': entity_type,
             'label': label,
-            'recent_count': cnt,
-            'active': bool(active_hint or cnt > 0),
+            'live_count': live_cnt,
+            'recent_count': recent_cnt,
+            'active': bool(active_hint or live_cnt > 0),
             'last_at': sample.get('at') if sample else None,
+            'last_age_s': last_age_s,
             'sample_entity': (
                 {'entity_id': sample.get('entity_id'), 'status': sample.get('status'), 'summary': sample.get('summary')}
                 if sample else None
             ),
         }
 
-    any_modality_active = any(m['active'] > 0 for m in modalities)
+    replay_active = any(p in app_workers for p in ('bedrock_canary', 'native_replay', 'switch_comparison', 'windows_feeding'))
+    mac_java_live = any(m['id'] == 'lane-mac-java' and m['active'] > 0 for m in modalities)
+    linux_java_live = any(m['id'] == 'lane-linux-java' and m['active'] > 0 for m in modalities)
     edges = [
-        # Inter-loop macro pipes
+        # Inter-loop macro pipes — strictly spartan: ONLY active on real live calls or traffic in last 25s
         _edge('e-fleet-watcher', 'lane-mac-java', 'watch-all', 'execution-fleet', 'watcher-brains',
-              'screenshot_frame', 'Live game frames', active_hint=wa_active > 0 or any_modality_active),
+              'screenshot_frame', 'Live game frames', active_hint=wa_active > 0),
         _edge('e-watcher-fleet', 'fast-brain', 'lane-mac-java', 'watcher-brains', 'execution-fleet',
               'watcher_plan', 'Wheel skills & plans', active_hint=bool(fast_calls or slow_calls)),
         _edge('e-fleet-tl', 'lane-linux-java', 'tl-scanner', 'execution-fleet', 'tight-loop',
-              'trial_artifact', 'Trials & contact sheets', active_hint=tl_queued > 0 or tl_worker_count > 0),
+              'trial_artifact', 'Trials & contact sheets', active_hint=False),
         _edge('e-tl-rel', 'tl-workers', 'rel-main-ci', 'tight-loop', 'release-pipeline',
-              'patch_pr', 'Merged rung-fix PRs', active_hint=tl_worker_count > 0),
+              'patch_pr', 'Merged rung-fix PRs', active_hint=False),
         _edge('e-tl-exec', 'tl-workers', 'exec-chief', 'tight-loop', 'executive-control',
-              'wake_signal', 'Trial reviews & wakes', active_hint=cos_pending_pub + cos_pending_st > 0),
+              'wake_signal', 'Trial reviews & wakes', active_hint=False),
         _edge('e-fleet-ms', 'lane-mac-bedrock', 'ms-coordinator', 'execution-fleet', 'meta-supervisor',
-              'incident', 'Failures & blocked lanes', active_hint=bool(inc_active or inc_queued)),
+              'incident', 'Failures & blocked lanes', active_hint=bool(inc_active)),
         _edge('e-ms-fleet', 'ms-replays', 'lane-background-bedrock', 'meta-supervisor', 'execution-fleet',
-              'control_signal', 'Replays, briefs & pauses', active_hint=bool(sol_calls or strat_calls)),
+              'control_signal', 'Replays, briefs & pauses', active_hint=bool(sol_calls or strat_calls or replay_active)),
         _edge('e-fleet-cd', 'lane-linux-java', 'cd-knowledge', 'execution-fleet', 'convergence-dojo',
-              'postmortem', 'Runs & postmortems', active_hint=any_modality_active),
+              'postmortem', 'Runs & postmortems', active_hint=False),
         _edge('e-watcher-cd', 'observer-vision', 'cd-knowledge', 'watcher-brains', 'convergence-dojo',
               'lesson', 'WTF verdicts & lessons', active_hint=bool(obs_calls or sleep_calls)),
         _edge('e-cd-rel', 'cd-bet-factory', 'rel-main-ci', 'convergence-dojo', 'release-pipeline',
-              'candidate_bet', 'Gate-verified bets', active_hint=bool(bet_calls or knowledge['bets_active'])),
+              'candidate_bet', 'Gate-verified bets', active_hint=bool(bet_calls)),
         _edge('e-rel-fleet', 'rel-pins', 'noelle-standing', 'release-pipeline', 'execution-fleet',
-              'release_pin', 'Promoted release pins', active_hint=bool(rel_production)),
+              'release_pin', 'Promoted release pins', active_hint=bool(promote_status.get('phase') == 'promoting' or bedrock_promote_status.get('phase') == 'promoting')),
         _edge('e-exec-ms', 'exec-owner', 'ms-coordinator', 'executive-control', 'meta-supervisor',
-              'operator_directive', 'Approvals, pokes & guidance', active_hint=owner_queue > 0),
+              'operator_directive', 'Approvals, pokes & guidance', active_hint=False),
         _edge('e-fleet-audit', 'lane-mac-java', 'exec-multiverse', 'execution-fleet', 'executive-control',
-              'audit_record', '45s telemetry & evidence', active_hint=True),
+              'audit_record', '45s telemetry & evidence', active_hint=False),
 
-        # Intra-loop detail pipes (Level 1 Focus)
-        _edge('i-wa-fast', 'watch-all', 'fast-brain', 'watcher-brains', 'watcher-brains', 'screenshot_frame', 'Frames', active_hint=wa_active > 0, intra=True),
+        # Intra-loop detail pipes (Level 1 Focus) — strictly live
+        _edge('i-wa-fast', 'watch-all', 'fast-brain', 'watcher-brains', 'watcher-brains', 'screenshot_frame', 'Frames', active_hint=bool(fast_calls), intra=True),
         _edge('i-fast-slow', 'fast-brain', 'slow-brain', 'watcher-brains', 'watcher-brains', 'cortisol_trigger', 'High cortisol', active_hint=bool(slow_calls), intra=True),
         _edge('i-slow-sleep', 'slow-brain', 'sleep-consolidation', 'watcher-brains', 'watcher-brains', 'lesson', 'Episode trace', active_hint=bool(sleep_calls), intra=True),
-        _edge('i-policy-fast', 'budget-policy', 'fast-brain', 'watcher-brains', 'watcher-brains', 'budget_gate', 'Spend & policy', active_hint=True, intra=True),
-        _edge('i-tl-scan-plat', 'tl-scanner', 'tl-plateaus', 'tight-loop', 'tight-loop', 'trial_artifact', 'Rung outcomes', active_hint=bool(tl_ts), intra=True),
-        _edge('i-tl-plat-work', 'tl-plateaus', 'tl-workers', 'tight-loop', 'tight-loop', 'trial_claim', 'Claim dispatch', active_hint=tl_worker_count > 0, intra=True),
-        _edge('i-tl-scan-viol', 'tl-scanner', 'tl-violations', 'tight-loop', 'tight-loop', 'violation', 'Invariant sweeps', active_hint=bool(tl_ts), intra=True),
-        _edge('i-ms-coord-astra', 'ms-coordinator', 'ms-astra', 'meta-supervisor', 'meta-supervisor', 'incident', 'Triage queue', active_hint=bool(inc_active or inc_queued), intra=True),
+        _edge('i-policy-fast', 'budget-policy', 'fast-brain', 'watcher-brains', 'watcher-brains', 'budget_gate', 'Spend & policy', active_hint=bool(fast_calls), intra=True),
+        _edge('i-tl-scan-plat', 'tl-scanner', 'tl-plateaus', 'tight-loop', 'tight-loop', 'trial_artifact', 'Rung outcomes', active_hint=False, intra=True),
+        _edge('i-tl-plat-work', 'tl-plateaus', 'tl-workers', 'tight-loop', 'tight-loop', 'trial_claim', 'Claim dispatch', active_hint=bool(tl_calls), intra=True),
+        _edge('i-tl-scan-viol', 'tl-scanner', 'tl-violations', 'tight-loop', 'tight-loop', 'violation', 'Invariant sweeps', active_hint=False, intra=True),
+        _edge('i-ms-coord-astra', 'ms-coordinator', 'ms-astra', 'meta-supervisor', 'meta-supervisor', 'incident', 'Triage queue', active_hint=bool(astra_calls or inc_active), intra=True),
         _edge('i-ms-astra-sol', 'ms-astra', 'ms-sol', 'meta-supervisor', 'meta-supervisor', 'diagnosis', 'Fix plan', active_hint=bool(sol_calls), intra=True),
-        _edge('i-ms-sol-replays', 'ms-sol', 'ms-replays', 'meta-supervisor', 'meta-supervisor', 'patch_candidate', 'Candidate patch', active_hint=bool(sol_calls), intra=True),
-        _edge('i-ms-coord-steward', 'ms-coordinator', 'ms-steward', 'meta-supervisor', 'meta-supervisor', 'loop_check', 'Novelty audit', active_hint=bool(steward), intra=True),
+        _edge('i-ms-sol-replays', 'ms-sol', 'ms-replays', 'meta-supervisor', 'meta-supervisor', 'patch_candidate', 'Candidate patch', active_hint=bool(sol_calls or replay_active), intra=True),
+        _edge('i-ms-coord-steward', 'ms-coordinator', 'ms-steward', 'meta-supervisor', 'meta-supervisor', 'loop_check', 'Novelty audit', active_hint='steward' in app_workers, intra=True),
         _edge('i-cd-kb-dream', 'cd-knowledge', 'cd-dreamers', 'convergence-dojo', 'convergence-dojo', 'knowledge_brief', 'Evidence brief', active_hint=bool(conv_calls), intra=True),
-        _edge('i-cd-dream-bet', 'cd-dreamers', 'cd-bet-factory', 'convergence-dojo', 'convergence-dojo', 'candidate_bet', 'Structural bets', active_hint=bool(bet_calls or knowledge['bets_active']), intra=True),
-        _edge('i-cd-dojo-bet', 'cd-dojo', 'cd-bet-factory', 'convergence-dojo', 'convergence-dojo', 'dojo_winner', 'Annealed params', active_hint=bool(dojo_summary['drills']), intra=True),
+        _edge('i-cd-dream-bet', 'cd-dreamers', 'cd-bet-factory', 'convergence-dojo', 'convergence-dojo', 'candidate_bet', 'Structural bets', active_hint=bool(bet_calls), intra=True),
+        _edge('i-cd-dojo-bet', 'cd-dojo', 'cd-bet-factory', 'convergence-dojo', 'convergence-dojo', 'dojo_winner', 'Annealed params', active_hint=any(o.get('role') == 'dojo' for o in slot_owners.values()), intra=True),
         _edge('i-rel-ci-java', 'rel-main-ci', 'rel-java-autopilot', 'release-pipeline', 'release-pipeline', 'commit', 'Green Java main', active_hint=java_auto_active, intra=True),
         _edge('i-rel-ci-bed', 'rel-main-ci', 'rel-bedrock-autopilot', 'release-pipeline', 'release-pipeline', 'commit', 'Green Bedrock main', active_hint=bedrock_auto_active, intra=True),
-        _edge('i-rel-java-pins', 'rel-java-autopilot', 'rel-pins', 'release-pipeline', 'release-pipeline', 'release_pin', 'Promote Java pin', active_hint=bool(rel_production), intra=True),
-        _edge('i-rel-bed-pins', 'rel-bedrock-autopilot', 'rel-pins', 'release-pipeline', 'release-pipeline', 'release_pin', 'Promote Bedrock pin', active_hint=bool(rel_production), intra=True),
-        _edge('i-noelle-mac', 'noelle-standing', 'lane-mac-java', 'execution-fleet', 'execution-fleet', 'scenario_dispatch', 'Creative & heartbeat', active_hint=noelle_state == 'running', intra=True),
-        _edge('i-noelle-linux', 'noelle-standing', 'lane-linux-java', 'execution-fleet', 'execution-fleet', 'scenario_dispatch', 'Creative & heartbeat', active_hint=noelle_state == 'running', intra=True),
-        _edge('i-exec-audit-cos', 'exec-multiverse', 'exec-chief', 'executive-control', 'executive-control', 'digest', 'Owner digest', active_hint=cos_running, intra=True),
-        _edge('i-exec-owner-cos', 'exec-owner', 'exec-chief', 'executive-control', 'executive-control', 'operator_directive', 'Guidance & pokes', active_hint=owner_queue > 0, intra=True),
+        _edge('i-rel-java-pins', 'rel-java-autopilot', 'rel-pins', 'release-pipeline', 'release-pipeline', 'release_pin', 'Promote Java pin', active_hint=promote_status.get('phase') == 'promoting', intra=True),
+        _edge('i-rel-bed-pins', 'rel-bedrock-autopilot', 'rel-pins', 'release-pipeline', 'release-pipeline', 'release_pin', 'Promote Bedrock pin', active_hint=bedrock_promote_status.get('phase') == 'promoting', intra=True),
+        _edge('i-noelle-mac', 'noelle-standing', 'lane-mac-java', 'execution-fleet', 'execution-fleet', 'scenario_dispatch', 'Creative & heartbeat', active_hint=noelle_state == 'running' and mac_java_live, intra=True),
+        _edge('i-noelle-linux', 'noelle-standing', 'lane-linux-java', 'execution-fleet', 'execution-fleet', 'scenario_dispatch', 'Creative & heartbeat', active_hint=noelle_state == 'running' and linux_java_live, intra=True),
+        _edge('i-exec-audit-cos', 'exec-multiverse', 'exec-chief', 'executive-control', 'executive-control', 'digest', 'Owner digest', active_hint=False, intra=True),
+        _edge('i-exec-owner-cos', 'exec-owner', 'exec-chief', 'executive-control', 'executive-control', 'operator_directive', 'Guidance & pokes', active_hint=False, intra=True),
     ]
 
     # Build Models breakdown
