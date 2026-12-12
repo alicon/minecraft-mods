@@ -10859,6 +10859,7 @@ test('an aimed starter harvest cuts the oak log overhead before pickup (f0pQAw)'
   };
   const actions = [];
   const action = async (name, args) => {
+    if (name === 'observe') return player;
     if (name === 'get_blocks') {
       return { cells: column.filter(({ y }) => Math.abs(y - args.center[1]) <= Math.floor(args.size[1] / 2)) };
     }
@@ -13031,7 +13032,10 @@ test('log pickup checks a dry side route when the direct approach ends at a gap'
   }
 });
 
-test('WCnzwB: leave a blocked tree when trouble arrives instead of cutting through more leaves', async () => {
+test('FHQbjm: leave the tree before starting another log when a pursuer catches up', () => checkInterruptedHarvest(1));
+test('WCnzwB: leave a blocked tree before cutting through more leaves when a pursuer catches up', () => checkInterruptedHarvest(2));
+
+async function checkInterruptedHarvest(dangerAt) {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const logs = [[-312, 68, -350], [-312, 69, -350]];
   const leaves = [-313, 69, -348];
@@ -13044,7 +13048,7 @@ test('WCnzwB: leave a blocked tree when trouble arrives instead of cutting throu
       return attempted.length === 2 ? { status: 'blocked', blockedAt: leaves } : { broken: true };
     }
     if (name === 'observe') return { inWorld: true, onGround: true, health: 10.33,
-      position: { x: -314.5, y: 68, z: -346.5 }, threats: [mob] };
+      position: { x: -314.5, y: 68, z: -346.5 }, threats: attempted.length >= dangerAt ? [mob] : [] };
     if (name === 'get_entities') return { entities: [{ ...mob, hostile: true, pos: [-322.1, 68, -346.5] }] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells: args.size[0] === 1
@@ -13056,10 +13060,10 @@ test('WCnzwB: leave a blocked tree when trouble arrives instead of cutting throu
     assert.fail(name);
   };
   const harvested = await chopStarterTrunk(action, logs, [], new Set());
-  assert.deepEqual(attempted, logs);
+  assert.deepEqual(attempted, logs.slice(0, dangerAt));
   assert.ok(walks[0]?.[0] > -315);
   assert.equal(harvested, false);
-});
+}
 
 test('a hit while chopping starter wood abandons the trunk and retreats from the distant attacker', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
