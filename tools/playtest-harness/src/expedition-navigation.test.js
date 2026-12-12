@@ -5203,6 +5203,26 @@ test('a watcher request after the first dugout landing cannot interrupt the shel
 });
 
 test('aoBWoq: a slow night still leaves time for the dugout exit to clear at dawn', async () => {
+  const beforeDawn = Array.from({ length: 596 }, (_, i) => 10_627 + Math.floor(i * (23_997 - 10_627) / 595));
+  await waitForSafeDugoutExit([...beforeDawn, 24_018, 24_043, 24_075, 24_096, 24_121], () => 5.4);
+});
+
+test('55IkYb waits safely when the last hidden mob is already moving away at the dawn deadline', async () => {
+  await waitForSafeDugoutExit([23_956, 24_005, 24_347, 24_396, 24_443, 24_510],
+    tick => tick >= 24_396 ? 4.7 : 3);
+});
+
+test('a mob pacing back and forth at dawn cannot keep extending the shelter wait', async () => {
+  await assert.rejects(waitForSafeDugoutExit([23_956, 24_005, 24_396, 24_450, 24_750, 24_800, 24_950],
+    tick => [24_396, 24_750].includes(tick) ? 4.7 : 3), /exit stayed unsafe/);
+});
+
+test('a visible hazard moving away does not buy another dawn wait', async () => {
+  await assert.rejects(waitForSafeDugoutExit([23_956, 24_005, 24_396, 24_443, 24_510],
+    tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
+});
+
+async function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5215,9 +5235,6 @@ test('aoBWoq: a slow night still leaves time for the dugout exit to clear at daw
   const plank = { id: 'minecraft:oak_planks', count: 5, slot: 8 };
   const player = { inWorld: true, onGround: true, health: 20,
     position: { x: 53.50109352789152, y: 70, z: 1.583436191560793 } };
-  const hiddenArcher = { type: 'minecraft:skeleton', distance: 5.4, lineOfSight: false };
-  const beforeDawn = Array.from({ length: 596 }, (_, i) => 10_627 + Math.floor(i * (23_997 - 10_627) / 595));
-  const ticks = [...beforeDawn, 24_018, 24_043, 24_075, 24_096, 24_121];
   let aim;
   let sealed = false;
   let poll = 0;
@@ -5231,14 +5248,15 @@ test('aoBWoq: a slow night still leaves time for the dugout exit to clear at daw
         const gameTime = sealed ? ticks[Math.min(poll, ticks.length - 1)] : 10_627;
         const block = terrain.get(String(aim));
         return { ...player, gameTime, timeOfDay: gameTime % 24_000,
-          threats: sealed && gameTime >= 24_018 && gameTime <= 24_096 ? [hiddenArcher] : [],
+          threats: sealed && gameTime >= 24_000 && gameTime < ticks.at(-1)
+            ? [{ type: 'minecraft:skeleton', distance: distance(gameTime), lineOfSight }] : [],
           crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
         assert.ok(terrain.delete(String(args.pos)));
         if (sealed) {
           assert.equal(String(args.pos), cap);
-          assert.equal(ticks[poll], 24_121, 'Open the cap after a fresh dawn check clears the threat');
+          assert.equal(ticks[poll], ticks.at(-1), 'Open the cap after a fresh dawn check clears the threat');
           sealed = false;
         } else if (args.pos[0] === 53 && args.pos[2] === 1) player.position.y = args.pos[1];
         return { broken: true };
@@ -5258,7 +5276,7 @@ test('aoBWoq: a slow night still leaves time for the dugout exit to clear at daw
     wait: async () => { assert.ok(++poll < ticks.length); },
   }), true);
   assert.equal(player.position.y, 70);
-});
+}
 
 test('a dugout stair still works after snow falls away with its support', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');

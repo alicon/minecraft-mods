@@ -5760,7 +5760,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
   let coveredHealth;
   let sawNight = !waitThroughNight;
+  const clearanceTicks = 400;
   let exitDeadline;
+  let bestClearance;
   let lastTick = -Infinity;
   let lastAdvanceAt = performance.now();
   for (;;) {
@@ -5771,12 +5773,24 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     coveredHealth ??= hidden.health;
     if (hidden.timeOfDay >= 12_000) sawNight = true;
     // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
-    if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat =>
-      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat))) break;
+    const daylight = sawNight && hidden.timeOfDay < 12_000;
+    const nearby = daylight && hidden.threats?.filter(threat =>
+      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat));
+    if (daylight && !nearby?.length) break;
     assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
       'The player has no readable Overworld clock in the emergency dugout');
     // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.
-    exitDeadline ??= hidden.gameTime + 24_000 - hidden.timeOfDay + 400;
+    exitDeadline ??= hidden.gameTime + (daylight ? 0 : 24_000 - hidden.timeOfDay) + clearanceTicks;
+    // 55IkYb: give a retreating mob time to clear the roof. Only a new full block of
+    // daylight clearance counts, so a mob pacing over the same ground cannot renew the wait.
+    if (daylight && nearby.every(threat => threat.lineOfSight === false)) {
+      const clearance = Math.min(...nearby.map(threat => threat.distance));
+      bestClearance ??= clearance;
+      if (clearance >= bestClearance + 1) {
+        bestClearance = clearance;
+        exitDeadline = hidden.gameTime + clearanceTicks;
+      }
+    }
     if (hidden.gameTime > lastTick) {
       lastTick = hidden.gameTime;
       lastAdvanceAt = performance.now();
