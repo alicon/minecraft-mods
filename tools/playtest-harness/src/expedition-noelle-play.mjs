@@ -258,6 +258,12 @@ async function reachPlayDestination(action, uuid, destination, wait, { exact = f
   return route.length > 0;
 }
 
+async function watchPlaymate(action, animal) {
+  if (!Number.isInteger(animal?.id) || !(animal.health > 0) || animal.lineOfSight === false) return false;
+  await action('look', { entityId: animal.id });
+  return true;
+}
+
 // Mushroom should come to the owner within `seconds` once he is free to follow.
 export async function cameAlong(action, uuid, {
   seconds = 20, near = 8, confirmations = 1, wait = setTimeout, onStall, atDestination,
@@ -268,9 +274,7 @@ export async function cameAlong(action, uuid, {
   for (let second = 0; second < seconds; second++) {
     const dog = await findMushroom(action, uuid);
     // Turn around to watch Mushroom catch up, even when he is still swimming.
-    if (Number.isInteger(dog?.id) && dog.health > 0 && dog.lineOfSight !== false) {
-      await action('look', { entityId: dog.id });
-    }
+    await watchPlaymate(action, dog);
     if (dog && dog.distance <= near && (!atDestination || atDestination(dog.pos))) {
       if (++closeSamples >= confirmations) return true;
       closestGap = dog.distance;
@@ -472,6 +476,8 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const sheep = view?.entities?.find(candidate => sheepId ? candidate.uuid === sheepId : candidate.name === 'Cupcake');
       if (!sheep?.pos) break;
       sheepId = sheep.uuid;
+      // XHT7bX: face Cupcake at each turn before running the next leg around her.
+      if (await watchPlaymate(action, sheep)) await wait(400);
       if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), wait, { exact: true })) {
         reached++;
         action.reportObjectiveProgress?.(profile, reached);

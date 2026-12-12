@@ -435,13 +435,18 @@ test('739cGU: the chase follows the original Cupcake as she moves and counts suc
   let sightings = 0;
   helpers.log = line => route.push(line);
   const walks = [];
+  const looks = [];
   const skill = async (name, args) => {
     if (name === 'get_entities' && args.type === 'minecraft:sheep') {
       const pos = sightings++ === 0 ? [235.5, 80, 508.5] : [243.17, 80, 512.5];
-      const sheep = { uuid: 'cupcake', name: 'Cupcake', pos };
+      const sheep = { id: 256, uuid: 'cupcake', name: 'Cupcake', pos, health: 8, lineOfSight: sightings !== 4 };
       return { entities: sightings === 1 ? [sheep] : [
-        { uuid: 'another-sheep', name: 'Cupcake', pos: [100, 80, 100] }, sheep,
+        { id: 257, uuid: 'another-sheep', name: 'Cupcake', pos: [100, 80, 100] }, sheep,
       ] };
+    }
+    if (name === 'look') {
+      looks.push([sightings, args.entityId]);
+      return {};
     }
     if (name === 'go_to') {
       walks.push(args.pos);
@@ -453,6 +458,7 @@ test('739cGU: the chase follows the original Cupcake as she moves and counts suc
   assert.equal(await playLikeNoelle(skill, UUID, home, 'sheep-chase', helpers), true);
   assert.deepEqual(walks.slice(0, 2), [[238, 80, 508], [245, 80, 515]]);
   assert.equal(sightings, 7);
+  assert.deepEqual(looks, [1, 2, 3, 5, 6, 7].map(turn => [turn, 256]));
   assert.deepEqual(events, Array.from({ length: 6 }, (_, i) => ['sheep-chase', i + 1]));
   assert.match(route.join('\n'), /6 of 7/);
 });
