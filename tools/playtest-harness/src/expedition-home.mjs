@@ -4209,8 +4209,9 @@ async function prepareCampWithCover(action, craft, camp,
       : normalForageFirst;
     if (forageFirst) await forageBesideShelter(action, craft, camp);
     if (canMakeStoneKit && camp.table) {
+      // WhdZGU: once both meals are packed, use daylight for the same stone quarry as at a field camp.
       await earnStoneKit(action, craft, camp, {
-        beforeNight: true, surfaceOnly: true, returnPoint: entrance, chooseMiningTarget,
+        beforeNight: true, surfaceOnly: needFood, returnPoint: entrance, chooseMiningTarget,
       });
     }
     if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
@@ -4988,7 +4989,8 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
     player = await action('observe');
   }
   if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
-  const start = feet(player);
+  // WhdZGU: measure a single stair from the top of the path so the player can climb back out.
+  const start = strongholdFeet(player);
   const size = route?.preferIron ? [11, 9, 11] : [7, route?.masonry ? 9 : 7, 7];
   const volume = await action('get_blocks', { center: start, size, format: 'json' });
   if (!volume?.cells) return 'unavailable';
@@ -5157,7 +5159,7 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
       followingDryDetour = false;
     }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
-    if (result?.arrived && await settleOnDryStep(action, pos)) return true;
+    if (result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, strongholdFeet)) return true;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (player.inWater || player.onGround === false) continue;
@@ -6822,7 +6824,7 @@ async function quarryStoneKit(playerAction, craft, camp,
   const action = Object.assign((...args) => progressing
     ? withControllerWheel('continuing a productive quarry route', () => playerAction(...args))
     : playerAction(...args), playerAction);
-  const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
+  const shelterRange = beforeNight && (camp.door || surfaceOnly) ? { pos: returnPoint, distance: 9 } : undefined;
   const campRange = beforeNight ? 9 : 40;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
@@ -6849,7 +6851,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
-    if (surfaceOnly && shelterWorkThreatened(player)) break;
+    if (shelterRange && shelterWorkThreatened(player)) break;
     if (!beforeNight && !stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
       progressing = false;
       nextSleepCheck = player.gameTime + 300;
@@ -6903,6 +6905,7 @@ async function quarryStoneKit(playerAction, craft, camp,
         progressing = true;
         continue;
       }
+      if (shelterRange) break;
       progressing = false;
       if (descent === 'blocked' || stairs.length) {
         await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });

@@ -6205,6 +6205,46 @@ test('daylight stone work stays within nine blocks of an established shelter por
     { beforeNight: true, surfaceOnly: true, returnPoint: porch }), error => error === planned);
 });
 
+test('WhdZGU: with meals packed, cut a walkable quarry stair before waiting indoors', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [804, 64, -375], door: [807, 64, -376], entrance: [809, 63, -376], table: [810, 63, -377] };
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 1, maxDamage: 59 };
+  const slots = [pick, { id: 'minecraft:bread', count: 4 }, { id: 'minecraft:cobblestone', count: 1 }];
+  const floor = Array.from({ length: 17 }, (_, dx) =>
+    Array.from({ length: 17 }, (_, dz) => cell(801 + dx, 62, -384 + dz))).flat();
+  const path = [cell(814, 63, -370, 'dirt_path'), cell(814, 62, -370, 'dirt'),
+    cell(814, 63, -369), cell(814, 62, -369, 'dirt'), cell(814, 61, -369, 'dirt')];
+  const cuts = [];
+  const stairs = [];
+  let at = [805, 64, -376];
+  let surveys = 0;
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        timeOfDay: cuts.length ? 11_000 : 3770, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: { pos: aim, block: 'minecraft:grass_block' } };
+      case 'get_inventory': return { slots, mainHand: pick };
+      case 'get_blocks':
+        if (args.size[0] === 11) surveys++;
+        return { cells: surveys === 8 && !cuts.length ? path : floor };
+      case 'go_to':
+        if (cuts.length && stairs.length < 2) stairs.push(args.pos);
+        at = surveys === 7 || String(args.pos) === '814,64,-370' ? [814, 63.9375, -370] : args.pos;
+        return { arrived: true };
+      case 'look': aim = args.at; return {};
+      case 'select_slot': return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('Only one cobblestone'), camp);
+  assert.deepEqual(cuts, [[814, 63, -369]]);
+  assert.deepEqual(stairs, [[814, 63, -369], [814, 64, -370]]);
+  assert.deepEqual(at, [805, 64, -376]);
+});
+
 test('zGdSX1: a surface-only stone search yields at the quarry decision', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const porch = [43, 67, 5];
