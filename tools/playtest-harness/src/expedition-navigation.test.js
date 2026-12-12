@@ -12349,6 +12349,35 @@ test('a horizontal arrival still waits for the player to land one block lower', 
   assert.equal(reports.length, 0);
 });
 
+test('a surveyed drop waits for dry footing after the walker reports stopping above it (cF0g1k)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const landing = [140, 61, 3];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 140.50, y: 62, z: 4.57 } };
+  const readings = [
+    { x: 140.48, y: 62, z: 3.76, onGround: true },
+    { x: 140.50, y: 61.92, z: 3.59, onGround: false },
+    { x: 140.50, y: 61.54, z: 3.52, onGround: false },
+    { x: 140.35, y: 61, z: 3.51, onGround: true },
+  ];
+  const volume = { cells: [cell(140, 61, 4), cell(140, 60, 3), cell(140, 61, 3, 'short_grass')] };
+  const arrivals = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: false, position: [140.48, 62, 3.76],
+        reason: 'landed at y 62 on top of 140,61,3 instead of in it' };
+    }
+    assert.equal(name, 'observe');
+    const { onGround, ...position } = readings.shift();
+    return { ...player, onGround, position };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, 'elevation', undefined, undefined, undefined, 90,
+    { volume, exactTargets: [landing], onDryArrival: at => arrivals.push(at) }), true);
+  assert.deepEqual(arrivals, [[140.35, 61, 3.51]]);
+  assert.equal(readings.length, 0);
+});
+
 test('a stair landing that drifts into the next column is not recorded as settled', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [161, 81, 160];
