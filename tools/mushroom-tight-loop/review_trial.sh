@@ -14,7 +14,11 @@ fi
 # The native client can finish between recorder frames.
 if [[ ! -L "$d/screenshots" ]]; then
   native=("$d"/screenshots/[0-9]*_expedition-survival-*.png(N.))
-  (( ${#native} )) && frames+=("${native[-1]}")
+  if (( ! ${#frames} )); then
+    frames=("${native[@]}")
+  elif (( ${#native} )); then
+    frames+=("${native[-1]}")
+  fi
 fi
 n=${#frames}; sheet=""
 if (( n > 0 )); then
