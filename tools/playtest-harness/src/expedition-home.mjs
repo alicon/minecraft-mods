@@ -4367,6 +4367,21 @@ async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit)
   await action('look', { pitch: 4 });
 }
 
+async function lightFieldBed(action, player, bed) {
+  const torch = 'minecraft:torch';
+  const stock = await action('get_inventory');
+  if (!stock?.slots || count(stock, torch) < 2) return;
+  const placeTorch = async (act, _here, cells) => {
+    if (!cells.some(cell => VANILLA_BED.test(cell.b) && hasPlacedBed(cells, bed, cell.b))) return;
+    const pos = nearbyBuildingSpots(cells, player.position, false)
+      .find(([x, y, z]) => y === bed[1] && Math.abs(x - bed[0]) + Math.abs(z - bed[2]) === 1);
+    if (!pos || !await hold(act, torch, { allowConsumed: true })) return;
+    await act('place_block', { pos });
+    return pos;
+  };
+  return lightPassage(action, { smelt: false, placeTorch });
+}
+
 export async function adoptAtNight(action, camp, craft,
     { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false,
       shelterPolicy, beforeLeavingShelter, replaceFieldCamp } = {}) {
@@ -4501,6 +4516,15 @@ export async function adoptAtNight(action, camp, craft,
           idleJobs.add('meal');
           const meal = spareExpeditionMeal(await action('get_inventory'));
           if (COOKED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
+        }
+        // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
+        if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
+          idleJobs.add('camp-light');
+          try {
+            if (await lightFieldBed(action, player, bed)) continue;
+          } catch (error) {
+            console.warn('Skipped a camp torch:', error.message);
+          }
         }
         action.reportStationary?.('before-bed', player.gameTime);
       }
