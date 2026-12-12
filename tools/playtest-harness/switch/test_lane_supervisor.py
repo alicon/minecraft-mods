@@ -1198,6 +1198,44 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertEqual(assert_idle(runner), MENU)
             self.assertEqual(runner.recover.call_args_list, [call(""), call(home)])
 
+    @patch("lane_scenarios.wait_for_controller")
+    @patch("lane_scenarios.time.sleep")
+    def test_idle_waits_for_controller_before_dismissing_disconnect(self, _sleep, handshake):
+        door = ("Multiplayer Connection Failed\n"
+                "Your client is having trouble establishing a connection to multiplayer services.\n"
+                "Back to menu\nShow details")
+        events = []
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock()
+            runner.black = False
+            runner.args.controller_host = "esp.local"
+            runner.args.recovery_profile = Path(folder) / "profile.png"
+            runner.observable_console.return_value = door
+            runner.recover.return_value = door
+            runner.screen.return_value = MENU
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            handshake.side_effect = lambda host, stable_samples=1: events.append(("wait", host, stable_samples))
+            runner.control.press.side_effect = lambda *args, **_kwargs: events.append(("press", args))
+            self.assertEqual(assert_idle(runner), MENU)
+            self.assertEqual(events, [
+                ("wait", "esp.local", 3),
+                ("press", ("b",)),
+            ])
+
+    def test_dimmed_nethernet_disconnect_is_recovered_by_autocontrast(self):
+        door = ("Multiplayer Connection Failed\n"
+                "Your client is having trouble establishing a connection to multiplayer services.\n"
+                "Back to menu\nShow details")
+        with tempfile.TemporaryDirectory() as folder:
+            frame = Path(folder) / "dimmed.jpg"
+            Image.new("RGB", (1280, 720), (40, 40, 40)).save(frame)
+            reader = Mock(side_effect=[
+                {"black": False, "lines": []},
+                {"black": False, "lines": door.splitlines()},
+            ])
+            smoke = LocalSmoke(Mock(report_dir=Path(folder)), Mock(), Mock(), reader, {})
+            self.assertEqual(smoke.read_screen(frame), door)
+
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.launch_minecraft", return_value=MENU)
     def test_picker_resume_requires_recent_recorded_avatar(self, launch, handshake):
