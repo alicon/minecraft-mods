@@ -882,6 +882,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
   if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
+  // sRcOuP: a clearing can look fresh locally but take us back toward an earlier sweep.
+  const earlier = preferPasture && preferredGround === 'grass' && !destination && !exactTargets
+    ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
@@ -1011,6 +1014,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const fresh = Math.min(12, ...searched.map(tile => distance(tile, step)));
         // HXaKpC, 8lFNgu: fade pasture appeal faster near the trail so familiar grass doesn't pull us back.
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
+        const reach = earlier.length
+          ? Math.min(2 * searchSteps, ...earlier.map(([x, , z]) => Math.hypot(tx - x, tz - z))) - searchSteps : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1037,7 +1042,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor the new ground a descent reaches. Extra depth can lead straight into a ravine.
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
