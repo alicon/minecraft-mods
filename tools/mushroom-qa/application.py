@@ -25,6 +25,7 @@ PHASES = {
     **dict.fromkeys(JAVA_RELEASE_MODES, 'java_autopilot.py'),
     **dict.fromkeys(BEDROCK_RELEASE_MODES, 'bedrock_autopilot.py'),
     'agent': 'incident_worker.py',
+    'trial_judgment': 'tight-loop/app/tight_loop.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
     **{phase: script for phase, (_, script, _) in EXPERIMENT_JOBS.items()},
@@ -44,7 +45,7 @@ PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, '
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
                    'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
                    'java_experiment': 90, 'server_experiment': 15, 'noelle_experiment': 60,
-                   'watcher_experiment': 15}
+                   'watcher_experiment': 15, 'trial_judgment': 15}
 
 
 def boot_session():
@@ -102,6 +103,11 @@ class Application:
             # independent native processes. Never interrupt a running job.
             label, _, _ = EXPERIMENT_JOBS[phase]
             return self.spawn(['/bin/launchctl', 'kickstart', job_target(label)], **options)
+        if phase == 'trial_judgment':
+            with (self.home / 'tight-loop/service.out').open('ab') as log:
+                return self.spawn([sys.executable, '-I', str(script), 'phase'], **options,
+                                  env={**os.environ, 'TIGHT_LOOP_HOME': str(self.home)},
+                                  stdout=log, stderr=subprocess.STDOUT)
         mode = JAVA_RELEASE_MODES.get(phase)
         if mode:
             command = [sys.executable, '-uB', str(script), *arguments]
@@ -143,6 +149,11 @@ class Application:
                         continue
                     script = self.meta / module
                     arguments = ['--qa-home', str(self.home)]
+                    if phase == 'trial_judgment':
+                        script = self.home / module
+                        # Older installations treat unknown arguments as an infinite service.
+                        if not (script.parent / 'phase-ready').is_file():
+                            continue
                     if phase in EXPERIMENT_JOBS:
                         _, _, config = EXPERIMENT_JOBS[phase]
                         script = self.home / module

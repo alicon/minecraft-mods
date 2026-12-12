@@ -587,3 +587,17 @@ class CheckoutRecoveryTest(unittest.TestCase):
             self.assertEqual('escalated', tl.Loop().jobs['sheep']['state'])
             run.assert_called_once()
             self.assertEqual('nzpBpz', json.loads((self.root/'escalations/sheep.json').read_text())['id'])
+
+
+class AppPassScheduleTest(unittest.TestCase):
+    def test_background_jobs_keep_cadence_when_each_pass_has_a_new_process(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tl, 'STATE', Path(tmp)), \
+                patch.object(tl, 'FILER', Path(__file__)), patch.object(tl.subprocess, 'Popen') as launch:
+            for now in (1_000, 1_015, 1_060, 1_299, 1_300):
+                current = tl.Loop.__new__(tl.Loop)
+                current.file_violations(now)
+                with patch.object(tl.time, 'time', return_value=now):
+                    current.observe_backlog()
+            commands = [call.args[0] for call in launch.call_args_list]
+            self.assertEqual(sum('--sweep' in c for c in commands), 2)
+            self.assertEqual(sum('--output' in c for c in commands), 3)

@@ -378,7 +378,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         render()
     }
 
-    // The tight loop service (launchd com.alicon.mushroom-tight-loop) reads this every 15 s: how many headless
+    // The QA application’s trial judgment phase reads this every 15 s: how many headless
     // fix workers look at finished trials at once. More strategies can join this list.
     static let strategyFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MushroomQA/strategy.json")

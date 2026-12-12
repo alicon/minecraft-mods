@@ -15,7 +15,9 @@ from supervisor import (JAVA_JOB, NOELLE_JOB, QA_HOME, RETAIL_JOB, SERVER_JOB, S
                         WATCHER_SCRIPT, inspect_job, write_json)
 from incident_candidates import stage_sources
 
+JUDGMENT_JOB = 'com.alicon.mushroom-tight-loop'
 LEGACY_JOBS = {
+    JUDGMENT_JOB: 'standalone-tight-loop.plist',
     'com.alicon.mushroom-qa-incidents': 'standalone-incidents.plist',
     'com.alicon.mushroom-strategy-research': 'standalone-strategy-research.plist',
 }
@@ -55,7 +57,11 @@ def install_job(agents, home):
     domain = f'gui/{os.getuid()}'
     plist = agents / f'{LABEL}.plist'
     old_jobs = [(label, agents / f'{label}.plist', inspect_job(label)) for label in (LABEL, *LEGACY_JOBS)]
-    for label, _, running in old_jobs[1:]:
+    for label, path, running in old_jobs[1:]:
+        if label == JUDGMENT_JOB and (path.exists() or running is not None):
+            lane = home.parent / 'tight-loop/app'
+            if not all((lane / name).is_file() for name in ('phase-ready', 'tight_loop.py')):
+                raise RuntimeError('Stage tools/mushroom-tight-loop/install.sh before retiring trial judgment.')
         if running:
             raise RuntimeError(f'{label} is still finishing its work.')
     installed = application_plist(home)
