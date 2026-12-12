@@ -1764,7 +1764,7 @@ export async function cutScoutingFoothold(action, player, detour) {
 }
 
 async function escapeScoutingLedge(action, player, rejectedClimbs, {
-  bed, table, protectedGround, survey: observed, allowHandRock = false,
+  bed, table, protectedGround, survey: observed, allowHandRock = false, searched,
 } = {}) {
   const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
     && !observed.inWater && !observed.onFire && observed.health >= 14
@@ -1784,7 +1784,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   if (!dogs) return false;
   const dog = dogs.find(entity => entity.health > 0);
   const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
-    { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock });
+    { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched });
   if (!stairs) return false;
 
   let expected = start;
@@ -2098,7 +2098,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const footing = String(tile);
       if (player.onGround && !surveyedLedges.has(footing)) {
         surveyedLedges.add(footing);
-        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs)) {
+        // K1JYcG: a walk back into the searched ravine does not count as an exit from the loop.
+        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs, { searched: visited })) {
           await reportScouting?.('Cut supported steps out of the ledge. Continuing the wool search.');
           detour = undefined;
           scoutingTrail.length = 0;

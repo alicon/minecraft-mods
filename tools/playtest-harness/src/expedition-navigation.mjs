@@ -490,9 +490,10 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 }
 
 export function scoutingStairExit(cells, start, rejected, protectedDog,
-  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false } = {}) {
+  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [] } = {}) {
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
-    && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7)
+    && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7
+    && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 3))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return;
   const routeOut = (terrain, from) => dryWaypoint(terrain, from, [], undefined, 'surface', new Set(),

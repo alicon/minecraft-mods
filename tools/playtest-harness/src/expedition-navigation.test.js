@@ -368,6 +368,22 @@ test('a timber scout revisiting the stone pit cuts steps to reachable ground', a
   assert.ok(cuts.length > 0);
 });
 
+test('a ravine scout cuts a way out when the walkable route stays on searched ground (K1JYcG)', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [1, 58, -84];
+  const ravine = [[1, 57, -85], [1, 57, -86], [2, 58, -86], [2, 58, -87],
+    [2, 57, -88], [2, 57, -89], [2, 57, -90]];
+  const stairs = [[2, 59, -84], [3, 60, -84], [3, 61, -85]];
+  const newGround = [[4, 62, -85], [5, 62, -85], [6, 63, -85], [6, 62, -84], [7, 62, -84]];
+  const cells = [start, ...ravine, ...stairs, ...newGround].map(([x, y, z]) => cell(x, y - 1, z));
+  cells.push(...stairs.map(pos => cell(...pos)), cell(3, 61, -84, 'dirt'), cell(3, 62, -84));
+
+  assert.equal(scoutingStairExit(cells, start, new Set(), undefined, { onlyIfTrapped: true }), undefined);
+  const exit = scoutingStairExit(cells, start, new Set(), undefined,
+    { onlyIfTrapped: true, searched: [...ravine, [2, 60, -84], [2, 59, -85]] });
+  assert.deepEqual(exit?.map(step => step.landing), stairs);
+});
+
 test('the wool scout cuts a surveyed exit when it keeps circling on an isolated ledge', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const start = [0, 64, 0];
