@@ -4420,6 +4420,32 @@ test('a wool scout notices repeated footing across a small island before another
   assert.equal(scoutingDetour(freshGround), null);
 });
 
+test('DmmSq1: the wool scout leaves a small patch after walking several lengths of it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [
+    [50, 63, 92], [50, 63, 96], [49, 63, 96], [49, 63, 97], [48, 64, 97], [48, 63, 98],
+    [41, 64, 98], [41, 64, 97], [45, 64, 97], [45, 63, 87], [45, 63, 93], [45, 64, 95],
+    [46, 64, 95], [46, 64, 98], [43, 64, 98],
+  ];
+  const action = async name => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: 43.5001, y: 63, z: 94.4341 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const recovered = new Error('Chose to leave the searched ground');
+  const report = message => {
+    assert.match(message, /^The route keeps returning/);
+    throw recovered;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail),
+    error => error === recovered || assert.fail(error.message));
+});
+
 test('ESLAhj: a wool scout resumes searching when its backtrack circles the same ledge', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const east = [-43, 77, -239];
