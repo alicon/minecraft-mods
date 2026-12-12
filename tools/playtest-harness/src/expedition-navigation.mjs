@@ -466,7 +466,7 @@ export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
+  { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
@@ -494,7 +494,9 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const tx = x + dx;
     const tz = z + dz;
     const landing = [tx, y + 1, tz];
-    if (rejected.has(String(landing)) || !foothold(at(tx, y, tz))) continue;
+    // gv68pq: a verified canopy crossing can start on a leaf step.
+    const support = at(tx, y, tz);
+    if (rejected.has(String(landing)) || !(foothold(support) || canopyStep && LEAVES.test(support))) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
@@ -532,7 +534,8 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
     if (entry.steps.length >= 5) continue;
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
-      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true, protectedGround, allowHandRock });
+      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded,
+        { allowCeiling: true, protectedGround, allowHandRock, canopyStep: Boolean(onCanopyExit) });
       if (!step) break;
       excluded.add(String(step.landing));
       if (dogTile && step.clear.some(([x, y, z]) =>

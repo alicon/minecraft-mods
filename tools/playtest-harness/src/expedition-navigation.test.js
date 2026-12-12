@@ -456,9 +456,11 @@ const timberCanopyExits = [
   ['uses the existing four-block descent at full health (Q6hTl8)', 4, 20, 'grass_block', true],
   ['skips a four-block drop when hurt', 4, 16, 'grass_block', false],
   ['skips a canopy exit over water', 3, 20, 'water', false],
+  ['cuts steps into leaves when there is a dry way down (gv68pq)', 3, 20, 'grass_block', true, 'mangrove_leaves'],
+  ['does not climb the leaves above an unsafe landing (gv68pq)', 3, 20, 'water', false, 'mangrove_leaves'],
 ];
 
-for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) test(`a timber scout ${name}`, async () => {
+for (const [name, drop, health, landingBlock, escapes, wall = 'stone'] of timberCanopyExits) test(`a timber scout ${name}`, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [0, 64, 0];
   const landingY = 67 - drop;
@@ -467,7 +469,7 @@ for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) tes
   let cells = [];
   for (let z = 0; z <= 2; z++) {
     cells.push(cell(0, 63, z, 'stone'));
-    for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, 'stone'));
+    for (let y = 63; y <= 67; y++) cells.push(cell(1, y, z, y < 66 ? 'stone' : wall));
   }
   for (let x = 2; x <= 7; x++) {
     cells.push(cell(x, 66, 2, 'oak_leaves'), cell(x, landingY - 1, 2, landingBlock));
@@ -476,7 +478,7 @@ for (const [name, drop, health, landingBlock, escapes] of timberCanopyExits) tes
   const state = () => ({
     inWorld: true, onGround: true, health,
     position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
-    crosshair: aim && { pos: aim, block: 'minecraft:stone' },
+    crosshair: aim && { pos: aim, block: cells.find(c => String([c.x, c.y, c.z]) === String(aim))?.b },
   });
   const action = async (name, args) => {
     switch (name) {

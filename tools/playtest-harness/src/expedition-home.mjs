@@ -1943,7 +1943,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   const options = { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched };
   let canopyRoute;
   const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos, options)
-    ?? (allowHandRock && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+    ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
   if (!stairs) return false;
 
@@ -1954,6 +1954,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
       anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
+      canopyStep: Boolean(canopyRoute),
       protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
     })) break;
     expected = landing;
