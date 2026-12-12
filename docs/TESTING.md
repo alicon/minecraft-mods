@@ -1565,6 +1565,17 @@ dismount controls also seed old movement/steering and require owner help to clea
 it for boats, chest boats and carts. Live dock sequences separately check the
 complete landing and settling behavior.
 
+To check the last step off the hull in every orientation, run the close-owner
+fixture 100 times per rotation. On the failing build in #1577, half of these
+runs stopped over water even though a single run could reach the bank.
+
+```sh
+MUSHROOM_GAME_TEST_SEED=4781316967290238792 \
+  ./gradlew :mushroom-the-yorkie:runGameTestServer -Ptarget_minecraft_version=1.21.11 \
+  -Pgame_test_filter=mushroom_yorkie_gametest:vehicle_water_rest_game_tests_close_creative_boat_bank_swimmer_escapes \
+  -Pgame_test_verify=true
+```
+
 The deck's initial wet-body/breathing-eyes assertion runs inside the recovery
 observer's first sample. An independent delayed callback could run several
 native ticks late and sample a normal dry bob instead. The shared bank/deck

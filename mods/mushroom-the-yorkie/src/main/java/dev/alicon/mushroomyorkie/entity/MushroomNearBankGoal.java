@@ -23,7 +23,7 @@ final class MushroomNearBankGoal extends Goal {
 	public boolean canUse() {
 		if (!(this.dog.level() instanceof ServerLevel level)
 				|| !(this.dog.getOwner() instanceof Player owner) || owner.level() != level
-				|| !owner.isAlive() || !owner.onGround() || owner.isCreative() || owner.isSpectator()
+				|| !owner.isAlive() || owner.getAbilities().flying || owner.isSpectator() || this.dog.isNoGravity()
 				|| this.dog.isOrderedToSit() || this.dog.isMushroomSleeping() || this.dog.isPassenger()
 				|| this.dog.getLeashHolder() != null || this.dog.waterEscape.active()) {
 			return false;
@@ -33,6 +33,7 @@ final class MushroomNearBankGoal extends Goal {
 		if (!this.dog.isInWater() && !level.getFluidState(below).is(FluidTags.WATER)) {
 			return false;
 		}
+		// Dry footing beside a walking owner matters in Creative too. Leave active flight to its controller.
 		var target = Vec3.atBottomCenterOf(owner.blockPosition());
 		var offset = target.subtract(this.dog.position());
 		if (offset.y < -0.75D || offset.y > 1.0D || offset.horizontalDistanceSqr() > MAX_REACH_SQUARED
