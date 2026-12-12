@@ -1634,6 +1634,11 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, { nearby = false, canCross } = {}) {
   const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
+  const inReachFrom = (px, py, pz) => logs.every(([tx, ty, tz]) =>
+    Math.hypot(tx + 0.5 - px, ty + 0.5 - (py + 1.62), tz + 0.5 - pz) <= STARTER_LOG_REACH);
+  // O0TC9x: stay put when we can chop the trunk from our footing, including on the canopy.
+  if (player.onGround && !player.inWater && inReachFrom(player.position.x, player.position.y, player.position.z)
+      && !logs.some(pos => isBelowFootprint(player.position, ...pos))) return 'in-reach';
   // cDF6XT, hDpIHZ: even a nearby tree may be across a drop. Route to chopping ground.
   const volume = await action('get_blocks', nearby
     ? { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' }
@@ -1642,10 +1647,9 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
 
   // Look for solid footing from which the player can chop all the requested logs.
   const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
-    && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= STARTER_LOG_REACH))
+    && inReachFrom(x + 0.5, y + 1, z + 0.5))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return 'unreachable';
-  if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
   if (await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
     { volume, exactTargets: targets, avoidVisibleMobs: true })) return 'routed';
   if (canCross && volume.cells.some(({ b }) => isWaterColumnBlock(b))) {

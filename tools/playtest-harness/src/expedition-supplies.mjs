@@ -3342,7 +3342,6 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } });
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
-  const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
   const widerRadius = 32;
@@ -3441,7 +3440,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           { nearby: true, canCross: canCrossBank });
         if (approach !== 'routed') {
           interruptedLog = undefined;
-          if (approach !== 'unreachable') {
+          if (approach === 'in-reach') {
             const harvest = await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs, inventory);
             if (harvest) productiveColumn = trunkColumn(trunk.logs[0]);
             if (harvest === 'partial' || harvest?.interruptedLog) {
@@ -3451,9 +3450,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             }
             if (harvest) {
               chopped = true;
-              if (approach !== 'in-reach') await recoverTrunkDrops(trunk);
-              // Y5SBaE: Cutting a trunk can yield fewer carried logs than the recipe needs.
+              // Y5SBaE, VP7Tpk: recheck safety after pickup before scouting for missing wood.
               positionAtStart = await action('observe');
+              if (await retreat()) positionAtStart = await action('observe');
               continue;
             }
           }
@@ -3658,27 +3657,6 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     return canCrossBank(player) && leaveSearchedShore(action, player, ([bx, , bz]) =>
         (!target || distanceToTree(bx, bz) < distanceToTree(player.position.x, player.position.z))
         && visited.every(([x, , z]) => Math.hypot(bx - x, bz - z) >= 8), target);
-  }
-
-  async function recoverTrunkDrops({ name, logs }) {
-    const needsDrops = async () => {
-      const inventory = await action('get_inventory');
-      return carriedWoodInPlanks(inventory) < planksNeeded
-        && inventory.slots.filter(stack => stack.id === name)
-          .reduce((count, stack) => count + stack.count, 0) < logs.length;
-    };
-    if (!await needsDrops()) return;
-    // go_to may reach the horizontal point with the logs still below.
-    if (!await walk(logs[0], 0.8, alternate)) {
-      await narrate('Decision', 'Logs fell across unsafe ground. Look for reachable wood from dry footing.');
-      return;
-    }
-    for (let height = 0; height < 3 && await needsDrops(); height++) {
-      if (!(await descendFromCanopy(await action('observe')))) break;
-    }
-    if (await needsDrops()) {
-      if (await walk(logs[0], 0.3, alternate)) await setTimeout(300);
-    }
   }
 }
 

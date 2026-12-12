@@ -901,9 +901,11 @@ test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { t
   const next = await firstStarterScoutStep(t, {
     position: { x: -31.5, y: 74, z: 48.5 }, yaw: 0, food: 20, stage: 'stone',
     timber: [{ name: 'minecraft:jungle_log', positions }],
-    cells: [{ x: -32, y: 73, z: 48, b: 'minecraft:jungle_leaves' }],
+    cells: [{ x: -32, y: 73, z: 48, b: 'minecraft:jungle_leaves' },
+      ...positions.slice(-5).map(([x, y, z]) => ({ x, y, z, b: 'minecraft:jungle_log' }))],
+    recordCut: true,
   });
-  assert.deepEqual(next, [-33, 73, 49]);
+  assert.deepEqual(next, { break: [-33, 72, 49] });
 });
 
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
@@ -1332,6 +1334,7 @@ test('the starter scout keeps looking after a trunk yields only one carried log 
   replayShortHarvest(t, {
     wood: 'minecraft:oak_log', trunk: [[-197, 79, 402], [-197, 80, 402], [-197, 81, 402]],
     start: { x: -191.5, y: 78, z: 400.5 }, pickup: { x: -196.476, y: 75, z: 402.7 },
+    footing: [-192, -193, -194, -195].map(x => ({ x, y: 77, z: 400, b: 'minecraft:grass_block' })),
     drops: [{ id: 430, pos: [-196.87, 79, 402.13] }, { id: 435, pos: [-196.71, 81.75, 402.59] }],
   }));
 
@@ -1387,6 +1390,10 @@ async function replayShortHarvest(t, { wood, trunk, start, pickup, drops, creepe
         if (result.broken) cuts++;
         break;
       case 'go_to':
+        if (args.pos && !cuts) {
+          const [x, y, z] = args.pos;
+          position = { x: x + 0.5, y, z: z + 0.5 };
+        }
         if (args.entityId) position = pickup;
         if (creeper && args.entityId === drops[1].id) {
           result = { arrived: false, reason: 'interrupted: fleeing a creeper' };
