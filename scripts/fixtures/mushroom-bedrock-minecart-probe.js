@@ -11,8 +11,9 @@ async function use(actor, target, stack) {
   actor.stopInteracting();
   actor.getComponent("minecraft:inventory").container.setItem(actor.selectedSlotIndex, stack);
   await system.waitTicks(4);
-  actor.interactWithEntity(target);
+  const accepted = actor.interactWithEntity(target);
   await system.waitTicks(8);
+  return accepted;
 }
 
 function aboard(dog, cart) {
@@ -37,9 +38,16 @@ world.afterEvents.worldLoad.subscribe(async () => {
       const dog = dimension.spawnEntity(YORKIE, at(10.5, 10.5));
       if (!dog.getComponent("minecraft:tameable")?.tame(owner)) throw new Error("Could not tame the cart fixture dog");
       const original = dog.id;
-      await system.waitTicks(8);
-      if (sitting) await use(owner, dog);
-      if (dog.getProperty(SIT) !== sitting) throw new Error("The test started with the wrong sit order");
+      // On a fresh server a simulated player can accept a click during its
+      // first second without changing the order. Let it spawn before asking once.
+      await system.waitTicks(20);
+      const accepted = sitting ? await use(owner, dog) : undefined;
+      if (dog.getProperty(SIT) !== sitting) {
+        throw new Error("The test started with the wrong sit order " + JSON.stringify({
+          id: original, owner: owner.id, tamedTo: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId,
+          expected: sitting, actual: dog.getProperty(SIT), accepted, dogAt: dog.location, ownerAt: owner.location,
+        }));
+      }
       const cart = dimension.spawnEntity("minecraft:minecart", at(9.5, 8.5));
       if (!cart.getComponent("minecraft:rideable")?.addRider(dog)) throw new Error("The cart refused its dog rider");
       await system.waitTicks(8);
