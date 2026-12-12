@@ -352,11 +352,26 @@ class Pilot(unittest.TestCase):
             self.assertEqual(state, row['deployments']['linux']['state'])
             self.assertEqual('awaiting-replay' if state == 'present' else 'awaiting-deployment', row['state'])
         self.assertNotIn('replay_build', row)
+        worker = self.qa / 'worker'
+        git('clone', '-q', '--no-local', str(self.qa), str(worker))
         updated = commit('better guard')
         pins['linux'] = dict(revision=updated, installed=updated)
         newer = dict(state='triage')
         b.apply_plan(newer, plan, self.qa, pins, row, self.now)
         self.assertIn(updated, newer['replay_build'])
+
+        # An idle worker may never have fetched the newly deployed revision.
+        self.assertEqual('unverified', b.check_deployments(worker, pins, plan)['linux']['state'])
+        def inspect():
+            return b.check_deployments(worker, pins, plan, release_repo=self.qa)['linux']
+        self.assertEqual(newer['deployments']['linux'], inspect())
+        erased = commit('removed again')
+        pins['linux'] = dict(revision=erased, installed=erased)
+        self.assertEqual('changed', inspect()['state'])
+        pins['linux'] = dict(revision=updated, installed=erased)
+        self.assertEqual('unverified', inspect()['state'])
+        pins['linux'] = dict(revision='f'*40, installed='f'*40)
+        self.assertEqual('unverified', inspect()['state'])
 
 
 class MissingCheckoutTest(unittest.TestCase):
