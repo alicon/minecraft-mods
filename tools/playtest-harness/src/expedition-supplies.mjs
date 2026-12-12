@@ -337,7 +337,7 @@ let nextLightingCheck = 0;
 let lastPassageTorch;
 
 async function lightAtWaypoint() {
-  if (!passageLighting || performance.now() < nextLightingCheck) return;
+  if (companionEmergency || !passageLighting || performance.now() < nextLightingCheck) return;
   nextLightingCheck = performance.now() + 1500;
   const sampleFile = join(dirname(statusFile), 'passage-light.json');
   const raw = await readFile(sampleFile, 'utf8').catch(error => {
@@ -524,7 +524,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
     result = await followScent(result, companion);
   }
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
-  if (name === 'go_to' && result?.arrived && !companionEmergency) await lightAtWaypoint();
+  if (name === 'go_to' && result?.arrived) await lightAtWaypoint();
   return result;
 }
 
@@ -553,6 +553,7 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.lightAtWaypoint = lightAtWaypoint;
 action.followMovingCompanion = followMoving;
 action.evade = emergencyPlayerAction;
 action.idleCompanion = () => companion;
@@ -2108,72 +2109,77 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     checkpoint.phase = 'provision';
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
-  const prepareCampForAdoption = observedTrail => prepareAdoptionCamp(action, craft, descendFromCanopy, {
-    ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
-    tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
-    tendSupplies: fleetReview && reviewFleetBoundary,
-  });
-  if (checkpoint.phase === 'provision') {
-    await reviewFleetJob();
-    await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
-    const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
-    checkpoint.camp = await prepareCampForAdoption(observedTrail);
-    if (checkpoint.timberSite) {
-      const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);
-      if (timberTrail.length >= 2 && campTrail(timberTrail)) checkpoint.timberTrail = timberTrail;
-    }
-    checkpoint.phase = 'camp';
-    if (saveProgress) await writeCheckpoint(checkpoint);
-  }
-  let sleepStarted = false;
-  if (checkpoint.phase === 'camp') {
-    await reviewFleetJob();
-    sleepStarted = await tryRainyCampBed(action, checkpoint.camp.bed);
-    if (sleepStarted) {
-      await narrate('Decision', 'Sleeping through the storm before heading out for supplies.');
-    } else if (checkpoint.camp.door) {
-      // O8qNI9: use the daylight before sleep to find Mushroom's first meal.
-      await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
-    } else if (stage !== 'adoption') {
-      await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
-      await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true, timberSite: checkpoint.timberSite });
-    }
-    checkpoint.phase = 'adoption';
-    if (saveProgress) await writeCheckpoint(checkpoint);
-  }
-  if (checkpoint.phase === 'adoption') {
-    if (!sleepStarted) await reviewFleetJob();
-    const priorDog = checkpoint.fieldRecovery ? checkpoint.dog : undefined;
-    await narrate('Objective', priorDog
-      ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
-      : 'Sleep at camp, meet Mushroom, and feed him.');
-    let fedAtBed = false;
-    checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
-      priorDog, confirmReplacement, sleepStarted, prepareStoneKit: stage !== 'adoption',
-      replaceFieldCamp: async camp => {
-        await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
-        const { bed, table, door, entrance } = await prepareCampForAdoption();
-        Object.assign(camp, { bed, table, door, entrance });
+  // qQlEmT: save Mushroom's first meal as soon as we gather wool. The scout can still eat when hungry.
+  if (['provision', 'camp', 'adoption'].includes(checkpoint.phase)) {
+    await withCompanionMealReserved(action, async () => {
+      const prepareCampForAdoption = observedTrail => prepareAdoptionCamp(action, craft, descendFromCanopy, {
+        ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
+        tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
+        tendSupplies: fleetReview && reviewFleetBoundary,
+      });
+      if (checkpoint.phase === 'provision') {
+        await reviewFleetJob();
+        await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
+        const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
+        checkpoint.camp = await prepareCampForAdoption(observedTrail);
+        if (checkpoint.timberSite) {
+          const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);
+          if (timberTrail.length >= 2 && campTrail(timberTrail)) checkpoint.timberTrail = timberTrail;
+        }
+        checkpoint.phase = 'camp';
         if (saveProgress) await writeCheckpoint(checkpoint);
-      },
-      // o3W8U9: offer the first meal while Mushroom is still on this side of the door.
-      beforeLeavingShelter: async uuid => {
-        fedAtBed = await feedMushroom(uuid, checkpoint.camp.bed, 1, { inPlace: true });
-      },
+      }
+      let sleepStarted = false;
+      if (checkpoint.phase === 'camp') {
+        await reviewFleetJob();
+        sleepStarted = await tryRainyCampBed(action, checkpoint.camp.bed);
+        if (sleepStarted) {
+          await narrate('Decision', 'Sleeping through the storm before heading out for supplies.');
+        } else if (checkpoint.camp.door) {
+          // O8qNI9: use the daylight before sleep to find Mushroom's first meal.
+          await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
+        } else if (stage !== 'adoption') {
+          await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
+          await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true, timberSite: checkpoint.timberSite });
+        }
+        checkpoint.phase = 'adoption';
+        if (saveProgress) await writeCheckpoint(checkpoint);
+      }
+      if (checkpoint.phase === 'adoption') {
+        if (!sleepStarted) await reviewFleetJob();
+        const priorDog = checkpoint.fieldRecovery ? checkpoint.dog : undefined;
+        await narrate('Objective', priorDog
+          ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
+          : 'Sleep at camp, meet Mushroom, and feed him.');
+        let fedAtBed = false;
+        checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
+          priorDog, confirmReplacement, sleepStarted, prepareStoneKit: stage !== 'adoption',
+          replaceFieldCamp: async camp => {
+            await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
+            const { bed, table, door, entrance } = await prepareCampForAdoption();
+            Object.assign(camp, { bed, table, door, entrance });
+            if (saveProgress) await writeCheckpoint(checkpoint);
+          },
+          // o3W8U9: offer the first meal while Mushroom is still on this side of the door.
+          beforeLeavingShelter: async uuid => {
+            fedAtBed = await feedMushroom(uuid, checkpoint.camp.bed, 1, { inPlace: true });
+          },
+        });
+        companion = checkpoint.dog;
+        if (checkpoint.fieldRecovery) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_camp_reached',
+            oldDog: priorDog, dog: companion, bed: checkpoint.camp.bed, attempts: checkpoint.fieldRecovery.attempts }));
+        }
+        checkpoint.fedDog = fedAtBed || await feedMushroom(checkpoint.dog, checkpoint.camp.bed, stage === 'adoption' ? 120 : 24);
+        if (checkpoint.fedDog) checkpoint.lastDogMealAt = (await action('observe')).gameTime;
+        checkpoint.phase = 'stone';
+        if (saveProgress && stage !== 'adoption') await writeCheckpoint(checkpoint);
+        if (!checkpoint.fedDog) {
+          if (stage === 'adoption') throw new Error('Could not feed the adopted dog at the camp');
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'mushroom_meal_pending', dog: checkpoint.dog }));
+        }
+      }
     });
-    companion = checkpoint.dog;
-    if (checkpoint.fieldRecovery) {
-      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_camp_reached',
-        oldDog: priorDog, dog: companion, bed: checkpoint.camp.bed, attempts: checkpoint.fieldRecovery.attempts }));
-    }
-    checkpoint.fedDog = fedAtBed || await feedMushroom(checkpoint.dog, checkpoint.camp.bed, stage === 'adoption' ? 120 : 24);
-    if (checkpoint.fedDog) checkpoint.lastDogMealAt = (await action('observe')).gameTime;
-    checkpoint.phase = 'stone';
-    if (saveProgress && stage !== 'adoption') await writeCheckpoint(checkpoint);
-    if (!checkpoint.fedDog) {
-      if (stage === 'adoption') throw new Error('Could not feed the adopted dog at the camp');
-      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'mushroom_meal_pending', dog: checkpoint.dog }));
-    }
   }
   if (stage !== 'adoption' && checkpoint.phase === 'stone') {
     await reviewFleetJob();
@@ -3340,9 +3346,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       positionAtStart = await action('observe');
       continue;
     }
-    // The walker can reach the horizontal target before stepping down lands.
+    // Wait for footing before scouting. Terrain can take several seconds to
+    // arrive after a teleport, even though the player is already in-world.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
-      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
+      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 40; settle++) {
       // A timed-out walk can still hold jump and keep the scout airborne (kiCox5).
       if (settle === 0 && positionAtStart.agent?.goTo) await action('stop');
       await setTimeout(125);

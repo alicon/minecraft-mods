@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+from threading import Event
 
 import noelle_lane
 
@@ -35,19 +37,65 @@ class NoelleLaneTests(unittest.TestCase):
         self.assertTrue(noelle_lane.should_switch('a', 'b', started=0, now=2 * 3600))
         self.assertFalse(noelle_lane.should_switch('a', 'a', started=0, now=10 ** 6))
 
+    def test_pin_change_drains_the_worker_without_leaving_a_stop_marker(self):
+        with tempfile.TemporaryDirectory() as location:
+            qa = Path(location)
+            lane = qa / 'noelle-lane'
+            folder = noelle_lane.state_dir(REV, lane)
+            folder.mkdir(parents=True)
+            stopped = Event()
+            follow = noelle_lane.follow_pin(qa, REV, folder, started=0)
+            with patch.object(noelle_lane, 'live_pin', side_effect=[OSError(), 'c' * 40, 'd' * 40]), \
+                    patch.object(noelle_lane, 'live_telemetry') as telemetry, \
+                    patch.object(noelle_lane, 'publish_status') as publish:
+                follow(stopped)
+                self.assertFalse(stopped.is_set())
+                self.assertIsNone(publish.call_args.kwargs['live_pin_revision'])
+                follow(stopped)
+                self.assertTrue(stopped.is_set())
+                self.assertTrue(publish.call_args.kwargs['draining'])
+                follow(stopped)
+                self.assertEqual(publish.call_args.kwargs['live_pin_revision'], 'd' * 40)
+                telemetry.record_handoff.assert_called_once()
+                self.assertFalse((folder / 'stop-standing').exists())
+
+    def test_noelle_runs_in_one_process_and_clears_its_pid_on_exit(self):
+        import os
+        import standing
+
+        with tempfile.TemporaryDirectory() as location:
+            lane = Path(location) / 'noelle-lane'
+            folder = noelle_lane.state_dir(REV, lane)
+            folder.mkdir(parents=True)
+
+            def worker(argv, *, heartbeat):
+                self.assertIn(str(folder / 'plan.json'), argv)
+                heartbeat(Event())
+                running = json.loads((lane / 'status.json').read_text())
+                self.assertEqual(running['standing_pid'], os.getpid())
+                self.assertEqual(running['pid'], os.getpid())
+                raise ValueError('test drain')
+
+            with patch.object(noelle_lane, 'QA', lane.parent), patch.object(noelle_lane, 'LANE', lane), \
+                    patch.object(noelle_lane, 'prepare', return_value=folder), \
+                    patch.object(noelle_lane, 'update_checkout'), patch.object(noelle_lane, 'live_pin', return_value=REV), \
+                    patch.object(standing, 'main', side_effect=worker), patch('subprocess.Popen') as child:
+                with self.assertRaisesRegex(ValueError, 'test drain'):
+                    noelle_lane.run()
+                child.assert_not_called()
+                self.assertIsNone(json.loads((lane / 'status.json').read_text())['standing_pid'])
+
     def test_publish_status_writes_active_and_draining_state(self):
-        from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as location:
             lane = Path(location) / 'noelle-lane'
             folder = lane / f'state-{REV[:12]}'
             folder.mkdir(parents=True)
-            child = SimpleNamespace(pid=7777, poll=lambda: None)
             self.assertTrue(noelle_lane.publish_status(
                 lane,
                 active_revision=REV,
                 live_pin_revision=REV,
                 folder=folder,
-                child=child,
+                standing_pid=7777,
                 draining=False,
                 started=1700000000.0,
             ))
@@ -63,7 +111,7 @@ class NoelleLaneTests(unittest.TestCase):
                 active_revision=REV,
                 live_pin_revision='c' * 40,
                 folder=folder,
-                child=child,
+                standing_pid=7777,
                 draining=True,
                 started=1700000000.0,
             ))

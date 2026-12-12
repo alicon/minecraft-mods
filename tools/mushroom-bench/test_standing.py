@@ -13,10 +13,58 @@ from fixtures import read_json, write_json
 from java_information import java_inputs
 from kb import KNOWLEDGE_DATABASE, creative_findings
 from results import LAUNCH_PASS
-from standing import NATURAL_ROUTE, Backlog, Trial, roster
+from standing import NATURAL_ROUTE, Backlog, Trial, roster, run_hosts
 
 
 class StandingBacklogTests(unittest.TestCase):
+    def test_app_pause_stops_refills_without_touching_the_native_reservation(self):
+        with tempfile.TemporaryDirectory() as location:
+            qa = Path(location)
+            backlog = Backlog.__new__(Backlog)
+            backlog.pool = qa / 'dads-beast'
+            backlog.pool.mkdir()
+            backlog.state_dir = qa / 'lane'
+            backlog.draining = Event()
+            reservation = backlog.pool / 'paused'
+            self.assertFalse(backlog.may_admit())
+            reservation.write_text('bench only')
+            self.assertTrue(backlog.may_admit())
+            pause = qa / 'meta-supervisor/application-paused'
+            pause.parent.mkdir()
+            pause.touch()
+            self.assertFalse(backlog.may_admit())
+            self.assertEqual(reservation.read_text(), 'bench only')
+            pause.unlink()
+            backlog.state_dir.mkdir()
+            (backlog.state_dir / 'stop-standing').touch()
+            self.assertFalse(backlog.may_admit())
+
+    def test_a_host_failure_stops_refills_and_waits_for_the_other_host(self):
+        draining, returned = Event(), Event()
+
+        def worker(host):
+            if host == 'linux':
+                raise ValueError('lost worker')
+            if draining.wait(3):
+                returned.set()
+
+        with patch('standing.HOSTS', ('mac', 'linux')):
+            with self.assertRaisesRegex(ValueError, 'lost worker'):
+                run_hosts(SimpleNamespace(draining=draining, run_host=worker))
+        self.assertTrue(returned.is_set())
+
+    def test_following_a_pin_drains_in_flight_work_on_both_hosts(self):
+        draining = Event()
+        finished = []
+
+        def worker(host):
+            if draining.wait(3):
+                finished.append(host)
+
+        with patch('standing.HOSTS', ('mac', 'linux')):
+            run_hosts(SimpleNamespace(draining=draining, run_host=worker), heartbeat=lambda event: event.set())
+        self.assertEqual(sorted(finished), ['linux', 'mac'])
+
     def test_mac_standing_roster_keeps_its_baritone_artifact_when_production_moves(self):
         revision = 'a' * 40
         with tempfile.TemporaryDirectory() as directory:

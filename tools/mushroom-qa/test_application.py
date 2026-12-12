@@ -277,6 +277,44 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
+    def test_noelle_needs_the_native_reservation_and_a_pin_and_respects_pause(self):
+        from supervisor import job_target
+        script = self.home / 'noelle-lane/source/tools/mushroom-bench/noelle_lane.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        starts = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                starts.append(command)
+            return Child(20 + len(starts))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(101)
+        self.assertFalse(starts)
+        (self.home / 'releases').mkdir(exist_ok=True)
+        write_json(self.home / 'releases/production-mac-java.json', {'revision': 'e' * 40})
+        app.tick(102)
+        self.assertFalse(starts)
+        reservation = self.home / 'dads-beast/paused'
+        reservation.parent.mkdir(exist_ok=True)
+        reservation.write_text('reserved by the owner')
+        app.tick(103)
+        app.tick(104)
+        self.assertEqual(starts, [['/bin/launchctl', 'kickstart', job_target('com.alicon.mushroom-noelle-lane')]])
+        app.children['noelle_experiment'].code = 0
+        app.tick(162)
+        self.assertEqual(len(starts), 1)
+        app.tick(163)
+        self.assertEqual(len(starts), 2)
+        set_enabled(self.home, False)
+        app.children['noelle_experiment'].code = 0
+        app.tick(225)
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(reservation.read_text(), 'reserved by the owner')
+
     def test_server_experiments_need_configuration_and_follow_one_clock(self):
         from supervisor import job_target
         label = 'com.alicon.mushroom-background-bedrock'
@@ -339,6 +377,34 @@ class ApplicationTest(unittest.TestCase):
         app.children['retail_experiment'].code = 0
         app.tick(164)
         self.assertEqual(len(launches), 2)
+
+    def test_noelle_migration_keeps_the_worker_on_demand_after_idle(self):
+        from install import fold_noelle_timer
+        from supervisor import NOELLE_JOB
+        lane = self.home / 'noelle-lane/source/tools/mushroom-bench'
+        meta = self.home / 'meta-supervisor'
+        agents = self.home / 'LaunchAgents'
+        for folder in (lane, meta, agents):
+            folder.mkdir(parents=True, exist_ok=True)
+        plist = agents / (NOELLE_JOB + '.plist')
+        demand = dict(Label=NOELLE_JOB, ThrottleInterval=120, WorkingDirectory=str(lane),
+                      ProgramArguments=['/usr/bin/python3', '-uB', str(lane / 'noelle_lane.py')])
+        original = dict(demand, KeepAlive=True, RunAtLoad=True)
+        plist.write_bytes(plistlib.dumps(original))
+        with patch('install.inspect_job', return_value=True) as active, patch('install.subprocess.run') as ctl:
+            with self.assertRaisesRegex(RuntimeError, 'still running'):
+                fold_noelle_timer(agents, meta)
+            active.return_value = False
+            with (self.home / 'noelle-lane/runner.lock').open('a') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(RuntimeError, 'still running'):
+                    fold_noelle_timer(agents, meta)
+            ctl.assert_not_called()
+            fold_noelle_timer(agents, meta)
+            fold_noelle_timer(agents, meta)
+            self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertEqual(plistlib.loads(plist.read_bytes()), demand)
+        self.assertEqual(plistlib.loads((meta / 'standalone-noelle.plist').read_bytes()), original)
 
     def test_server_timer_migration_waits_for_the_world_and_preserves_runner_control(self):
         from install import fold_server_timer

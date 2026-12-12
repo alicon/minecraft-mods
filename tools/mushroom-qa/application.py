@@ -43,7 +43,7 @@ INTERVAL = 30
 PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600, 'steward': 300, 'measure': 300,
                    'bedrock_coverage': 300, 'strategy_research': 45, 'watcher_lessons': 1800,
                    'ship': 45, 'release_compare': 60, 'bedrock_ship': 60, 'switch_experiment': 12,
-                   'java_experiment': 90, 'server_experiment': 15}
+                   'java_experiment': 90, 'server_experiment': 15, 'noelle_experiment': 60}
 
 
 def boot_session():
@@ -145,6 +145,9 @@ class Application:
                     if phase in EXPERIMENT_JOBS:
                         _, _, config = EXPERIMENT_JOBS[phase]
                         script = self.home / module
+                        # Standing trials use the slots reserved by the ordinary pool's pause.
+                        if phase == 'noelle_experiment' and not (self.home / 'dads-beast/paused').is_file():
+                            continue
                         if not (self.home / config).is_file():
                             continue
                     if phase in JAVA_RELEASE_MODES:

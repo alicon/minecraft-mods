@@ -80,6 +80,7 @@ const FIELD_CAMP_WORK_END = 11_500;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
 const SWIM_STROKE_TICKS = 14;
 const SWIM_TICKS_PER_BLOCK = 8;
+const WALK_TICKS_PER_BLOCK = 5;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',
@@ -797,7 +798,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
-      if (covered) await lightPassage(action, { anyDimension: true, smelt: false });
+      if (covered) await action.lightAtWaypoint?.();
       // Clear the head first. If even that block is occluded, try a different stance.
       const strategy = ty > fy ? 'stair-up' : ty < fy ? 'stair-down' : 'tunnel';
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_strategy_switch',
@@ -1120,6 +1121,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const retracing = pos && previous && pos[1] <= y && dryStepKey(center, pos) === dryStepKey(center, previous);
+  // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
+  if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
+      && player.onGround && !player.inWater && !volume.stats?.unloadedChunks) {
+    const exit = shelterExitBeside(volume.cells, center);
+    if (exit && !rejectedSteps.has(dryStepKey(center, exit.entrance))) {
+      if (await leaveShelter(action, exit)) return true;
+      rejectedSteps.add(dryStepKey(center, exit.entrance));
+      return false;
+    }
+  }
   if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1
       && await cutScoutingFoothold(action, player, {
         anchor: destination, rejectedClimbs,
@@ -1979,11 +1990,15 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-        // pHWCkK: shorten strokes to nearby waypoints in water so the next stroke can turn from the right column.
-        const ticksToWaypoint = Math.ceil(Math.hypot(dx, dz) * SWIM_TICKS_PER_BLOCK);
-        const shortStroke = player.inWater && ticksToWaypoint < SWIM_STROKE_TICKS && cells?.some(({ x, y, z, b }) =>
-          x === waypoint[0] && y === route.surface && z === waypoint[1] && isWaterColumnBlock(b));
-        const ticks = shortStroke ? ticksToWaypoint : SWIM_STROKE_TICKS;
+        const distanceToWaypoint = Math.hypot(dx, dz);
+        let ticks = SWIM_STROKE_TICKS;
+        if (distanceToWaypoint * SWIM_TICKS_PER_BLOCK < SWIM_STROKE_TICKS) {
+          const target = cells?.find(({ x, y, z }) => x === waypoint[0] && y === route.surface && z === waypoint[1]);
+          // 7ZYvLv: when already standing at the bank's edge, walk just to the nearby dry block.
+          if (overWater && hasDrySupport(target?.b)) ticks = Math.ceil(distanceToWaypoint * WALK_TICKS_PER_BLOCK);
+          // pHWCkK: shorten strokes in water so the next stroke can turn from the right column.
+          if (player.inWater && isWaterColumnBlock(target?.b)) ticks = Math.ceil(distanceToWaypoint * SWIM_TICKS_PER_BLOCK);
+        }
         await action('move', { yaw, forward: true, jump: player.inWater, ticks });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
@@ -2088,6 +2103,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let walksWithoutTarget = 0;
   let recoveredFromWater = false;
   let escapedThreat;
+  // wvOG8e: keep the next scouting walk clear of any threat we fled, even if it leaves scan range.
+  const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   const leaveCanopy = async player => {
@@ -2167,7 +2184,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     if (await retreatFromNearbyMob(action, player, visited, rejectedSteps,
-      undefined, undefined, undefined, { onEscape: threat => { escapedThreat = threat; } })) {
+      undefined, undefined, undefined, rememberEscape)) {
       pursuit = undefined;
       continue;
     }
@@ -2295,6 +2312,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const deferred = deferredAnimals.get(entity.id);
       // 82i1VU: a much closer approach earns a retry even when the whole original gap was under twelve blocks.
       return !deferred || deferred.distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, deferred.distance / 3)
+        // pp95NN: coming closer from beyond the old survey gives us a different approach around the obstacle.
+        || (deferred.from && entity.distance < deferred.distance
+          && Math.hypot(player.position.x - deferred.from.x, player.position.z - deferred.from.z) >= LIVESTOCK_REAPPROACH_GAIN)
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
@@ -2308,7 +2328,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // WR9z4m: give dangerous wildlife room before scouting, regardless of hunger.
     const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
     if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
-      POLAR_BEAR_CLEARANCE)) {
+      POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
       continue;
@@ -2452,11 +2472,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             for (const animal of nearby.entities) {
               if (animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
                   && Math.hypot(...animal.pos.map((value, axis) => value - flock.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
-                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance });
+                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance, from: here.position });
               }
             }
           } else if (target) {
-            deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+            deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance, from: here.position });
           }
           sheepSighting = undefined;
           scoutingTrail.length = 0;
@@ -4638,7 +4658,7 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     }
   }
   const cleared = new Set();
-  // Each retry must open new, surveyed headroom on the same short approach to the drop.
+  // Each retry must regain footing or open new headroom on the same short approach.
   for (let opening = 0; opening < 3 && !outcome?.arrived; opening++) {
     const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
     if (!block) return;
@@ -4648,10 +4668,16 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
     const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
     if (!area?.cells || area.stats?.unloadedChunks) return;
+    // BUhTDK: If a blocked pickup pushed us onto the rim, step back onto the dry floor before judging the drop.
+    const landing = item.pos.map(Math.floor);
+    if (here[1] === landing[1] + 2) {
+      const below = [here[0], here[1] - 1, here[2]];
+      if (!quarryLandingIsClear(area.cells, below) || !await reachQuarryLanding(action, below)) return;
+      continue;
+    }
     const reportedStep = quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
     const clearsBlocker = reportedStep?.clear.some(pos => String(pos) === block.slice(1).join(','));
     // 7i2yXt: Step into the surveyed drop column when an item walk catches on a nearby corner.
-    const landing = item.pos.map(Math.floor);
     const pocket = clearsBlocker ? reportedStep : landing[1] === here[1] - 1
       && quarryStep(area.cells, here, bed, [], { toward: landing, protectedGround });
     if (!pocket || (!clearsBlocker && String(pocket.landing) !== String(landing))
