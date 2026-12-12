@@ -244,6 +244,26 @@ test('a quarry route recognizes the placed cobbled deepslate stair above a caver
   assert.equal(route([...floor, cell(...landing, 'water')]), null);
 });
 
+test('AqsqCM can walk on solid trial chamber masonry where a stronghold breaks into the room', async () => {
+  const { dryWaypoint, hasDrySupport } = await import('./expedition-navigation.mjs');
+  const here = [1110, -29, -1043];
+  const next = [1111, -29, -1043];
+  const path = (floor, ...extra) => dryWaypoint([
+    cell(1110, -30, -1043, 'waxed_copper_block'), cell(1111, -30, -1043, floor), ...extra,
+  ], here, [], next, 'surface', new Set(), undefined, [next]);
+  for (const floor of ['waxed_oxidized_copper', 'waxed_oxidized_cut_copper', 'cut_copper',
+    'waxed_copper_block', 'weathered_copper', 'waxed_exposed_chiseled_copper', 'tuff_bricks',
+    'chiseled_tuff_bricks', 'chiseled_tuff', 'polished_tuff']) {
+    assert.deepEqual(path(floor), next, floor);
+  }
+  for (const floor of ['waxed_copper_grate', 'waxed_oxidized_cut_copper_slab', 'tuff_wall',
+    'copper_trapdoor', 'copper_bulb', 'trial_spawner', 'vault']) {
+    assert.equal(hasDrySupport('minecraft:' + floor), false, floor);
+  }
+  assert.equal(path('waxed_oxidized_copper', cell(...next, 'water')), null);
+  assert.equal(path('tuff_bricks', cell(...next, 'lava')), null);
+});
+
 test('ClT6Wh can walk across a solid dripstone shelf but keeps clear of spikes', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 89, 0];

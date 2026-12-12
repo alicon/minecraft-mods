@@ -9,7 +9,7 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
   scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -594,7 +594,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const hazard = id => /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/.test(id);
   // Gravel and sand fall in when dug: a player keeps digging until the column is clear, not walks away from them.
   const falling = id => /:(?:sand|red_sand|gravel)$/.test(id);
-  const terrain = id => (quarryBlock(id) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
+  const terrain = id => (quarryBlock(id) || (masonry && CHAMBER_MASONRY.test(id)) || DIGGABLE.test(id) || falling(id) || id === 'minecraft:iron_bars'
     || /:(?:tuff|cobblestone|end_stone|netherrack|blackstone|(?:cracked_|red_)?nether_bricks|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/.test(id))
     && !hazard(id);
   const adjacent = ([sx, sy, sz]) => [[sx - 1, sy, sz], [sx + 1, sy, sz], [sx, sy, sz - 1], [sx, sy, sz + 1]];
@@ -632,7 +632,8 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     // A player keeps lava and fire at arm's length, but water only matters where it can flow into what they open or
     // stand on, through a face rather than across a corner (qfP8YL: a deepslate tunnel stood 2.5 minutes because water
     // diagonally above the next cut ruled out every way forward).
-    const hazardCells = volume.cells.filter(cell => /:water$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
+    // Fluids can also enter through the takeoff ceiling, behind a safe landing.
+    const hazardCells = volume.cells.filter(cell => /:(?:water|lava)$/.test(cell.b)).map(cell => [cell.x, cell.y, cell.z]);
     const burning = volume.cells.filter(cell => hazard(cell.b) && !/:water$/.test(cell.b));
     const touchesHazard = ([tx, ty, tz], repair, [fx, fy, fz]) => {
       if (burning.some(cell => Math.abs(cell.x - tx) <= 1 && Math.abs(cell.z - tz) <= 1
