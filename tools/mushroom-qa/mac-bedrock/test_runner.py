@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -613,6 +614,20 @@ class RunnerTest(unittest.TestCase):
             session = runner.Session(Path(folder), {"worlds": folder, "profile_directory": folder, "client": "Retail"})
             guard = {"witness": runner.CLIENT_LAUNCH, "client": None}
             with patch("runner.client_pid", return_value=None), patch("runner.executable") as command:
+                self.assertFalse(session.recovery_witness(guard))
+                command.assert_not_called()
+
+    def test_a_rebuilt_launcher_releases_a_hold_from_the_previous_helper(self):
+        with TemporaryDirectory() as folder:
+            session = runner.Session(Path(folder), {"worlds": folder, "profile_directory": folder})
+            helper = Path(session.bin)
+            helper.parent.mkdir(parents=True)
+            helper.touch()
+            os.utime(helper, (105, 105))
+            with patch("runner.client_pid", return_value=None), patch("runner.executable") as command:
+                guard = {"witness": runner.CLIENT_LAUNCH, "client": None, "opened_at": 100}
+                self.assertTrue(session.recovery_witness(guard))
+                guard["opened_at"] = 105
                 self.assertFalse(session.recovery_witness(guard))
                 command.assert_not_called()
 

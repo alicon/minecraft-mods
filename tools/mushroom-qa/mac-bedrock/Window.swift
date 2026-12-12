@@ -2,7 +2,10 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
-@main @MainActor struct BedrockWindow {
+#if !MUSHROOM_WINDOW_TEST
+@main
+#endif
+@MainActor struct BedrockWindow {
     static func isForeground(_ pid: pid_t) -> Bool {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
@@ -95,6 +98,22 @@ import ScreenCaptureKit
         return [item] + children.flatMap { entries($0, depth: depth + 1) }
     }
 
+    static func ensureSelectedBuild(_ build: String, labels: () -> [String],
+                                    select: (String) -> Bool) async throws {
+        let shownBuild = "selected build[ ,\\n]+" + NSRegularExpression.escapedPattern(for: build) + "(?:[ ,\\n]|$)"
+        func isSelected() -> Bool {
+            labels().contains { $0.range(of: shownBuild, options: [.regularExpression, .caseInsensitive]) != nil }
+        }
+        if isSelected() { return }
+        if select("Select \(build)") {
+            for _ in 0..<8 {
+                try await Task.sleep(for: .milliseconds(250))
+                if isSelected() { return }
+            }
+        }
+        throw Failure("Blockintosh could not verify the configured retail build.")
+    }
+
     static func launch(profile: String, build: String) async throws {
         let url = URL(fileURLWithPath: "/Applications/Blockintosh.app")
         let options = NSWorkspace.OpenConfiguration()
@@ -125,17 +144,22 @@ import ScreenCaptureKit
         let selected = controls(kAXTitleAttribute, "Selected profile")
         let correctProfile = profileMenu.count == 1
             || (selected.count == 1 && (attribute(selected[0], kAXValueAttribute) as? String) == profile)
-        let shownBuild = "selected build[ ,\\n]+" + NSRegularExpression.escapedPattern(for: build) + "(?:[ ,\\n]|$)"
-        let correctBuild = entries(root).contains { row in
-            [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { key in
-                let text = attribute(row, key) as? String ?? ""
-                return text.range(of: shownBuild, options: [.regularExpression, .caseInsensitive]) != nil
-            }
+        guard controls(kAXHelpAttribute, launchHelp).count == 1 else {
+            throw Failure("Blockintosh's Play view is unavailable.")
         }
+        guard correctProfile else { throw Failure("Blockintosh could not verify the configured QA profile.") }
+        try await ensureSelectedBuild(build, labels: {
+            entries(root).flatMap { row in
+                [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap { key in
+                    attribute(row, key) as? String
+                }
+            }
+        }, select: { help in
+            let matches = controls(kAXHelpAttribute, help)
+            return matches.count == 1 && AXUIElementPerformAction(matches[0], kAXPressAction as CFString) == .success
+        })
         let buttons = controls(kAXHelpAttribute, launchHelp)
         guard buttons.count == 1 else { throw Failure("Blockintosh's Play view is unavailable.") }
-        guard correctProfile else { throw Failure("Blockintosh could not verify the configured QA profile.") }
-        guard correctBuild else { throw Failure("Blockintosh could not verify the configured retail build.") }
         guard AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) == .success
         else { throw Failure("Blockintosh did not accept the Play action.") }
     }
