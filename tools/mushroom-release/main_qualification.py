@@ -239,16 +239,24 @@ def qualify_main(home, register, *, revision=None):
     if application_paused(home):
         return
     lanes = ('linux', 'mac')
+
+    def live_pins():
+        return {lane: release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in lanes}
+
+    initial = live_pins()
     active = {}
     attempted = set()
     refresh = None if revision else MAIN_REFRESH_SECONDS
     with ThreadPoolExecutor(max_workers=len(lanes)) as executor:
         while True:
             idle = [lane for lane in lanes if lane not in active]
-            pins = {release.load(queue / f'production-{lane}-java.json', {}).get('revision', '') for lane in idle}
-            # During an app update let both active canaries finish. Continually
-            # refilling the faster host can keep the old process alive forever.
-            start = idle and not application_paused(home) and not ship_draining(home)
+            live = live_pins()
+            pins = {live[lane] for lane in idle}
+            # A busy main can keep the two hosts alternating forever. After
+            # both ship, drain in-flight work so the app can load their common
+            # pin, run retention and pick up changes to the release code.
+            shipped = all(live[lane] and live[lane] != initial[lane] for lane in lanes)
+            start = idle and not shipped and not application_paused(home) and not ship_draining(home)
             selected = qualified_source(home, queue, pins, revision) if start else None
             if selected and not ship_draining(home):
                 candidate, directory, checks = selected
