@@ -17379,6 +17379,43 @@ test('keep mining until three consecutive quarries yield no more cobblestone (Qq
   assert.deepEqual(exits, [2, 7, 7, 7, 7]);
 });
 
+test('E9M71G: bring the eleven stone back and finish both recipes before handing off', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const { controllerWheelReason } = await import('./expedition-wheel.mjs');
+  const table = [214, 69, 476];
+  const slots = [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 4 }];
+  const player = { onGround: true, position: { x: 222.5, y: 69, z: 476.5 } };
+  const crafts = [];
+  let arrived = false;
+  const action = async (name, args) => {
+    // The watcher asked to go mine just as we stepped up to the table. It spent a recipe block on a step.
+    if (arrived) assert.ok(controllerWheelReason(), `handed off at ${name}`);
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return player;
+      case 'get_blocks': return { cells: [cell(...table, 'crafting_table'),
+        ...Array.from({ length: 11 }, (_, i) => cell(214 + i, 68, 476))] };
+      case 'look': return {};
+      case 'go_to':
+        player.position = { x: 215.5, y: 69, z: 476.5 };
+        arrived = true;
+        return { arrived: true, position: Object.values(player.position) };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, async item => {
+    assert.ok(controllerWheelReason(), `handed off before ${item}`);
+    crafts.push(item);
+  }, { table, bed: [216, 69, 474] });
+  assert.ok(arrived);
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+  assert.equal(controllerWheelReason(), undefined);
+});
+
 test('a carried stone pickaxe leaves only the eight-block furnace recipe (2d0Uoy)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:stone_pickaxe', count: 1, damage: 8, maxDamage: 131 };
