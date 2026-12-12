@@ -6,12 +6,8 @@ from PIL import Image
 
 from realm_smoke import (
     Blocked, classify_screen, contains, eshop_unavailable, is_title, lan_disconnect_code, nethernet_disconnect,
-    switch_home, user_picker, wait_for_controller,
+    RigBlocked, require_save_space, switch_home, user_picker, wait_for_controller,
 )
-
-
-class RigBlocked(Blocked):
-    """A shared console problem unrelated to the selected test case."""
 
 
 def expired_host(screen):
@@ -104,7 +100,7 @@ def focused_previous_user(path, previous):
 
 def raw_screen(runner):
     runner.capture.frame(runner.current)
-    return runner.read_screen(runner.current)
+    return require_save_space(runner.read_screen(runner.current))
 
 
 def wait_for_screen(runner, predicate, seconds):

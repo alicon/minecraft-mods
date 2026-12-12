@@ -26,6 +26,10 @@ class Blocked(RuntimeError):
     """The client could not reach the requested test state."""
 
 
+class RigBlocked(Blocked):
+    """A shared console problem unrelated to the selected test case."""
+
+
 class ScreenTimeout(Blocked):
     def __init__(self, description, screen):
         super().__init__(f"Timed out waiting for {description}")
@@ -189,7 +193,23 @@ def eshop_unavailable(screen):
     ))
 
 
+def save_space_warning(screen):
+    message = " ".join(screen.split())
+    return (contains(message, "Save data cannot be created")
+            and contains(message, "free space") and contains(message, "system memory"))
+
+
+def require_save_space(screen):
+    if save_space_warning(screen):
+        amount = re.search(r"free up (\d+(?:[.,]\d+)?\s*[kmg]b)\b", " ".join(screen.split()), re.I)
+        needed = " at least " + amount[1] if amount else " space"
+        raise RigBlocked(f"Switch cannot create save data. Free{needed} in system memory and return to Minecraft.")
+    return screen
+
+
 def classify_screen(screen, name=""):
+    if save_space_warning(screen):
+        return "save_space"
     if eshop_unavailable(screen):
         return "eshop_unavailable"
     if needs_controller(screen) or is_grip_order(screen):
@@ -329,8 +349,12 @@ class Smoke:
         for attempt in range(2):
             self.capture.frame(self.current)
             response = self.ocr(self.current)
+            observation = classify_screen(response)
+            if observation == "save_space":
+                self.observe(observation)
+                require_save_space(response)
             if not all(contains(response, label) for label in ("Sleep Mode", "Airplane Mode")):
-                self.observe(classify_screen(response))
+                self.observe(observation)
                 return response
             # The quick menu overlays Minecraft text. A would select Sleep Mode.
             if attempt == 0:
