@@ -665,6 +665,20 @@ test('a regroup route can cross harmless flowers without routing through damagin
   }
 });
 
+test('a ring of harmless ground cover leaves the wool scout a way out (69H4fr)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-14, 72, -16];
+  const floor = Array.from({ length: 11 }, (_, i) => cell(-14 + i, 71, -16));
+  const plants = [[-14, -17], [-13, -16], [-14, -15], [-15, -16]];
+  const route = type => dryWaypoint([...floor, ...plants.map(([x, z]) => cell(x, 72, z, type))],
+    start, [], undefined, 'grass', new Set(), undefined, undefined, { preferPasture: true });
+  for (const type of ['bush', 'short_dry_grass', 'tall_dry_grass']) {
+    assert.deepEqual(route(type), route('short_grass'), type);
+    assert.ok(route(type)?.[0] > start[0]);
+  }
+  for (const type of ['sweet_berry_bush', 'wither_rose', 'cactus']) assert.equal(route(type), null, type);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };
