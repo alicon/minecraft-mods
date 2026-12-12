@@ -3532,6 +3532,13 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           undefined, lastRetreat))) {
           const cut = !retraced && await cutScoutingFoothold(action, await action('observe'), ascent);
           if (!cut && ascent.stalled >= 3) {
+            // xBFx7v: before abandoning an uphill tree, check for a walkable bank closer to it.
+            if (!ascent.returning && await crossToFreshBank(await action('observe'), ascent.anchor)) {
+              ascent = undefined;
+              await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
+              positionAtStart = await action('observe');
+              continue;
+            }
             rejectedAscents.add(String(ascent.anchor));
             ascent = undefined;
             lookElsewhereUntil = step + 10;

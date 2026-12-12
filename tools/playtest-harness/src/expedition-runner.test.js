@@ -943,6 +943,24 @@ test('the starter scout approaches the same spruce from closer footing after a d
   assert.deepEqual(next, [152, 69, 71]);
 });
 
+test('a failed climb at the shore still checks the crossing toward timber (xBFx7v)', { timeout: 25_000 }, async t => {
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 11.5, y: 63, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:acacia_log', positions: [[41, 95, 16], [52, 83, -1]] }],
+    replayedLandings: [[17, 0], [17, -1], [20, -1], [20, -2], [21, -2], [21, -3], [22, -3], [22, -4],
+      [23, -4], [23, -5], [24, -5], [24, -6], [25, -6], [25, -7], [25, -6]].map(([x, z]) => [x, 63, z]),
+    // Retain the sandy retreat and a water path to the walkable bank in the saved world.
+    cells: [
+      ...[23, 24, 25].map(x => ({ x, y: 62, z: -6, b: 'minecraft:sand' })),
+      ...Array.from({ length: 9 }, (_, i) => ({ x: 26 + i, y: 62, z: -6, b: 'minecraft:water' })),
+      ...Array.from({ length: 13 }, (_, i) => ({ x: 35, y: 62, z: -6 + i, b: 'minecraft:water' })),
+      { x: 35, y: 62, z: 7, b: 'minecraft:grass_block' }, { x: 35, y: 63, z: 8, b: 'minecraft:grass_block' },
+    ],
+    expectedDecision: /The trees are above this shelf/,
+  });
+  assert.equal(next.yaw, -90, `expected an eastward swim toward the bank, got ${JSON.stringify(next)}`);
+});
+
 test('the scout waits for the village to load before leaving the landing (SQMPuP)', { timeout: 25_000 }, async t => {
   const position = { x: -154.5, y: 93, z: -251.5 };
   const next = await firstStarterScoutStep(t, {
@@ -963,7 +981,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   const status = join(report, 'status');
   const player = {
     name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food, gameTime: 3700, position, yaw, pitch: 4, threats,
+    health: 20, food, air: 300, gameTime: 3700, position, yaw, pitch: 4, threats,
   };
   let firstStep;
   const landings = [...replayedLandings];
@@ -1003,8 +1021,8 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
-    } else if (name === 'go_to') {
-      firstStep = args.pos;
+    } else if (name === 'go_to' || (name === 'move' && args.forward)) {
+      firstStep = args.pos ?? args;
       delete reply.result;
       reply.error = { code: -32603, message: 'Recorded the first timber scouting step' };
     }
