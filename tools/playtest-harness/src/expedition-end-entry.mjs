@@ -3,7 +3,7 @@ import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, lootRouteChest, needsVerticalStair, recordStrongholdDrop, recoverWalkRoute,
+  breakVisible, descendQuarry, dogMealCount, feedAdoptedDog, hold, lootRouteChest, needsVerticalStair, onPlacedFooting, recordStrongholdDrop, recoverWalkRoute,
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, tunnelTowardCompanion, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
@@ -520,10 +520,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       scoutTarget = undefined;
       setWalkHandoffGoal(undefined);
     }
-    // After the walker refuses a drop, keep the new stair before reconsidering
-    // the openings on the level we just left.
-    const continuingStair = goals && walkNeedsStair(rejected, here);
-    if (continuingStair && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
+    // Keep building from a safe new landing before taking the open path back
+    // to the bank. Recovery checks each next step for hazards, support and stock.
+    const continuingRoute = goals && (walkNeedsStair(rejected, here) || onPlacedFooting(rejected, here));
+    if (continuingRoute && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const fresh = goals && opened.size
       && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values(), visited);
     if (fresh?.segment) {
@@ -541,7 +541,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       if (await advance(segment)) continue;
     }
     const alignedStair = !segment && goals?.some(goal => needsVerticalStair(here, goal));
-    if (alignedStair && !continuingStair
+    if (alignedStair && !continuingRoute
         && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited);
     if (passage?.segment) {
