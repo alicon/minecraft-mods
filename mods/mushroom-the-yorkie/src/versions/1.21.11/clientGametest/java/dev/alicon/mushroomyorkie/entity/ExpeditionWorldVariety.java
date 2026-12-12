@@ -7,10 +7,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 
 final class ExpeditionWorldVariety {
 	private ExpeditionWorldVariety() {
@@ -98,7 +100,9 @@ final class ExpeditionWorldVariety {
 	private static void shelter(ServerLevel level, BlockPos feet, boolean hole) {
 		int bottom = hole ? -4 : -1;
 		int top = hole ? 0 : 3;
-		for (var block : BlockPos.betweenClosed(feet.offset(-2, bottom, -3), feet.offset(2, top, 3))) {
+		var min = feet.offset(-2, bottom, -3);
+		var max = feet.offset(2, top, 3);
+		for (var block : BlockPos.betweenClosed(min, max)) {
 			int x = block.getX() - feet.getX();
 			int y = block.getY() - feet.getY();
 			int z = block.getZ() - feet.getZ();
@@ -106,6 +110,9 @@ final class ExpeditionWorldVariety {
 			boolean solid = y == bottom || !hole && y == top || wall;
 			level.setBlockAndUpdate(block, solid ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
 		}
+		// Neighbor updates during setup can drop seeds before the player makes an input.
+		var built = new AABB(min.getX(), min.getY(), min.getZ(), max.getX() + 1, max.getY() + 1, max.getZ() + 1);
+		level.getEntitiesOfClass(ItemEntity.class, built).forEach(ItemEntity::discard);
 	}
 
 	private static void river(ServerLevel level, BlockPos feet) {
