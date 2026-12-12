@@ -353,8 +353,7 @@ async function dayOut(action, uuid, start, helpers) {
   const activities = ['sheep-chase', 'pond-swim', 'stay-wander', ...games, 'pet-marathon'];
   for (const [index, activity] of activities.entries()) {
     await playProfile(action, uuid, start, activity, helpers);
-    if (!await reachPlayDestination(action, uuid, home, wait, { exact: true })
-        || !await cameAlong(action, uuid, { wait, near: 6, confirmations: 2 })) {
+    if (!await arriveTogether(action, uuid, home, { wait, regroup: helpers.regroup, log, exact: true })) {
       throw new Error(`Noelle and Mushroom did not get home together after ${activity}`);
     }
     action.reportObjectiveProgress?.('day-out', index + 1);
@@ -531,24 +530,32 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + NEXT_PLAY_DISTANCE, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
+  if (!await arriveTogether(action, uuid, next, { wait, regroup, log, playTrail })) {
+    throw new Error('Mushroom did not follow Noelle to the next spot');
+  }
+  return true;
+}
+
+// dI3ASU: go back once for a stalled playmate, including on the way home.
+async function arriveTogether(action, uuid, destination, { wait, regroup, log, playTrail, exact = false }) {
+  const reach = () => reachPlayDestination(action, uuid, destination, wait, { exact });
+  if (!(playTrail ? await walkPlayTrail(action, playTrail, wait) : await reach())) return false;
   const onStall = !playTrail && regroup && (async position => {
     log('Going back for Mushroom before trying the next spot again');
     if (!await regroup(position)) return false;
     // Hcad3d: after catching up, show Mushroom food so he follows when play moves on.
     await showCompanionRecallFood(action);
-    return reachPlayDestination(action, uuid, next, wait);
+    return reach();
   });
-  const close = { wait, confirmations: 2 };
-  const reachedNext = playTrail ? await walkPlayTrail(action, playTrail, wait)
-    : await reachPlayDestination(action, uuid, next, wait);
-  if (reachedNext) {
-    if (await cameAlong(action, uuid, { ...close, onStall })) return true;
-    const dog = regroup && await findMushroom(action, uuid);
-    if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
-        && await cameAlong(action, uuid, close)) {
-      log('Finished playing together after going back for Mushroom');
-      return true;
-    }
+  const close = { wait, confirmations: 2, near: exact ? 6 : 8 };
+  if (await cameAlong(action, uuid, { ...close, onStall })) return true;
+  // We can finish a game where we found Mushroom, but home is a fixed destination.
+  if (exact) return false;
+  const dog = regroup && await findMushroom(action, uuid);
+  if (dog?.pos && dog.health > 0 && !dog.sitting && !dog.sleeping && await regroup(dog.pos)
+      && await cameAlong(action, uuid, close)) {
+    log('Finished playing together after going back for Mushroom');
+    return true;
   }
-  throw new Error('Mushroom did not follow Noelle to the next spot');
+  return false;
 }

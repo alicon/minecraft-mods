@@ -1188,6 +1188,52 @@ test('day out keeps one dog through the chase, swim, long Stay, games and pats',
   assert.equal(state.pets, 21);
 });
 
+test('dI3ASU: go back for a stalled dog once and still require two close samples at home', async () => {
+  const { playLikeNoelle } = await load();
+  for (const followsHome of [true, false]) {
+    const { action, helpers, state } = world();
+    const home = [0, 64, 0];
+    const waiting = [7.09, 64, 0];
+    let games = 0;
+    let returning = false;
+    let rescues = 0;
+    let confirmations = 0;
+    const play = async (name, args) => {
+      const response = await action(name, args);
+      if (games === 1 && name === 'go_to' && state.player[0] === 12) returning = true;
+      if (returning && name === 'go_to' && String(state.player) === String(home)
+          && (!rescues || !followsHome)) state.dog = waiting;
+      if (name === 'get_entities' && response.entities[0]?.uuid === UUID) {
+        response.entities[0].health = 12;
+        if (returning && rescues && String(state.player) === String(home)
+            && response.entities[0].distance <= 6) confirmations++;
+      }
+      return response;
+    };
+    helpers.regroup = async position => {
+      assert.deepEqual(position, waiting);
+      assert.deepEqual(state.player, home);
+      rescues++;
+      state.player = [7, 64, 0];
+      return true;
+    };
+    play.reportObjectiveProgress = (profile, count) => {
+      if (profile !== 'day-out') return;
+      if (count === 2) {
+        assert.deepEqual(state.player, home);
+        assert.ok(confirmations >= 2);
+        returning = false;
+      }
+      games = count;
+    };
+    const outing = playLikeNoelle(play, UUID, home, 'day-out', helpers);
+    if (followsHome) assert.equal(await outing, true);
+    else await assert.rejects(outing, /home together after pond-swim/);
+    assert.equal(games, followsHome ? 6 : 1);
+    assert.equal(rescues, 1);
+  }
+});
+
 test('day out stops before the swim if a different dog comes home from the chase', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
