@@ -368,6 +368,35 @@ class MainQualificationTest(unittest.TestCase):
                 ])
             self.assertEqual(main.smoke_case(home, [('bad',), ('pass',)], 'iron', 'current'), ('pass',))
 
+    def test_stronghold_smoke_uses_the_current_public_kit_before_a_legacy_pass(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+
+            def fixture(name, torches=0, approach=None):
+                directory = home / name
+                release.save(directory / 'restore.json', {
+                    'inventory': {'slots': [{}, {'id': 'minecraft:torch', 'count': torches}]},
+                    'practice': {'approach': approach},
+                })
+                return (name, 1, directory)
+
+            legacy = fixture('legacy')
+            concealed = fixture('concealed', 16, 'concealed-long')
+            unlit = fixture('unlit')
+            equipped = fixture('equipped', 16)
+            db = home / 'knowledge/knowledge.sqlite3'
+            db.parent.mkdir()
+            with sqlite3.connect(db) as connection:
+                connection.execute('CREATE TABLE run (fixture, segment, revision, outcome, finished_at)')
+                connection.execute("INSERT INTO run VALUES ('legacy', 'reach-portal-room', 'current', 'pass', '01')")
+
+            def choose(cases):
+                return main.smoke_case(home, cases, 'reach-portal-room', 'current')
+
+            self.assertEqual(choose([legacy, concealed, unlit, equipped]), equipped)
+            self.assertEqual(choose([unlit, legacy]), legacy)
+            self.assertEqual(main.smoke_case(home, [legacy, equipped], 'iron', 'current'), legacy)
+
     def test_application_pause_stops_discovery(self):
         with TemporaryDirectory() as scratch:
             home = Path(scratch)
