@@ -6365,6 +6365,14 @@ test('PSrzMN: finish defending the stair before retrying a cut through the openi
   await verifyInterruptedDugoutExit(true);
 });
 
+test('FymM0x: let a hop finish before aiming back at the stair instead of the snow above it', async () => {
+  await verifyInterruptedDugoutExit('hop');
+});
+
+test('SjYfE2: a mob briefly recoiling at the opening has not cleared the stair', async () => {
+  await verifyInterruptedDugoutExit('recoil');
+});
+
 async function verifyInterruptedDugoutExit(obstruction) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const cap = [-108, 71, -97];
@@ -6387,6 +6395,7 @@ async function verifyInterruptedDugoutExit(obstruction) {
   let interruptedCut;
   let retriedCut = false;
   let waited = 0;
+  let airborne = 0;
   const action = async (name, args) => {
     switch (name) {
       case 'set_reflexes': return { evadeCreepers: false };
@@ -6405,7 +6414,18 @@ async function verifyInterruptedDugoutExit(obstruction) {
           player.onGround = true;
           player.position = { x: -107.7101336274139, y: 70.1212968405392, z: -95.30000001192093 };
         }
-        const threats = obstruction && interruptedCut && waited < 1_000
+        if (obstruction === 'hop' && walks.length === 1 && landingSamples > 3 && !interruptedCut && block) {
+          interruptedCut = aim;
+          airborne = 2;
+        }
+        if (airborne > 0) {
+          airborne--;
+          return { ...player, onGround: false, position: { ...player.position, y: player.position.y + 1.24 },
+            crosshair: { type: 'block', pos: [aim[0], aim[1] + 1, aim[2]], block: 'minecraft:snow' } };
+        }
+        const threats = obstruction === 'recoil' && interruptedCut && waited < 1_000
+          ? [{ type: 'minecraft:zombie', distance: 3.3, lineOfSight: waited !== 375 }]
+          : obstruction === true && interruptedCut && waited < 1_000
           ? [{ type: 'minecraft:witch', distance: 1.3, lineOfSight: true }] : [];
         return { ...player, threats, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
@@ -6417,7 +6437,7 @@ async function verifyInterruptedDugoutExit(obstruction) {
           return { broken: false, reason: 'interrupted: took damage from minecraft:skeleton #3570 (health 16.0)' };
         }
         if (walks.length === 1 && String(args.pos) === String(interruptedCut)) {
-          assert.ok(!obstruction || waited >= 1_000, 'The witch is still in the opening');
+          assert.ok(!obstruction || obstruction === 'hop' || waited >= 1_000, 'The opening is still guarded');
           retriedCut = true;
         }
         assert.ok(terrain.delete(String(args.pos)));
