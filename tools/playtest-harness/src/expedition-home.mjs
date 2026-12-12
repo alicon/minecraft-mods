@@ -9,8 +9,8 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TERRACOTTA,
+  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
@@ -5786,9 +5786,10 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   }
   const [surfaceX, surfaceY, surfaceZ] = here;
   const surfaceCover = cells.find(({ x, y, z }) => x === surfaceX && y === surfaceY && z === surfaceZ)?.b;
+  // ErbVZ7: clear walkable ground cover before aiming at the first block of the shaft.
   const upperCover = cells.some(({ x, y, z, b }) => x === surfaceX && y === surfaceY + 1 && z === surfaceZ
-    && b === surfaceCover && /^minecraft:(?:tall_grass|large_fern)$/.test(b));
-  if (/^minecraft:(?:leaf_litter|snow|short_grass|tall_grass|fern|large_fern)$/.test(surfaceCover ?? '')) {
+    && b === surfaceCover && TALL_COVER.test(b));
+  if (GROUND_COVER.test(surfaceCover)) {
     const cover = upperCover ? [surfaceX, surfaceY + 1, surfaceZ] : here;
     if (!(await breakVisible(action, cover))?.broken) return false;
   }

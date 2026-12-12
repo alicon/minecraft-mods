@@ -73,6 +73,8 @@ function stallSpotPenalty([tx, , tz]) {
   if (!explorationState?.failedZones.length) return 0;
   return explorationState.failedZones.some(([fx, , fz]) => Math.hypot(tx - fx, tz - fz) <= 1.5) ? 12 : 0;
 }
+export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
+export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_PLANTS = /:(?:bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
