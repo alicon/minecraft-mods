@@ -8,6 +8,8 @@ Run `python3 tools/mushroom-qa/install.py` on the Mac. The service records its h
 
 Open **Mushroom QA** from Applications or choose **Settings…** from the Yorkie menu. The **Show menu bar icon** switch controls the icon independently of the web app and test runners. The Yorkie’s dot shows the highest-priority status across the fleet and web service. Settings also offers the Multiverse web controls.
 
+In **Settings → Chief of Staff**, select **Codex**, then **gpt-6.3-astra** and **persistent** effort for long-running work. Changing a setting relaunches the chief. Selecting another Codex model resets persistent effort to **Default**. Worker settings stay separate.
+
 Run `python3 tools/mushroom-qa/install-menu.py --dmg ~/Downloads/Mushroom\ QA.dmg` to build the companion’s disk image. Drag the app to Applications and open it. The image includes the companion for Apple silicon and Intel Macs running macOS 13 or later. It uses the local Mushroom QA installation for the runners and Multiverse services. The build is signed for local use and has no Developer ID notarization. For managed Mac installs, run `python3 tools/mushroom-qa/install-menu.py` to update the app and start the menu companion at login through launchd.
 
 **Start Multiverse at login** changes the web app’s next-login behavior. Start and Stop apply to the current session and leave the gameplay runners and telemetry collection active. The companion reads the local supervisor status even while the site is stopped.
