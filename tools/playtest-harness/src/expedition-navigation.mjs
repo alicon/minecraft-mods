@@ -882,6 +882,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     ? cells.filter(cell => IRON_ORE.test(cell.b)).map(({ x, y, z }) => [x, y, z]) : [];
   const visits = new Map();
   let lowestScoutedY = start[1];
+  // lhl5ln: after descending a ridge, only a new high point earns the climb bonus.
+  const ridge = preferredGround === 'elevation' && destination?.[1] > start[1]
+    ? Math.min(destination[1], Math.max(...visited.slice(-8).map(([, y]) => y))) : start[1];
   const crossed = [];
   let rejoined = false;
   const visit = key => visits.set(key, (visits.get(key) ?? 0) + 1);
@@ -1063,10 +1066,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           const jitter = explorationState ? hashUnit(explorationState.seed, explorationState.attempt, tx, tz) * 0.45 : 0;
           return align * 2.2 + jitter - failedZonePenalty(step);
         })() : 0;
+        const climbHeight = ridge > start[1] ? Math.max(ridge, ty) : ty;
         const score = (destination
           ? -2 * distance(destination, step)
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
-              * Math.abs(destination[1] - ty))
+              * Math.abs(destination[1] - climbHeight))
             - route.length * 0.25 + fresh * 0.1
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0

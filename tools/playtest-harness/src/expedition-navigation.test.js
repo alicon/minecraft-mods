@@ -3061,6 +3061,21 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('lhl5ln: follow the valley toward the oak instead of climbing back onto the same shelf', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Terracotta under the two routes at survey 81. The previous high point was at Y82.
+  const cells = [
+    ...[-21, -20, -19, -18].map(x => cell(x, 79, 4, 'terracotta')),
+    cell(-18, 80, 5, 'terracotta'),
+    ...[78, 77, 76, 73, 71].map((y, i) => cell(-19, y, 3 - i, 'terracotta')),
+  ];
+  const trail = [[-16, 81, 16], [-18, 81, 16], [-18, 82, 8], [-20, 81, 8],
+    [-20, 81, 6], [-21, 80, 6], [-21, 80, 4]];
+  const step = dryWaypoint(cells, trail.at(-1), trail, [-31, 103, -28], 'elevation',
+    new Set(), undefined, undefined, { checkDropExit: true, maxDrop: 3 });
+  assert.deepEqual(step, [-19, 80, 4], 'turn north at the opening before the path up the old shelf');
+});
+
 test('sRcOuP: take the clearing that extends the search past the old trail', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two level routes at [16,70,-336]. The north clearing curves back toward the prior sweep.
