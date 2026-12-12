@@ -3485,6 +3485,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const matches = wider?.matches ?? [];
         // W41DpT: choose distant trees by proximity. Check chopping height on the local approach.
         target = await closestLog(matches, positionAtStart.position);
+        // laUBMP: descending a valley can put the closer tree just above the next survey.
+        if (target) horizonTimber = target;
         // YFID0r: after leaving the ground we already searched, look to the sides again too.
         if (!target && !horizonTimber && lookouts.every(([lx, , lz]) =>
           Math.hypot(here[0] - lx, here[2] - lz) >= widerRadius)) {

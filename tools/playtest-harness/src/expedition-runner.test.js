@@ -825,6 +825,18 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the timber scout keeps the nearer oak in mind while crossing a dip (laUBMP)', { timeout: 25_000 }, async t => {
+  // The oak to the east was in the 32-block survey until the player stepped down.
+  // The first horizon search had also found trees to the west.
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -16.5, y: 81, z: 16.5 }, yaw: 90, food: 20, stage: 'stone',
+    replayedLandings: [[-52, 71, 4], [-52, 70, 3]],
+    timber: [{ name: 'minecraft:oak_log', positions: [[-81, 104, -48], [-31, 103, -28]] }],
+    cells: Array.from({ length: 17 }, (_, i) => ({ x: i - 60, y: 69, z: 3, b: 'minecraft:terracotta' })),
+  });
+  assert.ok(step[0] > -52, 'Keep walking east toward the nearer oak above the valley');
+});
+
 test('the timber scout keeps the second spruce in sight when the near route stalls (1cbbCT)', { timeout: 25_000 }, async t => {
   // The first horizon scan saw both spruces. Only the north fork approaches the other one.
   const next = await firstStarterScoutStep(t, {
