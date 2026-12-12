@@ -3021,6 +3021,7 @@ async function assertWoolScoutResumesAtDawn(dawnThreats) {
   const action = async (name, args) => {
     const dawn = shelter && position.y === 64 && shelteredPolls >= 2;
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_inventory':
         return { slots: dawnSearches >= 8 ? [{ id: 'minecraft:white_wool', count: 3 }] : [plank], mainHand: plank };
       case 'observe': {
@@ -5506,6 +5507,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   const ascents = [];
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots, mainHand: slots[selectedSlot] };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots[selectedSlot] };
@@ -5642,6 +5644,7 @@ test('a watcher request after the first dugout landing cannot interrupt the shel
   const action = async (name, args) => {
     await yieldWheel();
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots: [dirt], mainHand: dirt };
       case 'select_slot': return { mainHand: dirt };
@@ -5738,7 +5741,20 @@ test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at 
   assert.deepEqual(lights, [{ tick: 17_536, pos: [53, 66, 1], face: 'up' }]);
 });
 
-async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { torches = 0, ...finalObservation } = {}) {
+test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit or timeout', async () => {
+  const reflexes = { evadeCreepers: true };
+  const hidden = tick => {
+    if (tick === 24_172) return [];
+    assert.equal(reflexes.evadeCreepers, false, 'A sealed shaft has no room to flee');
+    return [{ id: 4578, type: 'minecraft:creeper', distance: tick < 24_000 ? 4 : 3.6, lineOfSight: false }];
+  };
+  await assert.rejects(verifyDugoutOpening([23_569, 24_021, 24_423], hidden, undefined, { reflexes }),
+    /exit stayed unsafe/);
+  assert.equal(reflexes.evadeCreepers, true);
+  await verifyDugoutOpening([23_569, 24_021, 24_172], hidden, undefined, { reflexes });
+});
+
+async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { torches = 0, reflexes = {}, ...finalObservation } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = 49; x <= 57; x++) {
@@ -5760,6 +5776,9 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { to
   let poll = 0;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes':
+        assert.ok(sealed);
+        return Object.assign(reflexes, args);
       case 'get_entities': return { entities: entitiesAt(ticks[poll]) };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots, mainHand };
@@ -5783,6 +5802,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], { to
         assert.ok(terrain.delete(String(args.pos)));
         if (sealed) {
           assert.equal(String(args.pos), cap);
+          assert.notEqual(reflexes.evadeCreepers, false, 'Restore evasion before lifting the lid');
           assert.equal(ticks[poll], ticks.at(-1), 'Open the cap after a fresh dawn check clears the threat');
           sealed = false;
         } else if (args.pos[0] === 53 && args.pos[2] === 1) player.position.y = args.pos[1];
@@ -5824,6 +5844,7 @@ test('a dugout stair still works after snow falls away with its support', async 
   let checkedSnow = false;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         if (args.size.every(side => side === 1)) {
           assert.deepEqual(args.center, unsupportedSnow);
@@ -5879,6 +5900,7 @@ test('eKkBje: a dugout exit aims below the block center at a supported snow laye
   let aimedLow = false;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         return { cells: args.size.every(side => side === 1)
           ? [terrain.get(String(args.center))].filter(Boolean) : [...terrain.values()] };
@@ -5935,6 +5957,7 @@ test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugou
   let capped = false;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { mainHand: { id: 'minecraft:birch_planks' },
         slots: [{ id: 'minecraft:birch_planks', count: 5, slot: 8 }] };
@@ -6006,6 +6029,7 @@ test('fLZ65S: finish a dugout exit on the surface where the retreat actually sto
   let sample = 0;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         if (fleeing) {
           assert.deepEqual(args.center, [actualLanding[0], actualLanding[1] + 1, actualLanding[2]]);
@@ -6073,6 +6097,7 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
   let jumped = false;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         return { cells: [...terrain.values()].filter(({ x, y, z }) =>
           [x, y, z].every((value, axis) => Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
@@ -6141,6 +6166,7 @@ test('the dugout scout checks footing and resumes a stair cut interrupted by com
   let retriedCut = false;
   const action = async (name, args) => {
     switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         return { cells: args.size.every(side => side === 1)
           ? [terrain.get(String(args.center))].filter(Boolean) : [...terrain.values()] };
