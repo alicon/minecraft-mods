@@ -3552,6 +3552,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         if (horizonTimber) {
           await narrate('Decision', 'The way to this tree is blocked. Try another tree I saw earlier.');
         } else {
+          // IkMr1Q: when stranded, don't require a fresh bank to be closer to a tree we just rejected.
+          if (recent.every(tile => String(tile) === String(here)) && await crossToFreshBank(positionAtStart)) {
+            await narrate('Decision', 'Crossed to a new dry bank to look for wood.');
+            positionAtStart = await action('observe');
+            continue;
+          }
           lookElsewhereUntil = step + 10;
           walksWithoutTimber = Math.max(walksWithoutTimber, 12);
           await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
