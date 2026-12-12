@@ -5857,9 +5857,21 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     if (hidden.timeOfDay >= 12_000) sawNight = true;
     // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
     const daylight = sawNight && hidden.timeOfDay < 12_000;
-    const nearby = daylight && hidden.threats?.filter(threat =>
-      threat.distance <= 16 && isImmediateShelterThreat(threat) && !isDistantDaylightSpider(hidden, threat));
-    if (daylight && !nearby?.length) break;
+    const threats = daylight ? (hidden.threats ?? []).filter(threat =>
+      threat.distance <= 16 && !isDistantDaylightSpider(hidden, threat)) : [];
+    let nearby = threats.filter(isImmediateShelterThreat);
+    // 2oTkK3: before lifting the lid, check the same clearance on every stair as on the floor.
+    if (threats.length && !nearby.length) {
+      const { entities } = await action('get_entities', { radius: 16, max: 96 });
+      nearby = threats.map(threat => {
+        const pos = entities.find(entity => entity.id === threat.id)?.pos;
+        if (!pos) return threat;
+        const distance = Math.min(...plan.exit.map(({ landing: [x, y, z] }) =>
+          Math.hypot(x + 0.5 - pos[0], y - pos[1], z + 0.5 - pos[2])));
+        return { ...threat, distance };
+      }).filter(isImmediateShelterThreat);
+    }
+    if (daylight && !nearby.length) break;
     assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
       'The player has no readable Overworld clock in the emergency dugout');
     // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.
