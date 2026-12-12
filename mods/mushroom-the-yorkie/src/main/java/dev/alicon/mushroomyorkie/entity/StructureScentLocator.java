@@ -11,11 +11,13 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 
 final class StructureScentLocator {
@@ -34,9 +36,9 @@ final class StructureScentLocator {
 			HolderSet<Structure> structures = candidates(registry.get(), target);
 			if (structures == null || structures.size() == 0) continue;
 
-			int searchChunkRadius = Math.max(1, (int) Math.ceil(Math.sqrt(nearestDistanceSqr) / 16));
+			int radius = searchRadius(Math.sqrt(nearestDistanceSqr), level.getChunkSource().getGeneratorState(), structures);
 			var located = level.getChunkSource().getGenerator()
-					.findNearestMapStructure(level, structures, origin, searchChunkRadius, false);
+					.findNearestMapStructure(level, structures, origin, radius, false);
 			if (located == null || horizontalDistanceSqr(origin, located.getFirst()) > nearestDistanceSqr) continue;
 
 			BlockPos pos = target.usesGeneratedHeight()
@@ -50,6 +52,21 @@ final class StructureScentLocator {
 			}
 		}
 		return Optional.ofNullable(nearest);
+	}
+
+	private static int searchRadius(double blocks, ChunkGeneratorStructureState state, HolderSet<Structure> structures) {
+		// Vanilla visits rings of placement regions. Asking for 12 rings of 32-chunk regions
+		// can spend seconds checking swamp huts thousands of blocks beyond scent range.
+		// A tag can contain several variants. Cover the smallest region in the group.
+		int spacing = structures.stream().flatMap(holder -> state.getPlacementsForStructure(holder).stream())
+				.filter(RandomSpreadStructurePlacement.class::isInstance)
+				.map(RandomSpreadStructurePlacement.class::cast)
+				.mapToInt(RandomSpreadStructurePlacement::spacing).min().orElse(1);
+		return placementRadius(blocks, spacing);
+	}
+
+	static int placementRadius(double blocks, int spacing) {
+		return Math.max(1, (int) Math.ceil(blocks / (16.0D * spacing)));
 	}
 
 	static Optional<StructureScent> findPortalRoom(ServerLevel level, BlockPos origin) {

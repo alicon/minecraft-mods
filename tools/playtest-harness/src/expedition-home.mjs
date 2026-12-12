@@ -6644,9 +6644,8 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]],
       size: [3, climb < 0 ? 9 : 7, 3], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return null;
-    const supported = () => volume.cells.some(cell => cell.x === next[0] && cell.y === next[1] - 1
-      && cell.z === next[2] && !/air$/.test(cell.b ?? ''));
-    const missingStep = climb < 0 && !supported();
+    const footing = () => volume.cells.find(cell => cell.x === next[0] && cell.y === next[1] - 1 && cell.z === next[2])?.b;
+    const missingStep = climb < 0 && !hasStrongholdSupport(footing());
     // TQrMzh: stay level across a gap. Digging downhill here would remove the bridge itself.
     if (missingStep && lean.some(Boolean)) {
       climb = 0;
@@ -6672,8 +6671,10 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       reached = null;
       continue;
     }
+    // VOjK6p: breaking the block underfoot starts the fall before the walker can refuse a drop.
+    if (climb < 0 && missingStep) return null;
     await wallOffLavaDrops(action, volume, placed, here, next);
-    if (climb >= 0 && !supported()) {
+    if (climb >= 0 && !hasStrongholdSupport(footing())) {
       const floorAt = [next[0], next[1] - 1, next[2]];
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two

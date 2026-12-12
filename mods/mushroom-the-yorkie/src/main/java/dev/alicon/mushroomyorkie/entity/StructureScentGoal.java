@@ -32,7 +32,7 @@ final class StructureScentGoal extends Goal {
 	private int circleBackTicks;
 	private int celebrateTicks;
 	private boolean completed;
-	private boolean rejoiningAfterWater;
+	private boolean rejoiningOwner;
 	private boolean waitingOnCloseLead;
 	private boolean deferSearchUntilOwnerIsClose;
 
@@ -101,11 +101,15 @@ final class StructureScentGoal extends Goal {
 				&& this.canSniff(level, owner);
 	}
 
+	void rejoinBeforeLeading() {
+		this.rejoiningOwner = true;
+	}
+
 	private boolean canSniff(ServerLevel level, Player owner) {
-		// qfP8YL: after entering water, finish rejoining the owner before leading again.
-		this.rejoiningAfterWater = MushroomYorkieStateQueries.isWetForSitting(this.yorkie)
-				|| this.rejoiningAfterWater && this.yorkie.distanceTo(owner) > MushroomTrailFollowingGoal.FOLLOW_DISTANCE;
-		return !this.rejoiningAfterWater && StructureScentEligibility.canSniff(level, this.yorkie, this.config);
+		// Reach the owner after a swim or fire escape before following another scent.
+		this.rejoiningOwner = MushroomYorkieStateQueries.isWetForSitting(this.yorkie)
+				|| this.rejoiningOwner && this.yorkie.distanceTo(owner) > MushroomTrailFollowingGoal.FOLLOW_DISTANCE;
+		return !this.rejoiningOwner && StructureScentEligibility.canSniff(level, this.yorkie, this.config);
 	}
 
 	@Override

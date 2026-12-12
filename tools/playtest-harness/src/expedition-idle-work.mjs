@@ -137,8 +137,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     for (const { x, y, z, b } of area.cells) {
       if (/^minecraft:\w+_bed$/.test(b) && range(tileCenter([x, y, z]), anchor) <= 1) bedside.push([x, y, z]);
     }
+    // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
     const grass = area.cells.find(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
-      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y === by && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
+      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
+        && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])));
     if (grass) {
       const tile = [grass.x, grass.y, grass.z];

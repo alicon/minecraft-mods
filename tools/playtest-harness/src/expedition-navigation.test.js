@@ -16838,6 +16838,31 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
   }
 });
 
+test('VOjK6p: only dig out the floor over Mushroom when the next step can hold the player', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const ground of [undefined, 'short_grass', 'powder_snow', 'stone', 'stone_brick_stairs']) {
+    const cells = [cell(13, 111, 12, 'grass_block')];
+    if (ground) cells.push(cell(13, 110, 12, ground));
+    const cuts = [], walked = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: true, health: 20, timeOfDay: 1030, threats: [],
+            position: { x: 13.58, y: 112, z: 12.5 } };
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'get_inventory': return { slots: [] };
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'go_to': walked.push(args.pos); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [13.2, 104, 12.1], distance: 8 }), 1);
+    const supported = ['stone', 'stone_brick_stairs'].includes(ground);
+    assert.equal(cuts.some(pos => String(pos) === '13,111,12'), supported, String(ground));
+    assert.deepEqual(walked, supported ? [[13, 111, 12]] : []);
+  }
+});
+
 test('only a healthy daylight scout reaching fresh ground continues the timber search (liMcEl)', async () => {
   const { canContinueTimberScout } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
