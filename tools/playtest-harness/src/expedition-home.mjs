@@ -6186,15 +6186,17 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
       let removed = await breakVisible(action, block);
-      if (!removed?.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed?.reason ?? '')) {
-        // jUnTUk and dATVjH: resume the stair cut once from the last verified landing after combat interrupted it.
+      if (!removed || (!removed.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed.reason ?? ''))) {
+        // FymM0x: a hop can lift the crosshair past the next stair. Re-aim once from verified footing.
         if (await settleOnDryStep(action, footing, wait, true, 8, feet, { allowNudge: false })) {
-          // PSrzMN: standing still doesn't mean the fight at the opening is over.
+          // SjYfE2: a hostile knocked briefly out of reach can still be guarding the opening.
+          let quiet = 0;
           for (let poll = 0; poll <= 32; poll++) {
             const settled = await action('observe');
             if (!settled?.inWorld || !settled.onGround || settled.dead || settled.inWater || settled.onFire
                 || !(settled.health >= 8) || String(feet(settled)) !== String(footing)) break;
-            if (!settled.threats?.some(threat => threat.distance <= 3 && threat.lineOfSight !== false)) {
+            quiet = settled.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false) ? 0 : quiet + 1;
+            if (quiet >= 3) {
               removed = await breakVisible(action, block);
               break;
             }
