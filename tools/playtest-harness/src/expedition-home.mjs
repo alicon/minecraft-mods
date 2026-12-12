@@ -13,7 +13,7 @@ import {
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   scoutingDescent, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
-import { craftTorchBatch } from './expedition-torches.mjs';
+import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { campCookingFuel, charcoalFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
@@ -5783,14 +5783,21 @@ export function safeToLightShelter(player, anyDimension = false) {
     && !player.threats?.some(threat => threat.distance <= 16);
 }
 
+// U1wwKF: split a spare log for fuel and sticks, keeping one log for charcoal.
+function needsTorchPlanks(stock) {
+  return !charcoalFuel(stock.slots) || (!count(stock, 'minecraft:stick')
+    && !stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 3));
+}
+
 export function hasShelterLightingSupplies(stock) {
   if (!stock?.slots) return false;
   if (count(stock, 'minecraft:torch')) return true;
-  const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
-  const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
-  const hasLogs = stock.slots.some(stack => stack.id.endsWith('_log') && stack.count >= 1);
-  return (count(stock, 'minecraft:stick') > 0 || hasPlanks(2 + Number(needsFuel)) || (!needsFuel && hasLogs))
-    && (!needsFuel || (count(stock, FURNACE) > 0 && Boolean(charcoalFuel(stock.slots)) && hasLogs));
+  const logs = stock.slots.reduce((sum, stack) => sum + (stack.id.endsWith('_log') ? stack.count : 0), 0);
+  if (count(stock, COAL) || count(stock, CHARCOAL)) {
+    return logs > 0 || count(stock, 'minecraft:stick') > 0
+      || stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 2);
+  }
+  return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
 }
 
 export function lightOverworldShelter(action) {
@@ -5817,6 +5824,10 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
     // keep moving until we find coal or a safe place to smelt again.
     if (needsFuel && !count(stock, torch)) {
       if (!smelt) return;
+      if (needsTorchPlanks(stock)) {
+        const log = stock.slots.find(stack => stack.id.endsWith('_log') && stack.count > 0);
+        if (!await craftTorchPlanks(action, log.id) || !safe(await action('observe'))) return;
+      }
       const furnace = await placeBeside(action, FURNACE, { required: false });
       if (!furnace) return;
       let smelted = false;
