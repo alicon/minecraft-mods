@@ -90,7 +90,14 @@ export async function runForestFire(action, report, narrate, writeMarker) {
   }
   if (state.health > 0) {
     await narrate('Decision', 'Wait on the open west path for Mushroom to regroup.');
-    await action('go_to', { pos: assembly, stopDistance: 0.6, maxTicks: 100 });
+    // zMdFzj: the fire reflex can interrupt the walk as we step down from the lookout.
+    const walkToSafety = () => action('go_to', { pos: assembly, stopDistance: 0.6, maxTicks: 100 });
+    let walk = await walkToSafety();
+    for (let retry = 0; !walk?.arrived && walk?.reason?.startsWith('interrupted:') && retry < 3; retry++) {
+      await setTimeout(500);
+      walk = await walkToSafety();
+    }
+    assert.ok(walk?.arrived, `Could not reach the forest-fire regroup point: ${walk?.reason ?? 'walk failed'}`);
     await watchDog();
   }
   await writeMarker('forest-fire-regroup');

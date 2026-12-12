@@ -366,7 +366,7 @@ final class ExpeditionForestFireClientScenario {
 
 		private boolean readyForHelp(int tick) {
 			return escapeAt >= 0 || !alive || threatAt >= 0 && tick - threatAt >= pattern.window
-					|| ignitedAt >= 0 && tick - ignitedAt >= THREAT_TIMEOUT;
+					|| threatAt < 0 && ignitedAt >= 0 && tick - ignitedAt >= THREAT_TIMEOUT;
 		}
 
 		private JsonObject score(boolean controllerFinished) {
