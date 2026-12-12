@@ -59,6 +59,11 @@ public final class VehicleWaterRestGameTests {
 		HighBankSwimmingScenario.reachOwnerOnBank(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void finishOnPierBesideOwner(GameTestHelper helper) {
+		HighBankSwimmingScenario.finishOnPier(helper);
+	}
+
 	/** An offset swimmer can use the narrow pier to return to a dry Survival owner. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
 	public void openWaterSwimmerReachesPier(GameTestHelper helper) {

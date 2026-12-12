@@ -45,6 +45,35 @@ final class HighBankSwimmingScenario {
 		});
 	}
 
+	/** Recreate the last paw on the pier from a native open-water arrival, before the next stroke. */
+	static void finishOnPier(GameTestHelper helper) {
+		for (int x = 10; x <= 14; x++) {
+			helper.setBlock(x, 9, 8, Blocks.STONE);
+			helper.setBlock(x, 9, 9, Blocks.WATER);
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 11, 10, 8);
+		try {
+			owner.setPos(helper.absoluteVec(new Vec3(12.5D, 10, 8.5D)));
+			owner.setOnGround(true);
+			dog.claimFor(owner);
+			dog.setPos(helper.absoluteVec(new Vec3(11.94D, 10, 9.04D)));
+			dog.setOnGround(true);
+			var goal = new MushroomNearBankGoal(dog);
+			helper.assertTrue(goal.canUse(), "Mushroom should steady himself over the water");
+			goal.tick();
+			var landing = helper.absoluteVec(new Vec3(11.5D, 10, 8.5D));
+			var step = dog.getDeltaMovement();
+			helper.assertTrue(step.z < 0 && step.x < 0 && dog.position().add(step).distanceToSqr(landing) < dog.distanceToSqr(landing),
+					"Finish onto the open pier beside the owner without pushing into them: " + step);
+			helper.succeed();
+		} finally {
+			dog.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+			owner.discard();
+		}
+	}
+
 	static void reachOwnerByPier(GameTestHelper helper) {
 		for (int x = 0; x < 16; x++) {
 			for (int z = 0; z < 16; z++) {
