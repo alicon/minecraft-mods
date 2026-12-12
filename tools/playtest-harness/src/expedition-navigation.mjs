@@ -159,7 +159,14 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
             directedBanks.push({ landing, waypoint, score: remaining + next.length * 0.4 });
           }
         } else if (acceptBank) {
-          if (acceptBank(landing) && dryWaypoint(cells, landing, [], undefined, 'surface')) {
+          if (!acceptBank(landing)) continue;
+          // utLUeg: scouting by swim should reach beyond a short dry walk from this shore.
+          if (fromShore && Math.abs(tx - x) + Math.abs(tz - z) <= MAX_WALK_SEGMENT
+              && dryWaypoint(cells, [x, y, z], [], undefined, 'surface', undefined, undefined, undefined, {
+                searchSteps: MAX_WALK_SEGMENT,
+                acceptEndpoint: ([ax, ay, az]) => ax === tx && ay === surface + 1 && az === tz,
+              })) continue;
+          if (dryWaypoint(cells, landing, [], undefined, 'surface')) {
             return { surface, waypoint, bank: landing };
           }
         } else {
