@@ -8822,6 +8822,33 @@ test('a dry two-block quarry stair can be climbed by building one block under th
   assert.equal(placement, 1);
 });
 
+test('a missing quarry stair gives way to a dry exit after the first fall (hwCNPu)', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const stair = [-65, 64, 79];
+  const cells = [
+    cell(-65, 60, 79, 'stone'), cell(-66, 61, 79, 'stone'), cell(-66, 60, 80, 'stone'),
+    cell(-66, 61, 81, 'stone'), cell(-65, 62, 81, 'stone'), cell(-65, 62, 82, 'stone'),
+    cell(-65, 62, 83, 'stone'), cell(-65, 63, 84), cell(-65, 64, 85),
+  ];
+  let at = [-65, 63, 78];
+  let falls = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [],
+      position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    if (String(args.pos) === String(stair)) {
+      assert.equal(++falls, 1, 'walked back into the hole');
+      at = [-65, 61, 79];
+    } else at = args.pos;
+    return { arrived: true };
+  };
+  await leaveQuarry(action, [[-65, 65, 85], stair]);
+  assert.equal(falls, 1);
+  assert.deepEqual(at, [-65, 65, 85]);
+});
+
 test('a verified flat quarry exit can finish a short move after a false drop warning', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const target = [915, 68, 206];
