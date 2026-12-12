@@ -5176,14 +5176,17 @@ test('rh786f: cross toward the flock when both river exits are walkable', async 
   assert.ok(Math.abs(await secondStroke(([x]) => x === 2) + 90) < 10, 'Turn east if the sand is excluded');
 });
 
-test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async () => {
+for (const [trial, bankX, flock] of [
+  ['a8eUa3', 29, [44.13, 73, 9.86]],
+  // FNj3F8: four blocks of water separated the island from the bank toward the sheep.
+  ['FNj3F8', 23, [30.18, 64, 19.23]],
+]) test(`a short river crossing advances a stalled wool pursuit (${trial})`, async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [18, 63, 19];
-  const bank = [29, 63, 19];
-  const flock = [44.13, 73, 9.86];
+  const bank = [bankX, 63, 19];
   const trail = [[10, 67, 13], ...Array.from({ length: 8 }, () => shore)];
-  const terrain = [cell(18, 62, 19, 'sand'), cell(29, 62, 19, 'grass_block'), cell(29, 62, 20, 'grass_block'),
-    ...Array.from({ length: 10 }, (_, offset) => cell(19 + offset, 62, 19, 'water'))];
+  const terrain = [cell(18, 62, 19, 'sand'), cell(bankX, 62, 19, 'grass_block'), cell(bankX, 62, 20, 'grass_block'),
+    ...Array.from({ length: bankX - 19 }, (_, offset) => cell(19 + offset, 62, 19, 'water'))];
   let x = 18.5;
   const decisions = [];
   const action = async (name, args) => {
