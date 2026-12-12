@@ -732,7 +732,7 @@ async function checkCampPickup(bed, drop, cells, position, gameTime) {
       case 'get_entities':
         if (args.type === 'item') return { entities: pickedUp ? [] : [drop] };
         return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
-      case 'get_inventory': return { slots: [{ id: drop.item.id, count: pickedUp ? 6 : 5 }] };
+      case 'get_inventory': return { slots: [{ id: drop.item.id, count: pickedUp ? 3 + drop.item.count : 3 }] };
       case 'go_to': {
         const [x, y, z] = args.pos;
         position = { x: x + 0.5, y, z: z + 0.5 };
@@ -750,10 +750,17 @@ async function checkCampPickup(bed, drop, cells, position, gameTime) {
   action.idlePulse = async (activity, player, options) => {
     assert.equal(activity, 'before-bed');
     const job = await doIdleWork(action, player, options);
-    assert.deepEqual(job, { job: 'gather', arrived: true, item: drop.item.id, gathered: 1 });
+    assert.deepEqual(job, { job: 'gather', arrived: true, item: drop.item.id, gathered: drop.item.count });
     gameTime = 12_558;
     return job;
   };
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'old', priorDog: 'mushroom' }), 'mushroom');
   assert.ok(pickedUp && slept);
 }
+
+test('lVKhev: collect loose sticks beside the bed before sleeping', async () => {
+  const drop = { id: 1258, pos: [48.88, 67, 31.13], item: { id: 'minecraft:stick', count: 2 } };
+  const cells = [46, 47, 48].flatMap(x => [31, 32].map(z => ({ x, y: 66, z, b: 'minecraft:grass_block' })));
+  for (const x of [47, 48]) cells.push({ x, y: 67, z: 32, b: 'minecraft:red_bed' });
+  await checkCampPickup([47, 67, 32], drop, cells, { x: 46.50025, y: 67, z: 32.47402 }, 6361);
+});
