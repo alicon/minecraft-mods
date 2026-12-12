@@ -9771,6 +9771,7 @@ test('a dry two-block quarry stair can be climbed by building one block under th
       case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
         position: { x: standing[0] + .5, y: standing[1], z: standing[2] + .5 } };
       case 'get_blocks': return { cells: blocks, stats: { unloadedChunks: 0 } };
+      case 'get_entities': return { entities: [] };
       case 'get_inventory': return { slots: [material], mainHand: material };
       case 'select_slot': assert.equal(args.slot, material.slot); return { mainHand: material };
       case 'place_block':
@@ -12859,6 +12860,7 @@ test('xnVD5m: clear the ceiling before jumping onto a block placed underfoot', a
         case 'observe': return { inWorld: true, onGround: true, health: 20,
           position: { x: 364.5, y: -31, z: -2216.5 } };
         case 'get_blocks': return { cells };
+        case 'get_entities': return { entities: [] };
         case 'get_inventory': return { slots };
         case 'select_slot': return { mainHand: slots[held = args.slot] };
         case 'break_block':
@@ -12879,6 +12881,35 @@ test('xnVD5m: clear the ceiling before jumping onto a block placed underfoot', a
   }
 });
 
+test('IHvYAP: leave a crowded pillar alone until Mushroom steps clear', async () => {
+  const { raiseQuarryStance } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, health: 20, onGround: true, position: { x: 365.48, y: -30, z: -2215.45 } };
+  const item = { id: 'minecraft:cobblestone', slot: 8, count: 3 };
+  const volume = { cells: [cell(365, -31, -2216, 'cobblestone'), cell(364, -29, -2216, 'stone_bricks')] };
+  let pos = [365.40, -30, -2215.97];
+  const placements = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return volume;
+      case 'get_entities': return { entities: [{ pos }] };
+      case 'get_inventory': return { slots: [item] };
+      case 'select_slot': return { mainHand: item };
+      case 'place_block':
+        placements.push(args.pos);
+        player.position.y++;
+        return { placed: true, blockAtPos: item.id };
+      default: assert.fail(name);
+    }
+  };
+  const climb = () => raiseQuarryStance(action, player, [364, -28, -2216]);
+  assert.equal(await climb(), false);
+  assert.deepEqual(placements, []);
+  pos = [362.62, -32, -2218.66];
+  assert.equal(await climb(), true);
+  assert.deepEqual(placements, [[365, -30, -2216]]);
+});
+
 test('Kopwe8: use loose blocks on a solid base, never suspend them across a drop', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   for (const [ground, material, lay] of [
@@ -12892,6 +12923,7 @@ test('Kopwe8: use loose blocks on a solid base, never suspend them across a drop
         case 'observe': return { inWorld: true, onGround: true, health: 20,
           position: { x: 363.50, y: -32, z: -2214.21 } };
         case 'get_blocks': return { cells: [cell(363, -33, -2215, ground)] };
+        case 'get_entities': return { entities: [] };
         case 'get_inventory': return { slots };
         case 'select_slot': return { mainHand: slots[args.slot] };
         case 'place_block': attempts.push(args.pos); return { placed: true, blockAtPos: slots[0].id };
