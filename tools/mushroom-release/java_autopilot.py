@@ -5,6 +5,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 from secrets import randbelow
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
 import release
 from fixture_runner import FixtureDrainError, run_builder
@@ -646,6 +647,24 @@ print(hashlib.sha256(target.read_bytes()).hexdigest())
     release.save(receipt, {'revision': revision, 'sha256': actual})
 
 
+def idle_mac_install(home, path, revision):
+    """The Mac installs its own copy. Retire it only behind a newer configured install."""
+    if (path.parent.is_symlink() or path.is_symlink() or not path.is_file()
+            or path.stat().st_mtime > time() - 4 * 3600):
+        return False
+    config = release.load(home / 'dads-beast/pool-config.json', {})
+    live = release.load(home / 'releases/production-mac-java.json', {}).get('revision')
+    fleet = config.get('fleet_campaign_rollout') if isinstance(config, dict) else None
+    rollout = fleet.get('mac') if isinstance(fleet, dict) else None
+    if not live or not isinstance(rollout, dict) or rollout.get('exact_revision') != live:
+        return False
+    activity = release.load(home / 'noelle-lane/status.json', {})
+    if revision[:7] in json.dumps([config, activity]):
+        return False
+    current = path.with_name(f'expedition-{live[:8]}.zip')
+    return current.is_file() and not current.is_symlink() and current.stat().st_mtime > path.stat().st_mtime
+
+
 def reclaim_superseded_archives(home, limit=4):
     """Trim cold source ZIPs before disk pressure stops Mac native tests."""
     queue = home / 'releases'
@@ -674,9 +693,15 @@ def reclaim_superseded_archives(home, limit=4):
                 or row.get('owner') != 'Main release' or revision in keep or not REVISION.fullmatch(revision)
                 or row['id'] != f'{lane}-{revision}' or row.get('artifact') != f'expedition-{revision[:8]}.zip'):
             continue
-        path = queue / row['id'] / row['artifact']
-        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        folder = queue / row['id']
+        path = folder / row['artifact']
+        if folder.is_symlink() or path.is_symlink():
             continue
+        installed = not path.is_file()
+        if installed:
+            path = home / 'mac-runtime' / row['artifact']
+            if lane != 'mac-java' or not idle_mac_install(home, path, revision):
+                continue
         if limit <= 0 or volume_has_room(home, target):
             break
         if release.sha(path) != row.get('sha256'):
@@ -693,7 +718,9 @@ def reclaim_superseded_archives(home, limit=4):
             continue
         with release.lock(queue / 'release.lock'):
             current = protected()
-            if (current and revision not in current and release.load(path.parent / 'release.json') == row
+            if (current and revision not in current and not folder.is_symlink()
+                    and release.load(folder / 'release.json') == row
+                    and (not installed or idle_mac_install(home, path, revision))
                     and not path.is_symlink() and path.is_file() and release.sha(path) == row['sha256']):
                 path.unlink()
                 print(f'Reclaimed rebuildable release archive {path} ({row["sha256"]})', flush=True)
