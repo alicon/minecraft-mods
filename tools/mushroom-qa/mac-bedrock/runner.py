@@ -470,9 +470,11 @@ class Session:
         """Check the missing prerequisite without sending input or opening a save."""
         self.pid = client_pid()
         if not self.pid:
-            # A closed client frees a hold on a former game window. A failed
-            # Play action needs evidence that a client can start before retrying.
-            return guard["witness"] != CLIENT_LAUNCH
+            if guard["witness"] != CLIENT_LAUNCH:
+                return True
+            # A new launcher helper gets one retry against the launch hold it inherited.
+            opened_at = guard.get("opened_at")
+            return opened_at is not None and int(Path(self.bin).stat().st_mtime) > opened_at
         if self.attached():
             return False
         client = self.client_identity(self.pid)
