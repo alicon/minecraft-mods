@@ -6086,7 +6086,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       if (!material) return false;
     }
   }
-  await hold(action, material);
+  // eKICcJ: the dirt we just dug out is quicker to reopen and leaves our planks for the bed.
+  if (await hold(action, 'minecraft:dirt', { allowConsumed: true })) material = 'minecraft:dirt';
+  else await hold(action, material);
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
     'Could not close the top of the emergency dugout');
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');

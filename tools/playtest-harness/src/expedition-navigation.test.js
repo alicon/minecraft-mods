@@ -5892,6 +5892,10 @@ test('a distant mob appearing at dawn does not inherit another mob’s approach'
   ]);
 });
 
+test('eKICcJ: cover the shaft with dirt picked up on the way down instead of spending bed planks', async () => {
+  await verifyDugoutOpening([23_962, 24_012], () => [], undefined, { collectDirt: true, planks: 3 });
+});
+
 test('2oTkK3: wait for a hidden creeper to clear the exit stairs even when the shaft is safe', async () => {
   const creeper = { id: 984, type: 'minecraft:creeper', distance: 7.9, lineOfSight: false };
   const offset = Math.sqrt(creeper.distance ** 2 - 3 ** 2);
@@ -5937,7 +5941,7 @@ test('z3Du5E: stop sprinting inside a sealed shaft and restore evasion on exit o
 });
 
 async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
-    torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, ...finalObservation
+    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, ...finalObservation
   } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
@@ -5996,13 +6000,19 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
           assert.notEqual(reflexes.evadeCreepers, false, 'Restore evasion before lifting the lid');
           assert.equal(ticks[poll], ticks.at(-1), 'Open the cap after a fresh dawn check clears the threat');
           sealed = false;
-        } else if (args.pos[0] === 53 && args.pos[2] === 1) player.position.y = args.pos[1];
+        } else if (args.pos[0] === 53 && args.pos[2] === 1) {
+          player.position.y = args.pos[1];
+          if (collectDirt && String(args.pos) === cap) {
+            slots.push({ id: 'minecraft:dirt', count: 1, slot: 3 });
+          }
+        }
         return { broken: true };
       case 'place_block':
         assert.equal(String(args.pos), cap);
-        terrain.set(cap, cell(...args.pos, 'oak_planks'));
+        assert.equal(mainHand.id, collectDirt ? 'minecraft:dirt' : plank.id);
+        terrain.set(cap, cell(...args.pos, mainHand.id.slice('minecraft:'.length)));
         sealed = true;
-        return { blockAtPos: plank.id };
+        return { blockAtPos: mainHand.id };
       case 'go_to':
         player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
         return { arrived: true };
