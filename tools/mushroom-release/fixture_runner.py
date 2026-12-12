@@ -60,7 +60,7 @@ def drain(process, registry, timed_out):
 
 def run_builder(source, env, log, seat):
     registry = source / '.fixture-daemons'
-    command = ['./gradlew', '--no-daemon', f'-Dorg.gradle.daemon.registry.base={registry}',
+    command = ['./gradlew', '--no-daemon', '-Dfabric.loom.ci=true', f'-Dorg.gradle.daemon.registry.base={registry}',
                '--max-workers=2', '-Ptarget_minecraft_version=1.21.11', '-Pclient_game_tests',
                '-Pyorkie_benchmark_fixtures', ':mushroom-the-yorkie:runClientGameTest']
     process = subprocess.Popen(command, cwd=source, env=env, stdin=subprocess.DEVNULL,

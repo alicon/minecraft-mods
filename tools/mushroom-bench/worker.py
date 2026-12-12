@@ -336,7 +336,8 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'USER': Path.home().name,
         'JAVA_HOME': str(java),
         'GRADLE_USER_HOME': str(runtime / 'gradle'),
-        'GRADLE_OPTS': '-Dorg.gradle.daemon=false',
+        # Disposable clients need remapped binaries, but no IDE source attachments.
+        'GRADLE_OPTS': '-Dorg.gradle.daemon=false -Dfabric.loom.ci=true',
         'PATH': f'{java / "bin"}:{runtime / "bin"}:/usr/bin:/bin:/usr/sbin:/sbin',
         'MUSHROOM_EXPEDITION_NODE': str(runtime / 'bin/node'),
         'MUSHROOM_EXPEDITION_REPORT_ROOT': str(root),

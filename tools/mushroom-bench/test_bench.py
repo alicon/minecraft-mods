@@ -550,6 +550,7 @@ class MacWorkerTests(unittest.TestCase):
                     self.assertTrue((report / 'observer-stop-enabled').is_file())
                     self.assertNotIn('pass_fds', options)
                     return observer
+                self.assertIn('-Dfabric.loom.ci=true', options['env']['GRADLE_OPTS'].split())
                 self.assertEqual(options['env']['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'], '1')
                 self.assertTrue(mac_bench_client_active(source))
                 self.assertEqual(len(options['pass_fds']), 2)
@@ -856,6 +857,8 @@ class MacWorkerTests(unittest.TestCase):
             slot = previous_port - 28500
             root = Path(temp)
             segment = {'pass': PASS, 'stage': 'adoption', 'max_ticks': 10, 'start': {'origin': 'natural'}}
+            # Keep the mocked Popen scoped to the two launches instead of probing Git for a synthetic SHA.
+            segment['environment'] = {'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
             with (root / 'lease').open('a') as lease, patch('worker.subprocess.Popen') as spawn:
                 spawn.return_value.pid = 1234
                 spawn.return_value.wait.return_value = 0

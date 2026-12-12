@@ -66,7 +66,7 @@ def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, nod
         pending.unlink(missing_ok=True)
         env = {**os.environ, 'GRADLE_USER_HOME': str(bench/'gradle'),
                'MUSHROOM_LINUX_RUNTIME_MANIFEST': str(pending)}
-        subprocess.run(['./gradlew', '--no-daemon', '--console=plain', '--max-workers=4',
+        subprocess.run(['./gradlew', '--no-daemon', '-Dfabric.loom.ci=true', '--console=plain', '--max-workers=4',
                         '--init-script', str(installer), ':mushroom-the-yorkie:runClientGameTest',
                         '-Pclient_game_tests', '-Pyorkie_expedition_survival',
                         f'-Pyorkie_expedition_agent_jar={bridge}', *extra], cwd=source, env=env, check=True)
