@@ -2174,7 +2174,8 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_camp_reached',
             oldDog: priorDog, dog: companion, bed: checkpoint.camp.bed, attempts: checkpoint.fieldRecovery.attempts }));
         }
-        checkpoint.fedDog = fedAtBed || await feedMushroom(checkpoint.dog, checkpoint.camp.bed, stage === 'adoption' ? 120 : 24);
+        checkpoint.fedDog = fedAtBed || await feedMushroom(checkpoint.dog, checkpoint.camp.bed,
+          stage === 'adoption' ? 120 : 24, { firstMeal: true });
         if (checkpoint.fedDog) checkpoint.lastDogMealAt = (await action('observe')).gameTime;
         checkpoint.phase = 'stone';
         if (saveProgress && stage !== 'adoption') await writeCheckpoint(checkpoint);

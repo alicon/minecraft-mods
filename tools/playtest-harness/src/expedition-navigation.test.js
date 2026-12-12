@@ -13169,6 +13169,43 @@ test('a missed first meal can regroup beyond the bed radius before retrying Use'
   assert.equal(meals, 1);
 });
 
+test('lqN2Jl: gather a missing first meal with the original dog after leaving the shelter', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  for (const [firstMeal, inPlace, together] of [[true, false, true], [true, true, true], [false, false, true], [true, false, false]]) {
+    const dog = { id: 22, uuid: 'original', pos: [1, 68, 0], distance: 2, health: 12 };
+    const other = { ...dog, id: 30, uuid: 'other' };
+    const meal = { id: 'minecraft:beef', count: 1, slot: 1 };
+    const dropped = { id: 25, pos: [3, 68, 0], distance: 3, item: meal };
+    const calls = [];
+    let carried = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: carried ? [meal] : [], mainHand: carried ? meal : undefined };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, threats: [],
+          dimension: 'minecraft:overworld', timeOfDay: 120, position: { x: 0, y: 68, z: 0 }, crosshair: { id: dog.id } };
+        case 'get_entities': return { entities: args.type ? (together ? [other, dog] : [other]) : [dropped] };
+        case 'go_to':
+          assert.equal(args.entityId, dropped.id);
+          carried = true;
+          calls.push('gather');
+          return { arrived: true };
+        case 'look': assert.equal(args.entityId, dog.id); return {};
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          assert.ok(carried);
+          calls.push('feed');
+          carried = false;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    const expected = firstMeal && !inPlace && together;
+    assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 68, 0], 1, { firstMeal, inPlace }), expected);
+    assert.deepEqual(calls, expected ? ['gather', 'feed'] : []);
+    assert.equal(carried, false);
+  }
+});
+
 test('feeding only succeeds when the original dog is reached and consumes one meal', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   for (const [hit, accepted, inPlace] of [[19, true], [22, true], [22, false], [22, true, true], [null, true, true]]) {
