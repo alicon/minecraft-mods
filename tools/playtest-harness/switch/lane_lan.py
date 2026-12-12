@@ -11,9 +11,9 @@ import time
 
 from lane_addon import MARKER as ADDON_MARKER, pack_bytes
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
-from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
+from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
 from realm_smoke import (
-    Blocked, ScreenTimeout, classify_screen, contains, has_hud, is_title, lan_disconnect_code, nethernet_disconnect,
+    Blocked, ScreenTimeout, classify_screen, contains, has_hud, lan_disconnect_code, nethernet_disconnect,
 )
 
 
@@ -215,13 +215,7 @@ def focused_causeway(runner, crop):
 def select_causeway(runner, check_pause, *, retry=False, join_progressed=None):
     # Loading and advertising the cloned world can outlast the initial
     # controller assignment. Recheck and recover at the point of selection.
-    response = assert_idle(runner)
-    if is_title(response):
-        check_pause()
-        runner.control.press("a")
-        response = runner.wait(lambda screen: runner.worlds_screen(screen) or play_tabs(screen),
-                               25, "the tabs after Play")
-        runner.select_worlds_tab(response, check_pause)
+    runner.select_worlds_tab(assert_idle(runner), check_pause)
     suffix = "-retry" if retry else ""
     for repeat in ("-second-server", "-rejoin"):
         if not (runner.directory / f"lan-navigation{suffix}").exists():

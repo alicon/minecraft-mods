@@ -85,12 +85,7 @@ def verify_guest_title(guest, account, check_pause):
 
 
 def open_guest_listing(guest, title, account, check_pause, stage, *, directions=WORLD_ROW_SEARCH):
-    screen = assert_idle(guest)
-    if is_title(screen):
-        check_pause()
-        guest.control.press('a')
-        screen = guest.wait(lambda s: guest.worlds_screen(s) or play_tabs(s), 25, 'Play tabs')
-    guest.select_worlds_tab(screen, check_pause)
+    guest.select_worlds_tab(assert_idle(guest), check_pause)
     crop = guest.directory / f'{stage}-focused.jpg'
 
     def focused():
