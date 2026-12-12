@@ -157,8 +157,9 @@ def adapter_status(base, adapter, dispatch, now, *, act):
     paused = adapter.get('pause_file')
     if paused and (base / paused).exists():
         return {'state': 'paused', 'reason': 'Test device reserved for the operator'}
-    if adapter.get('job') and now - epoch(heartbeat.get('observed_at')) > adapter.get('stale_seconds', 120):
-        if act:
+    managed = adapter.get('job') or adapter.get('phase')
+    if managed and now - epoch(heartbeat.get('observed_at')) > adapter.get('stale_seconds', 120):
+        if act and adapter.get('job'):
             request_job(adapter['job'], dispatch, now)
         if heartbeat:
             return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation',
@@ -170,7 +171,7 @@ def adapter_status(base, adapter, dispatch, now, *, act):
                 **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'verified_progress_at', 'retry_at',
                                              'failure_scope', 'attempts', 'retry_guard', 'waiting_for')
                    if k in heartbeat}}
-    if adapter.get('job'):
+    if managed:
         return {'state': 'awaiting_driver', 'reason': 'Waiting for the test runner to report'}
     return {'state': 'unmanaged', 'reason': 'No unattended native test runner is configured'}
 
@@ -220,7 +221,7 @@ def reconcile(base, previous, config, now, *, act):
     live = bedrock_observations(base / 'multiverse/audit.sqlite3', int(now))
     configured = config.get('adapters')
     adapters = {
-        'Switch · Bedrock': {'job': SWITCH_JOB, 'status_file': 'switch-supervisor/status.json',
+        'Switch · Bedrock': {'phase': 'switch_experiment', 'status_file': 'switch-supervisor/status.json',
                              'pause_file': 'switch-supervisor/paused'},
         'Mac · Bedrock': {},
         **(configured if isinstance(configured, dict) else {}),

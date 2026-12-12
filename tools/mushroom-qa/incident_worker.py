@@ -29,7 +29,6 @@ NATIVE_CANDIDATE_REVIEW_DELAY = 45
 FEEDING_REVIEW_POLICY = 'java-feeding-two-host-gate-v1'
 SOFTWARE_FOLLOWUPS = {'investigating', 'verifying', 'candidate_ready'}
 NATIVE_JOBS = {
-    'Switch · Bedrock': 'com.alicon.mushroom-switch-supervisor',
     'Mac · Bedrock': 'com.alicon.mushroom-mac-bedrock',
     'Windows · Bedrock server': 'com.alicon.mushroom-background-bedrock',
     'Mac · Java': 'com.alicon.mushroom-qa-pool',
