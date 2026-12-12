@@ -115,7 +115,9 @@ class SupervisorInstall(unittest.TestCase):
                 result = dict(code=code, at=at or datetime.now(timezone.utc).isoformat())
                 b.atomic(root / 'meta-supervisor/application-status.json',
                          dict(pid=os.getpid(), state=state, last_exit=dict(trial_judgment=result)))
-                return b.local_state(root, [])['pins']['mac-supervisor']['installed']
+                pin = b.local_state(root, [])['pins']['mac-supervisor']
+                self.assertEqual(os.getpid() if pin['installed'] else None, pin.get('pid'))
+                return pin['installed']
             self.assertEqual(check(), 'a'*40)
             self.assertIsNone(check('paused'))
             self.assertIsNone(check(code=1))
@@ -141,7 +143,9 @@ class SupervisorInstall(unittest.TestCase):
             info = dict(revision='a'*40, pid=os.getpid(), files={k: hashlib.sha256(b'ok').hexdigest() for k in files})
             b.atomic(receipt,info)
             def check():
-                return b.local_state(root, [])['pins']['mac-supervisor']['installed']
+                pin = b.local_state(root, [])['pins']['mac-supervisor']
+                self.assertEqual(os.getpid() if pin['installed'] else None, pin.get('pid'))
+                return pin['installed']
             self.assertEqual(info['revision'], check())
             os.utime(heartbeat, (1, 1))
             self.assertIsNone(check())
