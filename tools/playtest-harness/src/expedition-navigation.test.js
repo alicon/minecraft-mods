@@ -16915,3 +16915,18 @@ test('only a healthy daylight scout reaching fresh ground continues the timber s
     assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
   }
 });
+
+test('OTabTi steps down onto the intact spawner to reach the portal landing', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [824, 0, 1299];
+  const stance = [824, -1, 1297];
+  const floor = [cell(824, -1, 1299, 'stone_bricks'), cell(824, -2, 1297, 'stone_bricks')];
+  let route;
+  const step = (...blocks) => dryWaypoint([...floor, ...blocks], here, [here], undefined,
+    'stronghold', new Set(), undefined, [stance], { plannedRoute: path => { route = path; } });
+  const spawner = cell(824, -2, 1298, 'spawner');
+  assert.deepEqual(step(spawner), stance);
+  assert.deepEqual(route, [[824, -1, 1298], stance]);
+  assert.equal(step(), null);
+  assert.equal(step(spawner, cell(824, -1, 1298, 'lava')), null);
+});
