@@ -39,7 +39,7 @@ from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from ladders import (MAINTENANCE_INTERVAL, from_scratch_ready, load_practice_catalog, load_roster,
                      rung_progress, rung_weights)
 from linux_worker import launch_linux_trial, recover_linux_trial
-from mac_retention import discard_mac_fixture_copy
+from mac_retention import MAC_DISK_CEILING_PERCENT, discard_mac_fixture_copy, volume_has_room
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_chat_condition, record_hud_condition, summarize
@@ -263,6 +263,11 @@ class Backlog:
             return definition
         environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **definition.get('environment', {}),
                        'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
+        # Keep the live view and focused recordings. Near the Mac admission limit,
+        # use the Linux sampling rate for long background runs on the same disk.
+        if (trial.heartbeat_only or trial.label == 'world-exploration') and (
+                host == 'linux' or (host == 'mac' and not volume_has_room(self.qa, MAC_DISK_CEILING_PERCENT - 1))):
+            environment.setdefault('MUSHROOM_DEEP_DIVE_PERIOD', '12')
         pin = getattr(self, 'pins', {}).get(host, {})
         if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
                 and (pin.get('walking_profile') or {}).get('driver') == 'baritone'):
@@ -286,10 +291,6 @@ class Backlog:
         if host == 'linux':
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
-            if trial.heartbeat_only or trial.label == 'world-exploration':
-                # Frequent background captures fill the shared benchmark disk. The live view
-                # has its own capture path, and postmortems still get a sampled contact sheet.
-                segment['environment'].setdefault('MUSHROOM_DEEP_DIVE_PERIOD', '12')
             return launch_linux_trial(self.pool, digest, None, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
         pin = self.pins.get('mac', {})
