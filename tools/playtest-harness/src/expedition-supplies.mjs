@@ -3525,6 +3525,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (column !== timberApproach?.column) timberApproach = target ? { column, trail: [] } : undefined;
       if (target && !ascent) timberApproach.trail.push(here);
       if (target && !ascent && scoutApproachStalled(timberApproach.trail.slice(-8), target, positionAtStart.position)) {
+        // bKsrh9: a tree just above a steep bank is worth cutting a safe stair toward.
+        if (!companion && target[1] > y && trunkRange(target, positionAtStart.position) <= scanArgs.radius
+            && await cutScoutingFoothold(action, positionAtStart, { anchor: target, allowCeiling: true, rejectedClimbs })) {
+          positionAtStart = await action('observe');
+          continue;
+        }
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
         if (await crossToFreshBank(positionAtStart, target)) {
           await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
