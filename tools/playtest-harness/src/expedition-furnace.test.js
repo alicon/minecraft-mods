@@ -286,3 +286,36 @@ test('camp cooking gives up the furnace menu when a zombie approaches', async ()
   assert.ok(loaded);
   assert.equal(polls, 1, 'Stop waiting before polling the furnace again');
 });
+
+test('XMaody: a stale walk cannot pull the player away while two meals cook', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  const { controllerWheelReason } = await import('./expedition-wheel.mjs');
+  const furnace = [320, 74, 29];
+  let waiting = false, reopened = false, collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        if (waiting) assert.ok(controllerWheelReason(), 'retain control while the furnace runs');
+        return { inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+          dimension: 'minecraft:overworld', position: { x: 319.3, y: 74, z: 29.767 },
+          gameTime: waiting ? 8987 : 8587, timeOfDay: waiting ? 8987 : 8587 };
+      case 'get_container': return { type: 'minecraft:furnace', containerId: reopened ? 2 : 1,
+        slots: reopened ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 2 }]
+          : [{ section: 'player', slot: 33, id: 'minecraft:mutton', count: 3 },
+            { section: 'player', slot: 29, id: 'minecraft:jungle_planks', count: 4 }] };
+      case 'click_slot': return;
+      case 'stop': waiting = true; return;
+      case 'get_blocks': return { cells: [{ b: 'minecraft:furnace' }] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, furnace);
+        waiting = false;
+        reopened = true;
+        return;
+      case 'transfer_items': collected ||= args.item === 'minecraft:cooked_mutton'; return;
+      default: assert.fail(name);
+    }
+  };
+  await cookExpeditionMutton(action, furnace);
+  assert.ok(collected);
+  assert.equal(controllerWheelReason(), undefined);
+});
