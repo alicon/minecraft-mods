@@ -5,6 +5,31 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('VhKwmu: turn uphill after backing out of a dead end under fire', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const attacker = { id: 93, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
+    distance: 5.8, pos: [18.5, 67, -86.16] };
+  const player = { inWorld: true, position: { x: 17.5, y: 69, z: -91.55 }, health: 20, onGround: true,
+    timeOfDay: 1445, threats: [attacker] };
+  const alley = [-92, -93, -94, -95, -96].map(z => cell(17, 68, z));
+  const cells = [...alley, cell(16, 68, -92), cell(15, 69, -92), cell(14, 69, -92), cell(13, 70, -92)];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [attacker] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const retreat = () => retreatFromNearbyMob(action, player, [[17, 69, -93], [17, 69, -96]], new Set());
+  assert.equal(await retreat(), true);
+  assert.ok(walks[0][0] < 17 && walks[0][2] === -92, 'Take the west climb instead of running north again');
+  cells.length = alley.length;
+  assert.equal(await retreat(), true);
+  assert.deepEqual(walks[1], [17, 69, -96], 'Keep the only safe retreat if there is no turn');
+});
+
 test('sOJj3Q: sidestep a trunk to get farther from a lone pursuer on a narrow bank', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 12, type: 'minecraft:pillager', hostile: true,
