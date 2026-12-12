@@ -61,6 +61,7 @@ test('3hE218: use one spare torch at an unlit field bed and still sleep at dusk'
         case 'get_blocks': return { cells };
         case 'look': return {};
         case 'select_slot': return { mainHand: torch };
+        case 'can_reach': return { ok: true };
         case 'place_block':
           clicks.push(args.pos);
           cells.push({ x: -41, y: 68, z: 31, b: torch.id });
@@ -127,6 +128,7 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
         case 'select_slot':
           hand = slots.find(stack => stack.slot === args.slot);
           return { mainHand: hand };
+        case 'can_reach': return { ok: true };
         case 'place_block': {
           const [x, y, z] = args.pos;
           placed.push([hand.id, args.pos]);
@@ -186,4 +188,46 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
     };
     assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
   });
+});
+
+test('M7fs63: light the reachable side of the bed when roses block the nearer side', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const torch = { id: 'minecraft:torch', count: 4, slot: 0 };
+  const slots = [torch, { id: 'minecraft:mutton', count: 1 }];
+  const cells = [
+    ...[91, 92].map(x => ({ x, y: 64, z: 143, b: 'minecraft:white_bed' })),
+    ...[142, 144].map(z => ({ x: 91, y: 63, z, b: 'minecraft:grass_block' })),
+    ...[64, 65].map(y => ({ x: 90, y, z: 142, b: 'minecraft:rose_bush' })),
+  ];
+  let time = 6322;
+  const clicks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        dimension: 'minecraft:overworld', gameTime: time, timeOfDay: time,
+        position: { x: 90.462, y: 64, z: 143.468 } };
+      case 'get_entities': return { entities: time ? [] : [{ name: 'Mushroom', uuid: 'pup' }] };
+      case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells };
+      case 'select_slot': return { mainHand: torch };
+      case 'can_reach': return args.pos[2] === 142
+        ? { ok: false, status: 'blocked', blockedAt: [90, 65, 142] } : { ok: true };
+      case 'place_block':
+        clicks.push(args.pos);
+        cells.push({ x: 91, y: 64, z: args.pos[2], b: torch.id });
+        return { placed: true, blockAtPos: torch.id };
+      case 'look': return {};
+      case 'interact_block':
+        time = 0;
+        slots.push({ id: 'mushroom_yorkie:field_guide', count: 1 });
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  action.idlePulse = async () => {
+    assert.deepEqual(clicks, [[91, 64, 144]]);
+    time = 12572;
+    return { job: 'survey' };
+  };
+  assert.equal(await adoptAtNight(action, { bed: [91, 64, 143] }, undefined, { prepareStoneKit: false }), 'pup');
 });

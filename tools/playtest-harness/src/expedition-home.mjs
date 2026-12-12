@@ -1,3 +1,4 @@
+import { askReach } from './expedition-target-reach.mjs';
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -4705,11 +4706,15 @@ async function lightFieldBed(action, player, bed) {
     if (!cells.some(cell => VANILLA_BED.test(cell.b) && hasPlacedBed(cells, bed, cell.b))) return;
     const current = await act('observe');
     if (!safeToLightShelter(current)) return;
-    const pos = nearbyBuildingSpots(cells, current.position, false)
-      .find(([x, y, z]) => y === bed[1] && Math.abs(x - bed[0]) + Math.abs(z - bed[2]) === 1);
-    if (!pos || !await hold(act, torch, { allowConsumed: true })) return;
-    await act('place_block', { pos });
-    return pos;
+    // M7fs63: light the bed from here rather than stepping onto a blocked torch target.
+    for (const pos of nearbyBuildingSpots(cells, current.position, false)) {
+      const [x, y, z] = pos;
+      if (y !== bed[1] || Math.abs(x - bed[0]) + Math.abs(z - bed[2]) !== 1) continue;
+      if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
+      if (!await hold(act, torch, { allowConsumed: true })) return;
+      await act('place_block', { pos });
+      return pos;
+    }
   };
   return lightPassage(action, { smelt, placeTorch });
 }
