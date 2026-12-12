@@ -244,6 +244,19 @@ test('a quarry route recognizes the placed cobbled deepslate stair above a caver
   assert.equal(route([...floor, cell(...landing, 'water')]), null);
 });
 
+test('ClT6Wh can walk across a solid dripstone shelf but keeps clear of spikes', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 89, 0];
+  const next = [0, 90, -1];
+  const route = (floor, ...extra) => dryWaypoint([
+    cell(0, 88, 0, 'dripstone_block'), cell(0, 89, -1, floor), ...extra,
+  ], start, [], next, 'surface', new Set(), undefined, [next]);
+  assert.deepEqual(route('dripstone_block'), next);
+  assert.equal(route('pointed_dripstone'), null);
+  assert.equal(route('dripstone_block', cell(...next, 'pointed_dripstone')), null);
+  assert.equal(route('dripstone_block', cell(...next, 'water')), null);
+});
+
 test('a dry bastion route recognizes full blackstone floor blocks', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [5, 56, -5];
