@@ -128,9 +128,44 @@ def verify_pair(server_dir, settings, artifacts):
                 raise RuntimeError("Missing distinct walks with the original dog")
     if any(visits[0]["guest_walk"][k] != visits[1]["guest_walk"][k] for k in ("owner", "dog", "guest")):
         raise RuntimeError("Changed shared identity after dedicated server restart")
+    return visits
 
 
-def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False):
+def verify_carry(server_dir, settings, artifacts):
+    visits = []
+    for visit in (1, 2):
+        port = configure_loopback_port(server_dir, settings)
+        command = [os.environ["BEDROCK_VISIT_BIN"], "-bds-port", str(port), "-carry-visit", str(visit)]
+        with running_server(server_dir) as lines:
+            expect_line(lines, "CARRY_READY", startup_timeout=45)
+            with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as owner, \
+                    subprocess.Popen([*command, "-guest"], stdout=subprocess.PIPE, text=True) as guest:
+                try:
+                    line = expect_line(lines, "CARRY_VISIT ", startup_timeout=45)
+                    server = json.loads(line.split("CARRY_VISIT ", 1)[1])
+                    clients = []
+                    for player in (owner, guest):
+                        output, _ = player.communicate(timeout=20)
+                        if player.returncode:
+                            raise RuntimeError(f"Carry client exited with code {player.returncode}")
+                        client = json.loads(output)
+                        if client["dog"] != server["dog"]:
+                            raise RuntimeError("Clients did not see the same carried dog as the server")
+                        clients.append(client)
+                finally:
+                    for player in (owner, guest):
+                        if player.poll() is None:
+                            player.kill()
+            visits.append(dict(server=server, owner=clients[0], guest=clients[1]))
+            (artifacts / "carry-rejoin.json").write_text(json.dumps(visits, indent=2) + "\n")
+    before, after = [visit["server"] for visit in visits]
+    if (any(before[key] != after[key] for key in ("dog", "owner", "guest", "health"))
+            or not before["guestTried"] or before["walked"] < 2 or not after["followed"]):
+        raise RuntimeError("Carry, restart or release did not preserve the original family")
+    return visits
+
+
+def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False, carry=False):
     root = Path(__file__).resolve().parents[1]
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bedrock-rejoin-") as temporary:
@@ -146,10 +181,12 @@ def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired
             settings += "level-type=FLAT\n"
         if companion_travel_addon:
             install_addon(companion_travel_addon, server_dir, world)
+            if carry:
+                install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-carry-rejoin.js")
+                return verify_carry(server_dir, settings + "level-type=FLAT\n", artifacts)
             if paired:
                 install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-guest-rejoin.js")
-                verify_pair(server_dir, settings + "level-type=FLAT\n", artifacts)
-                return
+                return verify_pair(server_dir, settings + "level-type=FLAT\n", artifacts)
             install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-owner-portal-rejoin.js")
             verify_portal_owner(server_dir, settings, artifacts)
             return
@@ -175,5 +212,13 @@ if __name__ == "__main__":
     modes.add_argument("--companion-travel-addon", type=Path, help="cross a native portal and rejoin with the same dog")
     modes.add_argument("--paired-addon", type=Path, help="two independent local clients rejoin the original dog")
     args = parser.parse_args()
-    smoke(args.archive, args.artifacts_dir.resolve(), walk=args.avatar_walk,
-          companion_travel_addon=args.companion_travel_addon or args.paired_addon, paired=bool(args.paired_addon))
+    artifacts = args.artifacts_dir.resolve()
+    visits = smoke(args.archive, artifacts, walk=args.avatar_walk,
+                   companion_travel_addon=args.companion_travel_addon or args.paired_addon,
+                   paired=bool(args.paired_addon))
+    if args.paired_addon:
+        # Keep the existing guest walks and Follow checks. Give carry its own fresh world.
+        carries = smoke(args.archive, artifacts, companion_travel_addon=args.paired_addon, carry=True)
+        for visit, carry in zip(visits, carries):
+            visit["carry"] = carry
+        (artifacts / "paired-rejoin.json").write_text(json.dumps(visits, indent=2) + "\n")

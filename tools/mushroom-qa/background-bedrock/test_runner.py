@@ -557,8 +557,12 @@ class PairedRejoin(unittest.TestCase):
         before = dict(owner='a', dog='d', health=20, players=1, rejoined=False,
                       start=point, end=dict(point,z=4))
         guest = dict(before, players=2, guest='b')
-        first = dict(owner=client, guest=client, owner_walk=before, guest_walk=guest)
-        second = dict(first, owner_walk=dict(before,rejoined=True), guest_walk=dict(guest,rejoined=True))
+        witness = dict(client, dog="pet")
+        family = dict(owner="owner", guest="guest", dog="pet", health=20, ticks=30)
+        carry = dict(owner=witness, guest=witness, server=dict(family, guestTried=True, walked=3))
+        first = dict(owner=client, guest=client, owner_walk=before, guest_walk=guest, carry=carry)
+        second = dict(first, owner_walk=dict(before, rejoined=True), guest_walk=dict(guest, rejoined=True),
+                      carry=dict(carry, server=dict(family, followed=True)))
         self.assertTrue(rejoin.verified_pair([first,second]))
         for change in (dict(guest='a'), dict(guest='c'), dict(owner='other'), dict(dog='new'), dict(health=0),
                        dict(end=point),dict(players=1),dict(rejoined=False),dict(end=dict(point,z=float('nan')))):
@@ -566,3 +570,12 @@ class PairedRejoin(unittest.TestCase):
         self.assertFalse(rejoin.verified_pair([first,dict(second,guest=dict(client,chunk=[]))]))
         self.assertFalse(rejoin.verified_pair([first,dict(second,owner=dict(client,route='test Realm'))]))
         self.assertFalse(rejoin.verified_pair([first]))
+        self.assertFalse(rejoin.verified_pair([first, dict(second, carry={})]))
+        for change in (dict(guestTried=False), dict(ticks=2), dict(walked=0), dict(walked=float("nan"))):
+            bad = dict(carry, server=dict(carry["server"], **change))
+            self.assertFalse(rejoin.verified_pair([dict(first, carry=bad), second]))
+        for change in (dict(followed=False), dict(ticks=0), dict(health=19), dict(owner="stranger"), dict(dog="clone")):
+            bad = dict(carry, server=dict(second["carry"]["server"], **change))
+            self.assertFalse(rejoin.verified_pair([first, dict(second, carry=bad)]))
+        for change in (dict(dog="clone"), dict(route="test Realm"), dict(chunk=[])):
+            self.assertFalse(rejoin.verified_pair([dict(first, carry=dict(carry, guest=dict(witness, **change))), second]))

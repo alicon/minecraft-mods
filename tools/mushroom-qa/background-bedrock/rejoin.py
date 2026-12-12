@@ -121,6 +121,26 @@ def pinned_companion_addon(home, bundle, addon_digest):
     return addon
 
 
+def verified_carry(visits):
+    """The carry world is independent of the guest walk. Check both clients against its server."""
+    first, second = [visit["carry"]["server"] for visit in visits]
+    ids = ("owner", "guest", "dog")
+    if (not all(isinstance(first[k], str) and first[k] for k in ids)
+            or len({first[k] for k in ids}) != 3 or not 0 < first["health"] <= 20
+            or any(first[k] != second[k] for k in (*ids, "health"))
+            or first["guestTried"] is not True or not math.isfinite(first["walked"]) or first["walked"] < 2
+            or not all(type(row["ticks"]) is int for row in (first, second))
+            or first["ticks"] < 20 or second["ticks"] <= 0 or second["followed"] is not True):
+        return False
+    for visit in visits:
+        for role in ("owner", "guest"):
+            witness = visit["carry"][role]
+            if (witness["dog"] != first["dog"] or len(witness["chunk"]) != 2
+                    or any(witness[k] != visit[role][k] for k in ("route", "gameVersion", "protocol", "dimension", "world"))):
+                return False
+    return True
+
+
 def verified_pair(visits):
     """Both clients received terrain and moved while the server retained the same family."""
     if not isinstance(visits, list) or len(visits) != 2:
@@ -146,7 +166,7 @@ def verified_pair(visits):
                     return False
                 if end["z"] - start["z"] < 2 or any(abs(end[k] - start[k]) > 0.25 for k in "xy"):
                     return False
-        return True
+        return verified_carry(visits)
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
 

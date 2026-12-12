@@ -119,6 +119,7 @@ REJOIN_PATHS = (
     'scripts/fixtures/pickles-bedrock-walk.js',
     'scripts/fixtures/mushroom-bedrock-owner-portal-rejoin.js',
     'scripts/fixtures/mushroom-bedrock-guest-rejoin.js',
+    'scripts/fixtures/mushroom-bedrock-carry-rejoin.js',
     'tools/playtest-harness/bedrock/',
 )
 
