@@ -3081,7 +3081,10 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     .filter(({ pos }) => withinCamp(pos))
     .sort((a, b) => Math.hypot(a.pos[0] + 0.5 - x, a.pos[1] + 0.5 - y - 1.62, a.pos[2] + 0.5 - z)
       - Math.hypot(b.pos[0] + 0.5 - x, b.pos[1] + 0.5 - y - 1.62, b.pos[2] + 0.5 - z));
-  const initial = (await action('observe')).position;
+  // WCnzwB: hand an exposed camp back to the caller before starting an optional wood run.
+  const start = await action('observe');
+  if (camp && start.threats?.some(isImmediateShelterThreat)) return;
+  const initial = start.position;
   const remembered = timberSite && Math.hypot(timberSite[0] - initial.x, timberSite[2] - initial.z) <= 48
     && Math.abs(timberSite[1] - initial.y) <= 10 ? timberSite : undefined;
   const maxScouting = knobs.maxScouting;
