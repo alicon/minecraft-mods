@@ -4195,6 +4195,31 @@ test('xA0Fgn: approach the river on the side toward the flock after a dry loop',
     error => error === approach);
 });
 
+test('rh786f: cross toward the flock when both river exits are walkable', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, air: 300,
+    position: { x: -5.431, y: 63, z: -0.486 } };
+  const flock = [-5.4, 67, -24.87];
+  const cells = [cell(-6, 62, -1), cell(-6, 62, -13, 'sand'), cell(-6, 62, -14, 'sand'),
+    cell(2, 62, -5), cell(2, 62, -6), cell(2, 62, -4, 'water'),
+    ...Array.from({ length: 11 }, (_, i) => cell(-6, 62, -2 - i, 'water')),
+    ...Array.from({ length: 8 }, (_, i) => cell(-5 + i, 62, -3, 'water'))];
+  const secondStroke = async acceptBank => {
+    const strokes = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return strokes.length === 1 ? { ...player, onGround: false, inWater: true,
+        position: { x: -5.57, y: 61.986, z: -2.605 } } : null;
+      assert.equal(name, 'move');
+      strokes.push(args.yaw);
+    };
+    await leaveSearchedShore(action, player, acceptBank, flock);
+    return strokes[1];
+  };
+  assert.ok(Math.abs(await secondStroke(() => true)) > 170, 'Keep swimming north toward the flock');
+  assert.ok(Math.abs(await secondStroke(([x]) => x === 2) + 90) < 10, 'Turn east if the sand is excluded');
+});
+
 test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [18, 63, 19];
