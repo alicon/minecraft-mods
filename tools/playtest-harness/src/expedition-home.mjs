@@ -6870,13 +6870,15 @@ const DUG_BLOCK = /^minecraft:(?!redstone$)(?!.*(?:_slab|_stairs|_wall|_button|_
 // Whatever was just dug works as footing too (EmDo1D carried stone bricks from cutting into the stronghold, but only
 // the listed rubble counted, so it stood 3 minutes at a one-block gap 7 blocks from the portal stance; J73Fbv hit the
 // same narrow list in the walk's gap repair).
-function buildingMaterial(inventory) {
+function buildingMaterial(inventory, beneath) {
   return BUILDING_BLOCKS.find(id => inventory?.slots?.some(stack => stack.id === id))
-    ?? inventory?.slots?.find(stack => DUG_BLOCK.test(stack.id ?? ''))?.id;
+    ?? inventory?.slots?.find(stack => DUG_BLOCK.test(stack.id ?? ''))?.id
+    // Kopwe8: the last three blocks were gravel. It makes a step on solid ground but falls through a gap.
+    ?? (hasDrySupport(beneath) ? inventory?.slots?.find(stack => /:(?:gravel|sand|red_sand)$/.test(stack.id))?.id : undefined);
 }
 
-async function holdBuildingBlock(action) {
-  const block = buildingMaterial(await action('get_inventory'));
+async function holdBuildingBlock(action, beneath) {
+  const block = buildingMaterial(await action('get_inventory'), beneath);
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();
@@ -6997,11 +6999,13 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     if (climb > 0 && !pillar) clear.push([here[0], here[1] + 2, here[2]]);
     if (climb < 0) clear.push([next[0], next[1] + 2, next[2]]);
     const bridge = climb >= 0 && !hasStrongholdSupport(footing());
+    const beneath = bridge && volume.cells.find(cell =>
+      cell.x === next[0] && cell.z === next[2] && cell.y === next[1] - 2)?.b;
     // Wfbcbn: a wall at the edge keeps the player from leaning out to see the side of the floor.
     // Open the passage from solid ground before trying to crouch over the gap.
     const blockers = bridge && climb === 0 && lean.some(Boolean) ? clear.filter(([x, y, z]) =>
       volume.cells.some(cell => cell.x === x && cell.y === y && cell.z === z && hasStrongholdSupport(cell.b))) : [];
-    if (blockers.length && (!safeCompanionWait(player) || !buildingMaterial(await action('get_inventory'))
+    if (blockers.length && (!safeCompanionWait(player) || !buildingMaterial(await action('get_inventory'), beneath)
         || !await cutTunnel(action, blockers, placed, true))) return null;
     if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
@@ -7021,10 +7025,10 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
             && hasStrongholdSupport(cell.b))) obstructions.push(clear.shift());
         if (DOORWAY_OBSTRUCTION.test(footing())) obstructions.push(floorAt);
         if (obstructions.length && (!player.onGround || player.onFire || player.health < 14
-            || !buildingMaterial(await action('get_inventory'))
+            || !buildingMaterial(await action('get_inventory'), beneath)
             || !await cutTunnel(action, obstructions, placed, true))) return null;
       }
-      if (!await holdBuildingBlock(action)) return null;
+      if (!await holdBuildingBlock(action, beneath)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
       // blocks into the portal room and burned to death in its lava).
       const laid = await placeBridgeFloor(action, floorAt).catch(() => null);
