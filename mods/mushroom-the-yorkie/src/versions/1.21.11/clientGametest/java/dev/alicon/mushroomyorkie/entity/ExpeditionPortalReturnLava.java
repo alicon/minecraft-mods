@@ -22,7 +22,6 @@ final class ExpeditionPortalReturnLava {
 	// iUayJG: the first damage tile, beside the route back to [12,38,-5].
 	private static final long SEED = -209774603423261108L;
 	private static final BlockPos FRONT = new BlockPos(14, 38, -5);
-	private static final BlockPos SOURCE = FRONT.above(2);
 	private final UUID ownerId;
 	private final UUID dogId;
 	private final Map<BlockPos, BlockState> original = new LinkedHashMap<>();

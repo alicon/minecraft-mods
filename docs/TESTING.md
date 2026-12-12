@@ -1139,6 +1139,16 @@ Rules begins the return. Check for `Native cast portal round trip passed`
 and `Native cast portal round trip reopened` to verify the same owner,
 equipped dog, one water bucket, and lit frame after returning and reopening.
 
+For the delayed lava return replay (#891, `iUayJG`), use seed
+`-209774603423261108` with the same open-bank round trip. Set
+`MUSHROOM_EXPEDITION_CAST_RETURN_LAVA=refusal` to stage a flow into
+`[14,38,-5]` after the cooldown. The report should show the dry arrival,
+the flowing block, a safe refusal and `Native portal return lava replay reopened`.
+Set `MUSHROOM_EXPEDITION_CAST_RETURN_LAVA=force-crossing` on a second disposable
+run to bypass the guard. The expected failure is
+`The player crossed the return portal despite freshly surveyed lava at 14,38,-5`.
+A failure before that crossing leaves the fault control inconclusive.
+
 For a fresh full Survival run, `MUSHROOM_EXPEDITION_STAGE=expedition` with
 `MUSHROOM_EXPEDITION_PORTAL_FIRST=1` gives the pair a bounded chance to fix and
 light an observed ruined portal with earned supplies before mining iron. The
