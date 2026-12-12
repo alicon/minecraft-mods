@@ -737,7 +737,7 @@ for (const stall of pondStalls) test(`${stall.trial}: Noelle leads stalled Mushr
     if (name === 'go_to' && meetings.length) {
       assert.deepEqual(meetings, [scentStop]);
       assert.equal(slot, food.slot, 'show Mushroom the mutton before walking away');
-      if (args.pos[0] === home[0]) assert.deepEqual(state.player, center, 'the swim back still goes through the pond');
+      if (args.pos[0] === home[0]) assert.deepEqual(state.walks.at(-2), center, 'swim through the pond before landing');
     }
     const result = await action(name, args);
     if (name === 'go_to' && args.pos[0] === farBank[0] && ++visits === 1) state.dog = scentStop;
@@ -1194,4 +1194,28 @@ test('day out cannot count a running game with no reachable circle points', asyn
   await assert.rejects(playLikeNoelle(blocked, UUID, home, 'day-out', helpers), /no circle waypoint/);
   assert.equal(games, 3);
   assert.equal(state.pets, 1);
+});
+
+test('RDu2v1: wait for Mushroom to cross back before running home', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-32, 78, -80];
+  let returning = false;
+  const play = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === home[0]) {
+      assert.ok(state.dog[0] < -14, 'Mushroom is still across the pond');
+    }
+    const result = await action(name, args);
+    if (name === 'go_to' && args.pos[0] === -4) returning = true;
+    if (returning && name === 'go_to') state.dog = [-4.92, 78, -76.78];
+    return result;
+  };
+  helpers.wait = async () => {
+    if (returning && state.player[0] < -14) {
+      state.dog = [-15.79, 78, -76.49];
+      returning = false;
+    }
+  };
+  await playLikeNoelle(play, UUID, home, 'pond-swim', helpers);
+  assert.ok(state.walks.some(([x]) => x === home[0]));
 });
