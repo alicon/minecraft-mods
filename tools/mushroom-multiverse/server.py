@@ -43,7 +43,7 @@ STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.
 
 LIVE_CAPTURE = LiveCapture()
 LIVE_VIEW_INDEX = LiveViewIndex()
-ARCHITECTURE_HUB = ArchitectureHub(ttl=1.5)
+ARCHITECTURE_HUB = ArchitectureHub(ttl=0.8)
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -171,9 +171,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
     def sse_architecture(self, query):
         import time
         try:
-            interval = max(1.0, min(10.0, float(query.get("interval", ["2"])[0])))
+            interval = max(0.8, min(10.0, float(query.get("interval", ["1"])[0])))
         except ValueError:
-            interval = 2.0
+            interval = 1.0
         once = query.get("once", ["0"])[0] == "1"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")

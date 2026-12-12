@@ -173,6 +173,7 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
   let spotlightLoop = null;
   let spotlightUntil = 0;
   let lastEntityKey = "";
+  const seenEdgeTimestamps = new Map();
 
   const root = el("section", { class: "arch-root" });
   const headerEl = el("div", { class: "arch-header" });
@@ -268,25 +269,45 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
     renderHeader();
   }
 
-  // Particle spawning from live edges & newly arriving entities
+  // Spartan real-time particles: ONLY animate on genuinely active edges, plus one-shot bursts on new events
   function refreshParticles(snap, isFreshBurst) {
     if (!snap) return;
     const edges = visibleEdges(snap);
-    const activeEdges = edges.filter((e) => e.active || e.recent_count > 0);
-    const edgeSet = new Set(activeEdges.map((e) => e.id));
-    particles = particles.filter((p) => edgeSet.has(p.edgeId));
+    const activeEdges = edges.filter((e) => e.active);
+    const activeSet = new Set(activeEdges.map((e) => e.id));
 
-    const maxPerEdge = state.focusLoop ? 3 : 2;
-    for (const edge of activeEdges) {
-      const existing = particles.filter((p) => p.edgeId === edge.id).length;
-      const desired = Math.min(maxPerEdge, Math.max(1, Math.ceil((edge.recent_count || 1) / 3)));
-      for (let i = existing; i < desired; i++) {
+    // Keep in-flight one-shot burst packets until they finish; prune steady dots on now-idle edges
+    particles = particles.filter((p) => p.oneShot || activeSet.has(p.edgeId));
+
+    for (const edge of edges) {
+      const prevAt = seenEdgeTimestamps.get(edge.id);
+      const curAt = edge.last_at || "";
+      if (prevAt !== undefined && curAt && curAt !== prevAt) {
+        // Real entity just moved along this pipe — fire one bright one-shot burst packet
         particles.push({
           edgeId: edge.id,
-          t: (i / desired + Math.random() * 0.25) % 1,
-          speed: (0.14 + Math.random() * 0.1) * (edge.recent_count > 3 ? 1.25 : 1),
+          t: 0,
+          speed: 0.42,
           color: entityColor(edge.entity_type),
-          radius: edge.recent_count > 3 ? 4.2 : 3.4,
+          radius: 4.8,
+          oneShot: true,
+          label: edge.sample_entity?.entity_id || fmtEntityType(edge.entity_type),
+        });
+      }
+      if (curAt) seenEdgeTimestamps.set(edge.id, curAt);
+    }
+
+    // Minimal steady pulse ONLY on edges actively carrying live work right now
+    for (const edge of activeEdges) {
+      const steady = particles.filter((p) => !p.oneShot && p.edgeId === edge.id).length;
+      if (steady < 1) {
+        particles.push({
+          edgeId: edge.id,
+          t: Math.random() * 0.3,
+          speed: 0.22,
+          color: entityColor(edge.entity_type),
+          radius: 3.3,
+          oneShot: false,
           label: edge.sample_entity?.entity_id || fmtEntityType(edge.entity_type),
         });
       }
@@ -300,7 +321,7 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
         const targetLoop = snap.loops.find((l) => l.id === top.to_node || l.id === top.from_node)?.id;
         if (targetLoop) {
           spotlightLoop = targetLoop;
-          spotlightUntil = performance.now() + 3600;
+          spotlightUntil = performance.now() + 2600;
         }
       }
     }
@@ -365,7 +386,7 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
     pollTimer = setTimeout(async () => {
       await fetchOnce("polling");
       schedulePoll();
-    }, 3000);
+    }, 1500);
   }
 
   function startStream() {
@@ -378,7 +399,7 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
       return;
     }
     try {
-      eventSource = new EventSource("./api/architecture/stream?interval=2");
+      eventSource = new EventSource("./api/architecture/stream?interval=1");
       eventSource.addEventListener("snapshot", (event) => {
         if (state.disposed || state.paused) return;
         try {
@@ -1363,22 +1384,30 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
         ctx.restore();
       }
 
-      // Draw animated entity packets
+      // Draw animated entity packets (one-shot bursts retire cleanly at t >= 1)
       if (!reduced) {
+        const surviving = [];
         for (const p of particles) {
           const geom = edgeAnchors.get(p.edgeId);
-          if (!geom) continue;
-          if (!state.paused) p.t = (p.t + p.speed * 0.016) % 1;
+          if (!geom) {
+            if (!p.oneShot) surviving.push(p);
+            continue;
+          }
+          if (!state.paused) p.t += p.speed * 0.016;
+          if (p.oneShot && p.t >= 1) continue;
+          if (!p.oneShot) p.t %= 1;
+          surviving.push(p);
           const pt = bezierPoint(geom.a, geom.cp, geom.b, p.t);
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, p.radius * 2.1, 0, Math.PI * 2);
-          ctx.fillStyle = `${p.color}33`;
+          ctx.arc(pt.x, pt.y, p.radius * (p.oneShot ? 2.6 : 1.9), 0, Math.PI * 2);
+          ctx.fillStyle = `${p.color}${p.oneShot ? "55" : "2c"}`;
           ctx.fill();
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, p.radius, 0, Math.PI * 2);
           ctx.fillStyle = p.color;
           ctx.fill();
         }
+        particles = surviving;
       }
 
       // Draw Loop constellation nodes
@@ -1392,13 +1421,14 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
 
         hitTargets.push({ kind: "loop", id: lp.id, shape: "circle", x: pt.x, y: pt.y, r: r + 8 });
 
-        // Outer ambient pulse ring when active or spotlit
-        if ((lp.active_count > 0 || spotlit) && !reduced) {
+        // Outer pulse ring ONLY on fresh bursts or loops with live active edges/calls
+        const hasLiveEdge = edges.some((e) => e.active && (e.from_loop === lp.id || e.to_loop === lp.id));
+        if ((spotlit || hasLiveEdge) && !reduced) {
           const pulse = ((phase * 0.75 + (isCenter ? 0 : 0.4)) % 1);
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, r + 5 + pulse * 18, 0, Math.PI * 2);
-          ctx.strokeStyle = `${tone}${Math.round((1 - pulse) * (spotlit ? 190 : 110)).toString(16).padStart(2, "0")}`;
-          ctx.lineWidth = spotlit ? 2.5 : 1.6;
+          ctx.strokeStyle = `${tone}${Math.round((1 - pulse) * (spotlit ? 190 : 95)).toString(16).padStart(2, "0")}`;
+          ctx.lineWidth = spotlit ? 2.5 : 1.4;
           ctx.stroke();
         }
 
@@ -1503,22 +1533,30 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
         }
       }
 
-      // Animated entity packets inside focused loop
+      // Animated entity packets inside focused loop (one-shot bursts retire at t >= 1)
       if (!reduced) {
+        const surviving = [];
         for (const p of particles) {
           const geom = edgeAnchors.get(p.edgeId);
-          if (!geom) continue;
-          if (!state.paused) p.t = (p.t + p.speed * 0.016) % 1;
+          if (!geom) {
+            if (!p.oneShot) surviving.push(p);
+            continue;
+          }
+          if (!state.paused) p.t += p.speed * 0.016;
+          if (p.oneShot && p.t >= 1) continue;
+          if (!p.oneShot) p.t %= 1;
+          surviving.push(p);
           const pt = bezierPoint(geom.a, geom.cp, geom.b, p.t);
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, p.radius * 2, 0, Math.PI * 2);
-          ctx.fillStyle = `${p.color}36`;
+          ctx.arc(pt.x, pt.y, p.radius * (p.oneShot ? 2.4 : 1.9), 0, Math.PI * 2);
+          ctx.fillStyle = `${p.color}${p.oneShot ? "55" : "2c"}`;
           ctx.fill();
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, p.radius, 0, Math.PI * 2);
           ctx.fillStyle = p.color;
           ctx.fill();
         }
+        particles = surviving;
       }
 
       // Draw neighbor portals
@@ -1652,7 +1690,7 @@ export function createArchitecture({ el, api, openRecord, navigate, initialRoute
   // 1s UI freshness clock
   clockTimer = setInterval(() => {
     if (!state.disposed && state.snapshot) renderHeader();
-  }, 5000);
+  }, 1000);
 
   renderAll();
   startStream();

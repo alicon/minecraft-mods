@@ -192,6 +192,44 @@ class ArchitectureTests(unittest.TestCase):
             self.assertEqual(len(tl_loop['active_calls']), 1)
             self.assertIsNone(architecture.loop_detail(qa, 'nonexistent'))
 
+    def test_idle_edges_stay_spartan_and_stale_events_do_not_animate(self):
+        now = 1700001000.0
+        with tempfile.TemporaryDirectory() as tmp:
+            qa = Path(tmp)
+            (qa / 'telemetry').mkdir(parents=True)
+            # Event 5 minutes old should NOT mark edge active (spartan 25s live window)
+            (qa / 'telemetry/handoffs.jsonl').write_text(json.dumps({
+                'at': architecture._utc_iso(now - 300),
+                'at_epoch': now - 300,
+                'entity_type': 'trial_claim',
+                'entity_id': 'old-trial',
+                'from_node': 'execution-fleet',
+                'to_node': 'tight-loop',
+                'status': 'claimed',
+            }) + '\n')
+            snap = architecture.snapshot(qa, now=now)
+            macro_active = [e for e in snap['edges'] if not e['intra'] and e['active']]
+            self.assertEqual(macro_active, [])
+            edge_tl = next(e for e in snap['edges'] if e['id'] == 'e-fleet-tl')
+            self.assertEqual(edge_tl['live_count'], 0)
+            self.assertEqual(edge_tl['recent_count'], 1)
+            self.assertFalse(edge_tl['active'])
+
+            # Fresh event 5 seconds ago DOES mark that single edge active
+            (qa / 'telemetry/handoffs.jsonl').write_text(json.dumps({
+                'at': architecture._utc_iso(now - 5),
+                'at_epoch': now - 5,
+                'entity_type': 'trial_claim',
+                'entity_id': 'fresh-trial',
+                'from_node': 'execution-fleet',
+                'to_node': 'tight-loop',
+                'status': 'claimed',
+            }) + '\n')
+            snap2 = architecture.snapshot(qa, now=now)
+            edge_tl2 = next(e for e in snap2['edges'] if e['id'] == 'e-fleet-tl')
+            self.assertEqual(edge_tl2['live_count'], 1)
+            self.assertTrue(edge_tl2['active'])
+
     def test_hub_caches_within_ttl(self):
         with tempfile.TemporaryDirectory() as tmp:
             qa = Path(tmp)
