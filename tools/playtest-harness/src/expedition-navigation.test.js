@@ -12512,6 +12512,48 @@ test('TQrMzh: cross the existing bridge, extend it over air, then descend onto s
   assert.deepEqual(walked, [[823, 0, 1302], [823, 0, 1301], [823, -1, 1300]]);
 });
 
+test('Wfbcbn and SvA8Pl: open the headroom before leaning out to extend the floor', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const result of ['cross', 'refused cut', 'refused floor', 'no blocks', 'lava']) {
+    const floor = [192, 0, -1584], step = [192, 1, -1584], head = [192, 2, -1584];
+    const cells = [cell(192, 0, -1583, 'andesite'), cell(...floor, 'cave_air'),
+      cell(...step, 'cave_air'), cell(...head, 'infested_stone_bricks')];
+    if (result === 'lava') cells.push(cell(193, 2, -1584, 'lava'));
+    const slots = [{ id: 'minecraft:iron_pickaxe', slot: 0 }];
+    if (result !== 'no blocks') slots.push({ id: 'minecraft:andesite', slot: 1, count: 5 });
+    let selected, cleared = false, laid = false;
+    const events = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+          position: { x: 192.5, y: 1, z: -1582.7 } };
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'get_inventory': return { slots };
+        case 'select_slot': return { mainHand: slots[selected = args.slot] };
+        case 'break_block':
+          if (String(args.pos) === String(step)) return { broken: false };
+          events.push(['cut', selected, args.pos]);
+          cleared = result !== 'refused cut';
+          return { broken: cleared };
+        case 'place_block':
+          events.push(['lay', selected, args.pos]);
+          if (!cleared) return { placed: false, reason: 'blocked', blockedAt: [192, 0, -1583] };
+          laid = result !== 'refused floor';
+          return { placed: laid };
+        case 'move': events.push('pushed against wall'); return {};
+        case 'go_to': events.push(['walk', laid, args.pos]); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [192, 0, -1601], distance: 18 }), 1);
+    const expected = [];
+    if (!['lava', 'no blocks'].includes(result)) expected.push(['cut', 0, head]);
+    if (['cross', 'refused floor'].includes(result)) expected.push(['lay', 1, floor]);
+    if (result === 'cross') expected.push(['walk', true, step]);
+    assert.deepEqual(events, expected, result);
+  }
+});
+
 test('an unsupported downhill crossing stops on a refused bridge or an unsafe survey', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   for (const hazard of ['refused', 'lava', 'unloaded']) {
