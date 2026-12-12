@@ -1823,9 +1823,10 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const recent = trail.slice(-8);
   if (recent.length < 8) return null;
   const origin = recent.at(-1);
-  // Ahr2ek: a scout that keeps retracing the same footholds is stuck even on a slope.
-  const earlier = new Set(recent.slice(0, 4).map(String));
-  const retraced = recent.slice(4).every(tile => earlier.has(String(tile)));
+  // Ahr2ek, 7Q3K0L: retracing a slope one block over is still pacing. Compare height too so switchbacks can climb.
+  const earlier = recent.slice(0, 4);
+  const retraced = recent.slice(4).every(([x, y, z]) => earlier.some(([px, py, pz]) =>
+    Math.abs(x - px) <= 1 && Math.abs(y - py) <= 1 && Math.abs(z - pz) <= 1));
   if (!retraced && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);

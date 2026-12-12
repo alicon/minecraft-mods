@@ -15639,6 +15639,17 @@ test('Ahr2ek: returning to the same footholds on a slope triggers scouting recov
   assert.equal(scoutingDetour(switchback), null);
 });
 
+test('7Q3K0L: a second pass one block over on the same slope counts as pacing', async () => {
+  const { scoutingDetour, scoutApproachStalled } = await import('./expedition-home.mjs');
+  const trail = [
+    [-45, 63, 225], [-45, 63, 227], [-52, 68, 227], [-50, 66, 227],
+    [-46, 63, 227], [-46, 63, 228], [-53, 69, 228], [-50, 66, 228],
+  ];
+  const player = { x: -49.124, y: 66, z: 228.502 };
+  assert.ok(scoutApproachStalled(trail, [-26.28, 74, 230.53], player));
+  assert.deepEqual(scoutingDetour(trail)?.origin, trail.at(-1));
+});
+
 test('an uphill timber backtrack chooses the observed higher ground beyond the loop', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upperTrail = [-58, 63, 34];
