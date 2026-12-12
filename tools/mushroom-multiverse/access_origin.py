@@ -34,31 +34,38 @@ def verify_signature(certificate, signed, signature):
                               input=signed,capture_output=True,timeout=4).returncode == 0
 
 class Access:
-    def __init__(self, hostname, team, audience, email):
+    def __init__(self, hostname, team, audience, email, readonly_emails=()):
         if not re.fullmatch(r'[a-z0-9-]+',team) or not re.fullmatch(r'[a-f0-9]{64}',audience):
             raise ValueError('Invalid Cloudflare Access configuration')
         self.hostname = hostname
         self.issuer = 'https://'+team+'.cloudflareaccess.com'
         self.audience = audience
-        self.email = email.lower()
+        self.email = email.strip().lower()
+        self.readonly_emails = frozenset(
+            item.strip().lower() for item in readonly_emails if item and item.strip()
+        ) - {self.email}
 
-    def allows(self, hostname, token):
+    def authenticate(self, hostname, token):
         if hostname not in {self.hostname,self.hostname+':443'} or not token or len(token)>8192:
-            return False
+            return None
         try:
             header, payload, signature = token.split('.')
             if not all(re.fullmatch(r'[A-Za-z0-9_-]+',segment) for segment in (header,payload,signature)):
-                return False
+                return None
             settings = json.loads(decode(header))
             claims = json.loads(decode(payload))
             now = time.time()
             audience = claims['aud']
-            if not (settings['alg']=='RS256' and claims['iss']==self.issuer and
+            email = claims['email'].lower() if isinstance(claims.get('email'), str) else ''
+            role = 'owner' if email == self.email else ('viewer' if email in self.readonly_emails else None)
+            if not (role and settings['alg']=='RS256' and claims['iss']==self.issuer and
                     isinstance(audience,list) and self.audience in audience and
-                    isinstance(claims['email'],str) and claims['email'].lower()==self.email and
                     claims['type']=='app' and float(claims['exp'])>now and float(claims.get('nbf',0))<=now):
-                return False
+                return None
             public = certificate_for(self.issuer,settings['kid'])
-            return bool(public) and verify_signature(public,(header+'.'+payload).encode(),decode(signature))
+            return role if bool(public) and verify_signature(public,(header+'.'+payload).encode(),decode(signature)) else None
         except (AttributeError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
-            return False
+            return None
+
+    def allows(self, hostname, token):
+        return self.authenticate(hostname, token) is not None
