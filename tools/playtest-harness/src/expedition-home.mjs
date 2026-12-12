@@ -3024,7 +3024,8 @@ async function cookAtCamp(action, craft) {
     assert.ok(count(await action('get_inventory'), FURNACE), 'Could not retain the camp furnace after attempting placement');
     return;
   }
-  const canContinue = async () => safeCampCooking(await action('observe'));
+  // ICKf4A: finish the placement hop before deciding whether it's safe to use or pack the furnace.
+  const canContinue = async () => safeCampCooking(await observeAfterLanding(action));
   try {
     if (await canContinue() && await openFurnace(action, furnace, canContinue)) {
       await cookExpeditionMutton(action, furnace);

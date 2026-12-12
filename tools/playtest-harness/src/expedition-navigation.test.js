@@ -6552,6 +6552,65 @@ test('XZoSL4: start dinner with carried sticks when there are no logs near the b
     error => error === startedCooking);
 });
 
+test('ICKf4A: land on the camp furnace before opening it and packing it for the morning', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [449, 64, 6];
+  const furnace = [450, 63, 7];
+  const item = { id: 'minecraft:furnace', count: 1, slot: 2 };
+  const pick = { id: 'minecraft:stone_pickaxe', count: 1, slot: 3, damage: 0, maxDamage: 131 };
+  const food = { id: 'minecraft:mutton', count: 5, slot: 1 };
+  const fuel = { id: 'minecraft:oak_planks', count: 2, slot: 8 };
+  const waiting = new Error('Returned to the bed');
+  const jump = [[5805, 64.001], [5807, 64.249], [5809, 64.177], [5815, 64]];
+  const loaded = [];
+  const collected = [];
+  let placed = false;
+  let packed = false;
+  let tick;
+  let opened;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const [gameTime, y] = placed ? jump.shift() ?? [5815, 64] : [5791, 63];
+        tick = gameTime;
+        return { inWorld: true, onGround: Number.isInteger(y), health: 20, food: 18, threats: [],
+          gameTime, timeOfDay: gameTime, position: { x: placed ? 450.75 : 449.31, y, z: 7.48 },
+          crosshair: { type: 'block', pos: furnace, block: item.id } };
+      }
+      case 'get_inventory': return { slots: [food, pick, fuel, ...(!placed || packed ? [item] : [])] };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_blocks': return { cells: [cell(450, 62, 7)] };
+      case 'select_slot': return { mainHand: args.slot === pick.slot ? pick : item };
+      case 'place_block':
+        assert.deepEqual(args.pos, furnace);
+        placed = true;
+        return { placed: true, pillared: true, blockAtPos: item.id };
+      case 'interact_block':
+        assert.deepEqual(args.pos, furnace);
+        opened = tick;
+        return { screenOpened: 'FurnaceScreen' };
+      case 'get_container': return { type: item.id, slots: loaded.length
+        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 2 }]
+        : [food, fuel].map(stack => ({ ...stack, section: 'player' })) };
+      case 'click_slot':
+        if (args.action === 'right') loaded.push(args.slot);
+        return {};
+      case 'transfer_items': collected.push(args.item); return {};
+      case 'stop': return {};
+      case 'break_block': assert.deepEqual(args.pos, furnace); return { broken: true };
+      case 'go_to': packed = true; return { arrived: true };
+      case 'look': if (args.pitch === 4) throw waiting; return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(adoptAtNight(action, { bed }), error => error === waiting);
+  assert.equal(opened, 5815);
+  assert.deepEqual(loaded, [0, 0, 1, 1]);
+  assert.ok(collected.includes('minecraft:cooked_mutton'));
+  assert.ok(packed);
+});
+
 test('3SyJst: let the native furnace menu replace a stale crafting screen before cooking', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-163, 67, 21];
