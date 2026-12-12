@@ -69,15 +69,16 @@ export async function findShelteredBed(action, player, excluded) {
   }
 }
 
+function hitDoor(player, [x, y, z]) {
+  const pos = player?.crosshair?.pos;
+  return pos?.[0] === x && pos[2] === z && (pos[1] === y || pos[1] === y + 1);
+}
+
 export async function useShelterDoor(action, door) {
   if (!await action('look', { at: door })) return false;
   const player = await action('observe');
-  const hitDoor = observation => {
-    const pos = observation?.crosshair?.pos;
-    return String(pos) === String(door) || String(pos) === String([door[0], door[1] + 1, door[2]]);
-  };
   const use = async () => Boolean((await action('interact_block', { pos: door }))?.success);
-  if (hitDoor(player)) return use();
+  if (hitDoor(player, door)) return use();
   if (!player?.position) return false;
   // An open door rests against the side of its cell. Aim at each exposed edge.
   for (const [sideX, sideZ] of CARDINAL) {
@@ -86,7 +87,7 @@ export async function useShelterDoor(action, door) {
     const dy = door[1] + 0.85 - player.position.y - 1.62;
     await action('look', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
       pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
-    if (hitDoor(await action('observe'))) return use();
+    if (hitDoor(await action('observe'), door)) return use();
   }
   return false;
 }
@@ -147,19 +148,24 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   return false;
 }
 
-async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , targetZ]) {
+async function walkCenteredDoorway(action, door, [targetX, , targetZ]) {
+  const [doorX, height, doorZ] = door;
   const acrossX = targetX !== doorX;
+  const nearFace = acrossX ? (targetX > doorX ? 'west' : 'east') : (targetZ > doorZ ? 'north' : 'south');
   for (let attempt = 0; attempt < 15; attempt++) {
     const player = await action('observe');
     if (!player?.position || player.inWater) return false;
     const { x, y, z } = player.position;
-    if (Math.hypot(x - doorX - 0.5, z - doorZ - 0.5) > 2.8 || Math.abs(y - height) > 2) return false;
+    const fromCenter = Math.hypot(x - doorX - 0.5, z - doorZ - 0.5);
+    if (fromCenter > 2.8 || Math.abs(y - height) > 2) return false;
     if (!player.onGround) {
       await setTimeout(150);
       continue;
     }
     if (Math.abs(y - height) > 1.1) return false;
     if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
+    // ZWOBCo: if the door faces us at the center of the threshold, open it before trying hinge maneuvers.
+    if (fromCenter < 0.1 && player.crosshair?.face === nearFace && hitDoor(player, door)) return false;
     // An open hinge can catch the player a fraction off center. Steer across
     // and forward in the same pulse, then try either side of the centerline.
     const offset = attempt < 5 ? 0 : attempt < 10 ? 0.1 : -0.1;

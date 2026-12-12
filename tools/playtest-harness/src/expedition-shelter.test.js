@@ -593,6 +593,30 @@ test('a village door that closes again is retried from the same threshold', asyn
   assert.equal(toggles, 2);
 });
 
+test('ZWOBCo opens the door straight ahead before backing into it under a low header', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [138, 65, 296];
+  const entrance = [140, 64, 296];
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to':
+        assert.deepEqual(args.pos, entrance);
+        return open ? { arrived: true } : { arrived: false,
+          reason: 'blocked by minecraft:oak_planks at 138,67,296 (above head (blocks jumping))' };
+      case 'observe': return { onGround: true, position: { x: 138.5125, y: 65, z: 296.5002 },
+        crosshair: { pos: [138, 66, 296], block: 'minecraft:oak_door', face: 'west' } };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        open = true;
+        return { success: true };
+      default: assert.fail(`Unexpected ${name} with a closed door directly ahead`);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+});
+
 test('a low village doorway retries the door when the header masks a blocked exit', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   const door = [-1056, 68, -538];
