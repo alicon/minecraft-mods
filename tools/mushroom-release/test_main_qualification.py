@@ -128,6 +128,42 @@ class MainQualificationTest(unittest.TestCase):
             self.assertEqual(release.load(queue / 'production-linux-java.json')['revision'], next_revision)
             self.assertEqual(release.load(queue / 'production-mac-java.json')['revision'], first)
 
+    def test_two_advanced_pins_drain_the_last_canary_before_the_next_ship_pass(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            first, second = 'b' * 40, 'c' * 40
+            for lane in ('linux', 'mac'):
+                release.save(queue / f'production-{lane}-java.json', {'revision': 'a' * 40})
+            finish_mac, finish_linux = Event(), Event()
+            completed = []
+            passes = iter(range(3))
+
+            def qualify(home, register, host, revision, directory, checks):
+                if host == 'mac':
+                    self.assertTrue(finish_mac.wait(3))
+                elif revision == second:
+                    self.assertTrue(finish_linux.wait(3))
+                release.save(queue / f'production-{host}-java.json', {'revision': revision})
+                completed.append((host, revision))
+
+            def next_completion(active, timeout):
+                turn = next(passes)
+                if turn == 1:
+                    finish_mac.set()
+                elif turn == 2:
+                    finish_linux.set()
+                return wait(active, timeout=2, return_when=FIRST_COMPLETED)
+
+            # Linux finishes first and can take the next commit. Once Mac finishes,
+            # let the app reload the newly shared pin before starting a third one.
+            with (patch.object(main, 'wait', side_effect=next_completion),
+                  patch.object(main, 'qualify_lane', side_effect=qualify),
+                  patch.object(main, 'qualified_source', side_effect=[(first, home, {}), (second, home, {}), None]) as select):
+                main.qualify_main(home, None)
+            self.assertEqual(completed, [('linux', first), ('mac', first), ('linux', second)])
+            self.assertEqual(select.call_count, 2)
+
     def test_stopping_app_finishes_both_inflight_hosts_without_refilling_the_fast_one(self):
         with TemporaryDirectory() as scratch:
             home = Path(scratch)
