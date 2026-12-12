@@ -37,7 +37,7 @@ import {
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
-import { recoverOrReplaceWorkbench, recoverWorkbench } from './expedition-workbench.mjs';
+import { packCampTableForForage, recoverOrReplaceWorkbench, recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
 import { createScentFollower, isFollowingScent, withScentTargets } from './expedition-scent-follow.mjs';
@@ -2177,6 +2177,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
   if (stage !== 'adoption' && checkpoint.phase === 'stone') {
     await reviewFleetJob();
     if (checkpoint.fedDog === false) {
+      if (await packCampTableForForage(action, checkpoint.camp)) {
+        await narrate('Decision', 'Take the workbench along so we can make tools wherever we find food.');
+      }
       const regroupTrail = companionRegroupTrail(await recentActions(), checkpoint.dog);
       const fed = await feedMushroom(checkpoint.dog, checkpoint.camp.bed, 24, { regroupTrail });
       if (fed) {
