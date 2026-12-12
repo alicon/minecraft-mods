@@ -11202,14 +11202,14 @@ test('a loose furnace is picked up after clearing the leaf that blocks headroom 
 
 test('RWFOUU: cut just enough headroom beside a trunk to walk up to the dropped furnace', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
-  const drop = { id: 364, item: { id: 'minecraft:furnace', count: 1 }, pos: [-87.9, 66, 59.55] };
+  const drop = { id: 364, item: { id: 'minecraft:furnace', count: 1 }, pos: [-88.02, 66, 58.83] };
   let cells = [-88, -87, -86].flatMap(x => [cell(x, 65, 58), cell(x, 65, 59), cell(x, 67, 59, 'oak_leaves')]);
   cells.push(cell(-87, 66, 58, 'oak_log'));
   let position = { x: -85.7, y: 66, z: 58.7 };
   const cuts = [];
   const action = async (name, args) => {
     switch (name) {
-      case 'get_inventory': return { slots: position.x === -86.5 && position.z === 59.5 ? [drop.item] : [] };
+      case 'get_inventory': return { slots: position.x === -87.5 && position.z === 59.5 ? [drop.item] : [] };
       case 'get_entities': return { entities: [drop] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, position };
       case 'get_blocks': return { cells };
@@ -11218,7 +11218,10 @@ test('RWFOUU: cut just enough headroom beside a trunk to walk up to the dropped 
         cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
         return { broken: true };
       case 'go_to': {
-        if (args.entityId === drop.id) return { arrived: false, reason: 'blocked by minecraft:oak_log at -87,66,58 (feet)' };
+        if (args.entityId === drop.id) {
+          assert.equal(cuts.length, 0, 'do not turn back into the trunk midway around it');
+          return { arrived: false, reason: 'blocked by minecraft:oak_log at -87,66,58 (feet)' };
+        }
         const [x, y, z] = args.pos;
         assert.ok(!cells.some(c => c.x === x && c.z === z && c.y >= y));
         position = { x: x + 0.5, y, z: z + 0.5 };
@@ -11228,7 +11231,7 @@ test('RWFOUU: cut just enough headroom beside a trunk to walk up to the dropped 
     }
   };
   assert.equal(await collectCampFurnace(action, [-88, 66, 59], 0), true);
-  assert.deepEqual(cuts, [[-86, 67, 59], [-87, 67, 59]]);
+  assert.deepEqual(cuts, [[-86, 67, 59], [-87, 67, 59], [-88, 67, 59]]);
 });
 
 test('a furnace under leaves can be picked up from the gap beside a log (NEVmEH)', async () => {

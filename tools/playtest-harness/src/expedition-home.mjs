@@ -4949,6 +4949,7 @@ export async function collectCampFurnace(action, furnace, before) {
   const visited = [];
   const rejected = new Set();
   const triedLeaves = new Set();
+  let underCanopy = false;
   await setTimeout(350);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (count(await action('get_inventory'), FURNACE) > before) return true;
@@ -4956,8 +4957,9 @@ export async function collectCampFurnace(action, furnace, before) {
     const drop = drops?.entities?.find(entity => entity.item?.id === FURNACE && entity.pos
       && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - furnace[axis] - 0.5)) <= 5);
     if (drop) {
-      const pickup = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
-      if (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? '')) {
+      // Stay on the way around instead of turning straight back into the trunk.
+      const pickup = !underCanopy && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+      if (underCanopy || (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? ''))) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
@@ -4977,14 +4979,15 @@ export async function collectCampFurnace(action, furnace, before) {
           const open = volume.cells.filter(c => c.y !== here[1] + 1 || !/_leaves$/.test(c.b));
           let step;
           dryWaypoint(open, here, visited, drop.pos, 'elevation', rejected, undefined, exactTargets, {
-            plannedRoute: route => { step = route[0]; },
+            searchSteps: 3 - attempt, plannedRoute: route => { step = route[0]; },
           });
           if (!step || step[1] !== here[1]) break;
           const head = [step[0], step[1] + 1, step[2]];
           const leaf = volume.cells.find(c => c.x === head[0] && c.y === head[1] && c.z === head[2] && /_leaves$/.test(c.b));
-          if (!leaf || !(await action('break_block', { pos: head, maxTicks: 30 }))?.broken) break;
+          if (leaf && !(await action('break_block', { pos: head, maxTicks: 30 }))?.broken) break;
           if (!await stepOut(action, player, visited, step, 'elevation', rejected, undefined, undefined, 45,
             { exactTargets: [step] })) break;
+          underCanopy = true;
         }
       }
     }
