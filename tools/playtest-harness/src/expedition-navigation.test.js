@@ -6426,6 +6426,17 @@ test('z3Du5E: leave a guarded roof intact and check the new opening from inside'
   assert.deepEqual(tunnel.opened, []);
 });
 
+test('the covered exit checks other stairs at the same opening before digging farther', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  for (let x = -5; x <= -1; x++) for (let z = -126; z <= -114; z++) {
+    for (let y = 62; y <= 65; y++) cells.push(cell(x, y, z, 'dirt'));
+  }
+  const plan = planCoveredExit(cells, [-3, 63, -115], [[-3.47, 66, -113.22]]);
+  assert.deepEqual(plan.floor, [-3, 63, -121]);
+  assert.deepEqual(plan.exit.map(step => step.landing), [[-3, 64, -122], [-3, 65, -123], [-3, 66, -124]]);
+});
+
 test('the covered exit needs a continuous roof, floor and dry walls, and clear stairs', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const terrain = [];

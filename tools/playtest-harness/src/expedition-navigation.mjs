@@ -334,7 +334,7 @@ export function nearestCover(cells, start, { maxDrop = 2 } = {}) {
   return candidates.sort((a, b) => a.travel - b.travel)[0]?.pos ?? null;
 }
 
-export function planEmergencyDugout(cells, [x, y, z]) {
+export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   // MVDePC: solid terracotta can support a dugout and its exit just like stone.
@@ -373,7 +373,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
       exit.push({ landing, clear });
       previous = landing;
     }
-    if (exit.length !== 3) continue;
+    if (exit.length !== 3 || (acceptExit && !acceptExit(exit))) continue;
     const plan = { dig, floor: [x, y - 3, z], cap: dig[0], exit };
     const [exitX, exitY, exitZ] = exit.at(-1).landing;
     // A stair at the starting height can still end underneath a hillside.
@@ -388,6 +388,7 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
+  const safeStairs = exit => exit.every(({ landing }) => clear(landing));
   const options = [];
   for (const [dx, dz] of CARDINAL) {
     const passage = [];
@@ -399,8 +400,8 @@ export function planCoveredExit(cells, [x, y, z], hazards) {
             && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
       passage.push([tx, y, tz]);
       if (!clear([tx, y, tz])) continue;
-      const plan = planEmergencyDugout(cells, [tx, y + 3, tz]);
-      if (!plan || !plan.exit.every(({ landing }) => clear(landing))) continue;
+      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], safeStairs);
+      if (!plan) continue;
       options.push({ ...plan, passage });
       break;
     }

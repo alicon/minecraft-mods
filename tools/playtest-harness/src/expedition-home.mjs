@@ -6290,8 +6290,11 @@ export async function leaveEmergencyDugout(action, plan, { report, waitThroughNi
 }
 
 async function moveUnderCover(action, player, plan, threats, wait) {
-  const { entities } = await action('get_entities', { radius: 16, max: 96 });
-  const hazards = threats.map(threat => entities?.find(entity => entity.id === threat.id)?.pos);
+  // Look beyond the current threat radius so the other end is clear too.
+  const { entities } = await action('get_entities', { radius: 24, max: 96 });
+  const nearby = entities?.filter(entity => entity.hostile || threats.some(t => t.id === entity.id));
+  if (!nearby?.length || threats.some(t => !nearby.some(e => e.id === t.id))) return;
+  const hazards = nearby.map(entity => entity.pos);
   if (!hazards.every(pos => pos?.length === 3 && pos.every(Number.isFinite))) return;
   const [x, y, z] = plan.floor;
   const area = await action('get_blocks', { center: [x, y + 3, z], size: [25, 11, 25], format: 'json' });
@@ -6304,7 +6307,7 @@ async function moveUnderCover(action, player, plan, threats, wait) {
       assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the covered passage');
     }
     await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
-    assert.ok(await settleOnDryStep(action, landing, wait, true, player.health),
+    assert.ok(await settleOnDryStep(action, landing, wait, true, player.health, feet, { allowNudge: false }),
       'Could not reach the next step under cover');
   }
   return next;
