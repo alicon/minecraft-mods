@@ -2228,7 +2228,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       shelter = await findShelteredBed(action, player, blockedShelters);
       shelterSteps = 0;
     }
-    if (shelter && player.food > 10) {
+    // VKGxPg: even hungry, take a reachable sheltered bed before spending more food scouting for wool.
+    if (shelter) {
       pursuit = undefined;
       await reportScouting?.('Found a sheltered bed. Looking for a dry approach to the door.');
       const here = feet(player);
