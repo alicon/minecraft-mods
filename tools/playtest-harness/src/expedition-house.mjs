@@ -77,10 +77,12 @@ const getBlocks = (action, center, size) => action('get_blocks', { center, size,
 const survey = (action, bed) => getBlocks(action, bed, [17, 7, 17]);
 const currentTile = pose => coords(pose).map(Math.floor);
 const same = (first, second) => Array.isArray(first) && Array.isArray(second) && key(first) === key(second);
-const neededWood = site => {
-  const { walls, roof } = houseGeometry(site.door, site.forward);
-  return walls.length + roof.length + site.floor.length + 6;
-};
+
+// Every orientation leaves the two bed supports intact and spends six planks on doors.
+export function starterHousePlanks() {
+  const { walls, roof, inside } = houseGeometry([0, 0, 0], [1, 0]);
+  return walls.length + roof.length + (inside.length - 2) + 6;
+}
 
 export async function designStarterHouse(sites, materials, design = askHomeDesigner) {
   const palettes = [...materials].filter(([item, n]) => plank.test(item) && n > 0)
@@ -121,7 +123,7 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
   };
   let stock = counts((await action('get_inventory'))?.slots);
   const carriedWood = () => [...stock].reduce((sum, [item, n]) => sum + (plank.test(item) ? n : 0), 0);
-  const target = neededWood(saved?.site ?? sites[0]);
+  const target = starterHousePlanks();
   if (!saved && !gather && carriedWood() < target) return;
   await narrate?.('Objective', 'Gather wood and build a small house around Mushroom’s camp bed.');
   for (let round = 0; gather && !saved && carriedWood() < target && round < 16; round++) {

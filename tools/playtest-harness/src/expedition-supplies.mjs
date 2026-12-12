@@ -12,7 +12,7 @@ import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
-import { buildStarterHouse } from './expedition-house.mjs';
+import { buildStarterHouse, starterHousePlanks } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
@@ -2157,6 +2157,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         let fedAtBed = false;
         checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, {
           priorDog, confirmReplacement, sleepStarted, shelterPolicy: policy, prepareStoneKit: stage !== 'adoption',
+          housePlanks: designHome && checkpoint.camp.table && !priorDog ? starterHousePlanks() : 0,
           replaceFieldCamp: async camp => {
             await narrate('Decision', 'The field bed is gone. Find another bed before waiting for night.');
             const { bed, table, door, entrance } = await prepareCampForAdoption();

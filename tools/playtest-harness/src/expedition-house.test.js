@@ -34,6 +34,42 @@ function scan(blocks, center = bed, size = [17, 7, 17]) {
   return { cells };
 }
 
+test('dfQkuw: use safe daylight to gather timber for the planned house beyond the camp reserve', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { starterHousePlanks } = await import('./expedition-house.mjs');
+  const target = starterHousePlanks();
+  assert.equal(target, 56);
+  const camp = { bed: [187, 63, -69], table: [187, 63, -67] };
+  async function searchedForTimber({ housePlanks = target, birch = 6, timeOfDay = 6099, threats = [] } = {}) {
+    let searched = false;
+    const slots = [
+      { id: 'minecraft:oak_log', count: 2 }, { id: 'minecraft:birch_log', count: birch },
+      { id: 'minecraft:mutton', count: 4 }, { id: 'minecraft:stick', count: 3 },
+      { id: 'minecraft:stone_pickaxe', count: 1 }, { id: 'minecraft:furnace', count: 1 },
+    ];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 17, timeOfDay,
+        position: { x: 187.97, y: 63.5625, z: -69.916 }, threats };
+      if (name === 'get_inventory') return { slots };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'scan_blocks') {
+        assert.ok(args.blocks.includes('birch_log'));
+        searched = true;
+        return { matches: [] };
+      }
+      assert.fail(name);
+    };
+    const cooking = new Error('Started preparing fuel');
+    await assert.rejects(adoptAtNight(action, camp, () => { throw cooking; }, { housePlanks }), e => e === cooking);
+    return searched;
+  }
+  assert.equal(await searchedForTimber(), true);
+  assert.equal(await searchedForTimber({ birch: 12 }), false);
+  assert.equal(await searchedForTimber({ housePlanks: 0 }), false);
+  assert.equal(await searchedForTimber({ timeOfDay: 10300 }), false);
+  assert.equal(await searchedForTimber({ threats: [{ distance: 11 }] }), false);
+});
+
 test('starter architecture fits the original bed and constrains model choices to surveyed sites and stock', async () => {
   const { designStarterHouse, surveyHouseSites } = await import('./expedition-house.mjs');
   const blocks = ground();
