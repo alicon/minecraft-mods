@@ -16,7 +16,8 @@ export function safeIdleWork(pose) {
 }
 
 /** One job inside a known work area. The caller owns the main task and its deadline. */
-export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3, lookOnly = false, surveyFirst = false }) {
+export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3,
+  lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async () => {
     if (tried.has('look')) return;
@@ -37,6 +38,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return { job: 'survey' };
   };
   if (lookOnly) return lookAround();
+  if (!gatherSupplies && tried.has('look')) return;
   const dog = action.idleCompanion?.();
   let companion;
   if (dog) {
@@ -55,7 +57,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       && String(dryWaypoint(cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
         { searchSteps: 3 })) === String(tile);
   };
-  const drops = await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
+  const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
   const wood = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
@@ -91,7 +93,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   const inReach = (x, y, z) => range([x + 0.5, y + 0.5, z + 0.5],
     [pose.position.x, pose.position.y + 1.62, pose.position.z]) <= 3.2;
-  const tree = !surveyFirst && pose.gameTime + 70 < due && area.cells.find(log => {
+  const tree = gatherSupplies && !surveyFirst && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))
         || !inReach(x, y, z)

@@ -4302,7 +4302,9 @@ export async function adoptAtNight(action, camp, craft,
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // EXrQLd: finish a dry daylight errand a step beyond bed reach, then walk back before sleeping.
-      leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door) || !prepareStoneKit,
+      leash: door ? 0 : BED_REACH + 1, lookOnly: Boolean(door),
+      // 62lYp2: clear the feeding area at a field bed even when we don't need to gather supplies.
+      gatherSupplies: prepareStoneKit,
       due: player.gameTime + Math.max(0, FIELD_CAMP_WORK_END - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
