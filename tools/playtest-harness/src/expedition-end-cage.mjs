@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { hold, stepOut } from './expedition-home.mjs';
+import { hold, pillarUp, stepOut } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { clearBowArc } from './expedition-ballistics.mjs';
 import { refillEndBucket } from './expedition-end-water.mjs';
@@ -257,21 +257,6 @@ async function firingGround(action, crystal, plan) {
     solid.add(String([pillarX + plan.dx, height, pillarZ + plan.dz]));
   }
   return findFiringLine(new Set(plan.bars.map(String)));
-}
-
-export async function pillarUp(action, player, top, dangerous) {
-  for (let height = Math.floor(player.position.y); height < top; height++) {
-    if (await dangerous(player)) break;
-    const placed = await action('place_block', { pos: feet(player) });
-    if (!placed?.placed) break;
-    player = await action('observe');
-    for (let settle = 0; !player.onGround && settle < 8; settle++) {
-      await setTimeout(110);
-      player = await action('observe');
-    }
-    if (!player.onGround || Math.floor(player.position.y) !== height + 1) break;
-  }
-  return player;
 }
 
 export async function openCrystalCage(action, player, crystal, dangerous) {

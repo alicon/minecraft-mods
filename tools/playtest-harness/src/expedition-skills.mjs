@@ -3,10 +3,9 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { shootBlaze } from './expedition-blaze-rods.mjs';
 import { shootFlyingDragon } from './expedition-dragon-fight.mjs';
-import { pillarUp } from './expedition-end-cage.mjs';
 import { placeBridgeStep } from './expedition-end-route.mjs';
 import { breakVisible, durableExpeditionSword, eatExpeditionMeal, expeditionPlayerMeal, hold,
-  settleOnDryStep, strongholdFeet, swimToDryGround, takeCover } from './expedition-home.mjs';
+  pillarUp, settleOnDryStep, strongholdFeet, swimToDryGround, takeCover } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { findClearTarget, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { controllerWheelReason } from './expedition-wheel.mjs';

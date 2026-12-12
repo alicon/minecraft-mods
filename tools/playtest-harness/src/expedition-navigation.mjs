@@ -576,6 +576,30 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
+// tosm09: save the long bare-handed stone cuts if the dirt in hand reaches a way out.
+export function scoutingPillarExit(survey, [x, y, z], dirt) {
+  if (!survey?.cells || survey.stats?.unloadedChunks || !survey.origin || !survey.size) return;
+  const { cells } = survey;
+  const ceiling = survey.origin[1] + survey.size[1] - 1;
+  const heights = cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1
+    && c.y > y && c.y <= y + dirt && c.y + 2 <= ceiling && hasDrySupport(c.b))
+    .map(c => c.y);
+  for (const top of [...new Set(heights)].sort((a, b) => a - b)) {
+    const column = cells.filter(c => c.x === x && c.z === z && c.y >= y && c.y <= top + 2 && !air(c.b));
+    const [clear] = column;
+    if (clear && (column.length > 1 || clear.y < y + 2 || clear.y > y + 3
+        || !/^minecraft:(?:dirt|grass_block)$/.test(clear.b))) continue;
+    if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y && c.y <= top + 3
+        && QUARRY_HAZARD.test(c.b))) continue;
+    let landing;
+    dryWaypoint(cells.filter(c => c !== clear), [x, top, z], [], undefined, 'uphill',
+      undefined, undefined, undefined, {
+        survey, minimumRange: 3, avoidCanopy: true, plannedRoute: route => { [landing] = route; },
+      });
+    if (landing) return { top, landing, clear };
+  }
+}
+
 export function scoutingStairExit(cells, start, rejected, protectedDog,
   { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit, onWalkExit } = {}) {
   const reachesGround = tile => {

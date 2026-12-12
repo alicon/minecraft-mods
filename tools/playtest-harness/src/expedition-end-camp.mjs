@@ -1,9 +1,9 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { dismantleCrystalPillar, pillarUp } from './expedition-end-cage.mjs';
+import { dismantleCrystalPillar } from './expedition-end-cage.mjs';
 import { MAT, markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { hold, settleOnDryStep } from './expedition-home.mjs';
+import { hold, pillarUp, settleOnDryStep } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
