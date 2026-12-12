@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, canPauseForHealingMeal, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -3347,11 +3347,16 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     if (!column || column.stats?.unloadedChunks) return;
     return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
   };
-  const maxScoutSteps = 110;
+  const searchLength = 110;
+  let maxScoutSteps = searchLength;
   for (let step = 0; step <= maxScoutSteps; step++) {
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
-    if (step === maxScoutSteps) break;
+    if (step === maxScoutSteps) {
+      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius)) break;
+      maxScoutSteps += searchLength;
+      await narrate('Decision', 'Still finding new ground in daylight. Keep looking for wood.');
+    }
     if (await escapePowderSnow(action, positionAtStart)) {
       positionAtStart = await action('observe');
       continue;

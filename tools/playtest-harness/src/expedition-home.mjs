@@ -5700,6 +5700,15 @@ async function waitAtShelterForDaylight(action, bed, report, {
   }
 }
 
+export function canContinueTimberScout(player, trail, radius) {
+  // liMcEl: renew a search only if the last stretch cleared a full survey radius of old ground.
+  const earlier = trail.slice(0, -24);
+  return Boolean(earlier.length && player?.inWorld && player.position && !player.dead && player.onGround && !player.inWater
+    && !player.onFire && player.health >= 14 && player.food > 6 && player.dimension === 'minecraft:overworld'
+    && player.timeOfDay < FIELD_CAMP_WORK_END && !player.threats?.some(threat => threat.distance <= 12)
+    && earlier.every(([x, , z]) => Math.hypot(player.position.x - x, player.position.z - z) >= radius));
+}
+
 export function canShelterTimberScout(player) {
   return Boolean(player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.onFire
     && player.health >= 8 && player.health < 14 && isBedtime(player)
