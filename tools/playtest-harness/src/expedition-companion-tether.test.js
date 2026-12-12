@@ -102,6 +102,27 @@ test('a stalled dog on the snowy route gets moving-target regroup after two seco
   assert.deepEqual(states, ['hold', 'return', 'regrouped']);
 });
 
+test('ltaf0H holds its heading while Mushroom catches up across level grass', async () => {
+  const stance = owner(126, -715.2843, 89, 243.9598);
+  const footing = [];
+  for (let x = -720; x <= -705; x++) {
+    for (let z = 236; z <= 249; z++) footing.push({ x, y: 88, z, b: 'minecraft:grass_block' });
+  }
+  const waitingDog = dog(11.11, [-704.64, 89, 240.57]);
+  const catchUp = [-708.72, 89, 240.5];
+  const gap = Math.hypot(catchUp[0] - stance.position.x, catchUp[2] - stance.position.z);
+  const { sample, calls, states } = await rig(undefined, footing, undefined, {
+    movingFollow: true,
+    dogAt: (time, pet) => time < 3_500 ? pet : dog(gap, catchUp),
+  });
+  await sample(owner(103, -714.36, 89, 240.5), dog(7.26, [-706.93, 89, 239.5]));
+  const result = await sample(stance, waitingDog, [-720, 89, 246]);
+
+  assert.deepEqual(calls, [{ name: 'stop', args: undefined, time: 0 }]);
+  assert.deepEqual(states, ['hold', 'regrouped']);
+  assert.equal(result, undefined);
+});
+
 test('a dog that is still closing the gap keeps the ordinary wait budget', async () => {
   const { sample, calls } = await rig(undefined, [], undefined, {
     movingFollow: true,

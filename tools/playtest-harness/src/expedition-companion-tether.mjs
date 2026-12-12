@@ -188,7 +188,9 @@ export function createCompanionTether(action, regroup, report, {
       recordRegroup(uuid, returned);
       return;
     }
-    const step = player.onGround && backStep(trail, player, dog);
+    // ltaf0H: when Mushroom has a walkable route, give him the full catch-up window before turning back.
+    const canFollow = await hasCompanionWalkRoute(action, player, dog);
+    const step = !canFollow && player.onGround && backStep(trail, player, dog);
     if (step) await action('go_to', { pos: step, stopDistance: 0.4, maxTicks: 30 });
 
     let lastPosition = dog.pos;
@@ -214,7 +216,7 @@ export function createCompanionTether(action, regroup, report, {
           closestGap = followingDog.distance;
           progressAt = now();
         }
-        if (movingFollow && current.onGround && followingDog.distance > RESUME_GAP
+        if (!canFollow && movingFollow && current.onGround && followingDog.distance > RESUME_GAP
             && followingDog.distance <= 24 && followingDog.health >= 9 && !followingDog.recentlyHurt
             && now() - progressAt >= MOVING_FOLLOW_WAIT_MS) {
           reason = 'dog stopped closing the gap';
