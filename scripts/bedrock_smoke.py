@@ -25,6 +25,7 @@ CI_MUSHROOM_SMOKE_FLAGS = (
     "--verify-care-persistence",
     "--verify-fetch",
     "--verify-adoption",
+    "--verify-stay-walk",
     "--verify-flight",
     "--verify-expedition-travel",
     "--verify-expedition-vest",
