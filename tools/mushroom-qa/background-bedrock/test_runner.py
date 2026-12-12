@@ -40,6 +40,13 @@ def play_log(case="owner-walk", seed=119, observations=None):
     rounds = list(observations.items()) if isinstance(observations, dict) else list(observations)
     records = ["MUSHROOM_PLAY_BUILD " + json.dumps(dict(case=None if case == MIXED else case, seed=seed))]
     for index, (name, observation) in enumerate(rounds, 1):
+        setup = dict(case=name, phase="setup", round=index, tick=index * 50 - 10)
+        if name in ("survival-feed", "creative-feed") and observation:
+            full = observation.get("healthBefore") == observation.get("maxHealth")
+            setup["variant"] = not full
+            observation = dict(interactionAccepted=True, startedFullHealth=full,
+                               startTick=index * 50 - 4, endTick=index * 50) | observation
+        records.append("[server] MUSHROOM_PLAY_ACTION " + json.dumps(setup))
         payload = {"case": name, "round": index, "tick": index * 50, "observation": observation}
         records.append("[server] MUSHROOM_PLAY_RESULT " + json.dumps(payload))
     finished = dict(seed=seed, rounds=len(rounds), counts=Counter(name for name, _ in rounds))
@@ -52,6 +59,26 @@ PROOF = play_log()
 
 
 class BackgroundBedrockTest(unittest.TestCase):
+    def test_feeding_requires_independent_setup_and_interaction_before_credit(self):
+        case = "survival-feed"
+        log = play_log(case, observations=[(case, FEED), (case, FEED)])
+        action = next(line for line in log.splitlines() if "PLAY_ACTION" in line)
+        for damaged in (log.replace(action, ""), log.replace(action, action + "\n" + action),
+                        log.replace('"tick": 90', '"tick": 49'), log.replace('"startTick": 96', '"startTick": 46'),
+                        log.replace('"endTick": 100', '"endTick": 99'), log.replace('"variant": true', '"variant": false'),
+                        log.replace('"interactionAccepted": true, ', ''), log.replace('"startedFullHealth": false', '"startedFullHealth": true'),
+                        log.replace('"phase": "setup"', '"phase": "other"')):
+            with self.subTest(change=damaged[:200]):
+                self.assertNotEqual(log, damaged)
+                self.assertIsNone(verified_play(damaged, case, 119))
+        proof = verified_play(log, case, 119)
+        self.assertEqual((12, 8), (proof['cases'][case]['setup_ticks'], proof['cases'][case]['interaction_ticks']))
+        reason = play_reason(proof)
+        self.assertIn('simulated', reason)
+        self.assertIn('12 setup ticks', reason)
+        self.assertIn('8 interaction ticks', reason)
+        self.assertIn('controlled clock', play_reason(verified_play(play_log(MIXED), MIXED, 119)))
+
     def test_guest_walk_pass_requires_the_unleashed_dog_to_reach_its_owner(self):
         case = "guest-walk"
         valid = OBSERVATIONS[case]
