@@ -2960,6 +2960,42 @@ test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t
   ]);
 });
 
+test('a meal keeps a productive sheep approach through the next scan (xaUFFa)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const { controllerWheelReason } = await import('./expedition-wheel.mjs');
+  const resumed = new Error('Resumed the approach');
+  const mutton = { id: 'minecraft:mutton', count: 3, slot: 2 };
+  let x = 80.36;
+  let food = 17;
+  const action = async (name, args) => {
+    if (food === 18) assert.ok(controllerWheelReason(), `Handed off at ${name} after eating`);
+    switch (name) {
+      case 'get_inventory': return { slots: [mutton] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food, position: { x, y: 64, z: 22.5 } };
+      case 'get_entities': return { entities: args.type === 'sheep'
+        ? [{ id: 1052, type: 'minecraft:sheep', pos: [105, 68, 23], distance: Math.hypot(105 - x, 4, 0.5) }] : [] };
+      case 'get_blocks': return { cells: Array.from({ length: 17 }, (_, i) => cell(args.center[0] - 8 + i, 63, 22)) };
+      case 'go_to':
+        if (food === 18) {
+          assert.ok(args.pos[0] > x);
+          throw resumed;
+        }
+        assert.deepEqual(args.pos, [88, 64, 22]);
+        x = 88.5;
+        food = 16;
+        return { arrived: true, position: [88.35, 64, 22.5], player: { onGround: true } };
+      case 'look': return {};
+      case 'select_slot': return { mainHand: mutton };
+      case 'use_item':
+        food = 18;
+        mutton.count--;
+        return { completed: true, food };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), resumed);
+});
+
 test('a watcher waits when dry steps close on a sheep that moved (y9ReYI)', async t => {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');

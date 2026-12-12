@@ -2237,7 +2237,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? ((player.food <= 8 || canStartHealing) && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if ((player.food <= 16 || canStartHealing) && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
-      pursuit = undefined;
+      // xaUFFa: eating in place preserves approach progress until the next scan reassesses the target.
       await reportScouting?.('Ate a meal before scouting for wool.');
       continue;
     }
