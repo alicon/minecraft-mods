@@ -759,6 +759,16 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
+  const retreatDirections = (x, y, z) => {
+    if (!hazards.length || stayOutsideHazards || escapeHazards) return CARDINAL;
+    // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
+    // Explore the direction that opens the most space from the nearest threat first.
+    const clearance = ([dx, dz]) => {
+      const point = hazardPoint([x + dx, y, z + dz]);
+      return Math.min(...hazards.map(hazard => hazardClearance(hazard, point)));
+    };
+    return [...CARDINAL].sort((a, b) => clearance(b) - clearance(a));
+  };
   const clearOfHazards = position => hazards.every(hazard =>
     hazardClearance(hazard, hazardPoint(position)) >= minimumHazardClearance);
   const safeHazardStep = (from, to) => {
@@ -822,7 +832,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
     const heights = [y, y + 1, ...drops.map(drop => y + drop)];
-    for (const [dx, dz] of CARDINAL) {
+    for (const [dx, dz] of retreatDirections(x, y, z)) {
       const tx = x + dx;
       const tz = z + dz;
       for (const ty of heights) {
