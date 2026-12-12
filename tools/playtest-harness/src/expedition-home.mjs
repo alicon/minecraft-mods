@@ -1247,10 +1247,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
-      // UZLpFJ: surrounded, take a gap that stays clear of every mob and opens more space beyond the first step.
-      if (!pos && hazards.length > 1 && !exactTargets && !volume.stats?.unloadedChunks) {
+      // UZLpFJ, sOJj3Q: a sidestep must stay clear of every mob and open more space beyond the first turn.
+      if (!pos && (allowRetreatGap || hazards.length > 1) && !exactTargets && !volume.stats?.unloadedChunks) {
         const middle = ([x, y, z]) => [x + 0.5, y, z + 0.5];
-        // zZt6OW: when already trapped, take a clear exit from the group in any direction.
+        // zZt6OW: when already trapped, take a clear exit in any direction.
         routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: allowRetreatGap ? 3.5 : 5,
           acceptEndpoint: step => saferHazardStep(hazards, middle(center), middle(step)) };
         pos = dryWaypoint(volume.cells, center, visited, allowRetreatGap ? undefined : destination, preferredGround, rejectedSteps, hazards,
@@ -1569,7 +1569,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
     hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
-    allowRetreatGap = hazards.length > 1 && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
+    allowRetreatGap = !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
     break;
   }
   if (!danger) return false;

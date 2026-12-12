@@ -5,6 +5,32 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('sOJj3Q: sidestep a trunk to get farther from a lone pursuer on a narrow bank', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const attacker = { id: 12, type: 'minecraft:pillager', hostile: true,
+    distance: 7.6, lineOfSight: true, pos: [-359.71, 63, -382.5] };
+  const player = { inWorld: true, position: { x: -352.37, y: 63, z: -384.58 }, health: 13, onGround: true,
+    timeOfDay: 800, threats: [attacker] };
+  // The trunk and water block the direct retreat. A step south opens the bank to the east.
+  const cells = [cell(-353, 62, -385), cell(-352, 62, -385), cell(-352, 63, -385, 'spruce_log'),
+    cell(-352, 64, -385, 'spruce_log'), cell(-353, 62, -386, 'water'), cell(-353, 62, -384)];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [attacker] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false, 'No gain beyond the first step');
+  cells.push(cell(-352, 62, -384), cell(-351, 62, -384));
+  const visited = [];
+  for (let i = 0; i < 2; i++) assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
+  assert.deepEqual(walks, [[-353, 63, -384], [-351, 63, -384]]);
+});
+
 test('zZt6OW: take a clear gap through the group before resuming the harvest', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const entities = [[-364.42, 63, -366.84], [-372.17, 63, -365.18], [-369.06, 63, -360.03],
