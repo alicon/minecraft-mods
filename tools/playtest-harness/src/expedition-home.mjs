@@ -2000,7 +2000,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         // Crossing on purpose (openWaterYaw), the bank we just left is not a way on (tw0fsT: six times the player waded
         // into a lake toward a stronghold fix 40 blocks off, saw no far bank, and swam back to the near shore).
         const crossing = Number.isFinite(openWaterYaw);
-        if (cells && toward && !bank && !crossing) route = plan(cells);
+        if (cells && toward && !bank && !crossing && !acceptBank) route = plan(cells);
         if (!route?.waypoint) {
           // From open water the bank can be out of the ordinary walking view.
           // Chart one wider area while the player has air, then reuse it as we swim.
@@ -2095,7 +2095,7 @@ export async function leaveSearchedShore(action, player, acceptBank, toward) {
       const dx = entry[0] + 0.5 - player.position.x;
       const dz = entry[1] + 0.5 - player.position.z;
       await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 8 });
-      return swimToDryGround(action, await action('observe'), false, undefined, { acceptBank });
+      return swimToDryGround(action, await action('observe'), false, toward, { acceptBank });
     }
   }
   for (const step of approach) {
@@ -2104,7 +2104,7 @@ export async function leaveSearchedShore(action, player, acceptBank, toward) {
   }
   const edge = approach.length ? await action('observe') : player;
   if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
-  return swimToDryGround(action, edge, true, undefined, { acceptBank });
+  return swimToDryGround(action, edge, true, toward, { acceptBank });
 }
 
 export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
