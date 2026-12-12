@@ -7,6 +7,11 @@ final class MushroomYorkieServerAi {
 	}
 
 	static void tick(MushroomYorkieEntity yorkie, ServerLevel level) {
+		if (yorkie.carry.tick(yorkie, level)) {
+			MushroomOwnerContactHandler.tick(yorkie, level);
+			MushroomNeedDecayHandler.tick(yorkie, level);
+			return;
+		}
 		MushroomSittingPose.preventWaterRest(yorkie);
 		MushroomTrailFollowingGoal.warnOnLead(yorkie, level);
 		MushroomFlightController.followFlyingOwner(yorkie);

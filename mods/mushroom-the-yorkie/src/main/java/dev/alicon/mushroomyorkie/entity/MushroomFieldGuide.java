@@ -80,6 +80,9 @@ public final class MushroomFieldGuide {
 				.append("\n").append(Component.translatable(BOOK + "dive.progress", swims, MushroomDiveTraining.MASTER))
 				.append("\n").append(Component.translatable(BOOK + "dive.tier." + MushroomDiveTraining.tier(swims)))
 				.append("\n\n").append(Component.translatable(BOOK + "dive.steps")));
+		pages.add(Component.empty()
+				.append(Component.translatable(BOOK + "carry.title").withStyle(ChatFormatting.BOLD))
+				.append("\n\n").append(Component.translatable(BOOK + "carry.steps")));
 		return new FieldGuidePagesPayload(List.copyOf(pages), paws.size());
 	}
 
