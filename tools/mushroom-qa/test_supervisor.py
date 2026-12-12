@@ -90,30 +90,38 @@ class SupervisorTest(unittest.TestCase):
                 'frontier_checkpoint': {'milestone': milestone}}) for at, milestone in entries))
             self.assertEqual(supervisor.first_recent_frontier(log, 'filled-bucket', NOW), NOW - 750)
 
-    def test_java_checks_capacity_before_requesting_refill(self):
+    def test_java_reports_capacity_without_dispatching_workers(self):
         healthy = {'active_count': 1, 'starting_count': 0, 'avail_gib': 12, 'latest_revision': 'abc1234'}
-        for delta, state, starts in (
-            ({}, 'refilling', True), ({'starting_count': 1}, 'at_capacity', False),
-            ({'memory_pressure': 2}, 'capacity_limited', False),
-            ({'avail_gib': 7}, 'capacity_limited', False),
+        for delta, state in (
+            ({}, 'refilling'), ({'starting_count': 1}, 'at_capacity'),
+            ({'memory_pressure': 2}, 'capacity_limited'), ({'avail_gib': 7}, 'capacity_limited'),
         ):
-            result, requested = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
-            self.assertEqual((result['state'], requested), (state, starts))
+            result = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
+            self.assertEqual(result['state'], state)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            home = Path(tmp)
+            (home / 'dads-beast').mkdir()
+            supervisor.write_json(home / 'dads-beast/pool-state.json', {
+                'at_utc': '2000-01-01T00:00:00+00:00', 'mac': healthy,
+            })
+            observed = supervisor.reconcile(home, {}, {}, NOW, act=True)
+            self.assertEqual(observed['lanes']['Mac · Java']['state'], 'stale')
+            dispatch.assert_not_called()
 
     def test_explicitly_disabled_java_lane_is_not_reported_at_capacity(self):
         sample = {'active_count': 0, 'starting_count': 0, 'latest_revision': 'abc1234'}
-        status, requested = supervisor.java_status('mac', sample, {'mac_target_active': 0}, 1)
-        self.assertEqual((status['state'], requested), ('paused', False))
+        status = supervisor.java_status('mac', sample, {'mac_target_active': 0}, 1)
+        self.assertEqual(status['state'], 'paused')
         self.assertIn('target is zero', status['reason'])
 
     def test_adaptive_java_lane_reports_headroom_for_another_start(self):
         sample = {'active_count': 2, 'starting_count': 0, 'latest_revision': 'abc1234',
                   'memory_pressure': 1, 'avail_gib': 10}
         config = {'mac_target_active': None}
-        ready, requested = supervisor.java_status('mac', sample, config, 1)
-        self.assertEqual((ready['target'], ready['state'], requested), (None, 'refilling', True))
-        waiting, requested = supervisor.java_status('mac', dict(sample, starting_count=1), config, 1)
-        self.assertEqual((waiting['state'], requested), ('capacity_limited', False))
+        ready = supervisor.java_status('mac', sample, config, 1)
+        self.assertEqual((ready['target'], ready['state']), (None, 'refilling'))
+        waiting = supervisor.java_status('mac', dict(sample, starting_count=1), config, 1)
+        self.assertEqual(waiting['state'], 'capacity_limited')
         self.assertIn('10.5 GiB', waiting['reason'])
 
     def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
@@ -141,7 +149,7 @@ class SupervisorTest(unittest.TestCase):
             result = supervisor.reconcile(root, {}, config, NOW, act=True)
             self.assertEqual(result['lanes']['Bedrock · Server']['state'], 'awaiting_driver')
             self.assertEqual({call.args[0] for call in dispatch.call_args_list},
-                             {supervisor.JAVA_JOB, 'example.bds'})
+                             {'example.bds'})
 
     def test_request_respects_running_service_and_persisted_retry_limit(self):
         state = {'example.qa': {'at': NOW, 'result': 'requested'}}

@@ -277,6 +277,76 @@ class ApplicationTest(unittest.TestCase):
         self.assertFalse(legacy.exists())
         self.assertEqual((meta / 'standalone-strategy-research.plist').read_text(), 'previous strategy configuration')
 
+    def test_pool_health_checks_respect_app_pause_and_keep_the_operator_hold(self):
+        from supervisor import JAVA_JOB, job_target
+        from incident_worker import NATIVE_JOBS
+        pool = self.home / 'dads-beast'
+        pool.mkdir()
+        held = pool / 'paused'
+        held.write_text('operator-pause')
+        script = pool / 'pool_supervisor.py'
+        script.touch()
+        requests = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                requests.append(command)
+            return Child(20 + len(requests))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        self.assertEqual(requests, [])
+        (pool / 'pool-config.json').write_text('{}')
+        app.tick(104)
+        app.tick(196)
+        self.assertEqual(requests, [['/bin/launchctl', 'kickstart', job_target(JAVA_JOB)]])
+        self.assertNotIn(JAVA_JOB, NATIVE_JOBS.values())
+        app.children['java_experiment'].code = 0
+        set_enabled(self.home, False)
+        app.tick(198)
+        self.assertEqual(len(requests), 1)
+        set_enabled(self.home, True)
+        app.tick(200)
+        app.children['java_experiment'].code = 0
+        app.tick(289)
+        self.assertEqual(len(requests), 2)
+        app.tick(290)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(held.read_text(), 'operator-pause')
+
+    def test_pool_install_waits_for_an_idle_dispatcher_and_preserves_independent_games(self):
+        from install import fold_java_timer
+        from supervisor import JAVA_JOB
+        agents, meta, pool = self.home / 'LaunchAgents', self.home / 'meta-supervisor', self.home / 'dads-beast'
+        for folder in (agents, meta, pool):
+            folder.mkdir()
+        original = dict(Label=JAVA_JOB, StartInterval=90, RunAtLoad=True, AbandonProcessGroup=True,
+                        ProgramArguments=['/usr/bin/python3', str(pool / 'pool_supervisor.py')],
+                        WorkingDirectory=str(pool), EnvironmentVariables={'DEVELOPER_DIR': 'Xcode'})
+        plist = agents / (JAVA_JOB + '.plist')
+        plist.write_bytes(plistlib.dumps(original))
+        with (patch('install.inspect_job', return_value=True) as loaded, patch('install.subprocess.run') as ctl):
+            with self.assertRaises(RuntimeError):
+                fold_java_timer(agents, meta)
+            loaded.return_value = False
+            with (pool / 'pool-supervisor.lock').open('a') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                with self.assertRaises(RuntimeError):
+                    fold_java_timer(agents, meta)
+            ctl.assert_not_called()
+            self.assertEqual(plistlib.loads(plist.read_bytes()), original)
+            fold_java_timer(agents, meta)
+            fold_java_timer(agents, meta)
+            self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
+        self.assertEqual(plistlib.loads((meta / 'standalone-java.plist').read_bytes()), original)
+        expected = {key: value for key, value in original.items() if key not in {'RunAtLoad', 'StartInterval'}}
+        self.assertEqual(plistlib.loads(plist.read_bytes()), expected)
+        plist.write_bytes(plistlib.dumps({**original, 'AbandonProcessGroup': False}))
+        with self.assertRaises(RuntimeError):
+            fold_java_timer(agents, meta)
+
     def test_switch_experiment_requests_one_interactive_invocation_on_app_cadence(self):
         from supervisor import SWITCH_JOB, job_target
         lane = self.home / 'switch-supervisor'

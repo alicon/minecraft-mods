@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from application import LABEL
-from supervisor import QA_HOME, SWITCH_JOB, inspect_job, write_json
+from supervisor import JAVA_JOB, QA_HOME, SWITCH_JOB, inspect_job, write_json
 from incident_candidates import stage_sources
 
 LEGACY_JOBS = {
@@ -94,32 +94,42 @@ def install_job(agents, home):
 
 
 def fold_switch_timer(agents, home):
-    """Keep the interactive, on-demand launcher. The QA application owns its schedule."""
-    plist = agents / f'{SWITCH_JOB}.plist'
+    fold_experiment_timer(agents, home, SWITCH_JOB, 'switch-supervisor/supervisor.lock',
+                          'standalone-switch.plist', {'ProcessType': 'Interactive'})
+
+
+def fold_java_timer(agents, home):
+    fold_experiment_timer(agents, home, JAVA_JOB, 'dads-beast/pool-supervisor.lock',
+                          'standalone-java.plist', {'AbandonProcessGroup': True})
+
+
+def fold_experiment_timer(agents, home, label, lease, backup, required):
+    """Keep the native job available on demand. Only the app owns its schedule."""
+    plist = agents / f'{label}.plist'
     if not plist.is_file():
         return
     prior = plist.read_bytes()
     config = plistlib.loads(prior)
-    if config.get('Label') != SWITCH_JOB or config.get('ProcessType') != 'Interactive':
-        raise RuntimeError('Expected the interactive Switch runner.')
+    if config.get('Label') != label or any(config.get(k) != v for k, v in required.items()):
+        raise RuntimeError(f'Unexpected launch settings for {label}.')
     domain = f'gui/{os.getuid()}'
     if not any(key in config for key in ('StartInterval', 'RunAtLoad', 'KeepAlive')):
-        if inspect_job(SWITCH_JOB) is None:
+        if inspect_job(label) is None:
             bootstrap_job(domain, plist)
         return
     for key in ('StartInterval', 'RunAtLoad', 'KeepAlive'):
         config.pop(key, None)
-    with (home.parent / 'switch-supervisor/supervisor.lock').open('a') as lock:
+    with (home.parent / lease).open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RuntimeError('Switch is still finishing its game.') from error
-        loaded = inspect_job(SWITCH_JOB)
+            raise RuntimeError(f'{label} is still running.') from error
+        loaded = inspect_job(label)
         if loaded:
-            raise RuntimeError('Switch is still finishing its game.')
-        install_file(home / 'standalone-switch.plist', prior)
+            raise RuntimeError(f'{label} is still running.')
+        install_file(home / backup, prior)
         if loaded is not None:
-            subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{SWITCH_JOB}'], timeout=15, check=True)
+            subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{label}'], timeout=15, check=True)
         try:
             install_file(plist, plistlib.dumps(config))
             bootstrap_job(domain, plist)
@@ -168,6 +178,7 @@ def main():
     agents.mkdir(parents=True, exist_ok=True)
     install_job(agents, home)
     fold_switch_timer(agents, home)
+    fold_java_timer(agents, home)
     print(home)
 
 

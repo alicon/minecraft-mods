@@ -28,7 +28,6 @@ QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 JAVA_JOB = 'com.alicon.mushroom-qa-pool'
 SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
 POOL_STALE = 180
-POOL_HUNG = 360
 RETRY_SECONDS = 60
 
 
@@ -85,15 +84,15 @@ def java_status(host, sample, config, age):
     lane = {'target': target, 'active': active, 'starting': starting,
             'held': int(sample.get('held_count', 0)), 'next_revision': sample.get('latest_revision')}
     if target is not None and target <= 0:
-        return dict(lane, state='paused', reason='Configured Java worker target is zero'), False
+        return dict(lane, state='paused', reason='Configured Java worker target is zero')
     if age > POOL_STALE or sample.get('inspection_error'):
-        return dict(lane, state='stale', reason='Java pool observation unavailable or stale'), True
+        return dict(lane, state='stale', reason='Java pool observation unavailable or stale')
     if target is not None and active + starting >= target:
-        return dict(lane, state='at_capacity', reason='Target workers playing or starting'), False
+        return dict(lane, state='at_capacity', reason='Target workers playing or starting')
     if not sample.get('latest_revision'):
-        return dict(lane, state='blocked', reason='No verified worker snapshot available'), False
+        return dict(lane, state='blocked', reason='No verified worker snapshot available')
     if starting >= int(config.get(f'{host}_max_starting', 2)):
-        return dict(lane, state='starting', reason='Concurrent startup limit reached'), False
+        return dict(lane, state='starting', reason='Concurrent startup limit reached')
     if host == 'mac':
         available = sample.get('avail_gib', 0)
         reserve = float(config.get('mac_min_avail_gib', 5.5)) + 2.5 * starting
@@ -101,18 +100,18 @@ def java_status(host, sample, config, age):
         required = 2.5
         if sample.get('memory_pressure', 1) > 1:
             return dict(lane, state='capacity_limited',
-                        reason='Waiting for normal Mac memory pressure before starting Java'), False
+                        reason='Waiting for normal Mac memory pressure before starting Java')
         if headroom < required:
             return dict(lane, state='capacity_limited',
-                        reason=f'Waiting for {reserve + required:g} GiB available on the Mac ({available:g} GiB now)'), False
+                        reason=f'Waiting for {reserve + required:g} GiB available on the Mac ({available:g} GiB now)')
     else:
         available = sample.get('available_gib', sample.get('free_gib', 0))
         headroom = min(available - float(config.get('windows_min_free_gib', 6.5)),
                        sample.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2)))
         required = 2.2
     if headroom < required:
-        return dict(lane, state='capacity_limited', reason='Available memory is below the next worker allowance'), False
-    return dict(lane, state='refilling', reason='A worker slot is available'), True
+        return dict(lane, state='capacity_limited', reason='Available memory is below the next worker allowance')
+    return dict(lane, state='refilling', reason='A worker slot is available')
 
 
 def bedrock_observations(path, now):
@@ -135,7 +134,7 @@ def bedrock_observations(path, now):
     return result
 
 
-def request_job(label, dispatch, now, *, restart_stale=False):
+def request_job(label, dispatch, now):
     prior = dispatch.get(label, {})
     if now - prior.get('at', 0) < RETRY_SECONDS:
         return
@@ -144,12 +143,11 @@ def request_job(label, dispatch, now, *, restart_stale=False):
     if running is None:
         dispatch[label] = {'at': now, 'result': 'job_unavailable'}
         return
-    if running and not restart_stale:
+    if running:
         return
-    command = ('kickstart', '-k', target) if running else ('kickstart', target)
-    result = launchctl(*command)
-    dispatch[label] = {'at': now, 'result': ('restarted_dispatcher' if running else 'requested')
-                       if result is not None and not result.returncode else 'request_failed'}
+    result = launchctl('kickstart', target)
+    ok = result is not None and not result.returncode
+    dispatch[label] = {'at': now, 'result': 'requested' if ok else 'request_failed'}
 
 
 def adapter_status(base, adapter, dispatch, now, *, act):
@@ -208,15 +206,11 @@ def reconcile(base, previous, config, now, *, act):
     age = now - epoch(pool.get('at_utc'))
     dispatch = previous.get('dispatch', {}).copy()
     lanes = {}
-    refill = False
     java_paused = (pool_home / 'paused').exists()
     for host, label in (('mac', 'Mac · Java'), ('windows', 'Windows · Java')):
-        lanes[label], wants_refill = java_status(host, pool.get(host, {}), pool_config, age)
+        lanes[label] = java_status(host, pool.get(host, {}), pool_config, age)
         if java_paused:
             lanes[label].update(state='paused', reason='Automatic Java dispatch is paused')
-        refill |= wants_refill
-    if act and refill and not java_paused:
-        request_job(JAVA_JOB, dispatch, now, restart_stale=age > POOL_HUNG and bool(pool.get('at_utc')))
 
     live = bedrock_observations(base / 'multiverse/audit.sqlite3', int(now))
     configured = config.get('adapters')
