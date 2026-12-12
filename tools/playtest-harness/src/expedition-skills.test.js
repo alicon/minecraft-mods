@@ -169,16 +169,18 @@ test('o8oEDS discards queued walking directions after reaching a new viewpoint',
     eat: async () => calls.push('eat'),
   });
   const arrival = Date.now() - 1000;
-  const send = async (name, at, x) => {
+  const send = async (name, at, x, observedAt) => {
     const handle = x.toString(16).padStart(32, '0');
     const root = join(report, 'skill-api');
-    await writeFile(join(root, 'requests', handle), JSON.stringify({ name, at, args: { x, y: 63, z: 34 } }));
+    await writeFile(join(root, 'requests', handle), JSON.stringify({ name, at, observedAt, args: { x, y: 63, z: 34 } }));
     await run(() => assert.fail('unexpected bridge request'), arrival);
     return JSON.parse(await readFile(join(root, 'statuses', handle), 'utf8'));
   };
   const stale = await send('go_to', arrival - 1_888, 151);
   assert.equal(stale.state, 'cancelled');
   assert.match(stale.error, /new position/);
+  // 3kjq8I: a 700 ms decision arrived 383 ms after the descent finished.
+  assert.equal((await send('go_to', arrival + 383, 15, arrival - 317)).state, 'cancelled');
   assert.equal((await send('eat', arrival - 500, 0)).state, 'succeeded');
   assert.equal((await send('go_to', arrival + 500, 187)).state, 'succeeded');
   assert.deepEqual(calls, ['eat', 187]);

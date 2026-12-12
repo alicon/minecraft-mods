@@ -292,7 +292,9 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
           continue;
         }
         // o8oEDS: a walk that finished while the watcher was planning can leave its waypoint behind us.
-        if (request.name === 'go_to' && request.at < lastArrival) {
+        // 3kjq8I: the arrival can also happen between frame capture and submission.
+        const observedAt = Number.isFinite(request.observedAt) ? Math.min(request.observedAt, request.at) : request.at;
+        if (request.name === 'go_to' && observedAt < lastArrival) {
           await status('cancelled', { error: 'A walk finished. Choose a waypoint from the new position.' });
           continue;
         }

@@ -332,8 +332,10 @@ def main():
         return model_frame(pixels) if pixels else None
 
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
+        capture_started = int(time.time() * 1000)
         picture = frame()
         if picture:
+            observed_at = capture_started
             frames.append(picture)
         actions = recent_actions(report)
         rows = cortisol.tail_rows(report / 'actions.jsonl')
@@ -351,10 +353,11 @@ def main():
             snapshot = list(frames)
             recalled, older = memory.recall(time.time()), memory.filmstrip(time.time())
 
-            def ponder(snapshot=snapshot, why=list(why), recalled=recalled, older=older,
+            def ponder(snapshot=snapshot, seen=observed_at, why=list(why), recalled=recalled, older=older,
                        skill_context=skills.context() if skills.available else None):
                 try:
-                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why, recalled, older, skill_context)
+                    result = think_deep(args.deep_model, key, snapshot, report, why, recalled, older, skill_context)
+                    deep['plan'] = dict(result, observedAt=seen)
                 except Exception as error:  # a failed think just means the fast brain carries on
                     print(f'deep think error: {error}', file=sys.stderr, flush=True)
                 deep['thread'] = None
@@ -365,7 +368,7 @@ def main():
         if plan and mode != 'danger':
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
             plan = respect_calm_wait(plan, patient)
-            skill_requested = not patient and skills.apply(plan)
+            skill_requested = not patient and skills.apply(plan, plan['observedAt'])
             plan['at'] = wheel.now()
             wheel.append(report / 'avatar-plan.jsonl', plan)
             wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,
@@ -416,7 +419,7 @@ def main():
                 continue
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
             verdict = respect_calm_wait(verdict, patient)
-            skill_requested = mode != 'danger' and not patient and skills.apply(verdict)
+            skill_requested = mode != 'danger' and not patient and skills.apply(verdict, observed_at)
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
