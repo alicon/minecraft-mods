@@ -4489,8 +4489,8 @@ export async function adoptAtNight(action, camp, craft,
             continue;
           }
         }
-        // 3K7scS: eat a spare cooked meal during a safe daylight wait, keeping Mushroom's portion.
-        if (player.food <= 16 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
+        // 3K7scS, 9Sy2NK: eat a spare cooked meal below the regeneration threshold, keeping Mushroom's portion.
+        if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
             && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
           idleJobs.add('meal');
           const meal = spareExpeditionMeal(await action('get_inventory'));

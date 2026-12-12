@@ -531,14 +531,19 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
   assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
 });
 
-test('3K7scS: eat spare cooked mutton while waiting at camp and keep Mushroom’s last meal', async () => {
+test('3K7scS, 9Sy2NK: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  for (const spare of [true, false]) {
-    const cooked = { id: 'minecraft:cooked_mutton', slot: 0, count: spare ? 2 : 1 };
+  for (const { startFood, portions, raw, tick, eat } of [
+    { startFood: 15, portions: 2, raw: 2, tick: 7206, eat: true },
+    { startFood: 15, portions: 1, raw: 0, tick: 7206, eat: false },
+    { startFood: 17, portions: 2, raw: 5, tick: 7344, eat: true },
+    { startFood: 18, portions: 2, raw: 5, tick: 7344, eat: false },
+  ]) {
+    const cooked = { id: 'minecraft:cooked_mutton', slot: 7, count: portions };
     const slots = [cooked];
-    if (spare) slots.push({ id: 'minecraft:mutton', slot: 3, count: 2 });
-    let food = 15;
-    let time = 7206;
+    if (raw) slots.push({ id: 'minecraft:mutton', slot: 3, count: raw });
+    let food = startFood;
+    let time = tick;
     const action = async (name, args) => {
       if (name === 'observe') return pose(time, { timeOfDay: time, food, pitch: 4,
         position: { x: 71.482, y: 78, z: 177.580 } });
@@ -564,12 +569,12 @@ test('3K7scS: eat spare cooked mutton while waiting at camp and keep Mushroom’
       assert.fail(name);
     };
     action.idlePulse = async () => {
-      assert.equal(food, spare ? 20 : 15);
+      assert.equal(food, eat ? 20 : startFood);
       time = 12624;
       return { job: 'survey' };
     };
     assert.equal(await adoptAtNight(action, { bed: [72, 78, 177] }), 'pup');
-    assert.equal(cooked.count, 1);
+    assert.equal(cooked.count, eat ? portions - 1 : portions);
   }
 });
 
