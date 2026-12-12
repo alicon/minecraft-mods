@@ -490,10 +490,10 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 }
 
 export function scoutingStairExit(cells, start, rejected, protectedDog,
-  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], onCanopyExit } = {}) {
+  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit } = {}) {
   const reachesGround = tile => {
-    // The fallback must lead to a checked drop to solid ground no more than three blocks below.
-    const landing = canopyLanding(cells, tile, 14);
+    // The fallback must end at a descent the scout can take at its current health.
+    const landing = canopyLanding(cells, tile, canopyHealth);
     if (!landing) return false;
     const [x, y, z] = landing;
     return cells.some(block => block.x === x && block.y === y - 1 && block.z === z
