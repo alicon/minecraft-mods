@@ -9813,6 +9813,39 @@ test('an aimed starter harvest cuts the oak log overhead before pickup (f0pQAw)'
   assert.deepEqual(actions, [aimed, below, above, 'collect']);
 });
 
+test('PghkYO: swap the packed axe for the shovel before the first oak swing', async () => {
+  const { harvestAimedStarterLog } = await import('./expedition-home.mjs');
+  const log = [-3, 80, 2];
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: -0.37248, y: 79, z: 1.391 },
+    crosshair: { type: 'block', pos: log, block: 'minecraft:oak_log' } };
+  const shovel = { id: 'minecraft:iron_shovel', slot: 0, maxDamage: 250, count: 1 };
+  const axe = { id: 'minecraft:iron_axe', slot: 9, maxDamage: 250, count: 1 };
+  const stock = { slots: [shovel, axe], selectedSlot: 0, mainHand: shovel };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [79, 80, 81].map(y => cell(-3, y, 2, 'oak_log')) };
+      case 'get_inventory': return stock;
+      case 'get_container': return { slots: [{ section: 'player', invSlot: 9, slot: 9 }] };
+      case 'click_slot':
+        assert.deepEqual(args, { slot: 9, action: 'swap', hotbar: 0 });
+        [axe.slot, shovel.slot] = [shovel.slot, axe.slot];
+        return {};
+      case 'select_slot':
+        stock.mainHand = stock.slots.find(item => item.slot === args.slot);
+        return stock;
+      case 'break_block':
+        assert.equal(stock.mainHand.id, 'minecraft:iron_axe');
+        cuts.push(args.pos);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  await harvestAimedStarterLog(action, player, [], new Set(), undefined, stock);
+  assert.deepEqual(cuts, [log, [-3, 79, 2], [-3, 81, 2]]);
+});
+
 test('cd7h0O: defense on the first swing keeps the starter log for a safe retry', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const logs = [124, 125, 126].map(y => [-15, y, 32]);

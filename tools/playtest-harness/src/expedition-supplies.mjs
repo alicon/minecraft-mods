@@ -3355,7 +3355,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let maxScoutSteps = searchLength;
   for (let step = 0; step <= maxScoutSteps; step++) {
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
-    if (carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
+    const inventory = await action('get_inventory');
+    if (carriedWoodInPlanks(inventory) >= planksNeeded) return;
     if (step === maxScoutSteps) {
       if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius)) break;
       maxScoutSteps += searchLength;
@@ -3394,7 +3395,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       continue;
     }
     if (!ascent) {
-      const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs);
+      const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory);
       if (harvested !== undefined) {
         interruptedLog = harvested?.interruptedLog ?? interruptedLog;
         if (harvested) productiveColumn = trunkColumn(positionAtStart.crosshair.pos);
@@ -3435,7 +3436,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         if (approach !== 'routed') {
           interruptedLog = undefined;
           if (approach !== 'unreachable') {
-            const harvest = await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs);
+            const harvest = await chopStarterTrunk(action, trunk.logs, visited, rejected, recoverLooseLogs, inventory);
             if (harvest) productiveColumn = trunkColumn(trunk.logs[0]);
             if (harvest === 'partial' || harvest?.interruptedLog) {
               interruptedLog = harvest?.interruptedLog;
