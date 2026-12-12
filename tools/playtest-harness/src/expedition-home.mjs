@@ -1091,13 +1091,6 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, withoutReversal, avoid, exactTargets, footing);
     if (pos) routeRejections = withoutReversal;
-    // OGtQJr: if the only walk repeats the ledge, clear a single block for a supported step toward the uphill goal.
-    else if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
-        && await cutScoutingFoothold(action, player, {
-          anchor: destination, rejectedClimbs, maxClears: 1,
-          maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
-            destination[1] - player.position.y, destination[2] - player.position.z),
-        })) return true;
   }
   // PtRGDa: take a ground route out of the current patch before climbing back onto the canopy.
   if (!pos && preferredGround === 'grass' && !destination && !exactTargets) {
@@ -1108,6 +1101,15 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (pos) routeFooting = ground;
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
+  const previous = avoidReversal ?? visited.at(-2);
+  const retracing = pos && previous && pos[1] <= y && dryStepKey(center, pos) === dryStepKey(center, previous);
+  if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1
+      && await cutScoutingFoothold(action, player, {
+        anchor: destination, rejectedClimbs,
+        maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
+          destination[1] - player.position.y, destination[2] - player.position.z),
+      })) return true;
   if (!pos && requireStoneFace) return false;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
   if (!pos && leaveCanopy && onCanopy && !exactTargets && !volume.stats?.unloadedChunks) {
