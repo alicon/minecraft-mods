@@ -428,6 +428,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (aimed?.crosshair?.id !== animal.id) {
       const player = aimed?.inWorld ? aimed : await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
+      // kEsenm: if a missed chase dropped us off a ledge, check for a dry route from the landing.
+      if (directChase && before?.position && player.position && before.position.y - player.position.y > 1) {
+        routeAroundDrop = true;
+      }
       const hit = player.crosshair;
       // OXzo9w: clear verified headroom above our footing even when the animal is uphill.
       const leavesBlockHead = livestock && present.pos && hit?.pos && /_leaves$/.test(hit.block)

@@ -7611,6 +7611,47 @@ test('a livestock hunt stays on surveyed footing when a chicken rises above a dr
   assert.deepEqual(walks, [[34, 66, 29]]);
 });
 
+test('kEsenm: a missed sheep chase does not return to the ledge it fell from', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 318, type: 'minecraft:sheep', pos: [-134.1, 69, 53.51] };
+  const resighted = { ...sheep, pos: [-132.2, 67, 53.28] };
+  const start = { x: -139.354, y: 67, z: 53.488 };
+  const landing = { x: -133.475, y: 65, z: 53.3 };
+  const cells = [
+    cell(-140, 66, 53), cell(-139, 65, 53), cell(-138, 64, 53),
+    cell(-137, 63, 53), cell(-136, 63, 53), cell(-135, 63, 53),
+    cell(-134, 64, 53), cell(-133, 64, 53), cell(-133, 65, 53, 'oak_leaves'),
+    cell(-133, 66, 53, 'oak_leaves'), cell(-132, 65, 53),
+    cell(-132, 66, 53, 'oak_leaves'), cell(-131, 66, 53),
+  ];
+  let position = start;
+  let surveyedLanding = false;
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [position === start ? sheep : resighted] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: position === start ? { type: 'miss' }
+          : { type: 'block', block: 'minecraft:oak_leaves', pos: [-133, 66, 53] } };
+      case 'look': return {};
+      case 'get_blocks':
+        assert.deepEqual(args.center, [-134, 65, 53]);
+        surveyedLanding = true;
+        return { cells };
+      case 'go_to':
+        walks.push(args);
+        if (!args.entityId) return { arrived: true, position: args.pos };
+        position = landing;
+        return { arrived: true, position: [-133.75, 65.12, 53.3], player: { onGround: false } };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, sheep, item => item === 'minecraft:white_wool', () => walks.length < 2), false);
+  assert.deepEqual(walks, [{ entityId: sheep.id, stopDistance: 1.65, maxTicks: 40 }]);
+  assert.ok(surveyedLanding);
+});
+
 test('X2rVd5: a blocked livestock chase near lava stays on surveyed footing', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const chicken = { id: 7252, type: 'minecraft:chicken', pos: [5.5, 65, 0.5] };
