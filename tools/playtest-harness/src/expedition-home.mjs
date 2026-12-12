@@ -3347,11 +3347,12 @@ async function cookAtCamp(action, craft) {
 }
 
 function canMakeCampKitchen(stock) {
-  // Leave two sticks for the pickaxe, plus the five durability the quarry keeps in reserve.
-  const sticks = 'minecraft:stick';
-  const fuel = stock.slots.map(stack => stack.id === sticks ? { ...stack, count: stack.count - 2 } : stack);
-  return count(stock, sticks) >= 2 && campCookingFuel(fuel)
-    && stock.slots.some(stack => stack.id === PICKAXE && durability(stack) > 8 + 3 + 5);
+  if (!stock.slots.some(stack => stack.id === PICKAXE && durability(stack) > 8 + 3 + 5)) return false;
+  // Nc7ceP: the quarry crafts four sticks from two planks, leaving two for fuel after the pickaxe.
+  const { needsSticks, wood, planksNeeded } = quarryCraftingSupplies(stock, true);
+  if (needsSticks) return wood >= planksNeeded;
+  const fuel = stock.slots.map(stack => stack.id === 'minecraft:stick' ? { ...stack, count: stack.count - 2 } : stack);
+  return Boolean(campCookingFuel(fuel));
 }
 
 async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, housePlanks) {

@@ -96,15 +96,17 @@ test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushr
   const stop = new Error('Reached the first camp decision');
   const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
   const table = [28, 90, -108];
-  for (const [reason, changes, meat, expected] of [
+  for (const [reason, changes, meat, expected, sticks = 5, planks = 2] of [
     ['clear morning', {}, 6, 'get_blocks'],
+    ['Nc7ceP: craft sticks at camp', { timeOfDay: 2341 }, 5, 'get_blocks', 1, 2],
+    ['short one plank', { timeOfDay: 2341 }, 5, 'look', 1, 1],
     ['only his portion', {}, 1, 'look'],
     ['late afternoon', { timeOfDay: 9345 }, 6, 'look'],
     ['rain', { raining: true }, 6, 'look'],
     ['danger', { threats: [{ distance: 5 }] }, 6, 'look'],
   ]) {
     const slots = [pick, { id: 'minecraft:mutton', count: meat },
-      { id: 'minecraft:stick', count: 5 }, { id: 'minecraft:oak_planks', count: 2 }];
+      { id: 'minecraft:stick', count: sticks }, { id: 'minecraft:birch_planks', count: planks }];
     const action = async name => {
       if (name === 'observe') return { ...player, raining: false, ...changes };
       if (name === 'get_inventory') return { slots, mainHand: pick };
