@@ -1007,7 +1007,7 @@ test('the solo timber scout drops toward lower birches only with a dry way onwar
     cells: [...ridge, ...route].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' })),
   });
   assert.deepEqual(await step(descent), [-7, 88, -18]);
-  assert.deepEqual(await step(descent.slice(0, 1)), [-6, 92, -17]);
+  assert.deepEqual(await step(descent.slice(0, 1)), [-6, 93, -16]);
 });
 
 test('a failed climb at the shore still checks the crossing toward timber (xBFx7v)', { timeout: 25_000 }, async t => {

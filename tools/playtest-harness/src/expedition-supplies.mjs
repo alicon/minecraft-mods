@@ -3595,11 +3595,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
-        // k1gA0n: follow lower timber down surveyed drops, stopping at each change of height.
+        // k1gA0n: a solo scout can follow lower timber down a clear drop with a dry way onward.
         const downhillTimber = !companion && target?.[1] < here[1] - 1;
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidVisibleMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
-            maxDrop: downhillTimber ? 3 : undefined, longDryRoute: downhillTimber,
+            maxDrop: downhillTimber ? 3 : undefined,
             avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: !target,
