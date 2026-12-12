@@ -4532,14 +4532,20 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     const here = feet(player);
     if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
     const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
-    const pocket = area && !area.stats?.unloadedChunks
-      && quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
-    if (!pocket?.clear.some(pos => String(pos) === block.slice(1).join(','))
+    if (!area?.cells || area.stats?.unloadedChunks) return;
+    const reportedStep = quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
+    const clearsBlocker = reportedStep?.clear.some(pos => String(pos) === block.slice(1).join(','));
+    // 7i2yXt: Step into the surveyed drop column when an item walk catches on a nearby corner.
+    const landing = item.pos.map(Math.floor);
+    const pocket = clearsBlocker ? reportedStep : landing[1] === here[1] - 1
+      && quarryStep(area.cells, here, bed, [], { toward: landing, protectedGround });
+    if (!pocket || (!clearsBlocker && String(pocket.landing) !== String(landing))
         || pocket.clear.some(pos => protectedGround.has(String(pos)) || cleared.has(String(pos)))) return;
     for (const pos of pocket.clear) {
       if (!(await breakVisible(action, pos))?.broken) return;
       cleared.add(String(pos));
     }
+    if (!clearsBlocker) return reachQuarryLanding(action, landing);
     outcome = await approach();
   }
   // The entity walker can stop at the lip above a drop that is just below its feet.
