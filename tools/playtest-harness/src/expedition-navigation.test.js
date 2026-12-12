@@ -6759,6 +6759,14 @@ test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugou
 });
 
 test('fLZ65S: finish a dugout exit on the surface where the retreat actually stops', async () => {
+  await checkSurfaceRetreat();
+});
+
+test('3Cd4Zx: resume scouting on a safe landing before the pursuing mob closes the gap', async () => {
+  await checkSurfaceRetreat(true);
+});
+
+async function checkSurfaceRetreat(pursued = false) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
   const exit = [-13, 71, -66];
@@ -6776,7 +6784,12 @@ test('fLZ65S: finish a dugout exit on the surface where the retreat actually sto
   const plank = { id: 'minecraft:spruce_planks', count: 5, slot: 8 };
   const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 412,
     position: { x: -15.5, y: 71, z: -65.5 } };
-  const retreat = [
+  // The native retreat may have nearly finished before control comes back.
+  const retreat = pursued ? [
+    [-10.042, 72, -66.294, true, 1],
+    [-9.893, 72, -66.333, true, 0],
+    [-9.869, 72, -66.339, true, 0],
+  ] : [
     [-13.281, 71.001, -65.515, false, 22],
     [-13.095, 71.252, -65.575, false, 19],
     [-12.752, 71, -65.673, true, 16],
@@ -6810,7 +6823,8 @@ test('fLZ65S: finish a dugout exit on the surface where the retreat actually sto
       case 'observe': {
         if (fleeing) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
-          return { ...player, position: { x, y, z }, onGround, agent: { moveTicksLeft } };
+          const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
+          return { ...player, position: { x, y, z }, onGround, agent: { moveTicksLeft }, threats };
         }
         const block = terrain.get(String(aim));
         return { ...player, crosshair: block ? { pos: aim, block: block.b } : { type: 'miss' } };
@@ -6836,7 +6850,7 @@ test('fLZ65S: finish a dugout exit on the surface where the retreat actually sto
     }
   };
   assert.equal(await shelterUnderRangedFire(action, player), true);
-});
+}
 
 test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');

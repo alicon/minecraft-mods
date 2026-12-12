@@ -6480,12 +6480,11 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
         }
       }
     }
-    // 9BP11D: the creeper retreat interrupted the walk but landed on this same stair.
-    if (!await settleOnDryStep(action, landing, setTimeout, true, stepHealth)) {
-      // fLZ65S: after the last stair is clear, a retreat that reaches dry surface footing completes the exit.
-      assert.ok(landing === plan.exit.at(-1).landing && !moved?.arrived
-        && await settledBeyondDugout(action, ly, stepHealth), 'Could not climb the emergency exit stair');
-    }
+    // 3Cd4Zx: after a retreat, check where we landed immediately. Waiting for the
+    // last stair behind us gives a pursuer time to catch up on open ground.
+    const outside = landing === plan.exit.at(-1).landing && !moved?.arrived;
+    assert.ok(outside ? await settledBeyondDugout(action, ly, stepHealth)
+      : await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
     footing = landing;
   }
   return true;
@@ -6493,7 +6492,8 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
 
 async function settledBeyondDugout(action, exitHeight, health) {
   let previous;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  // fLZ65S: allow for both the native retreat and the final drift in one observation window.
+  for (let attempt = 0; attempt < 16; attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.inWater || player.onFire || !(player.health >= health)) return false;
     const { x, y, z } = player.position;
