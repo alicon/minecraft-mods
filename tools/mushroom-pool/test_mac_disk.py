@@ -1,4 +1,7 @@
+import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,3 +25,46 @@ class MacDiskTest(unittest.TestCase):
         self.assertIn(str(qa_home), mounted.call_args.args[0])
         thin.assert_called_once()
         self.assertEqual(thin.call_args.args[0][:3], ['tmutil', 'thinlocalsnapshots', '/Volumes/QA Data'])
+
+    def test_reclaims_closed_linux_copies_without_touching_replays_or_reopening_the_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            old = time.time() - 3 * 86400
+
+            def copy(name, **fields):
+                run = home / 'bench/runs/revision/stage/seed' / (name + '-standing-linux')
+                report = run / 'reports/expedition-survival.abcdef'
+                world = report / 'saved-world'
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_bytes(b'disposable')
+                (report / 'actions.jsonl').write_bytes(b'trace')
+                score = dict(host='linux', finished_at='2026-01-01', fixture_sha256='a' * 64,
+                             report='reports/expedition-survival.abcdef')
+                (run / 'scored.json').write_text(json.dumps({**score, **fields}))
+                for path in run.rglob('*'):
+                    os.utime(path, (old, old))
+                return world
+
+            expired = copy('old')
+            stamp = expired.parent.stat().st_mtime_ns
+            protected = [copy('fresh-seed', fixture_sha256=None), copy('different', report='other'),
+                         copy('pending', finished_at=None), copy('active'), copy('checkpoint'),
+                         copy('young'), copy('unscored'), copy('damaged')]
+            (protected[3] / 'level.dat').touch()
+            (protected[4].parent / 'saved-world.restore.json').touch()
+            protected[5].touch()
+            (protected[6].parents[2] / 'scored.json').unlink()
+            marker = protected[7].parents[2] / 'scored.json'
+            marker.write_text('{')
+            os.utime(marker, (old, old))
+            other = copy('linked')
+            target = home / 'kept'
+            other.rename(target)
+            other.symlink_to(target, target_is_directory=True)
+            with patch('mac_disk.subprocess.check_output', side_effect=OSError):
+                reclaim_trial_space(home)
+            self.assertFalse(expired.exists())
+            self.assertEqual(expired.parent.stat().st_mtime_ns, stamp)
+            self.assertEqual((expired.parent / 'actions.jsonl').read_bytes(), b'trace')
+            for world in [*protected, target, other]:
+                self.assertTrue((world / 'level.dat').exists(), world)
