@@ -57,6 +57,20 @@ def log_text(path):
         return ''
 
 
+def verified_cupcake(output, dog, owner, guest):
+    markers = re.findall(r'^Cupcake (?:water crossing|chase reopened:).*$', output, re.M)
+    if len(markers) != 5:
+        return {}
+    last = re.fullmatch(r'Cupcake chase reopened: dog=([a-f0-9-]{36}) owner=([a-f0-9-]{36}) '
+                        r'guest=([a-f0-9-]{36}) sheep=([a-f0-9-]{36}) crossings=4', markers[-1])
+    if not last or last.groups()[:3] != (dog, owner, guest) or len(set(last.groups())) != 4:
+        return {}
+    sheep = last[4]
+    if markers[:4] != [f'Cupcake water crossing {i} dog={dog} sheep={sheep}' for i in range(1, 5)]:
+        return {}
+    return dict(cupcake=sheep, water_crossings=4, reopened=True)
+
+
 def verified_walk_timing(output, dog):
     records = WALK_TIMING.findall(output)
     if len(records) != 1 or records[0][0] != dog:
@@ -94,7 +108,8 @@ def terminate(process):
 
 def run_clients(root, config, leases):
     env = dict(os.environ, JAVA_HOME=config['java_home'], MUSHROOM_DAYCARE_ACTIVE_OWNER='1',
-               MUSHROOM_DAYCARE_GUEST_REJOIN='1', MUSHROOM_DAYCARE_SOAK_SECONDS='0')
+               MUSHROOM_DAYCARE_GUEST_REJOIN='1', MUSHROOM_DAYCARE_SOAK_SECONDS='0',
+               MUSHROOM_DAYCARE_CUPCAKE='1' if config.get('cupcake') is True else '0')
     # Two rendered clients and the integrated dedicated server share the host
     # with the normal QA fleet. Let each JVM size its pools for that allocation.
     env['JAVA_TOOL_OPTIONS'] = (env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:ActiveProcessorCount=4').strip()
@@ -133,7 +148,13 @@ def run_clients(root, config, leases):
         if (guest.returncode, owner.returncode) == (0, 0) and len(markers) == 1:
             dog, dog_owner, guest_id = markers[0]
             if dog_owner != guest_id and 'Daycare owner rejoin passed' in guest_output:
+                extra = {}
+                if config.get('cupcake') is True:
+                    extra = verified_cupcake(guest_output, dog, dog_owner, guest_id)
+                    if not extra:
+                        return 'blocked', 'Missing the Cupcake crossings or saved family after restart.', {}
                 return 'passed', 'Both Java clients exited successfully after native owner and guest rejoin.', {
+                    **extra,
                     'original_dog': dog, 'owner': dog_owner, 'guest': guest_id,
                     **verified_walk_timing(guest_output, dog),
                 }
@@ -166,7 +187,7 @@ def preserve_client_evidence(root, config, started_at):
         paths = [root / f'{role}.log']
         screenshots = Path(config[f'{role}_checkout']) / (
             'mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots')
-        for image in screenshots.glob('*daycare*.png'):
+        for image in [*screenshots.glob('*daycare*.png'), *screenshots.glob('*cupcake*.png')]:
             if image.stat().st_mtime < started_at:
                 continue
             destination = root / f'{role}-{image.name}'
