@@ -18372,3 +18372,24 @@ test('Q2aNoq surveys above the ridge before cutting a way off a repeated ledge',
   await assert.rejects(stepOut(action, player, [start, start, start], [-22.51, 86, 15.88],
     undefined, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), firstCut);
 });
+
+test('8oDWcg: returning to camp with eight cobblestone earns the furnace before sleep', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [61, 66, 1];
+  const pick = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 9, maxDamage: 59 };
+  const crafts = [];
+  await earnStoneKit(async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: 8 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 6293,
+        position: { x: 60.502, y: 67, z: 2.372 } };
+      case 'get_blocks': return { cells: [] };
+      case 'get_entities': return { entities: [] };
+      case 'interact_block': assert.deepEqual(args.pos, table); return { screenOpened: 'CraftingScreen' };
+      case 'stop': assert.equal(args.closeScreen, true); return {};
+      default: assert.fail(name);
+    }
+  }, async item => crafts.push(item), { table, bed: [62, 66, 2] },
+  { beforeNight: true, chooseWork: () => 'camp' });
+  assert.deepEqual(crafts, ['minecraft:furnace']);
+});
