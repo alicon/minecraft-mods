@@ -304,7 +304,7 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker,
     else:
         try:
             with ExitStack() as pending:
-                # Let a live pair reclaim a loaned exam seat. Release the queue before playing.
+                # Let a live or half-finished pair reclaim a loaned exam seat. Release the queue before playing.
                 if priority and mix(release.load(release.pool_config(home), {}), 'linux'):
                     pending.enter_context(queue_gate_trials(pool, 'linux', 0, Event()))
                 timeout = CURRENT_ARM_SEAT_WAIT_SECONDS if priority else 0
@@ -402,9 +402,11 @@ def compare(home, work, candidate, evidence, *, priority=False):
         arms = [('base', previous), ('candidate', current)]
         if len(pairs) % 2:
             arms.reverse()
-        for label, revision in arms:
+        # Once one side has a verified receipt, give its partner the same bounded
+        # seat wait as a live run. A fresh backfill still needs an idle slot.
+        for index, (label, revision) in enumerate(arms):
             trial = launch_match_arm(home, work, f'{name}-{fixture}-{label}', segment, next_case,
-                                     revision, settings, worker, priority=priority)
+                                     revision, settings, worker, priority=priority or index == 1)
             if trial is None:
                 return results
             if trial['fixture_sha256'] != fixture_digest:

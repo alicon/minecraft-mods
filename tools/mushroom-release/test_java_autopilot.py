@@ -96,6 +96,31 @@ class ComparisonRuntimeTest(unittest.TestCase):
             prepare.assert_not_called()
             self.assertEqual(release.load(work / 'summary.json'), expected)
 
+    def test_backfill_can_wait_for_the_other_side_of_an_open_pair(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark'),
+              patch.object(java_autopilot, 'catalog') as catalog,
+              patch.object(java_autopilot, 'fresh_cases') as cases,
+              patch.object(java_autopilot, 'launch_match_arm') as arm):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            release.save(home / 'start/fixture.json', {'sha256_of_tar': 'same-world'})
+            cases.return_value = [('start', 5, home / 'start')]
+            catalog.return_value.definitions = {'iron': {'id': 'iron'}}
+            candidate = {'based_on': 'base', 'revision': 'candidate'}
+            for paired, first in [([], 'base'), ([{'base': 'pass', 'candidate': 'pass',
+                                                      'fixture_sha256': 'other'}], 'candidate')]:
+                release.save(work / 'iron-pairs.json', paired)
+                arm.reset_mock()
+                arm.side_effect = [{'fixture_sha256': 'same-world', 'outcome': 'pass'}, None]
+                self.assertFalse(java_autopilot.compare(home, work, candidate, {'stages': ['iron']}))
+                self.assertEqual(arm.call_args_list[0].args[5], first)
+                self.assertEqual([call.kwargs['priority'] for call in arm.call_args_list], [False, True])
+                self.assertFalse(cases.call_args.kwargs['priority'])
+                self.assertEqual(release.load(work / 'iron-pairs.json'), paired)
+                self.assertFalse((work / 'summary.json').exists())
+
     def test_current_pair_reserves_exam_seats_only_while_waiting_for_a_lease(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
