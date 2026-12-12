@@ -193,3 +193,46 @@ while time.monotonic() < deadline:
             java_autopilot.reconcile(self.home, 'compare')
             self.assertEqual(compare.call_args_list[0].args[2]['id'], 'new-live')
             self.assertTrue(compare.call_args_list[0].kwargs['priority'])
+
+
+class ComparisonInventoryTest(unittest.TestCase):
+    def test_evicted_history_is_skipped_once_per_pass_while_live_and_completed_pairs_still_move(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            release.save(release.pool_config(home), {'linux_benchmark': {'host': 'runner'}})
+            stage = 'find-exposed-iron'
+            evidence = {'stages': [stage]}
+            arms = [('old-base', 'a', 'b'), ('old-candidate', 'c', 'd'), ('cached', 'c', 'b'),
+                    ('live', 'd', 'e'), ('complete', 'a', 'f')]
+            for index, (name, base, revision) in enumerate(arms):
+                candidate = dict(id=name, target='linux-java', status='live', submitted_at=str(index),
+                                 based_on=base * 40, revision=revision * 40)
+                release.save(queue / name / 'release.json', candidate)
+                release.save(queue / name / 'qualification.json', evidence)
+                if name == 'complete':
+                    check = java_autopilot.comparison_work(home, candidate, evidence)
+                    release.save(check / 'summary.json', {stage: dict(pairs=8, complete=True, clear_drop=True)})
+            release.save(queue / 'production-linux-java.json', {'revision': 'e' * 40})
+            with (patch.object(java_autopilot, 'LinuxBenchmark') as linux,
+                  patch.object(java_autopilot, 'compare', return_value={}) as compare):
+                worker = linux.return_value
+                worker.root = Path('/disposable')
+                worker.command.return_value = ('b' * 40 + '\n' + 'c' * 40 + '\n.incoming\n').encode()
+                java_autopilot.reconcile(home, 'compare')
+                worker.command.assert_called_once()
+                self.assertEqual([(c.args[2]['id'], c.kwargs['priority']) for c in compare.call_args_list],
+                                 [('live', True), ('cached', False)])
+                self.assertEqual(release.load(queue / 'complete/post-release.json')['fix_forward'], [stage])
+                self.assertFalse((queue / 'old-base/post-release.json').exists())
+                self.assertFalse((queue / 'old-candidate/post-release.json').exists())
+                # Rewarming either arm on the next pass makes the historical pair eligible again.
+                worker.command.return_value += ('a' * 40 + '\n').encode()
+                compare.reset_mock()
+                java_autopilot.reconcile(home, 'compare')
+                self.assertEqual(worker.command.call_count, 2)
+                self.assertIn('old-base', [c.args[2]['id'] for c in compare.call_args_list])
+                worker.command.side_effect = OSError('inventory unavailable')
+                compare.reset_mock()
+                java_autopilot.reconcile(home, 'compare')
+                self.assertEqual([c.args[2]['id'] for c in compare.call_args_list], ['live'])
