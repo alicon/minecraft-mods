@@ -80,6 +80,44 @@ class RungSchedulingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'requires a bed'):
                 verify_prepared_manifest(path, rung, 14721)
 
+    def test_generated_mac_regions_still_restore_exactly_after_compression_or_a_partial_write(self):
+        from fixtures import copy_fixture, prepare_restore, tar_digest
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'restore.json'
+            world = root / 'world'
+            (world / 'region').mkdir(parents=True)
+            (world / 'level.dat').write_bytes(b'header')
+            (world / 'session.lock').write_bytes(b'lock')
+            (world / 'region/r.0.1.mca').write_bytes(b'tiny')
+            region = world / 'region/r.0.0.mca'
+            region.write_bytes(b'block' * 32_768)
+            original = tar_digest(world)
+
+            for name, system, kind in [('saved', 'darwin', 'generated'), ('partial', 'darwin', 'generated'),
+                                       ('plain', 'linux', 'generated'), ('harvest', 'darwin', 'harvested'),
+                                       ('other', 'darwin', None)]:
+                def compress(args, **kwargs):
+                    self.assertEqual(args[:3], ['/usr/bin/ditto', '--noclone', '--hfsCompression'])
+                    self.assertEqual(Path(args[-2]), region)
+                    target = Path(args[-1])
+                    if name == 'partial':
+                        target.write_bytes(b'partial')
+                        raise OSError('volume cannot compress')
+                    target.write_bytes(region.read_bytes())
+
+                with self.subTest(name=name), patch('fixtures.platform', system), \
+                        patch('fixtures.subprocess.run', side_effect=compress) as run:
+                    evidence = {'practice': {'kind': kind}} if kind else {}
+                    archive = root / name
+                    copy_fixture(source, archive, {'seed': 37}, 'assisted', evidence)
+                    self.assertEqual(run.call_count, int(name in ('saved', 'partial')))
+                    self.assertEqual(read_json(archive / 'fixture.json')['sha256_of_tar'], original)
+                    restored = Path(read_json(prepare_restore(archive, root / (name + '-client')))['source'])
+                    self.assertFalse((restored / 'session.lock').exists())
+                    self.assertEqual(tar_digest(restored), original)
+                    self.assertEqual(tar_digest(world), original)
+
     def test_practice_pool_accepts_native_archives_and_keeps_sealed_seeds_private(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)

@@ -9,6 +9,8 @@ import re
 from runpy import run_path
 import shutil
 import stat
+import subprocess
+from sys import platform
 import tarfile
 import tempfile
 import zipfile
@@ -116,11 +118,26 @@ def tar_digest(world):
     return writer.digest.hexdigest()
 
 
+def copy_generated_file(source, target):
+    # Each fresh comparison keeps its public start for both players and future replays.
+    # Compress large region files during the initial copy, before the archive becomes read-only.
+    if Path(source).suffix == '.mca' and os.stat(source).st_size >= 128 * 1024:
+        try:
+            subprocess.run(['/usr/bin/ditto', '--noclone', '--hfsCompression', source, target],
+                           check=True, timeout=15)
+            return target
+        except (OSError, subprocess.SubprocessError):
+            Path(target).unlink(missing_ok=True)
+    return shutil.copy2(source, target)
+
+
 def copy_fixture(source, fixture, data, origin, evidence, *, world=None):
     world = world or source.parent / 'world'
     copied = fixture / 'world'
     original_digest = tar_digest(world)
-    shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'))
+    compress = platform == 'darwin' and evidence.get('practice', {}).get('kind') == 'generated'
+    shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'),
+                    copy_function=copy_generated_file if compress else shutil.copy2)
     if tar_digest(copied) != original_digest:
         raise ValueError(f'Source changed during freeze: {source}')
     write_json(fixture / 'restore.json', {**data, 'source': 'world'})
