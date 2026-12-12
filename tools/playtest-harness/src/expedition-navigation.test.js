@@ -16955,3 +16955,61 @@ test('OTabTi steps down onto the intact spawner to reach the portal landing', as
   assert.equal(step(), null);
   assert.equal(step(spawner, cell(824, -1, 1298, 'lava')), null);
 });
+
+test('IV7kng clears a vine blocking the exit cut without mining the floor or a wall', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-5, 63, -19];
+  const leaf = [-4, 64, -19];
+  const vine = [-5, 64, -19];
+  const floor = [-5, 62, -19];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -4.3, y: 63.0625, z: -18.7 } };
+  const cells = [cell(...floor, 'mangrove_leaves'), cell(-4, 62, -19, 'mangrove_leaves'),
+    cell(...leaf, 'mangrove_leaves'), cell(...vine, 'vine'), cell(-5, 63, -19, 'moss_carpet'),
+    cell(-6, 64, -19, 'stone')];
+  for (const blocker of [vine, floor, [-6, 64, -19], leaf]) {
+    const cuts = [];
+    const action = async (name, { pos }) => {
+      assert.equal(name, 'break_block');
+      cuts.push(pos);
+      return String(pos) === String(leaf)
+        ? { status: 'blocked', reason: 'blocked', blockedAt: blocker } : { broken: true };
+    };
+    const moved = await stepOut(action, player, [here, here, here], undefined, 'timber',
+      new Set(), undefined, undefined, 90, { volume: { cells } });
+    assert.equal(moved, blocker === vine);
+    assert.deepEqual(cuts, blocker === vine ? [leaf, vine] : [leaf]);
+  }
+});
+
+test('De2whK clears the leaf in front of a workbench site before clicking through it', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: -32.42, y: 63, z: -38.41 };
+  const spot = [-32, 63, -38], screen = [-32, 64, -39];
+  for (const occupied of [false, true]) {
+    const cuts = [];
+    const blocked = { status: 'blocked', blockedAt: screen };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { position, inWorld: true, onGround: true };
+        case 'get_inventory': return { slots: [{ id: table, slot: 0, count: 1 }] };
+        case 'select_slot': return { mainHand: { id: table } };
+        case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...spot, 'crafting_table')] : [
+          cell(-32, 62, -38), cell(...screen, 'mangrove_leaves'),
+          ...(occupied ? [cell(...spot, 'mangrove_leaves'), cell(-32, 64, -38, 'mangrove_leaves')] : []),
+        ] };
+        case 'break_block':
+          if (String(args.pos) === String(spot) && !cuts.length) return blocked;
+          cuts.push(args.pos);
+          return { broken: true };
+        case 'place_block':
+          assert.deepEqual(args.pos, spot);
+          if (!cuts.length) return blocked;
+          assert.deepEqual(cuts, occupied ? [screen, spot] : [screen]);
+          return { placed: true, blockAtPos: table };
+        default: assert.fail(name);
+      }
+    };
+    assert.deepEqual(await placeBeside(action, table), spot);
+  }
+});

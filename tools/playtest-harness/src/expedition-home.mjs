@@ -1081,6 +1081,15 @@ async function visibleScoutHazards(action, player) {
     .map(mob => mob.pos);
 }
 
+// IV7kng, De2whK: the first thing in the way can be closer than the block we meant to click.
+async function clearBlockingPlant(action, result, target, view, feetY) {
+  const cover = result?.blockedAt;
+  if (result?.status !== 'blocked' || !Array.isArray(cover) || cover[1] < feetY
+      || String(cover) === String(target) || view.stats?.unloadedChunks) return false;
+  const cell = view.cells.find(c => c.x === cover[0] && c.y === cover[1] && c.z === cover[2]);
+  return SOFT_VEGETATION.test(cell?.b) && (await action('break_block', { pos: cover, maxTicks: 30 }))?.broken;
+}
+
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
@@ -1222,6 +1231,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       const removed = table ? await breakVisible(action, obstruction)
         : await action('break_block', { pos: obstruction, maxTicks: 30 });
       if (removed?.broken) return true;
+      if (await clearBlockingPlant(action, removed, obstruction, volume, center[1])) return true;
     }
     if (!pos) return false;
   }
@@ -2643,8 +2653,9 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return spots.filter(({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
       && (!placementAllowed || placementAllowed(pos)));
   };
+  let view;
   const inspect = async () => {
-    const view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
+    view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
     const spots = spotsAt(view.cells, player.position);
     // pmTk72: a narrow perch can have room for the workbench just beside the player.
     return table && !spots.length ? spotsAt(view.cells, player.position, true) : spots;
@@ -2673,8 +2684,15 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       }
     }
   }
+  const click = async (name, args) => {
+    const result = await action(name, args);
+    if (table && await clearBlockingPlant(action, result, args.pos, view, feet(player)[1])) {
+      return action(name, args);
+    }
+    return result;
+  };
   for (const { pos, clear } of spots) {
-    for (const cover of clear) await action('break_block', { pos: cover, maxTicks: 25 });
+    for (const cover of clear) await click('break_block', { pos: cover, maxTicks: 25 });
     if (bed) {
       // j3mi6r: keep the placement on the surveyed floor even after a reach retry.
       const support = [pos[0], pos[1] - 1, pos[2]];
@@ -2682,7 +2700,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
       await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
-      const result = await action('place_block', { pos });
+      const result = await click('place_block', { pos });
       const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
       if (!gravel && (!result?.placed || (result.blockAtPos !== item && !wallTorch))) continue;
       if (!table && !gravel) return pos;
