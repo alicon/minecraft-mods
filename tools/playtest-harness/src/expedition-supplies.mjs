@@ -3317,6 +3317,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let interruptedLog;
   let productiveColumn;
   let horizonTimber;
+  let horizonTrees = [];
   let timberApproach;
   const lookouts = [];
   let ascent;
@@ -3492,7 +3493,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             const horizon = await action('scan_blocks', { ...scanArgs, center, radius: widerRadius });
             distant.push(...(horizon?.matches ?? []));
           }
-          horizonTimber = await closestLog(distant, positionAtStart.position);
+          horizonTrees = distant;
+          horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
           target = horizonTimber;
         }
         // Wq3OJH: check for timber ahead beyond the local scan, and keep its bearing through dry detours.
@@ -3530,9 +3532,15 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           continue;
         }
         rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
-        lookElsewhereUntil = step + 10;
-        walksWithoutTimber = Math.max(walksWithoutTimber, 12);
-        await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
+        // 1cbbCT: a blocked route to the nearest spruce doesn't erase the other trees we saw.
+        horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
+        if (horizonTimber) {
+          await narrate('Decision', 'The way to this tree is blocked. Try another tree I saw earlier.');
+        } else {
+          lookElsewhereUntil = step + 10;
+          walksWithoutTimber = Math.max(walksWithoutTimber, 12);
+          await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
+        }
         positionAtStart = await action('observe');
         continue;
       }
