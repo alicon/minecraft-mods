@@ -20,6 +20,7 @@ const ESCAPE_SPEED = 0.45;
 const REPLAN_TICKS = 15;
 const DAMAGE_COOLDOWN = 40;
 const CREEPER_WARNING_RANGE = 7;
+const SWOOP_HEIGHT = 5;
 const retreats = new Map();
 
 function validMat(dimension, location) {
@@ -65,13 +66,26 @@ function savedCamp(dog) {
   return distanceSquared(dog.location, center) <= CAMP_RANGE ** 2 ? center : undefined;
 }
 
-function dragonClouds(dog) {
+function dragonHazards(dog) {
   if (dog.dimension.id !== "minecraft:the_end") return [];
   // Stable Script API does not expose a cloud's radius or origin. In the End
   // keep clear of nearby lingering clouds, including ones thrown by a player.
-  return dog.dimension.getEntities({
+  const hazards = dog.dimension.getEntities({
     type: "minecraft:area_effect_cloud", location: dog.location, maxDistance: CAMP_RANGE + 6,
   }).map(cloud => cloud.location);
+  // Get out of damaging breath first. Otherwise give a low swooping head
+  // the same clearance on the ground, before the body comes within reach.
+  if (outsideClouds(hazards, dog.location)) {
+    for (const dragon of dog.dimension.getEntities({
+      type: "minecraft:ender_dragon", location: dog.location, maxDistance: CAMP_RANGE,
+    })) {
+      const head = dragon.getHeadLocation();
+      if (Math.abs(head.y - dog.location.y) <= SWOOP_HEIGHT) {
+        hazards.push({ x: head.x, y: dog.location.y, z: head.z });
+      }
+    }
+  }
+  return hazards;
 }
 
 function canRetreat(dog, owner) {
@@ -106,10 +120,10 @@ function visibleCreeper(dog) {
   });
 }
 
-function campRefuge(dog, clouds, attacker) {
+function campRefuge(dog, hazards, attacker) {
   const marked = savedCamp(dog);
   return marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
-    && isRetreatRefuge(dog.dimension, clouds, attacker, marked) ? marked : undefined;
+    && isRetreatRefuge(dog.dimension, hazards, attacker, marked) ? marked : undefined;
 }
 
 function sendToMat(dog) {
@@ -122,14 +136,14 @@ function sendToMat(dog) {
     return;
   }
   const retreat = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
-  const clouds = dragonClouds(dog);
+  const hazards = dragonHazards(dog);
   const attacker = visibleCreeper(dog)?.location ?? activeAttackerLocation(dog, retreat);
-  const mat = campRefuge(dog, clouds, attacker);
+  const mat = campRefuge(dog, hazards, attacker);
   if (!mat) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_no_mat" });
     return;
   }
-  const route = findRetreat(dog.dimension, dog.location, mat, clouds, attacker);
+  const route = findRetreat(dog.dimension, dog.location, mat, hazards, attacker);
   if (distanceSquared(route.at(-1) ?? dog.location, mat) >= 0.6 ** 2) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_blocked" });
     return;
@@ -169,14 +183,14 @@ function updateRetreat(dog, tick) {
     retreats.delete(dog.id);
     return;
   }
-  const clouds = dragonClouds(dog);
+  const hazards = dragonHazards(dog);
   const creeper = visibleCreeper(dog);
   const attackerLocation = creeper?.location ?? activeAttackerLocation(dog, state);
-  const inCloud = !outsideClouds(clouds, dog.location);
-  const feet = inCloud ? groundBelow(dog) : dog.isOnGround ? dog.location : undefined;
+  const exposed = !outsideClouds(hazards, dog.location);
+  const feet = exposed ? groundBelow(dog) : dog.isOnGround ? dog.location : undefined;
   // Stop our horizontal push on the first safe block, even mid-jump.
-  if (state?.dashing && (!inCloud || !feet)) holdPosition(dog, true);
-  const threatened = !!creeper || inCloud
+  if (state?.dashing && (!exposed || !feet)) holdPosition(dog, true);
+  const threatened = !!creeper || exposed
     || !outsideAttackerRange(attackerLocation, dog.location)
     || tick < (state?.hurtUntil ?? 0);
   if (!holding && !threatened) {
@@ -188,8 +202,8 @@ function updateRetreat(dog, tick) {
     retreat.creeper = creeper;
     retreat.nextPlan = 0;
   }
-  if (inCloud && !retreat.dashing) retreat.nextPlan = 0;
-  retreat.dashing = inCloud && !!feet;
+  if (exposed && !retreat.dashing) retreat.nextPlan = 0;
+  retreat.dashing = exposed && !!feet;
   retreats.set(dog.id, retreat);
   if (!holding) {
     dog.triggerEvent(storage("home_camp"));
@@ -197,13 +211,13 @@ function updateRetreat(dog, tick) {
     if (owner?.dimension.id === dog.dimension.id) {
       owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.retreat" });
     }
-    if (!inCloud) return;
+    if (!exposed) return;
   }
-  const camp = campRefuge(dog, clouds, attackerLocation);
+  const camp = campRefuge(dog, hazards, attackerLocation);
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
-      && outsideClouds(clouds, owner.location)
+      && outsideClouds(hazards, owner.location)
       && outsideAttackerRange(attackerLocation, owner.location)
       && distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2) {
     dog.triggerEvent(storage("home_idle"));
@@ -212,21 +226,21 @@ function updateRetreat(dog, tick) {
   }
   if (!feet) return;
   if (arrived) {
-    holdPosition(dog, inCloud);
+    holdPosition(dog, exposed);
     return;
   }
   if (tick >= retreat.nextPlan) {
-    retreat.route = findRetreat(dog.dimension, feet, camp, clouds, attackerLocation);
+    retreat.route = findRetreat(dog.dimension, feet, camp, hazards, attackerLocation);
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
   if (step && distanceSquared(feet, step) < 0.28 ** 2) retreat.route.shift();
   const next = retreat.route[0];
-  const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to, attackerLocation);
-  const sprint = inCloud ? { feet, speed: ESCAPE_SPEED } : undefined;
+  const canStep = (from, to) => canStepTo(dog.dimension, hazards, from, to, attackerLocation);
+  const sprint = exposed ? { feet, speed: ESCAPE_SPEED } : undefined;
   if (!next || !canStep(feet, next) || !nudgeToward(dog, next, false, canStep, sprint)) {
-    if (inCloud && next) retreat.nextPlan = 0;
-    holdPosition(dog, inCloud);
+    if (exposed && next) retreat.nextPlan = 0;
+    holdPosition(dog, exposed);
   }
 }
 
