@@ -106,10 +106,10 @@ class LocalSmoke(RigProbe):
             if not 0 < gray.getextrema()[1] <= 100:
                 return screen
             # The enlarged center keeps the disconnect labels clear when the dock dims the screen.
-            panel = gray.crop((250, 195, 1036, 540)).resize((1572, 690))
+            panel = gray.crop((135, 160, 1145, 565)).resize((1515, 608))
             ImageOps.autocontrast(panel, cutoff=(1, .4)).save(crop)
         readable = "\n".join(self.read_detail(crop)["lines"])
-        return readable if lan_disconnect_code(readable) == "boat" else screen
+        return readable if (lan_disconnect_code(readable) == "boat" or classify_screen(readable) == "disconnected") else screen
 
     def worlds_screen(self, screen):
         if local_worlds(screen):

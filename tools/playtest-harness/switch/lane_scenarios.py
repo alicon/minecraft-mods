@@ -13,7 +13,7 @@ from lane_recovery import (
 from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
     Blocked, classify_screen, container_inventory_open, contains, has_hud, inventory_open, is_title, lan_disconnect_code,
-    nethernet_disconnect, player_died,
+    nethernet_disconnect, player_died, wait_for_controller,
 )
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
@@ -103,13 +103,16 @@ def assert_idle(runner, *, stopped_lan_join=False):
             nethernet = nethernet_disconnect(screen)
             error_code = lan_disconnect_code(screen)
             if not dismissed_disconnect:
+                host = getattr(runner.args, "controller_host", None)
+                if isinstance(host, str) and host:
+                    wait_for_controller(host, stable_samples=3)
                 runner.record(f"return-from-{error_code or 'disconnect'}", screen)
                 action = "a" if not nethernet and back_to_menu_focused(runner.current, error_code=error_code) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
                 # Returning to menu can start a separate resource-loading phase.
                 waited_for_loading = False
-                deadline = time.monotonic() + (5 if nethernet else 9)
+                deadline = time.monotonic() + (9 if nethernet else 10)
             if time.monotonic() >= deadline:
                 if nethernet and not retried_nethernet:
                     runner.record("retry-back-from-nethernet", screen)
@@ -150,7 +153,11 @@ def assert_idle(runner, *, stopped_lan_join=False):
             continue
         # The Switch can fade to black for longer than the Back-button retry
         # window. Wait through that transition once, without sending input.
-        returning = dismissed_disconnect and not screen.strip() and runner.black
+        returning = dismissed_disconnect and not screen.strip() and getattr(runner, "black", False) is True
+        if not returning and getattr(runner, "black", False) is True and hasattr(runner, "wait_for_hdmi"):
+            screen = runner.wait_for_hdmi(screen)
+            deadline = max(deadline, time.monotonic() + 9)
+            continue
         if (phase == "joining" or returning) and not waited_for_loading:
             runner.record("waiting-for-menu-return" if returning else "waiting-for-minecraft-loading", screen)
             deadline = time.monotonic() + (15 if stopped_lan_join else 45)
