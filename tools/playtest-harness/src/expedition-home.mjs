@@ -124,6 +124,9 @@ const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|g
 const WOOL_DYES = {
   white: { 'minecraft:lily_of_the_valley': 1, 'minecraft:bone_meal': 1 },
   black: { [INK_SAC]: 1 },
+  // Bm6nvI: two tall flowers of the same kind yield enough dye for all three bed wool blocks.
+  magenta: { 'minecraft:lilac': 2 },
+  pink: { 'minecraft:peony': 2 },
   yellow: { 'minecraft:dandelion': 1, 'minecraft:sunflower': 2 },
   red: { 'minecraft:poppy': 1, 'minecraft:red_tulip': 1, 'minecraft:rose_bush': 2 },
   light_gray: { 'minecraft:oxeye_daisy': 1, 'minecraft:azure_bluet': 1, 'minecraft:white_tulip': 1 },
