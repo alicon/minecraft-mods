@@ -1880,6 +1880,23 @@ for item in sys.stdin:
         self.assertEqual(runner.control.press.call_args_list, [call("down")] * 5)
         runner.activate_world.assert_called_once()
 
+    def test_worlds_underline_verifies_tabs_when_a_banner_covers_play(self):
+        screen = ("Split screen is unavailable\nConnect your controllers and try again.\n"
+                  "Worlds (17)\nRealms\nSurvival LAN world\nServers\nCreate new world")
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock(current=Path(folder) / "frame.png")
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.line((604, 135, 670, 135), fill="white")
+            frame.save(runner.current)
+            self.assertFalse(LocalSmoke.worlds_screen(runner, screen))
+            draw.line((604, 135, 670, 135), fill="black")
+            draw.line((200, 135, 264, 135), fill="white")
+            frame.save(runner.current)
+            self.assertTrue(LocalSmoke.worlds_screen(runner, screen))
+            dialog = "Game controller required\nEach player requires a Pro Controller\n"
+            self.assertFalse(LocalSmoke.worlds_screen(runner, dialog + screen))
+
     def test_worlds_tab_stays_verifiable_when_create_button_scrolls_out(self):
         with tempfile.TemporaryDirectory() as folder:
             runner = Mock()
