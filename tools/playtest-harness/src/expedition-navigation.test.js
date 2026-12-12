@@ -133,6 +133,18 @@ test('a starter scout takes a reachable plank before stepping down beside it (aP
   assert.deepEqual(actions, [plank, 'plank-drop']);
 });
 
+test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [33, 98, 74];
+  const cliff = Array.from({ length: 6 }, (_, i) => cell(33, 96 - i, 75 + i, 'stone'));
+  const bank = Array.from({ length: 10 }, (_, i) => cell(32 - i, i < 4 ? 97 : 96, 74, 'terracotta'));
+  const cells = [cell(33, 97, 74, 'stone'), ...cliff, ...bank];
+  const scout = terrain => dryWaypoint(terrain, start, [start], undefined, 'downhill',
+    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true });
+  assert.deepEqual(scout(cells), [23, 97, 74]);
+  assert.deepEqual(scout(cells.slice(0, 7)), [33, 92, 80], 'Keep the only supported descent');
+});
+
 test('a downhill timber scout takes the open bank out of a ravine (vkKJV5)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [-290, -289, -288, -287, -286];
