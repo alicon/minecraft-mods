@@ -16296,6 +16296,22 @@ test('a watcher takeover waits until the stone quarry stops producing (yAcm0E)',
   ]);
 });
 
+test('a carried stone pickaxe leaves only the eight-block furnace recipe (2d0Uoy)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const pickaxe = { id: 'minecraft:stone_pickaxe', count: 1, damage: 8, maxDamage: 131 };
+  const slots = [pickaxe, { id: 'minecraft:cobblestone', count: 8 }, { id: 'minecraft:stick', count: 3 },
+    { id: 'minecraft:wooden_pickaxe', count: 1, damage: 11, maxDamage: 59, slot: 6 }];
+  const crafts = [];
+  await earnStoneKit(async name => {
+    if (name === 'get_inventory') return { slots, mainHand: pickaxe };
+    if (name === 'observe') return { position: { x: -94.5, y: 83, z: -10.512 }, onGround: true };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop') return {};
+    assert.fail(`Unexpected ${name} with enough stone for the missing furnace`);
+  }, async item => crafts.push(item), { table: [-95, 83, -12], bed: [-94, 86, -14] });
+  assert.deepEqual(crafts, ['minecraft:furnace']);
+});
+
 test('a restored iron pickaxe needs only a furnace for the iron phase', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 10 };

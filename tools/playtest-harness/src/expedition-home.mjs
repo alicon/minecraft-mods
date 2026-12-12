@@ -6898,10 +6898,11 @@ async function quarryStoneKit(playerAction, craft, camp,
     : playerAction(...args), playerAction);
   const shelterRange = beforeNight && (camp.door || surfaceOnly) ? { pos: returnPoint, distance: 9 } : undefined;
   const campRange = beforeNight ? 9 : 40;
+  // 2d0Uoy: Mine and craft only the parts of the kit still missing after camp chores.
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
-  if (forIron ? !cobblestoneNeeded(initial) : count(initial, STONE_PICKAXE) && count(initial, FURNACE)) return;
+  if (!cobblestoneNeeded(initial)) return;
   // A longer quarry can end on the far side of terrain that blocks the return to camp.
   if (!beforeNight && !surfaceOnly && count(initial, COBBLESTONE) < cobblestoneNeeded(initial)) {
     await packQuarryCraftingKit(action, craft, { camp: bed });
@@ -6919,7 +6920,7 @@ async function quarryStoneKit(playerAction, craft, camp,
   let nextSleepCheck = 0;
   for (let attempt = 0; attempt < 70; attempt++) {
     const inventory = await action('get_inventory');
-    const needed = forIron ? cobblestoneNeeded(inventory) : count(inventory, FURNACE) ? 3 : 11;
+    const needed = cobblestoneNeeded(inventory);
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
@@ -7004,7 +7005,7 @@ async function quarryStoneKit(playerAction, craft, camp,
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');
   const furnace = count(materials, FURNACE);
-  if (count(materials, COBBLESTONE) < (forIron ? cobblestoneNeeded(materials) : furnace ? 3 : 11)) {
+  if (count(materials, COBBLESTONE) < cobblestoneNeeded(materials)) {
     if (!beforeNight) throw new Error('Could not earn enough cobblestone for a pickaxe and furnace');
     const campSteps = [];
     const campRejections = new Set();
@@ -7017,7 +7018,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     }
     return;
   }
-  const makePickaxe = !forIron || needsPickaxe(materials);
+  const makePickaxe = needsPickaxe(materials);
   if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
     await ensurePlanks(action, craft, 2);
     await craft('minecraft:stick', 4);
