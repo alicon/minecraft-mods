@@ -1947,9 +1947,9 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
 // Pbpw0G, gP8aAc: a creeper outside a sealed tunnel can run downhill alongside it.
 // Follow the air from the player. An open edge or an enemy in the same space rules out cover.
 async function sealedStep(action, [x, y, z], destination, enemy, rock) {
-  if (destination?.[1] !== y || !destination.every(Number.isInteger)
+  if (![y, y - 1].includes(destination?.[1]) || !destination.every(Number.isInteger)
       || Math.abs(destination[0] - x) + Math.abs(destination[2] - z) !== 1) return false;
-  const view = await action('get_blocks', { center: [x, y + 1, z], size: [17, 4, 17], format: 'json' });
+  const view = await action('get_blocks', { center: [x, y + 1, z], size: [17, 6, 17], format: 'json' });
   if (!view?.cells || view.stats?.unloadedChunks) return false;
   const walls = new Set(view.cells.filter(({ b }) => rock.test(b) || /^minecraft:\w+_planks$/.test(b))
     .map(({ x, y, z }) => String([x, y, z])));
@@ -1960,7 +1960,7 @@ async function sealedStep(action, [x, y, z], destination, enemy, rock) {
     const key = String(tile);
     if (seen.has(key) || walls.has(key)) continue;
     const [tx, ty, tz] = tile;
-    if (key === danger || ty < y || ty > y + 1 || Math.abs(tx - x) >= 8 || Math.abs(tz - z) >= 8) return false;
+    if (key === danger || ty < y - 1 || ty > y + 2 || Math.abs(tx - x) >= 8 || Math.abs(tz - z) >= 8) return false;
     seen.add(key);
     queue.push([tx + 1, ty, tz], [tx - 1, ty, tz], [tx, ty + 1, tz],
       [tx, ty - 1, tz], [tx, ty, tz + 1], [tx, ty, tz - 1]);
@@ -6381,14 +6381,17 @@ async function moveUnderCover(action, player, plan, threats, wait) {
   if (!area?.cells || area.stats?.unloadedChunks) return;
   const next = planCoveredExit(area.cells, plan.floor, hazards);
   if (!next) return;
+  let previous = plan.floor;
   for (const landing of next.passage) {
     const [x, y, z] = landing;
-    for (const block of [[x, y + 1, z], landing]) {
+    for (let cut = previous[1] + 1; cut >= y; cut--) {
+      const block = [x, cut, z];
       assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the covered passage');
     }
     await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
     assert.ok(await settleOnDryStep(action, landing, wait, true, player.health, feet, { allowNudge: false }),
       'Could not reach the next step under cover');
+    previous = landing;
   }
   return next;
 }

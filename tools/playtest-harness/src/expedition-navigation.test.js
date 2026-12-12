@@ -6548,6 +6548,31 @@ test('z3Du5E: leave a guarded roof intact and check the new opening from inside'
   assert.deepEqual(tunnel.opened, []);
 });
 
+test('MgbwrA: take one step down to keep the roof as the hillside drops away', async () => {
+  const tunnel = { lower: true, opened: [], walks: [] };
+  const creeper = { id: 5248, type: 'minecraft:creeper', lineOfSight: false };
+  await verifyDugoutOpening([23_569, 24_021, 24_423],
+    () => [{ ...creeper, distance: tunnel.walks.length ? 8.6 : 3.4 }],
+    () => [{ ...creeper, pos: [52.53, 70, 2.78] }], { tunnel, reflexes: { evadeCreepers: true } });
+  assert.deepEqual(tunnel.walks[0], [54, 66, 1]);
+  assert.deepEqual(tunnel.opened, [[59, 68, 1]]);
+});
+
+test('a descending tunnel still needs a solid roof, floor and walls at the first drop', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (let x = 0; x <= 12; x++) for (let z = -1; z <= 1; z++) {
+    for (let y = 66; y <= (x < 3 ? 70 : 69); y++) terrain.push(cell(x, y, z, 'dirt'));
+  }
+  const plan = cells => planCoveredExit(cells, [0, 68, 0], [[0.5, 71, 0.5]]);
+  assert.deepEqual(plan(terrain)?.floor, [8, 67, 0]);
+  for (const [x, y, z] of [[1, 70, 0], [1, 69, 1], [1, 66, 0], [1, 67, -1], [2, 69, 0]]) {
+    const gap = terrain.filter(c => c.x !== x || c.y !== y || c.z !== z);
+    assert.equal(plan(gap), null);
+    assert.equal(plan([...gap, cell(x, y, z, 'water')]), null);
+  }
+});
+
 test('the covered exit checks other stairs at the same opening before digging farther', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const cells = [];
@@ -6607,6 +6632,9 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
       for (let y = 65; y < 70; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
     }
   }
+  if (tunnel?.lower) {
+    for (const [key, c] of terrain) if (c.x >= 56 && c.y === 69) terrain.delete(key);
+  }
   const cap = '53,69,1';
   const plank = { id: 'minecraft:oak_planks', count: planks, slot: 8 };
   const slots = [plank];
@@ -6655,7 +6683,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
           if (tunnel) {
             assert.ok(terrain.has(cap), 'Keep the old roof closed');
             assert.equal(ticks[poll], ticks.at(-1), 'Wait for clearance before moving');
-            if (args.pos[1] < 69) return { broken: true };
+            if (args.pos[1] < (tunnel.lower && args.pos[0] >= 56 ? 68 : 69)) return { broken: true };
             tunnel.opened.push(args.pos);
           } else assert.equal(String(args.pos), cap);
           assert.notEqual(reflexes.evadeCreepers, false, 'Restore evasion before lifting the lid');
@@ -6685,7 +6713,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
     waitThroughNight: true,
     wait: async ms => { if (ms === 2_500) assert.ok(++poll < ticks.length); },
   }), true);
-  assert.equal(player.position.y, 70);
+  assert.equal(player.position.y, tunnel?.lower ? 69 : 70);
   return lights;
 }
 
@@ -7271,6 +7299,14 @@ test('Pbpw0G, gP8aAc: keep walking while the creeper stays outside a sealed pass
   };
   const retreats = target => retreatFromCloseCreeper(action, player, target);
   assert.equal(await retreats(step), false);
+  // MgbwrA: the first step can go down one block inside a closed passage.
+  const floor = walls.find(c => c.x === -3 && c.y === 62 && c.z === -116);
+  floor.b = 'minecraft:air';
+  walls.push(cell(-3, 61, -116, 'stone'));
+  assert.equal(await retreats([-3, 62, -116]), false);
+  walls.pop();
+  assert.equal(await retreats([-3, 62, -116]), true, 'an open drop is not sealed');
+  floor.b = 'minecraft:dirt';
   assert.equal(await retreats([-3, 64, -116]), true, 'climbing out is exposed');
   assert.equal(await retreats([-3, 63, -117]), true, 'the roof covers only the next block');
   creeper.pos = [2.61, 64, -117.54];
