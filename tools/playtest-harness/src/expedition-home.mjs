@@ -313,9 +313,7 @@ function feet(player) {
 
 // qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
 function overlapsFootprint({ x, z }, blockX, blockZ) {
-  // PdRQpE: include the edge of the native 0.6f-wide collision box.
-  const reach = 0.5 + Math.fround(0.6) / 2;
-  return Math.abs(blockX + 0.5 - x) <= reach && Math.abs(blockZ + 0.5 - z) <= reach;
+  return Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
 }
 
 function isBelowFootprint(position, blockX, blockY, blockZ) {
@@ -1048,12 +1046,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
+  // PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
+  const supportReach = 0.5 + Math.fround(0.6) / 2;
+  const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
+    && Math.abs(z - tz - 0.5) <= supportReach;
   // PudjDJ: a shallow ledge under any part of the player's feet supports the crouch back onto it.
   function surveyedFeet(pose, tile = feet(pose)) {
     const height = pose.position.y - tile[1];
     if (pose.onGround && !pose.inWater && height > 0
         && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
-          && overlapsFootprint(pose.position, cell.x, cell.z))) {
+          && touchesFeet(pose.position, cell.x, cell.z))) {
       return [tile[0], tile[1] + 1, tile[2]];
     }
     return tile;
@@ -1086,7 +1088,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
     const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
       .map(([dx, dz]) => [x + dx, y, z + dz])
-      .filter(([tx, , tz]) => overlapsFootprint(player.position, tx, tz));
+      .filter(([tx, , tz]) => touchesFeet(player.position, tx, tz));
     const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
       preferredGround, rejectedSteps, avoid, adjacentSupport, footing);
     if (support && adjacentSupport.some(tile => String(tile) === String(support))) {
