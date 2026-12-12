@@ -1,3 +1,4 @@
+import { hold } from './expedition-home.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -19,6 +20,19 @@ export function safeIdleWork(pose) {
     && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < 11_500
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
     && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
+}
+
+async function plantSapling(action, soil, stock, due) {
+  const supply = stock ?? await action('get_inventory');
+  // Only trees that can grow from a single sapling.
+  const sapling = supply?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
+  if (!sapling || !safeIdleWork(await action('observe'))) return;
+  if (!await hold(action, sapling.id, { allowConsumed: true })) return;
+  const fresh = await action('observe');
+  if (!safeIdleWork(fresh) || fresh.gameTime + 30 >= due) return;
+  const pos = [soil.x, soil.y + 1, soil.z];
+  const result = await action('place_block', { pos });
+  return { job: 'plant-sapling', block: sapling.id, planted: result?.blockAtPos === sapling.id };
 }
 
 /** One job inside a known work area. The caller owns the main task and its deadline. */
@@ -176,6 +190,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && await action('break_block', { pos: tile, maxTicks: 8 });
       await action('look', { yaw: pose.yaw, pitch: pose.pitch });
       return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
+    }
+    // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
+    if (bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
+      tried.add('sapling');
+      const soil = area.cells.find(({ x, y, z, b }) => y === origin[1] - 1
+        && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b) && inBounds([x, y + 1, z])
+        && eyeDistance({ x, y, z }) <= 4.5
+        && bedside.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3)
+        && !area.cells.some(cell => cell.x === x && cell.z === z && cell.y > y));
+      if (soil) {
+        const job = await plantSapling(action, soil, stock, due);
+        if (job) return job;
+      }
     }
   }
   if (!gatherSupplies) tried.add('area-clear');

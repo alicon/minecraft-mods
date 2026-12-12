@@ -773,3 +773,37 @@ test('WWaCRu: turn past the table and step up for two sticks before returning to
     { x: 170, y: 73, z: -675, b: 'minecraft:white_bed' });
   await checkCampPickup([170, 73, -675], drop, cells, { x: 171.748, y: 73, z: -674.725 }, 10032);
 });
+
+test('eitNrd: plant one spare sapling in the open beyond the bed while waiting for night', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5637, { position: { x: 3.32, y: 68, z: -14.63 } });
+  const site = (x, y, z, name) => ({ x, y, z, b: 'minecraft:' + name });
+  const cells = [site(4, 68, -13, 'yellow_bed'), site(4, 68, -12, 'yellow_bed'),
+    site(3, 67, -13, 'grass_block'), site(3, 67, -15, 'grass_block'),
+    site(5, 67, -16, 'grass_block'), site(5, 70, -16, 'oak_leaves'), site(3, 67, -18, 'grass_block')];
+  const sapling = { slot: 1, id: 'minecraft:oak_sapling', count: 1 };
+  const planted = [];
+  let current = player;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return current;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [sapling], selectedSlot: 1 };
+      case 'select_slot': assert.equal(args.slot, 1); return { mainHand: sapling };
+      case 'place_block': planted.push(args.pos); return { placed: true, blockAtPos: sapling.id };
+      default: assert.fail(name);
+    }
+  };
+  const pulse = tried => doIdleWork(action, player, { activity: 'before-bed', anchor: [4.5, 68, -12.5],
+    leash: 6, due: 11_500, gatherSupplies: false, tried });
+  const tried = new Set(['look']);
+  assert.equal((await pulse(tried))?.job, 'plant-sapling');
+  await pulse(tried);
+  assert.deepEqual(planted, [[3, 68, -18]]);
+  current = { ...player, threats: [{ distance: 5 }] };
+  await pulse(new Set(['look']));
+  current = player;
+  cells.pop();
+  await pulse(new Set(['look']));
+  assert.equal(planted.length, 1, 'Leave the bed, player stance and covered ground clear');
+});
