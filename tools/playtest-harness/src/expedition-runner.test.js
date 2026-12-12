@@ -595,6 +595,9 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
     .map(item => ({ id: `minecraft:${item}`, count: 1 }));
   let planks = 1;
   let timberSweeps = 0;
+  // qQlEmT: a native auto-eat can spend the last mutton while the scout crafts the bed.
+  let autoEat = true;
+  let autoEatingDuringWool;
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const data of request) body += data;
@@ -603,7 +606,11 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
     const { name, arguments: args } = message.params;
     const log = await readFile(join(report, 'playtest.log'), 'utf8').catch(() => '');
     if (message.method === 'initialize') reply.result = {};
-    else if (log.includes('Find a sheltered bed, or gather wool to make one.')) {
+    else if (name === 'set_reflexes') {
+      autoEat = args?.autoEat ?? autoEat;
+      reply.result = { structuredContent: { autoEat } };
+    } else if (log.includes('Find a sheltered bed, or gather wool to make one.')) {
+      autoEatingDuringWool = autoEat;
       reply.error = { code: -32603, message: 'Reached wool scouting' };
     } else {
       let result = {};
@@ -654,6 +661,8 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
     return true;
   });
   assert.equal(timberSweeps, 1);
+  assert.equal(autoEatingDuringWool, false, 'Save the first meal for Mushroom');
+  assert.equal(autoEat, true, 'Restore the original reflex if the client exits during scouting');
 });
 
 const starterHandoffCases = [
