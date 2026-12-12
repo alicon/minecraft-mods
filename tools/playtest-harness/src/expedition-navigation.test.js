@@ -16837,3 +16837,17 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     else assert.equal(cuts.length, scenario === 'stone' ? 0 : 1);
   }
 });
+
+test('only a healthy daylight scout reaching fresh ground continues the timber search (liMcEl)', async () => {
+  const { canContinueTimberScout } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
+    position: { x: -628, y: 93, z: 226 }, food: 19, health: 20, threats: [] };
+  const trail = Array.from({ length: 48 }, (_, i) => [-628, 93, 130 + 2 * i]);
+  assert.equal(canContinueTimberScout(scout, trail, 32), true);
+  assert.equal(canContinueTimberScout(scout, [[-628, 82, 221], ...trail], 32), false);
+  assert.equal(canContinueTimberScout(scout, trail.slice(-12), 32), false);
+  for (const change of [{ position: undefined }, { onGround: false }, { inWater: true }, { food: 6 }, { health: 11 },
+    { timeOfDay: 12_000 }, { threats: [{ distance: 8 }] }]) {
+    assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
+  }
+});
