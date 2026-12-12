@@ -884,6 +884,45 @@ test('camp recall empties the hand after the watcher selects a stick', async () 
   assert.equal(sitting, false);
 });
 
+test('OzcXch clears tall grass and aims again before asking Mushroom to stay', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 2495, uuid: 'original', health: 12, pos: [72.8, 90, 9.33] };
+  const grass = { type: 'block', block: 'minecraft:tall_grass', pos: [74, 91, 9] };
+  const cells = [72, 73, 74].flatMap(x => [9, 10].map(z => ({ x, y: 89, z, b: 'minecraft:grass_block' })));
+  cells.push({ x: 73, y: 90, z: 11, b: 'minecraft:grass_block' });
+  let position = { x: 74.468, y: 90, z: 9.499 };
+  let crosshair = grass;
+  let cleared = false;
+  const events = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(position.x - 72.8, position.z - 9.33) }] };
+      case 'get_blocks': return { cells };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        if (cleared) crosshair = { id: dog.id };
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, grass.pos);
+        cleared = true;
+        events.push('cleared');
+        return { broken: true };
+      case 'get_inventory': return { slots: [], selectedSlot: 0 };
+      case 'interact_entity':
+        assert.equal(crosshair.id, dog.id);
+        events.push('use');
+        return { success: true };
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [71, 90, 10], async step => events.push(step)), true);
+  assert.deepEqual(events, ['cleared', 'ready', 'use', 'seated', 'waiting-at-distance', 'use', 'followed']);
+});
+
 test('camp recall clears grass from the first reachable sightline in P8XqN5', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 2531, uuid: 'original', health: 12, pos: [-82.49, 75, -22.22] };
