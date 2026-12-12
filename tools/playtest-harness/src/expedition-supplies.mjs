@@ -748,7 +748,10 @@ async function walk(pos, stopDistance, { allowAlternate = false } = {}) {
     if (outcome?.bridgeTimeout) throw new Error(outcome.reason);
     const obstruction = outcome?.reason?.match(/blocked by minecraft:[\w]+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (!obstruction) {
-      if (allowAlternate && /drop of more than|stuck|timed out|blocked by|took damage/.test(outcome?.reason ?? '')) return false;
+      // VP7Tpk: after a retreat, let the scout reconsider optional walks from its new footing.
+      const reason = outcome?.reason ?? '';
+      const retreat = /^(?:backed away from |interrupted: (?:fleeing|retreating) )/.test(reason);
+      if (allowAlternate && (retreat || /drop of more than|stuck|timed out|blocked by|took damage/.test(reason))) return false;
       throw new Error(`Cannot reach ${pos}: ${outcome?.reason ?? 'no route'}`);
     }
     const clear = await action('break_block', { pos: obstruction.slice(1).map(Number), maxTicks: 30 });
