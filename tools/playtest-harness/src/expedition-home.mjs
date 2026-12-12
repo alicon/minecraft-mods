@@ -1938,6 +1938,30 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
     { volume, longDryRoute: true });
 }
 
+// Pbpw0G, gP8aAc: a creeper outside a sealed tunnel can run downhill alongside it.
+// Follow the air from the player. An open edge or an enemy in the same space rules out cover.
+async function sealedStep(action, [x, y, z], destination, enemy, rock) {
+  if (destination?.[1] !== y || !destination.every(Number.isInteger)
+      || Math.abs(destination[0] - x) + Math.abs(destination[2] - z) !== 1) return false;
+  const view = await action('get_blocks', { center: [x, y + 1, z], size: [17, 4, 17], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const walls = new Set(view.cells.filter(({ b }) => rock.test(b) || /^minecraft:\w+_planks$/.test(b))
+    .map(({ x, y, z }) => String([x, y, z])));
+  const danger = String(enemy.map(Math.floor));
+  const seen = new Set();
+  const queue = [[x, y, z]];
+  for (const tile of queue) {
+    const key = String(tile);
+    if (seen.has(key) || walls.has(key)) continue;
+    const [tx, ty, tz] = tile;
+    if (key === danger || ty < y || ty > y + 1 || Math.abs(tx - x) >= 8 || Math.abs(tz - z) >= 8) return false;
+    seen.add(key);
+    queue.push([tx + 1, ty, tz], [tx - 1, ty, tz], [tx, ty + 1, tz],
+      [tx, ty - 1, tz], [tx, ty, tz + 1], [tx, ty, tz - 1]);
+  }
+  return seen.has(String(destination));
+}
+
 async function separatedByRock(action, player, candidate, { lineOfSight, hissing }, destination) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = candidate.pos;
@@ -1946,14 +1970,7 @@ async function separatedByRock(action, player, candidate, { lineOfSight, hissing
   const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|coarse_dirt|grass_block|cobblestone|(?:[a-z_]+_)?terracotta)$/;
   if (Math.abs(y - ty) < 6) {
     if (lineOfSight !== false) return false;
-    // Pbpw0G: a hidden creeper on the roof cannot interrupt a level step entirely under cover.
-    const [px, py, pz] = feet(player);
-    if (ty >= py + 3 && destination?.[1] === py && destination.every(Number.isInteger)
-        && Math.abs(destination[0] - px) + Math.abs(destination[2] - pz) === 1) {
-      const roof = await action('get_blocks', { center: [px, py + 2, pz], size: [3, 1, 3], format: 'json' });
-      if (!roof?.stats?.unloadedChunks && roof?.cells?.length === 9
-          && roof.cells.every(({ b }) => solidRock.test(b) || /^minecraft:\w+_planks$/.test(b))) return true;
-    }
+    if (await sealedStep(action, feet(player), destination, candidate.pos, solidRock)) return true;
     // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
     const base = Math.floor(ty);
     const height = Math.max(2, Math.floor(y) - base);

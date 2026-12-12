@@ -7153,18 +7153,19 @@ test('QAOHuL: escaping a close creeper takes priority over a nearer spider', asy
     `Retreat stepped toward the creeper at ${walks[0]}`);
 });
 
-test('Pbpw0G: finish one level step under a solid roof while a hidden creeper stands above it', async () => {
+test('Pbpw0G, gP8aAc: keep walking while the creeper stays outside a sealed passage', async () => {
   const { retreatFromCloseCreeper } = await import('./expedition-home.mjs');
   const creeper = { id: 90, type: 'minecraft:creeper', hostile: true, pos: [-1.39, 66, -115.65], distance: 3.34 };
   const threat = { ...creeper, lineOfSight: false };
   const player = { onGround: true, health: 20, position: { x: -2.30, y: 63, z: -114.70 }, threats: [threat] };
-  const roof = [-4, -3, -2].flatMap(x => [-116, -115, -114].map(z =>
-    cell(x, 65, z, x === -3 && z === -115 ? 'oak_planks' : 'grass_block')));
+  const walls = [-4, -3, -2].flatMap(x => [-118, -117, -116, -115, -114].flatMap(z =>
+    [62, 63, 64, 65].filter(y => x !== -3 || z === -114 || z === -118 || y === 62 || y === 65)
+      .map(y => cell(x, y, z, x === -3 && z === -115 && y === 65 ? 'oak_planks' : 'dirt'))));
   const step = [-3, 63, -116];
   let unloadedChunks = 0;
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities: [creeper] };
-    if (name === 'get_blocks') return { stats: { unloadedChunks }, cells: roof.filter(({ x, y, z }) =>
+    if (name === 'get_blocks') return { stats: { unloadedChunks }, cells: walls.filter(({ x, y, z }) =>
       [x, y, z].every((value, axis) => {
         const low = args.center[axis] - Math.floor(args.size[axis] / 2);
         return value >= low && value < low + args.size[axis];
@@ -7176,6 +7177,11 @@ test('Pbpw0G: finish one level step under a solid roof while a hidden creeper st
   assert.equal(await retreats(step), false);
   assert.equal(await retreats([-3, 64, -116]), true, 'climbing out is exposed');
   assert.equal(await retreats([-3, 63, -117]), true, 'the roof covers only the next block');
+  creeper.pos = [2.61, 64, -117.54];
+  assert.equal(await retreats(step), false, 'the creeper ran downhill outside the tunnel');
+  creeper.pos = [-2.5, 63, -116.5];
+  assert.equal(await retreats(step), true, 'inside the same passage');
+  creeper.pos = [-1.39, 66, -115.65];
   threat.hissing = true;
   assert.equal(await retreats(step), true);
   threat.hissing = false;
@@ -7185,7 +7191,11 @@ test('Pbpw0G: finish one level step under a solid roof while a hidden creeper st
   unloadedChunks = 1;
   assert.equal(await retreats(step), true);
   unloadedChunks = 0;
-  roof.find(c => c.x === step[0] && c.z === step[2]).b = 'minecraft:oak_leaves';
+  const wall = walls.find(c => c.x === -4 && c.y === 64 && c.z === -117);
+  wall.b = 'minecraft:air';
+  assert.equal(await retreats(step), true, 'an opening farther along the tunnel');
+  wall.b = 'minecraft:dirt';
+  walls.find(c => c.x === step[0] && c.y === 65 && c.z === step[2]).b = 'minecraft:oak_leaves';
   assert.equal(await retreats(step), true, 'the ceiling must be solid over the landing');
 });
 
