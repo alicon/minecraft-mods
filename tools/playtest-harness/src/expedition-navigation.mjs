@@ -339,7 +339,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
   const block = pos => blocks.get(String(pos));
   // MVDePC: solid terracotta can support a dugout and its exit just like stone.
   const solid = id => SHELTER_BLOCK.test(id) || TERRACOTTA.test(id);
-  const canClear = id => QUARRY_BLOCK.test(id) || TERRACOTTA.test(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
+  const canClear = id => quarryBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
   // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
   const wallStaysSolid = (wx, wy, wz) => {
     const id = block([wx, wy, wz]) ?? '';
@@ -384,7 +384,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
 }
 
 export function quarryBlock(id, masonry = false) {
-  return QUARRY_BLOCK.test(id ?? '') || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
+  return QUARRY_BLOCK.test(id ?? '') || TERRACOTTA.test(id) || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 
 export function quarryStep(cells, [x, y, z], bed, walked,
@@ -510,7 +510,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
-  const foothold = block => quarryBlock(block, false) || TERRACOTTA.test(block) || block === 'minecraft:snow_block';
+  const foothold = block => quarryBlock(block) || block === 'minecraft:snow_block';
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
