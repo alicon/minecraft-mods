@@ -24,6 +24,7 @@ const GEAR = [HARNESS, VEST, MAT];
 const GEAR_SEARCH_ROUNDS = 160;
 export const COMPANION_WEARABLES = [HARNESS, VEST];
 export const COMPANION_USE_RANGE = 4.2;
+const COMPANION_APPROACH = { stopDistance: 2.2, maxTicks: 40 };
 const CAMP_STAY_RADIUS = 4;
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
@@ -347,7 +348,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
       const visits = hereKey ? (approachVisits.get(hereKey) ?? 0) + 1 : 1;
       if (hereKey) approachVisits.set(hereKey, visits);
       if (visits <= 2) {
-        await action('go_to', { entityId: dog.id, stopDistance: 2.2, maxTicks: 40 });
+        await action('go_to', { entityId: dog.id, ...COMPANION_APPROACH });
       } else if (before?.onGround && !before.inWater) {
         await stepOut(action, before, [], dog.pos, 'elevation', rejectedSteps, undefined, undefined, 32);
       }
@@ -679,10 +680,25 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
   await selectEmptyHand(action);
   if (confirmSitChange) {
     // VuOAb2: read Mushroom's pose before the final aim so Use follows the crosshair check immediately.
-    const target = await aimAtDogInPlace(action, uuid, { inPlace });
+    let target = await aimAtDogInPlace(action, uuid, { inPlace });
     if (typeof target?.dog.sitting !== 'boolean' || target.dog.sleeping || target.owner.onFire) return false;
     const { id, sitting } = target.dog;
-    await action('interact_entity', { entityId: id });
+    const cue = { entityId: id };
+    const options = { retryOutOfRange: false };
+    let used = await action('interact_entity', cue, options);
+    if (used?.status === 'out_of_range') {
+      // A5wdhw: close on the dog himself after a range miss, then aim again from reach.
+      if (inPlace) return false;
+      const player = await action('observe');
+      if (!safeInteractionFooting(player) || player.onFire) return false;
+      if (!(await action('go_to', { ...cue, ...COMPANION_APPROACH }))?.arrived) return false;
+      target = await aimAtDogInPlace(action, uuid, { inPlace });
+      if (target?.dog.id !== id || target.dog.sitting !== sitting || target.dog.sleeping || target.owner.onFire) {
+        return false;
+      }
+      used = await action('interact_entity', cue, options);
+      if (used?.status === 'out_of_range') return false;
+    }
     for (let check = 0; check < 6; check++) {
       await setTimeout(100);
       const view = await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_USE_RANGE) });

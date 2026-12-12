@@ -623,6 +623,51 @@ test('a confirmed pat uses the current aim before a walking Mushroom leaves the 
   assert.equal(clicks, 1);
 });
 
+test('a confirmed cue catches up to a dog that moves beyond reach during the click (A5wdhw)', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 1.0727328043410536, y: 92, z: -0.31139740462578314 } };
+  const dog = { id: 236, uuid: 'original', health: 12, distance: 2.05,
+    pos: [-0.97, 92, -0.53], sitting: false, sleeping: false };
+  const moves = [];
+  let aimedAt;
+  let clicks = 0;
+  const native = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot: 0, slots: [] };
+      case 'get_entities': return { entities: [{ ...dog }] };
+      case 'look': aimedAt = dog.pos; return {};
+      case 'observe': return { ...player, crosshair: aimedAt === dog.pos ? { id: dog.id } : { type: 'miss' } };
+      case 'can_reach': return { status: 'out_of_range', reposition: [-1, 92, -1] };
+      case 'go_to':
+        moves.push(args);
+        if (args.entityId === dog.id) dog.distance = 2.2;
+        return { arrived: true };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.equal(aimedAt, dog.pos);
+        if (++clicks === 1) {
+          dog.pos = [-5.42, 92, 0.33];
+          dog.distance = 4.86;
+          return { success: false, status: 'out_of_range', targetPoint: [-2.28, 92.23, -0.48] };
+        }
+        assert.equal(dog.distance, 2.2);
+        dog.sitting = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const action = async (name, args, { retryOutOfRange = true } = {}) => {
+    const result = await native(name, args);
+    return !retryOutOfRange && result?.status === 'out_of_range'
+      ? result : retryTargetedAction(native, name, args, result);
+  };
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { confirmSitChange: true }), true);
+  assert.deepEqual(moves, [{ entityId: dog.id, stopDistance: 2.2, maxTicks: 40 }]);
+  assert.equal(clicks, 2);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
