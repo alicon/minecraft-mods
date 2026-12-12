@@ -5007,15 +5007,14 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   return step.landing;
 }
 
-async function rebuildQuarryExit(action, player, pos) {
-  const volume = await action('get_blocks', { center: pos, size: [5, 7, 5], format: 'json' });
-  if (!volume || volume.stats?.unloadedChunks || !missingQuarryExitSupport(volume.cells, pos)) return false;
+async function rebuildQuarryExit(action, player, pos, cells) {
+  if (!missingQuarryExitSupport(cells, pos)) return false;
   const stock = await action('get_inventory');
   const here = feet(player);
   const [x, y, z] = pos;
   const exits = [pos, [x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]];
   for (const exit of exits) {
-    const repair = missingQuarryExitSupport(volume.cells, exit);
+    const repair = missingQuarryExitSupport(cells, exit);
     if (!repair) continue;
     const material = ['minecraft:dirt', COBBLESTONE].find(id => count(stock, id) >= repair.blocksToPlace.length);
     if (!material) continue;
@@ -5143,8 +5142,14 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (player.inWater || player.onGround === false) continue;
     if (attempt < 2 && await raiseQuarryStance(action, player, pos)) continue;
-    if (attempt < 2 && result?.arrived && player.position.y < pos[1]
-        && await rebuildQuarryExit(action, player, pos)) return true;
+    if (result?.arrived && player.position.y < pos[1]) {
+      const volume = await action('get_blocks', { center: pos, size: [5, 7, 5], format: 'json' });
+      // hwCNPu: rebuild a missing stair or take another exit instead of walking back into the hole.
+      if (volume?.cells && !volume.stats?.unloadedChunks && !volume.cells.some(({ x, y, z, b }) =>
+        x === pos[0] && y === pos[1] - 1 && z === pos[2] && hasDrySupport(b))) {
+        return rebuildQuarryExit(action, player, pos, volume.cells);
+      }
+    }
     if (result?.reason?.includes('drop of more than 3 blocks')
         && await nudgeOntoDryQuarryTile(action, player, pos, 0)) return true;
     const here = feet(player);
