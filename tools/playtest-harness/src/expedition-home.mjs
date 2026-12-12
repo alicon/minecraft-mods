@@ -1522,7 +1522,7 @@ export async function retreatFromScoutingBears(action, player, visited, rejected
   const entities = surveyed ?? (await action('get_entities', {
     type: POLAR_BEAR, radius: POLAR_BEAR_CLEARANCE, max: 16,
   })).entities;
-  const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
+  const bear = entities?.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
   return Boolean(bear) && retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
     POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape);
 }
