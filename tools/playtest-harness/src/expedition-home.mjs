@@ -2393,6 +2393,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
+    // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
+    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
     const [first, second, third] = scoutingTrail.slice(-3).map(String);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
@@ -2406,6 +2408,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         leaveCanopy, avoidReversal, rejectedClimbs,
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
         preferPasture: !target && !lastSeen,
+        maxDrop: downhillPursuit ? 3 : undefined, checkDropExit: downhillPursuit, longDryRoute: downhillPursuit,
         onDryArrival: liveTarget && (position => { landing = position; }),
       });
     if (liveTarget) trackPursuit(liveTarget, here.position, landing);

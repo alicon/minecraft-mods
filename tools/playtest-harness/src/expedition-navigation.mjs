@@ -836,7 +836,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty <= y - 2 && !gap(block(tx, y, tz)))
             || (ty === y - 3 && (!gap(block(tx, y - 1, tz))
               || knownAir && (!knownAir.has(String([tx, y, tz])) || !knownAir.has(String([tx, y - 1, tz])))))) continue;
-        if (checkDropExit && ty === y - 2 && !hasDropExit(step)) continue;
+        if (checkDropExit && ty <= y - 2 && !hasDropExit(step)) continue;
         const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
         if (covered && !leavingCover) continue;
         const route = [...path, step];

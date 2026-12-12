@@ -3401,6 +3401,41 @@ test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', asy
   assert.equal(await gatherWool(action, async () => false), 'white');
 });
 
+test('the wool scout descends to sheep on a shelf with a dry exit (PXDxs5)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 1297, type: 'minecraft:sheep', pos: [22.5, 84, -166.72] };
+  let position = { x: 24.349, y: 90, z: -165.503 };
+  const landing = [24, 87, -167];
+  const cells = [
+    cell(24, 89, -166), cell(25, 90, -166),
+    cell(23, 86, -166), // Closer to the sheep, with no exit in this survey.
+    cell(24, 86, -167), cell(25, 87, -167), cell(26, 87, -167), cell(27, 88, -167),
+  ];
+  const huntStarted = new Error('Started hunting from the lower shelf');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: 2 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, position };
+      case 'get_entities':
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
+        if (args.radius === 16) {
+          assert.equal(position.y, landing[1]);
+          throw huntStarted;
+        }
+        return { entities: [{ ...sheep, distance: Math.hypot(
+          sheep.pos[0] - position.x, sheep.pos[1] - position.y, sheep.pos[2] - position.z) }] };
+      case 'get_blocks':
+        return { cells, origin: [16, 86, -174], size: [17, 9, 17], stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        position = { x: 24.5, y: 87, z: -166.5 };
+        return { arrived: true, position: [position.x, position.y, position.z], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), huntStarted);
+});
+
 test('the wool scout takes the climb when a nearby flock is above the hollow (yi7Yhq)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const rise = [-533, 65, 514];
