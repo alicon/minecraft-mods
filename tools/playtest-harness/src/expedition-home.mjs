@@ -1795,8 +1795,11 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   const dogs = bed ? await nearbyDog() : [];
   if (!dogs) return false;
   const dog = dogs.find(entity => entity.health > 0);
-  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
-    { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched });
+  const options = { survey, onlyIfTrapped: true, protectedGround: campGround, allowHandRock, searched };
+  let canopyRoute;
+  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos, options)
+    ?? (allowHandRock && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+      { ...options, onCanopyExit: route => { canopyRoute = route; } }));
   if (!stairs) return false;
 
   let expected = start;
@@ -1809,6 +1812,21 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
       protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
     })) break;
     expected = landing;
+  }
+  if (canopyRoute && expected === stairs.at(-1).landing) {
+    for (const tile of canopyRoute) {
+      const current = await action('observe');
+      if (!safeToCut(current) || String(feet(current)) !== String(expected)
+          || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
+            { exactTargets: [tile], longDryRoute: true })) break;
+      expected = tile;
+    }
+    if (expected === canopyRoute.at(-1)) {
+      const current = await action('observe');
+      if (safeToCut(current) && String(feet(current)) === String(expected)) {
+        await descendExpeditionCanopy(action, current, { maxDrop: 3 });
+      }
+    }
   }
   return expected !== start;
 }

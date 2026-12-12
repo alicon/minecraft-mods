@@ -490,20 +490,29 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 }
 
 export function scoutingStairExit(cells, start, rejected, protectedDog,
-  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [] } = {}) {
+  { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], onCanopyExit } = {}) {
+  const reachesGround = tile => {
+    // The fallback must lead to a checked drop to solid ground no more than three blocks below.
+    const landing = canopyLanding(cells, tile, 14);
+    if (!landing) return false;
+    const [x, y, z] = landing;
+    return cells.some(block => block.x === x && block.y === y - 1 && block.z === z
+      && hasDrySupport(block.b) && !/_(?:leaves|log)$/.test(block.b));
+  };
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
     && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7
     && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 3))
     .map(({ x, y, z }) => [x, y + 1, z]);
-  if (!targets.length) return;
-  const routeOut = (terrain, from) => dryWaypoint(terrain, from, [], undefined, 'surface', new Set(),
-    undefined, targets, { longDryRoute: true, survey });
+  const destinations = onCanopyExit ? targets.filter(reachesGround) : targets;
+  if (!destinations.length) return;
+  const routeOut = (terrain, from, plannedRoute) => dryWaypoint(terrain, from, [], undefined,
+    onCanopyExit ? undefined : 'surface', new Set(), undefined, destinations, { longDryRoute: true, survey, plannedRoute });
   if (onlyIfTrapped && routeOut(cells, start)) return;
   const dogTile = protectedDog?.map(Math.floor);
   const queue = [{ cells, pos: start, steps: [] }];
   for (const [surveyed, entry] of queue.entries()) {
     if (surveyed >= 128) break;
-    if (entry.steps.length && routeOut(entry.cells, entry.pos)) return entry.steps;
+    if (entry.steps.length && routeOut(entry.cells, entry.pos, onCanopyExit)) return entry.steps;
     if (entry.steps.length >= 5) continue;
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
