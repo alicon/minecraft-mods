@@ -2206,6 +2206,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       footing: remaining < closest ? landing : best,
       advancing: remaining <= closest - 0.5,
     };
+    return remaining < closest;
   };
   const crossScoutingShore = async (player, toward, acceptBank) => {
     const tile = feet(player);
@@ -2616,10 +2617,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         maxDrop: downhillPursuit ? 3 : undefined, checkDropExit: downhillPursuit, longDryRoute: downhillPursuit,
         onDryArrival: position => { landing = position; },
       });
-    if (liveTarget) trackPursuit(liveTarget, here.position, landing);
-    else pursuit = undefined;
+    const gainedGround = liveTarget && trackPursuit(liveTarget, here.position, landing);
+    if (!liveTarget) pursuit = undefined;
     // G6DD7W: give a closing approach one bounded chance to finish the flock.
-    if (!finishingFlock && round + 1 === roundLimit && sheep && target === sheep && pursuit?.advancing) {
+    if (!finishingFlock && round + 1 === roundLimit && gainedGround && liveTarget === sheep) {
       finishingFlock = true;
       roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
       await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');

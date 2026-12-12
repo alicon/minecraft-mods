@@ -17185,7 +17185,8 @@ test('De2whK clears the leaf in front of a workbench site before clicking throug
 
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  for (const advancing of [true, false]) {
+  for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
+    const advancing = dx + dz > 0;
     let rounds = 0;
     let walks = 0;
     const sheep = { id: 7013, type: 'minecraft:sheep', pos: [194, 64, 122], distance: 20 };
@@ -17195,11 +17196,12 @@ test('G6DD7W: finish closing on a flock at the scouting limit, without extending
         case 'get_inventory': return { slots: walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
         case 'observe': return { inWorld: true, health: 20, food: 10, onGround: true, position: { ...position }, threats: [] };
         case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
-        case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189, 62, 104)] };
+        case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189 + dx, 62, 104 - dx)] };
         case 'go_to':
-          assert.deepEqual(args.pos, [189, 63, 104]);
+          assert.deepEqual(args.pos, [189 + dx, 63, 104 - dx]);
           walks++;
-          if (advancing) position.z = 104.31;
+          position.z += dz * 0.83;
+          position.x += dx * 0.82;
           return { arrived: advancing, position: Object.values(position), player: { onGround: true } };
         default: assert.fail(name);
       }
