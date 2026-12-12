@@ -2339,7 +2339,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           }
           const flock = target === sheep ? sheep : undefined;
           // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
-          if (flock || !target && !detour.anchor && (!sheepSighting || sheepSighting.expires < round)) {
+          // a4DwBy: with no flock in sight, try a surveyed crossing to fresh ground before retracing the loop.
+          if (flock || !target && (!sheepSighting || sheepSighting.expires < round)) {
             const searched = [...visited, ...scoutingTrail];
             // a8eUa3: a new, walkable bank can advance the chase even on a narrow river.
             if (await crossScoutingShore(here, ([x, y, z]) =>

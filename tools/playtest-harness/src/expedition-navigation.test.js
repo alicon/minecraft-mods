@@ -3796,6 +3796,52 @@ test('a wool scout leaves a dry walking loop by crossing to surveyed new ground'
   assert.equal(x, 29.5);
 });
 
+test('a4DwBy: a wool scout takes a fresh bank when the dry backtrack leads into searched ground', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [
+    [-54, 63, 146], [-59, 63, 141], [-62, 63, 141], [-62, 63, 140],
+    [-63, 63, 140], [-63, 63, 136], [-60, 63, 136], [-61, 63, 136],
+  ];
+  const terrain = Array.from({ length: 27 }, (_, index) => {
+    const z = 120 + index;
+    return cell(-61, 62, z, z > 121 && z < 134 ? 'water' : 'grass_block');
+  });
+  const resumed = new Error('The scout checked for sheep from the new bank');
+  let z = 138.62;
+  const observe = () => {
+    const inWater = z >= 122 && z < 134;
+    return { inWorld: true, dimension: 'minecraft:overworld', onGround: !inWater, inWater,
+      air: 300, health: 20, food: 20, timeOfDay: 1796, threats: [],
+      position: { x: -60.5, y: inWater ? 62.45 : 63, z } };
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:brown_wool', count: 1 }] };
+    if (name === 'get_entities') {
+      if (args.type === 'sheep' && z === 121.5) throw resumed;
+      return { entities: [] };
+    }
+    if (name === 'get_blocks') {
+      const [x, y, centerZ] = args.center;
+      const [width, height, depth] = args.size;
+      return { cells: terrain.filter(block => Math.abs(block.x - x) <= Math.floor(width / 2)
+        && Math.abs(block.y - y) <= Math.floor(height / 2) && Math.abs(block.z - centerZ) <= Math.floor(depth / 2)) };
+    }
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.equal(args.maxTicks, 40, 'Walk to the water entry before returning to the searched loop');
+      z = args.pos[2] + 0.5;
+      return { arrived: true };
+    }
+    assert.equal(name, 'move');
+    assert.ok(Math.abs(args.yaw) === 180 && args.forward, 'Swim toward the surveyed landing');
+    z = Math.max(121.5, z - 1.5);
+    return {};
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+    error => error === resumed);
+});
+
 test('a wool scout crosses to a bank closer to the flock after a dry loop (P3tmBP)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [[104, 63, -130], [102, 64, -140], [103, 63, -140], [102, 64, -140],
