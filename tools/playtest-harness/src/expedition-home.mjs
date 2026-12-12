@@ -1721,6 +1721,11 @@ export function scoutApproachStalled(recent, target, { x, y, z }) {
     && range(startX + 0.5, startZ + 0.5) - range(x, z) < 1;
 }
 
+function recentScoutingReversal(trail) {
+  const [first, second, third] = trail.slice(-3).map(String);
+  return third && first !== second && first === third ? trail.at(-2) : undefined;
+}
+
 export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });
@@ -2136,9 +2141,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           }
         }
         // Ignore visits from the outbound trail, but count revisits while heading back.
+        // bR8PmR: after returning to the same footing, try a side route before reversing again.
+        const avoidReversal = player.onGround ? recentScoutingReversal(detour.walked) : undefined;
         const moved = await stepOut(action, player, detour.anchor ? detour.walked : visited, detour.anchor,
           goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
-          { leaveCanopy });
+          { leaveCanopy, avoidReversal });
         if (moved || await leaveCanopy(player)) continue;
         if (goingUp && await cutScoutingFoothold(action, player, detour)) {
           await reportScouting?.('Cut a dry foothold to climb back out of the ledge.');
@@ -2406,10 +2413,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
     // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
     const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
-    const [first, second, third] = scoutingTrail.slice(-3).map(String);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
-    const avoidReversal = here.onGround && !here.inWater && third && first !== second && first === third
-      ? scoutingTrail.at(-2) : undefined;
+    const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
     const avoid = !target && !lastSeen ? lastRetreat : undefined;
     let landing;
