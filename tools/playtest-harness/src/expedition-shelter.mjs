@@ -18,6 +18,17 @@ function canStand(at, pos) {
   return hasDrySupport(at(pos, -1)) && (!at(pos) || at(pos) === 'minecraft:snow') && !at(pos, 1);
 }
 
+// S4VTIs: Use the same dry landing both ways, walking past a clear doorstep stair to the yard.
+function outsideLanding(at, [x, y, z], dx, dz) {
+  const porch = [x + dx, y, z + dz];
+  if (STAIRS.test(at(porch, -1) ?? '')) {
+    const yard = [x + 2 * dx, y - 1, z + 2 * dz];
+    if (!at(porch) && !at(porch, 1) && canStand(at, yard)) return yard;
+    return;
+  }
+  return [porch, [x + dx, y - 1, z + dz]].find(pos => canStand(at, pos));
+}
+
 export function shelteredBed(cells, bed) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
@@ -30,15 +41,8 @@ export function shelteredBed(cells, bed) {
     for (const [dx, dz] of CARDINAL) {
       const inside = [x + dx, y, z + dz];
       if (!canStand(at, inside) || !covered(inside) || distance(inside, bed) > 3) continue;
-      const porch = [x - dx, y, z - dz];
-      let entrance = [porch, [x - dx, y - 1, z - dz]].find(pos => canStand(at, pos)
-        && distance(pos, bed) > distance(inside, bed));
-      if (!entrance && STAIRS.test(at(porch, -1) ?? '') && !at(porch) && !at(porch, 1)) {
-        // Approach from the yard so the route ends on a full block before the doorway stair.
-        const yard = [x - 2 * dx, y - 1, z - 2 * dz];
-        if (canStand(at, yard) && distance(yard, bed) > distance(inside, bed)) entrance = yard;
-      }
-      if (entrance) return { bed, door, entrance, inside };
+      const entrance = outsideLanding(at, door, -dx, -dz);
+      if (entrance && distance(entrance, bed) > distance(inside, bed)) return { bed, door, entrance, inside };
     }
   }
 }
@@ -119,12 +123,12 @@ export function shelterExitBeside(cells, [x, y, z], table) {
   for (const [dx, dz] of CARDINAL) {
     for (const steps of [1, 2]) {
       const door = [x + steps * dx, y, z + steps * dz];
-      const entrance = [door[0] + dx, y, door[2] + dz];
       const block = at(door);
-      if (DOOR.test(block ?? '') && at(door, 1) === block && hasDrySupport(at(door, -1))
-          && (steps === 1 || canStand(at, [x + dx, y, z + dz]))
-          && canStand(at, entrance) && (table ? distance(entrance, table) === 1
-            : ![2, 3].some(height => ROOF.test(at(entrance, height) ?? '')))) return { door, entrance };
+      if (!DOOR.test(block ?? '') || at(door, 1) !== block || !hasDrySupport(at(door, -1))) continue;
+      if (steps === 2 && !canStand(at, [x + dx, y, z + dz])) continue;
+      const entrance = outsideLanding(at, door, dx, dz);
+      if (entrance && (table ? distance(entrance, table) === 1
+        : ![2, 3].some(height => ROOF.test(at(entrance, height) ?? '')))) return { door, entrance };
     }
   }
 }

@@ -114,6 +114,32 @@ test('village doorsteps give the shelter route a supported landing beyond the st
   }
 });
 
+test('a stone scout walks out over a clear stair before retracing the room (S4VTIs)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { onGround: true, position: { x: -382.453, y: 79, z: -342.499 } };
+  const previous = [-383, 79, -342];
+  const here = [-383, 79, -343];
+  const room = [
+    cell(-383, 78, -342, 'oak_planks'), cell(-383, 78, -343, 'oak_planks'), cell(-383, 83, -343, 'oak_planks'),
+    cell(-382, 78, -343, 'cobblestone'), cell(-382, 79, -343, 'oak_door'), cell(-382, 80, -343, 'oak_door'),
+    cell(-381, 78, -343, 'oak_stairs'), cell(-381, 82, -343, 'oak_stairs'),
+  ];
+  const scout = async (...yard) => {
+    const walks = [];
+    await stepOut(async (name, args) => {
+      if (name === 'get_blocks') return { cells: [...room, ...yard] };
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true };
+    }, player, [previous, here], undefined, 'stone');
+    return walks;
+  };
+  const path = cell(-380, 77, -343, 'dirt_path');
+  assert.deepEqual(await scout(path), [[-380, 78, -343]]);
+  assert.deepEqual(await scout(path, cell(-381, 79, -343, 'oak_fence')), [previous]);
+  assert.deepEqual(await scout(cell(-380, 77, -343, 'water')), [previous]);
+});
+
 test('a bed far below the wool scout needs an observed dry approach', async () => {
   const { findShelteredBed } = await import('./expedition-shelter.mjs');
   const player = { position: { x: -18.5, y: 85, z: 0.5 } };
