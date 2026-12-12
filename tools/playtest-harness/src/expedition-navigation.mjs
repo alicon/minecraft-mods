@@ -875,8 +875,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       }
     }
   }
-  // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
-  if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
+  // w2P5cE, yLE40r: count the whole trail when we rejoin it. When scouting for grass,
+  // account for the crossing before walking into it. A climb can still retrace a ridge.
+  if (rejoined || (preferPasture && preferredGround === 'grass')) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
