@@ -560,6 +560,63 @@ test('a blocked portal scout picks the stair that connects the ledge to open gro
   assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
 });
 
+test('tosm09: climb with carried dirt before cutting rock by hand only with a safe way off', async () => {
+  const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
+  // A seven-block stone face, one soft overhang and a shelf leading farther uphill.
+  const base = cell(18, 87, 9, 'stone');
+  const lip = cell(18, 91, 9);
+  const cliff = Array.from({ length: 8 }, (_, step) => cell(18, 88 + step, 8, 'stone'));
+  const path = [cell(18, 95, 7), cell(18, 96, 6), cell(18, 96, 5)];
+  const plan = (cells, dirt = 7, options = {}) => scoutingPillarExit({
+    origin: [11, 86, 2], size: [15, 17, 15], cells: [base, ...cliff, ...cells], ...options,
+  }, [18, 88, 9], dirt);
+  assert.deepEqual(plan([lip, ...path]), { top: 95, landing: [18, 96, 8], clear: lip });
+  assert.equal(plan(path).top, 95);
+  assert.equal(plan([lip, ...path], 6), undefined, 'not enough dirt');
+  assert.equal(plan([lip]), undefined, 'isolated ledge');
+  assert.equal(plan([cell(18, 91, 9, 'stone'), ...path]), undefined, 'hard ceiling');
+  assert.equal(plan([lip, cell(18, 92, 9, 'gravel'), ...path]), undefined, 'falling block');
+  assert.equal(plan([lip, cell(19, 91, 9, 'water'), ...path]), undefined, 'water behind the cut');
+  assert.equal(plan([lip, cell(18, 97, 8, 'stone'), ...path]), undefined, 'blocked headroom');
+  assert.equal(plan(path, 7, { stats: { unloadedChunks: 1 } }), undefined);
+  assert.equal(plan(path, 7, { size: [15, 10, 15] }), undefined, 'cannot see the top');
+});
+
+test('tosm09: use the carried stack to step onto the shelf and stop placing if a mob arrives', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  for (const interrupted of [false, true]) {
+    const start = [0, 62, 0];
+    let position = start;
+    const cells = [cell(0, 61, 0), cell(2, 63, 0), ...[62, 63, 64].map(y => cell(1, y, 0, 'stone')),
+      ...[2, 3, 4, 5, 6, 7].map(x => cell(x, 64, 0))];
+    const placed = [];
+    const state = () => ({ inWorld: true, onGround: true, health: 20,
+      position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+      threats: interrupted && placed.length ? [{ distance: 4 }] : [] });
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return state();
+        case 'get_inventory': return { slots: [{ id: 'minecraft:dirt', slot: 0, count: 2 - placed.length }] };
+        case 'select_slot': return { mainHand: { id: 'minecraft:dirt' } };
+        case 'get_blocks': return { cells, size: args.size,
+          origin: args.center.map((v, i) => v - Math.floor(args.size[i] / 2)) };
+        case 'place_block':
+          assert.deepEqual(args.pos, position);
+          placed.push(args.pos);
+          cells.push(cell(...position, 'dirt'));
+          position = [0, position[1] + 1, 0];
+          return { placed: true };
+        case 'go_to': position = args.pos; return { arrived: true, position };
+        default: assert.fail(name);
+      }
+    };
+    await stepOut(action, state(), [start, start, start], undefined, 'timber', new Set(),
+      undefined, undefined, 90, { rejectedClimbs: new Set() });
+    assert.equal(placed.length, interrupted ? 1 : 2);
+    assert.deepEqual(position, interrupted ? [0, 63, 0] : [1, 65, 0]);
+  }
+});
+
 test('a deeper scouting ledge can use a verified five-step route to the surface', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
