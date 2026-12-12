@@ -869,14 +869,15 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (let n = 1; n < length; n++) {
       const tx = px + n * Math.sign(dx);
       const tz = pz + n * Math.sign(dz);
-      crossed.push(`${tx},${tz}`);
+      crossed.push([tx, y, tz]);
       if (tx === start[0] && tz === start[2] && (dx ? previous[2] !== tz : previous[0] !== tx)) {
         rejoined = true;
       }
     }
   }
   // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
-  if (rejoined) crossed.forEach(visit);
+  if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
+  const trail = [...visited, ...crossed];
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
@@ -994,13 +995,15 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           break search;
         }
         if (requireStoneFace) continue;
-        const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass'
           ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => openGrass(tx + ox, ty, tz + oz)).length : 0;
         // Favor grass with room in both directions before descending. In IKqYX4 the lower route ended on a ledge.
         const widePasture = preferPasture && openGrass(tx, ty, tz)
           && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
           && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
+        // rPSzMy: judge open grass against the whole walk, including the ground between stops.
+        const searched = pasture || widePasture ? trail : visited;
+        const fresh = Math.min(12, ...searched.map(tile => distance(tile, step)));
         // HXaKpC, 8lFNgu: fade pasture appeal faster near the trail so familiar grass doesn't pull us back.
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
@@ -1029,7 +1032,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65 + pastureBonus
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5: reward descents below the nearby trail, so climbing toward fresh ground stays viable.
             + (preferredGround === 'downhill' ? Math.max(0, lowestScoutedY - ty) * 2.4 : 0)

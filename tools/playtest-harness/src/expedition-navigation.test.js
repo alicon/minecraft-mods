@@ -2713,6 +2713,19 @@ test('a wool scout continues beyond a searched clearing (8lFNgu)', async () => {
     { volume: { cells }, preferPasture: true }), true);
 });
 
+test('rPSzMy: scout fresh ground instead of returning beside the middle of a long walk', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 73, 0];
+  const visited = [[-5, 73, 7], [5, 73, 7], start];
+  const south = Array.from({ length: 7 }, (_, z) => cell(0, 72, z));
+  south.push(cell(1, 72, 6), cell(-1, 72, 6));
+  const west = Array.from({ length: 5 }, (_, x) => cell(-1 - x, 72, 0));
+  const scout = cells => dryWaypoint(cells, start, visited, undefined, 'grass', undefined, undefined, undefined,
+    { minimumRange: 4, preferPasture: true });
+  assert.deepEqual(scout([...south, ...west]), [-5, 73, 0]);
+  assert.ok(scout(south), 'The scout can still walk back when there is no other route');
+});
+
 test('w2P5cE: leave a trail crossed mid-walk for the fresh rise west', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [-422, 72, 47];
